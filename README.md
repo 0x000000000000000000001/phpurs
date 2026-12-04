@@ -1,8 +1,17 @@
-# 🐘 phpurs
+<p align="center">
+  <img src="assets/phpurs-logo-badge.png" alt="phpurs logo" height="80" />
+</p>
 
-<img height="160" alt="phpurs project illustration" src="https://github.com/user-attachments/assets/461687af-046a-4b23-a625-ec084710782b" />
+<h1 align="center">🐘<br>phpurs</h1>
 
-_Experimental PureScript-to-PHP backend under active development. Follow the [development log](https://discourse.purescript.org/t/leveraging-70-of-the-web-a-php-backend-for-purescript/5340)._
+<p align="center">
+  <strong>An optimizing PureScript-to-PHP 8.4+ backend combining PureScript's type system with PHP's ecosystem and hosting.</strong>
+</p>
+
+---
+
+> [!NOTE]
+> **Experimental.** Under active development — follow the [development log](https://discourse.purescript.org/t/leveraging-70-of-the-web-a-php-backend-for-purescript/5340).
 
 `phpurs` compiles PureScript to **PHP 8.4+**, combining PureScript's type system and pure business logic with PHP's hosting options and library ecosystem. The compiler is written in PureScript and uses a TAST-aware fork of [Arista's purescript-backend-optimizer](https://github.com/aristanetworks/purescript-backend-optimizer).
 

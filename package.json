@@ -4,7 +4,7 @@
   "description": "PureScript-to-PHP backend",
   "type": "module",
   "bin": {
-    "phpurs": "bin/phpurs.js"
+    "phpurs": "bin/phpurs"
   },
   "engines": {
     "node": ">=20",
@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "spago build && node tools/bundle.mjs",
+    "build:native": "bash tools/build-native.sh",
     "check": "npm run format:check && npm run check:conventions && npm run check:source-map && npm run check:docs && npm run check:shell && npm run build && npm run test:golden && npm run test:codegen",
     "check:conventions": "node tools/check-conventions.mjs",
     "check:source-map": "node tools/docs-source-map.mjs --check",

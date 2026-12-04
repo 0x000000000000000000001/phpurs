@@ -26,6 +26,4 @@ writeTextFileIfChanged path contents = do
     Left err | isMissingFile err -> pure false
     Left err -> throwError err
   unless unchanged do
-    -- Neither buffer is mutated; thawing shares the bytes with Node's writer.
-    buffer <- liftEffect $ Buffer.unsafeThaw bytes
-    FS.writeFile path buffer
+    FS.writeTextFile UTF8 path contents

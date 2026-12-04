@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
-DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
-# The optimizer keeps module-level continuations on the JavaScript stack.
-# Large dependency graphs (for example the phpurs-arrays suite) exceed the
-# default 984 kB stack, so keep a larger explicit budget.
-node --stack-size=4096 --expose-gc "$DIR/phpurs.js" "$@"
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  if [[ "$SOURCE" != /* ]]; then SOURCE="$DIR/$SOURCE"; fi
+done
+DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+
+if [[ "${PHPURS_JS:-0}" == "1" ]]; then
+  exec node --stack-size=4096 --expose-gc "$DIR/phpurs.js" "$@"
+fi
+
+if [[ -x "$DIR/phpurs-native" ]]; then
+  exec "$DIR/phpurs-native" "$@"
+fi
+
+echo "[phpurs] Native compiler not found; falling back to JS host. Run npm run build:native to build it." >&2
+exec node --stack-size=4096 --expose-gc "$DIR/phpurs.js" "$@"

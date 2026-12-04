@@ -10,6 +10,8 @@ package:
     - effect
     - either
     - exceptions
+    - foreign-object
+    - mu
     - node-buffer
     - node-fs
     - node-process
@@ -25,4 +27,6 @@ workspace:
     registry: 77.10.1
   extraPackages:
     backend-optimizer:
-      path: '../../purescript-backend-optimizer-phpurs'
+      path: '../../purescript-backend-optimizer'
+    mu:
+      path: '../../mu'

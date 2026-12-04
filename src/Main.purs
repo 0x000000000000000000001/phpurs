@@ -11,13 +11,15 @@ import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
+import Data.Tuple (Tuple(..))
 import Effect (Effect)
-import Effect.Aff (Aff, launchAff_, throwError)
+import Effect.Aff (Aff, runAff_, throwError)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
-import Effect.Exception (error)
+import Effect.Exception (error, message)
 import Effect.Ref as Ref
-import Node.Process as Process
+import Node.Buffer.Immutable as Bytes
+import Node.Encoding (Encoding(..))
 import Main.Options as Options
 import Main.Prepare as Prepare
 import Main.Outputs as Outputs
@@ -25,7 +27,9 @@ import Main.Selection as Selection
 import Phpurs.AstMetrics (countModuleNodes)
 import Phpurs.BuildInputs (loadInputsWithProfile)
 import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (Toolchain)
+import Phpurs.CacheKey (Toolchain, fingerprintBytes)
+import Phpurs.Frontend.Compile (runMuFrontend)
+import Phpurs.Frontend.MuHost as MuHost
 import Phpurs.Metrics as Metrics
 import Phpurs.ForeignTraversals (Traversals)
 import Phpurs.ModuleCache (CacheHooks)
@@ -57,14 +61,26 @@ mainWithCache cache = run Nothing (Just cache)
 mainWithToolchain :: Toolchain -> Effect Unit
 mainWithToolchain toolchain = run (Just toolchain) Nothing
 
+foreign import cliArgs :: Effect (Array String)
+foreign import exitFailure :: Effect Unit
+
 run :: Maybe Toolchain -> Maybe CacheHooks -> Effect Unit
-run toolchain override = launchAff_ do
-  argsRaw <- liftEffect Process.argv
+run toolchain override = do
+  argsRaw <- cliArgs
   -- Match the shared parser's handling of grouped Spago backend arguments.
-  let cliArgs = Array.concatMap (String.split (Pattern " ")) argsRaw
-  Metrics.measure "backend total" \_ ->
-    Profile.withProfile (Array.elem "--profile-build" cliArgs) \profile ->
-      compile toolchain override cliArgs profile
+  let expandedArgs = Array.concatMap (String.split (Pattern " ")) argsRaw
+  if Array.elem "--help" expandedArgs || Array.elem "-h" expandedArgs then
+    Console.log Options.usageText
+  else
+    runAff_ onComplete $ Metrics.measure "backend total" \_ ->
+      Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
+        compile toolchain override expandedArgs profile
+  where
+  onComplete = case _ of
+    Right _ -> pure unit
+    Left err -> do
+      Console.error ("[phpurs] error: " <> message err)
+      exitFailure
 
 translateAndCheck
   :: Profile.Profile
@@ -111,7 +127,41 @@ compile toolchain override cliArgs profile = do
     purmetaBudget = options.purmetaBudget
     rewriteLimit = options.rewriteLimit
 
-  loaded <- Metrics.measure "load TAST + sort" \_ -> loadInputsWithProfile profile outputDir
+  useMu <- liftEffect $
+    if options.spagoMode || not (Array.null options.sources) then pure true
+    else if options.fromCorefn then pure false
+    else do
+      hasYaml <- MuHost.fileExists "spago.yaml"
+      if not hasYaml then pure false
+      else do
+        hasCorefn <- MuHost.hasCorefnOutput outputDir
+        pure (not hasCorefn)
+
+  loaded <-
+    if useMu then Metrics.measure "mu frontend" \_ -> do
+      let spagoMode = options.spagoMode || Array.null options.sources
+      res <- runMuFrontend
+        { workspaceDir: "."
+        , spagoMode
+        , spagoTest: options.spagoTest
+        , spagoPackage: options.spagoPackage
+        , sources: options.sources
+        , outputDir
+        , emitTcorefn: options.emitTcorefn
+        , forceBuild: options.forceBuild
+        , jsonErrors: options.jsonErrors
+        , censorCodes: options.censorCodes
+        , strictWarnings: options.strictWarnings
+        , mainModule: Nothing
+        , pruneToMain: false
+        , quiet: false
+        }
+      let
+        fingerprints = Map.fromFoldable $
+          map (\e -> Tuple e.name (fingerprintBytes (Bytes.fromString e.digest UTF8))) res.moduleEntries
+      pure { modules: res.modules, fingerprints, cacheable: true }
+    else
+      Metrics.measure "load TAST + sort" \_ -> loadInputsWithProfile profile outputDir
   let allModulesArray = Array.fromFoldable loaded.modules
   targetMainModules <- case Selection.selectTargetMains args.mbMainModule allModulesArray of
     Left message -> throwError $ error message

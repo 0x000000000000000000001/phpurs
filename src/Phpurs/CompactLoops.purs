@@ -29,6 +29,28 @@ scalar = case _ of
 nodes :: PhpExpr -> Array PhpExpr
 nodes e = [ e ] <> Array.concatMap nodes (localChildren e)
 
+stripRef :: String -> String
+stripRef v = if String.take 1 v == "&" then String.drop 1 v else v
+
+mentionsTracked :: Array String -> PhpExpr -> Boolean
+mentionsTracked tracked = case _ of
+  PhpVar v -> Array.elem v tracked
+  PhpFunction caps _ _ _ -> any (\v -> Array.elem (stripRef v) tracked) caps
+  e -> any (mentionsTracked tracked) (localChildren e)
+
+closeTracked :: Array PhpExpr -> Int -> Array String -> Maybe (Array String)
+closeTracked _ 0 _ = Nothing
+closeTracked ns n tracked =
+  let
+    next = Array.nub $ tracked <> Array.mapMaybe
+      ( case _ of
+          PhpAssign v e | mentionsTracked tracked e -> Just v
+          _ -> Nothing
+      )
+      ns
+  in
+    if next == tracked then Just tracked else closeTracked ns (n - 1) next
+
 optimize :: String -> Maybe Signature -> PhpExpr -> PhpExpr
 optimize loopLabel (Just signature) original@(PhpNativeFunction name args ret body)
   | [ input ] <- Array.drop (Array.length args) signature.fArgs
@@ -45,22 +67,7 @@ optimize loopLabel (Just signature) original@(PhpNativeFunction name args ret bo
         ns = Array.concatMap nodes body
         -- Propagate through local copies, phi slots and captures until fixed point.
         -- The cap is conservative: failure to converge keeps the original code.
-        mentions tracked = case _ of
-          PhpVar v -> Array.elem v tracked
-          PhpFunction caps _ _ _ -> any (\v -> Array.elem (stripRef v) tracked) caps
-          e -> any (mentions tracked) (localChildren e)
-        stripRef v = if String.take 1 v == "&" then String.drop 1 v else v
-        close 0 _ = Nothing
-        close n tracked =
-          let
-            next = Array.nub $ tracked <> Array.mapMaybe
-              ( case _ of
-                  PhpAssign v e | mentions tracked e -> Just v
-                  _ -> Nothing
-              )
-              ns
-          in
-            if next == tracked then Just tracked else close (n - 1) next
+        mentions = mentionsTracked
         rewrite tracked =
           let
             tainted = mentions tracked
@@ -115,7 +122,7 @@ optimize loopLabel (Just signature) original@(PhpNativeFunction name args ret bo
               (go body)
             else original
       in
-        case close Budget.compactCaptures [ seed ] of
+        case closeTracked ns Budget.compactCaptures [ seed ] of
           Just tracked -> rewrite tracked
           Nothing -> original
 optimize _ _ original = original

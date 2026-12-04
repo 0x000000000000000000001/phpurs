@@ -20,6 +20,7 @@ __pycache__/
 *.rej
 bin/phpurs.js
 bin/phpurs.js.tmp
+bin/phpurs-native
 /result
 
 # Reproducible audit products and the passing-test scratch workspace.

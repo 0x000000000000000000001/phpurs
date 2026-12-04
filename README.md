@@ -5,7 +5,7 @@
 <h1 align="center">🐘<br>phpurs</h1>
 
 <p align="center">
-  <strong>An optimizing PureScript-to-PHP 8.4+ backend combining PureScript's type system with PHP's ecosystem and hosting.</strong>
+  An optimizing <strong>PureScript-to-PHP 8.4+</strong> backend combining <strong>PureScript's type system</strong> with <strong>PHP's ecosystem and hosting</strong>.
 </p>
 
 ---

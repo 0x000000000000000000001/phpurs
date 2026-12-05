@@ -183,6 +183,6 @@ func FindForeignFileImpl(roots []string, moduleName string, modulePath string) f
 				}
 			}
 		}
-		return gopurs_runtime.Value{}
+		return gopurs_runtime.Any(nil)
 	}
 }

@@ -108,7 +108,9 @@ parseOptions cliArgs = do
     { args
     , verbose: Array.elem "--verbose" cliArgs
     , emission: { emitModules, emitBundle }
-    , outputDir: fromMaybe "output" args.mbOutputDir
+    , outputDir: case Array.head (collectOptionValues "--output" cliArgs) of
+        Just dir -> dir
+        Nothing -> fromMaybe "output" args.mbOutputDir
     , purmetaBudget
     , rewriteLimit
     , profilePurmeta: Array.elem "--profile-purmeta" cliArgs

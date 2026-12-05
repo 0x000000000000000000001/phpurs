@@ -21,7 +21,7 @@ checkout's `node_modules/.bin` into the application environment selects the
 wrong `purs` for PHP generation.
 
 The local optimizer dependency and sibling library layout are described in
-the [README](../../README.md#build-the-backend).
+the [README](../../README.md#development).
 
 ## Architecture
 

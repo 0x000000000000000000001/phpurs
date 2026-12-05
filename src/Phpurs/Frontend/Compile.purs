@@ -78,7 +78,13 @@ runMuFrontend :: FrontendConfig -> Aff FrontendResult
 runMuFrontend config = do
   spagoProj <-
     if config.spagoMode then do
-      res <- liftEffect (discoverSpagoProject { includeTests: config.spagoTest, packageName: config.spagoPackage, workspaceDir: config.workspaceDir })
+      res <- liftEffect
+        ( discoverSpagoProject
+            { includeTests: config.spagoTest
+            , packageName: config.spagoPackage
+            , workspaceDir: config.workspaceDir
+            }
+        )
       case res of
         Left err -> throwError (error err)
         Right proj -> pure proj
@@ -94,6 +100,7 @@ runMuFrontend config = do
   let
     outputDir = config.outputDir
     cacheDir = outputDir <> "/.mu-cache"
+
     censorSet :: Set String
     censorSet = Set.fromFoldable (config.censorCodes <> spagoProj.censorWarnings)
     prePruneFilter = case config.mainModule of
@@ -128,12 +135,16 @@ runMuFrontend config = do
           Array.filter (\w -> not (Set.member w.code censorSet)) res.warnings
       liftEffect do
         if config.jsonErrors then
-          when (not (Array.null filteredWarnings)) $
-            Host.printLine (Mu.diagnosticsToPursJson filteredWarnings [])
+          Host.printLine (Mu.diagnosticsToPursJson filteredWarnings [])
         else
           for_ filteredWarnings \w -> Host.printErrLine (Mu.formatDiagnosticText w)
       when (config.strictWarnings && not (Array.null filteredWarnings)) $
-        throwError (error ("mu frontend failed under --strict with " <> show (Array.length filteredWarnings) <> " warning(s)"))
+        throwError
+          ( error
+              ( "mu frontend failed under --strict with " <> show (Array.length filteredWarnings) <>
+                  " warning(s)"
+              )
+          )
 
       let
         targetEntries = case config.mainModule of
@@ -146,7 +157,8 @@ runMuFrontend config = do
         targetSet = Set.fromFoldable (map _.name targetEntries)
         targetOrderedKeys = Array.filter (\k -> Set.member k targetSet) res.orderedKeys
         targetCompiled = Array.filter (\m -> Set.member m.modKey targetSet) res.compiled
-        compiledPairs = Host.parMap (\m -> Tuple m.modKey (muModuleToCoreFn m.coreModule)) targetCompiled
+        compiledPairs = Host.parMap (\m -> Tuple m.modKey (muModuleToCoreFn m.coreModule))
+          targetCompiled
         compiledMap = foldl (\m (Tuple k v) -> Map.insert k v m) Map.empty compiledPairs
         missingKeys = Array.filter (\k -> not (Map.member k compiledMap)) targetOrderedKeys
 
@@ -157,12 +169,19 @@ runMuFrontend config = do
           case eSess of
             Left err -> throwError (error err)
             Right sess -> do
-              matRes <- liftEffect (Mu.materializeFromSessionWithHost Host.muHost sess missingKeys Map.empty)
+              matRes <- liftEffect
+                (Mu.materializeFromSessionWithHost Host.muHost sess missingKeys Map.empty)
               case matRes of
-                Left errs -> throwError (error ("mu cache materialization failed: " <> show (Array.length errs) <> " error(s)"))
+                Left errs -> throwError
+                  ( error
+                      ( "mu cache materialization failed: " <> show (Array.length errs) <>
+                          " error(s)"
+                      )
+                  )
                 Right r -> do
                   let
-                    matPairs = Host.parMap (\m -> Tuple m.modKey (muModuleToCoreFn m.coreModule)) r.modules
+                    matPairs = Host.parMap (\m -> Tuple m.modKey (muModuleToCoreFn m.coreModule))
+                      r.modules
                   pure (foldl (\m (Tuple k v) -> Map.insert k v m) compiledMap matPairs)
 
       when (not config.quiet) do
@@ -171,8 +190,12 @@ runMuFrontend config = do
           cachedCount = Array.length missingKeys
           totalCount = Array.length targetOrderedKeys
         liftEffect $ Console.error
-          ("[phpurs] mu: " <> show compiledCount <> " compiled, " <> show cachedCount <> " cached (" <> show totalCount <> " total)"
-            <> (if config.emitTcorefn then " [+tcorefn]" else " [in-memory]"))
+          ( "[phpurs] mu: " <> show compiledCount <> " compiled, " <> show cachedCount
+              <> " cached ("
+              <> show totalCount
+              <> " total)"
+              <> (if config.emitTcorefn then " [+tcorefn]" else " [in-memory]")
+          )
 
       let
         orderedMods = Array.mapMaybe (\k -> Map.lookup k fullMap) targetOrderedKeys
@@ -184,15 +207,18 @@ runMuFrontend config = do
         , moduleEntries: targetEntries
         }
 
-reachableNames :: String -> Array { name :: String, path :: String, depsCsv :: String } -> Set String
+reachableNames
+  :: String -> Array { name :: String, path :: String, depsCsv :: String } -> Set String
 reachableNames root nodes =
   let
     depMap :: Map String (Array String)
     depMap =
       foldl
-        (\acc n ->
-          let ds = Array.filter (_ /= "") (String.split (Pattern ",") n.depsCsv)
-          in Map.insert n.name ds acc
+        ( \acc n ->
+            let
+              ds = Array.filter (_ /= "") (String.split (Pattern ",") n.depsCsv)
+            in
+              Map.insert n.name ds acc
         )
         Map.empty
         nodes
@@ -230,10 +256,11 @@ bfsDeps depMap visited queue = case Array.uncons queue of
 
 dedupPreserve :: Array String -> Array String
 dedupPreserve xs =
-  (foldl
-    (\acc x ->
-      if Set.member x acc.seen then acc
-      else { seen: Set.insert x acc.seen, out: Array.snoc acc.out x }
-    )
-    { seen: Set.empty, out: [] }
-    xs).out
+  ( foldl
+      ( \acc x ->
+          if Set.member x acc.seen then acc
+          else { seen: Set.insert x acc.seen, out: Array.snoc acc.out x }
+      )
+      { seen: Set.empty, out: [] }
+      xs
+  ).out

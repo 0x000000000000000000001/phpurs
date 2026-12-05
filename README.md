@@ -2,7 +2,7 @@
   <img src="assets/phpurs-logo-badge.png" alt="phpurs logo" height="80" />
 </p>
 
-<h1 align="center">🐘<br>phpurs</h1>
+<h1 align="center">🐘<br>phpurs (WIP)</h1>
 
 <p align="center">
   Compile PureScript to <strong>PHP 8.4+</strong> and <strong>Composer-ready apps</strong>.

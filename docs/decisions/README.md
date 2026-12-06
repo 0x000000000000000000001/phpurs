@@ -18,7 +18,7 @@ text and change their status.
 ## Template
 
 ```markdown
-# ADR-00N — Title
+# ADR-00N: Title
 
 - Status: proposed | accepted | superseded by ADR-00M
 - Date: YYYY-MM-DD
@@ -31,7 +31,7 @@ text and change their status.
 
 ## Review log
 
-- 2026-10-31 — initial review: ADR-001…007 accepted; budgets centralized in
+- 2026-10-31: initial review; ADR-001…007 accepted; budgets centralized in
   `Phpurs.Budget`; three module exceptions (`CodeGen/Expr`, `EnumRegions`,
   `Printer/Expr`) and sixteen function exceptions remain, each tracked by M3.
   Next review: 2027-01-31.

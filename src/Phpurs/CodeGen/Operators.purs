@@ -55,15 +55,35 @@ translateOperator2 operator left right = case operator of
   OpBooleanOr -> binary "||"
   OpBooleanOrd comparison -> translateComparison comparison left right
   OpCharOrd comparison -> translateComparison comparison left right
-  OpIntBitAnd -> binary "&"
-  OpIntBitOr -> binary "|"
-  OpIntBitShiftLeft -> binary "<<"
-  OpIntBitShiftRight -> binary ">>"
-  OpIntBitXor -> binary "^"
-  OpIntBitZeroFillShiftRight -> binary ">>"
+  OpIntBitAnd -> wrapInt32 (binary "&")
+  OpIntBitOr -> wrapInt32 (binary "|")
+  OpIntBitXor -> wrapInt32 (binary "^")
+  OpIntBitShiftLeft -> wrapInt32 (PhpBinOp "<<" left (maskShift right))
+  OpIntBitShiftRight -> PhpBinOp ">>" (wrapInt32IfNeeded left) (maskShift right)
+  OpIntBitZeroFillShiftRight ->
+    let
+      u32 = PhpBinOp "&" left (PhpRaw "0xffffffff")
+      shift = maskShift right
+      shifted = PhpBinOp ">>" u32 shift
+    in
+      case shift of
+        PhpInt k | k > 0 -> shifted
+        _ -> wrapInt32 shifted
   OpIntNum OpAdd -> binary "+"
   OpIntNum OpSubtract -> binary "-"
-  OpIntNum OpMultiply -> binary "*"
+  OpIntNum OpMultiply ->
+    let
+      l = wrapInt32IfNeeded left
+      r = wrapInt32IfNeeded right
+      isSmallInt = case _ of
+        PhpInt k -> k >= -4194304 && k <= 4194304
+        _ -> false
+    in
+      if isSmallInt l || isSmallInt r then
+        wrapInt32 (PhpBinOp "*" l r)
+      else
+        wrapInt32
+          (PhpUnaryOp "(int)" (PhpBinOp "*" (PhpUnaryOp "(float)" l) (PhpUnaryOp "(float)" r)))
   -- PHP's `/` can return a float for integer operands.
   OpIntNum OpDivide -> PhpNamedCall "\\intdiv" [ left, right ]
   OpIntNum OpMod -> binary "%"
@@ -78,6 +98,21 @@ translateOperator2 operator left right = case operator of
   OpStringOrd comparison -> translateComparison comparison left right
   where
   binary symbol = PhpBinOp symbol left right
+
+wrapInt32 :: PhpExpr -> PhpExpr
+wrapInt32 expr = PhpBinOp ">>" (PhpBinOp "<<" expr (PhpInt 32)) (PhpInt 32)
+
+wrapInt32IfNeeded :: PhpExpr -> PhpExpr
+wrapInt32IfNeeded expr = case expr of
+  PhpInt _ -> expr
+  PhpBinOp ">>" (PhpBinOp "<<" _ (PhpInt 32)) (PhpInt 32) -> expr
+  PhpBinOp ">>" (PhpBinOp "&" _ (PhpRaw "0xffffffff")) (PhpInt k) | k > 0 -> expr
+  _ -> wrapInt32 expr
+
+maskShift :: PhpExpr -> PhpExpr
+maskShift = case _ of
+  PhpInt n -> PhpInt (mod n 32)
+  expr -> PhpBinOp "&" expr (PhpInt 31)
 
 translateComparison :: BackendOperatorOrd -> PhpExpr -> PhpExpr -> PhpExpr
 translateComparison operator = PhpBinOp case operator of

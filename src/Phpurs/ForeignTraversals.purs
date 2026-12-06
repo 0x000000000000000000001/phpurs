@@ -66,6 +66,7 @@ fromForeign mn bindings source = case contract of
       , hashes:
           [ "ea67972f7d24df92cc8eb6c316316c43ee133c114b41c39269b2ebe49f53e19f"
           , "319880b50aa8038935fdf14ade3d69ad8a273cfee3708c8d2c159c5e86656130"
+          , "c10b678a6a78634662695f46c939a958e79b2633f942468ad82432ab245fb418"
           ]
       }
     ModuleName "Data.Array" -> Just
@@ -75,6 +76,7 @@ fromForeign mn bindings source = case contract of
       , hashes:
           [ "0233eeb307fce0499fb051f835f21a09c78cdd1447522fbe2b8067e53e7efe64"
           , "fae37d9d4cc2fc9585ae4e7b5d8ef893c7978c24dd8d280424353f30cdd049b4"
+          , "2c1ad1f34abe3951456bfe99919f65ca92f545ee745cbe760851c02d469fa556"
           ]
       }
     _ -> Nothing

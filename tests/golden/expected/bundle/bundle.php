@@ -216,10 +216,7 @@ function majDemo_main(): int|\Closure {
   if ($__num < 0) {
     return \phpurs_curry_fallback($__fn, \func_get_args(), 0);
   }
-  $__res = (($GLOBALS['Demo_add'])(1))(2);
-  goto __end;;
-  __end:
-  return 0 < $__num ? $__res(...\array_slice(\func_get_args(), 0)) : $__res;
+  return ($GLOBALS['Demo_add'])(1, 2);
 }
 $GLOBALS['Demo_main'] = __NAMESPACE__ . '\\majDemo_main';
 

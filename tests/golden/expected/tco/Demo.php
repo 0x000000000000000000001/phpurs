@@ -30,12 +30,11 @@ goto end_branch_0;;
 }
 function majDemo_loop(int $x0_0): int|\Closure {
   $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo_loop';
   if ($__num < 1) {
+    $__fn = __NAMESPACE__ . '\\' . 'majDemo_loop';
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_loop__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_loop__phpurs_exact($x0_0);
 }
 $GLOBALS['Demo_loop'] = __NAMESPACE__ . '\\majDemo_loop';
 

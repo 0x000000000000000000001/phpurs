@@ -525,13 +525,14 @@ const guardStart = php.indexOf('function majDemo___phpurs_runstate_0_chain(');
 assert.ok(guardStart >= 0);
 const instrumented =
   php.slice(0, guardStart) +
-  php.slice(guardStart).replaceAll('\\Demo\\majDemo_chain(', '\\Demo\\negative(');
+  php.slice(guardStart).replaceAll('\\Demo\\majDemo_chain__phpurs_exact(', '\\Demo\\negative(');
 assert.notEqual(instrumented, php);
 phpRun(
   instrumented,
   `
 $calls=0; $same=new \\RuntimeException('negative'); $returns=false;
-function negative($depth,$state) {
+function negative($depth,$state=null) {
+  if (\\func_num_args() < 2) return fn($state) => negative($depth, $state);
   ++$GLOBALS['calls'];
   if ($depth!==-7 || $state!==11) throw new \\Exception('fallback arguments');
   if ($GLOBALS['returns']) return (object)['val'=>fn()=>throw new \\Exception('val invoked'), 'state'=>99];

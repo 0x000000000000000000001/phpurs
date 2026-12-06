@@ -33,6 +33,7 @@ semiringSources :: Array String
 semiringSources =
   [ "e3a03820f8461b5485f4515d91b6c0f17d092013e8c7cccc2ee8e5448f39b706"
   , "d9c36f1aa00c084dce84ab3fd33c39a8d88e97e645d57786fc0abc0f737d01a3"
+  , "23ba947c63dba63329697734c0ec05d02daf4399101358e228b783b6c0c91d43"
   ]
 
 fromForeign :: ModuleName -> Map Ident (Maybe ExprType) -> String -> Callbacks

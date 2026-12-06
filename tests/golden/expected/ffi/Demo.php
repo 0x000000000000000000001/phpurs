@@ -15,16 +15,26 @@ $exports['add'] = function($a, $b) { return $a + $b; };
 $exports['label'] = 'demo';
   return $exports;
 });
+function majDemo_add__phpurs_exact(int $v0, $v1): int {
+  static $f = null;
+  if ($f === null) {
+    global $ffi_Demo;
+    $f = (\array_key_exists("add", $ffi_Demo) ? $ffi_Demo["add"] : (throw new \RuntimeException("Missing PHP FFI export: Demo.add")));
+  }
+  $__ret = $f($v0, $v1);
+  return $__ret;
+}
 function majDemo_add(int $v0, $v1 = null): int|\Closure {
   $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\majDemo_add';
+  if ($__num === 1) {
+    return function($v1) use ($v0) { $__n = \func_num_args(); $__r = majDemo_add__phpurs_exact($v0, $v1); return $__r; };
+  }
   if ($__num < 2) {
+    $__fn = __NAMESPACE__ . '\\majDemo_add';
     return \phpurs_curry_fallback($__fn, \func_get_args(), 2);
   }
-  global $ffi_Demo;
-  $f = (\array_key_exists("add", $ffi_Demo) ? $ffi_Demo["add"] : (throw new \RuntimeException("Missing PHP FFI export: Demo.add")));
-  $__ret = $f($v0, $v1);
-  return 2 < $__num ? $__ret(...\array_slice(\func_get_args(), 2)) : $__ret;
+  $__ret = majDemo_add__phpurs_exact($v0, $v1);
+  return $__ret;
 }
 $GLOBALS['Demo_add'] = __NAMESPACE__ . '\\majDemo_add';
 

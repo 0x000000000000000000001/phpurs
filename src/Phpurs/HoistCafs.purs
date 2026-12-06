@@ -1,0 +1,394 @@
+-- | Lazy hoisting of pure closed subexpressions (CAFs) out of value-taking
+-- | functions and TCO loops.
+-- |
+-- | PureScript inlining can move top-level dictionary trees and constant decoder
+-- | combinators inside loops and repeatedly called closures. This pass floats
+-- | closed, pure expressions built from standard pure modules into lazy
+-- | per-call slots (for TCO loops) or function-local static slots (for
+-- | value-taking functions with `length args > 0`). It never floats out of
+-- | 0-arg Effect thunks (`function() { ... }`).
+module Phpurs.HoistCafs (optimize) where
+
+import Prelude
+
+import Control.Monad.State (State, get, modify_, runState)
+import Data.Array as A
+import Data.Foldable (all, any, foldl)
+import Data.Maybe (Maybe(..))
+import Data.String as String
+import Data.Tuple (Tuple(..))
+import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Traversal (children, mapChildren)
+
+optimize :: PhpFile -> PhpFile
+optimize file = file { decls = map optimizeDecl file.decls }
+
+optimizeDecl :: PhpDecl -> PhpDecl
+optimizeDecl decl = case decl.expression of
+  PhpNativeFunction name args ret body | A.length args > 0 ->
+    decl { expression = PhpNativeFunction name args ret (hoistBody (hasTcoLoop body) body) }
+  PhpPrivateFunction name args ret body | A.length args > 0 ->
+    decl { expression = PhpPrivateFunction name args ret (hoistBody (hasTcoLoop body) body) }
+  PhpCompactLoop name args ret body | A.length args > 0 ->
+    decl { expression = PhpCompactLoop name args ret (hoistBody (hasTcoLoop body) body) }
+  PhpGlobalAssign name expr ->
+    decl { expression = PhpGlobalAssign name (hoistNestedFunctions expr) }
+  _ -> decl
+
+hasTcoLoop :: Array PhpExpr -> Boolean
+hasTcoLoop = any checkExpr
+  where
+  checkExpr = case _ of
+    PhpGoto lbl -> String.take 9 lbl == "tco_loop_"
+    PhpFunction _ _ _ _ -> false
+    PhpCompactFunction _ _ _ _ -> false
+    other -> any checkExpr (children other)
+
+-- | Recurse into top-level values (e.g. records holding dictionary methods) to
+-- | optimize value-taking closures (`length args > 0`), skipping 0-arg Effect thunks.
+hoistNestedFunctions :: PhpExpr -> PhpExpr
+hoistNestedFunctions = case _ of
+  PhpFunction caps args ret body
+    | A.length args > 0 ->
+        PhpFunction caps args ret (hoistBody (hasTcoLoop body) body)
+    | otherwise ->
+        PhpFunction caps args ret (map hoistNestedFunctions body)
+  other -> mapChildren hoistNestedFunctions other
+
+type HoistState =
+  { nextId :: Int
+  , loopInits :: Array PhpExpr
+  }
+
+-- | When `isLoop` is true, hoist pure closed subexpressions into per-call lazy
+-- | local slots initialized before the TCO loop label (zero cross-call state).
+-- | When `isLoop` is false (value-taking function/closure), hoist pure closed
+-- | library dictionary/combinator trees into lazy PHP `static` slots.
+hoistBody :: Boolean -> Array PhpExpr -> Array PhpExpr
+hoistBody isLoop stmts =
+  let
+    Tuple rewritten st = runState (hoistStmts isLoop stmts) { nextId: 0, loopInits: [] }
+  in
+    if A.null st.loopInits then rewritten
+    else st.loopInits <> rewritten
+
+hoistStmts :: Boolean -> Array PhpExpr -> State HoistState (Array PhpExpr)
+hoistStmts isLoop stmts = do
+  results <- traverseArray (hoistStmt isLoop) stmts
+  pure (A.concat results)
+
+hoistStmt :: Boolean -> PhpExpr -> State HoistState (Array PhpExpr)
+hoistStmt isLoop stmt = case stmt of
+  PhpIf cond yes no -> do
+    Tuple cond' pre <- hoistExpr isLoop cond
+    yes' <- hoistStmts isLoop yes
+    no' <- hoistStmts isLoop no
+    pure (pre <> [ PhpIf cond' yes' no' ])
+
+  PhpSwitch subj cases mbDef -> do
+    Tuple subj' pre <- hoistExpr isLoop subj
+    cases' <- traverseArray
+      ( \c -> do
+          stmts' <- hoistStmts isLoop c.stmts
+          pure (c { stmts = stmts' })
+      )
+      cases
+    mbDef' <- case mbDef of
+      Just def -> Just <$> hoistStmts isLoop def
+      Nothing -> pure Nothing
+    pure (pre <> [ PhpSwitch subj' cases' mbDef' ])
+
+  PhpWhile cond body -> do
+    body' <- hoistStmts isLoop body
+    pure [ PhpWhile cond body' ]
+
+  PhpAssign v e -> do
+    Tuple e' pre <- hoistExpr isLoop e
+    pure (pre <> [ PhpAssign v e' ])
+
+  PhpAssignExpr lhs rhs -> do
+    Tuple rhs' pre <- hoistExpr isLoop rhs
+    pure (pre <> [ PhpAssignExpr lhs rhs' ])
+
+  PhpReturn e -> do
+    Tuple e' pre <- hoistExpr isLoop e
+    pure (pre <> [ PhpReturn e' ])
+
+  PhpThrow e -> do
+    Tuple e' pre <- hoistExpr isLoop e
+    pure (pre <> [ PhpThrow e' ])
+
+  other -> do
+    Tuple other' pre <- hoistExpr isLoop other
+    pure (pre <> [ other' ])
+
+hoistExpr :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
+hoistExpr isLoop expr
+  | isHoistable isLoop expr = do
+      st <- get
+      let idx = st.nextId
+      let varName = (if isLoop then "__phpurs_licm_" else "__phpurs_caf_") <> show idx
+      let flagName = varName <> "_init"
+      if isLoop then do
+        modify_ \s ->
+          s
+            { nextId = idx + 1
+            , loopInits = s.loopInits
+                <> [ PhpAssign varName PhpNull, PhpAssign flagName (PhpBoolean false) ]
+            }
+        let
+          lazyInit =
+            [ PhpIf (PhpUnaryOp "!" (PhpVar flagName))
+                [ PhpAssign varName expr, PhpAssign flagName (PhpBoolean true) ]
+                []
+            ]
+        pure (Tuple (PhpVar varName) lazyInit)
+      else do
+        modify_ \s -> s { nextId = idx + 1 }
+        let
+          lazyInit =
+            [ PhpRaw ("static $" <> varName <> " = null")
+            , PhpRaw ("static $" <> flagName <> " = false")
+            , PhpIf (PhpUnaryOp "!" (PhpVar flagName))
+                [ PhpAssign varName expr, PhpAssign flagName (PhpBoolean true) ]
+                []
+            ]
+        pure (Tuple (PhpVar varName) lazyInit)
+
+  | otherwise = case expr of
+      PhpFunction caps args ret body
+        | A.length args > 0 ->
+            pure (Tuple (PhpFunction caps args ret (hoistBody (hasTcoLoop body) body)) [])
+        | otherwise ->
+            pure (Tuple (PhpFunction caps args ret (map hoistNestedFunctions body)) [])
+      PhpCompactFunction caps args ret body ->
+        pure (Tuple (PhpCompactFunction caps args ret body) [])
+      PhpCall _ _ -> hoistCallChain isLoop expr
+      PhpNamedCall name args -> do
+        Tuple args' pre <- hoistExprArray isLoop args
+        pure (Tuple (PhpNamedCall name args') pre)
+      PhpDirectCall name args -> do
+        Tuple args' pre <- hoistExprArray isLoop args
+        pure (Tuple (PhpDirectCall name args') pre)
+      PhpNew cls args -> do
+        Tuple args' pre <- hoistExprArray isLoop args
+        pure (Tuple (PhpNew cls args') pre)
+      PhpArray args -> do
+        Tuple args' pre <- hoistExprArray isLoop args
+        pure (Tuple (PhpArray args') pre)
+      PhpAssocArray props -> do
+        Tuple props' pre <- hoistProps isLoop props
+        pure (Tuple (PhpAssocArray props') pre)
+      PhpPropertyAccess e p -> do
+        Tuple e' pre <- hoistExpr isLoop e
+        pure (Tuple (PhpPropertyAccess e' p) pre)
+      PhpRecordAccess e p -> do
+        Tuple e' pre <- hoistExpr isLoop e
+        pure (Tuple (PhpRecordAccess e' p) pre)
+      PhpArrayIndex a i -> do
+        Tuple a' pre1 <- hoistExpr isLoop a
+        Tuple i' pre2 <- hoistExpr isLoop i
+        pure (Tuple (PhpArrayIndex a' i') (pre1 <> pre2))
+      PhpBinOp op l r
+        | op == "&&" || op == "||" -> do
+            -- Preserve short-circuiting: only hoist from the left operand.
+            Tuple l' pre <- hoistExpr isLoop l
+            pure (Tuple (PhpBinOp op l' r) pre)
+        | otherwise -> do
+            Tuple l' pre1 <- hoistExpr isLoop l
+            Tuple r' pre2 <- hoistExpr isLoop r
+            pure (Tuple (PhpBinOp op l' r') (pre1 <> pre2))
+      PhpUnaryOp op e -> do
+        Tuple e' pre <- hoistExpr isLoop e
+        pure (Tuple (PhpUnaryOp op e') pre)
+      PhpInstanceOf e cls -> do
+        Tuple e' pre <- hoistExpr isLoop e
+        pure (Tuple (PhpInstanceOf e' cls) pre)
+      PhpClone e -> do
+        Tuple e' pre <- hoistExpr isLoop e
+        pure (Tuple (PhpClone e') pre)
+      PhpTernary c t e -> do
+        Tuple c' pre <- hoistExpr isLoop c
+        pure (Tuple (PhpTernary c' t e) pre)
+      PhpMatch s cases def -> do
+        Tuple s' pre <- hoistExpr isLoop s
+        pure (Tuple (PhpMatch s' cases def) pre)
+      other -> pure (Tuple other [])
+
+hoistCallChain :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
+hoistCallChain isLoop expr =
+  let
+    Tuple root stages = peelStages expr
+  in
+    case root of
+      PhpGlobalVar _ _ -> rebuildStages root stages []
+      PhpRecordAccess _ _ ->
+        case A.uncons stages of
+          Just { head: stage0, tail }
+            | not (A.null tail)
+            , all isDictOrFnArg stage0
+            , isHoistable isLoop (PhpCall root stage0) -> do
+                Tuple hoisted preFirst <- hoistExpr isLoop (PhpCall root stage0)
+                rebuildStages hoisted tail preFirst
+          _ -> do
+            Tuple root' preRoot <- hoistExpr isLoop root
+            rebuildStages root' stages preRoot
+      _ -> do
+        Tuple root' preRoot <- hoistExpr isLoop root
+        rebuildStages root' stages preRoot
+  where
+  isDictOrFnArg = case _ of
+    PhpGlobalVar _ _ -> true
+    PhpAssocArray _ -> true
+    PhpRecordAccess _ _ -> true
+    PhpPropertyAccess _ _ -> true
+    PhpCall _ _ -> true
+    _ -> false
+
+  peelStages = case _ of
+    PhpCall fn args ->
+      let
+        Tuple r ss = peelStages fn
+      in
+        Tuple r (A.snoc ss args)
+    other -> Tuple other []
+
+  rebuildStages acc stages pre = case A.uncons stages of
+    Nothing -> pure (Tuple acc pre)
+    Just { head: args, tail } -> do
+      Tuple args' preArgs <- hoistExprArray isLoop args
+      rebuildStages (PhpCall acc args') tail (pre <> preArgs)
+
+hoistExprArray
+  :: Boolean -> Array PhpExpr -> State HoistState (Tuple (Array PhpExpr) (Array PhpExpr))
+hoistExprArray isLoop arr = go arr [] []
+  where
+  go xs acc pre = case A.uncons xs of
+    Nothing -> pure (Tuple acc pre)
+    Just { head, tail } -> do
+      Tuple h' p <- hoistExpr isLoop head
+      go tail (A.snoc acc h') (pre <> p)
+
+hoistProps
+  :: Boolean
+  -> Array { key :: String, value :: PhpExpr }
+  -> State HoistState (Tuple (Array { key :: String, value :: PhpExpr }) (Array PhpExpr))
+hoistProps isLoop arr = go arr [] []
+  where
+  go xs acc pre = case A.uncons xs of
+    Nothing -> pure (Tuple acc pre)
+    Just { head, tail } -> do
+      Tuple v' p <- hoistExpr isLoop head.value
+      go tail (A.snoc acc (head { value = v' })) (pre <> p)
+
+traverseArray :: forall a b s. (a -> State s b) -> Array a -> State s (Array b)
+traverseArray f arr = go arr []
+  where
+  go xs acc = case A.uncons xs of
+    Nothing -> pure acc
+    Just { head, tail } -> do
+      y <- f head
+      go tail (A.snoc acc y)
+
+-- | Eligibility predicate for hoisting a closed pure expression.
+-- | Requires at least one allocating/computing form (`PhpCall`, non-nullary `PhpNew`,
+-- | or `PhpAssocArray`) and a minimum size so trivial reads are untouched.
+isHoistable :: Boolean -> PhpExpr -> Boolean
+isHoistable isLoop expr = case expr of
+  PhpFunction _ _ _ _ -> false
+  _ ->
+    hasWorthwhileWork expr
+      && exprNodes expr >= 4
+      && isPureClosed isLoop expr
+
+hasWorthwhileWork :: PhpExpr -> Boolean
+hasWorthwhileWork = case _ of
+  PhpCall _ _ -> true
+  PhpNew _ args -> not (A.null args)
+  PhpAssocArray _ -> true
+  other -> any hasWorthwhileWork (children other)
+
+exprNodes :: PhpExpr -> Int
+exprNodes e = 1 + foldl (\acc c -> acc + exprNodes c) 0 (children e)
+
+isPureClosed :: Boolean -> PhpExpr -> Boolean
+isPureClosed isLoop = go
+  where
+  go = case _ of
+    PhpVar _ -> false
+    PhpAssign _ _ -> false
+    PhpAssignExpr _ _ -> false
+    PhpIf _ _ _ -> false
+    PhpSwitch _ _ _ -> false
+    PhpWhile _ _ -> false
+    PhpGoto _ -> false
+    PhpLabel _ -> false
+    PhpContinue -> false
+    PhpReturn _ -> false
+    PhpThrow _ -> false
+    PhpUnset _ -> false
+    PhpRaw _ -> false
+    PhpNamedCall _ _ -> false
+    PhpDirectCall _ _ -> false
+    PhpCompactFunction _ _ _ _ -> false
+    PhpCompactLoop _ _ _ _ -> false
+    PhpNativeFunction _ _ _ _ -> false
+    PhpPrivateFunction _ _ _ _ -> false
+    PhpGlobalAssign _ _ -> false
+    PhpGlobalSlot _ -> false
+    PhpFunction caps args _ _ ->
+      -- Closed value-taking helper closure (e.g. reflectSymbol inside a dict record)
+      A.null caps && A.length args > 0
+    PhpGlobalVar mbMod _ -> isPureModuleRef mbMod
+    PhpCall fn args ->
+      calleeAllowed fn && go fn && all go args
+    PhpNew _ args -> all go args
+    PhpArray xs -> all go xs
+    PhpAssocArray xs -> all (\p -> go p.value) xs
+    PhpPropertyAccess e _ -> go e
+    PhpRecordAccess e _ -> go e
+    PhpArrayIndex a i -> go a && go i
+    PhpBinOp _ a b -> go a && go b
+    PhpUnaryOp _ e -> go e
+    PhpInstanceOf e _ -> go e
+    PhpClone e -> go e
+    PhpTernary c t e -> go c && go t && go e
+    PhpMatch s cs d -> go s && all (\c -> go c.val && go c.body) cs && go d
+    PhpInt _ -> true
+    PhpNumber _ -> true
+    PhpString _ -> true
+    PhpBoolean _ -> true
+    PhpNull -> true
+
+  -- For cross-call static CAF hoisting (non-loop), restrict calls to pure stdlib
+  -- dictionary/combinator modules (`Data.*`, `Control.*`, `Foreign.Object`, `Record.*`).
+  -- Inside a TCO loop (per-call LICM, zero cross-call state), any pure module is allowed.
+  calleeAllowed fn =
+    if isLoop then true
+    else case fn of
+      PhpGlobalVar (Just parts) _ -> isStdPureLib parts
+      PhpCall inner _ -> calleeAllowed inner
+      PhpRecordAccess _ _ -> true
+      PhpPropertyAccess _ _ -> true
+      _ -> false
+
+  isStdPureLib parts = case A.head parts of
+    Just "Data" -> not (A.elem "ST" parts) && parts /= [ "Data", "Lazy" ]
+    Just "Control" -> not (A.elem "ST" parts)
+    Just "Record" -> not (A.elem "ST" parts)
+    Just "Foreign" -> parts == [ "Foreign", "Object" ]
+    _ -> false
+
+  isPureModuleRef = case _ of
+    Nothing -> true
+    Just parts -> case A.head parts of
+      Just "Effect" -> false
+      Just "Bench" -> false
+      Just "Debug" -> false
+      Just "Partial" -> false
+      Just "Node" -> false
+      Just "Random" -> false
+      Just "Unsafe" -> false
+      Just "Test" -> not (A.elem "QuickCheck" parts)
+      Just _ -> not (A.elem "ST" parts) && parts /= [ "Data", "Lazy" ]
+      Nothing -> true

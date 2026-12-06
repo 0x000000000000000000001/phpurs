@@ -359,11 +359,11 @@ $after=outcome(fn()=>majDemo_entry($sparse));
 if ($before!==$after || $old!==$warnings) throw new \\Exception('sparse fallback diagnostic location');
 restore_error_handler();
 $events=[];
-$callback=function($acc) use (&$events) { $events[]=['first',$acc]; return function($item) use (&$events,$acc) { $events[]=['second',$item]; return $acc+$item; }; };
+$callback=function($acc,$item=null) use (&$events) { $events[]=['first',$acc]; if (\\func_num_args()>=2) { $events[]=['second',$item]; return $acc+$item; } return function($item) use (&$events,$acc) { $events[]=['second',$item]; return $acc+$item; }; };
 $partial=$fold($callback,0);
 if (!$partial instanceof \\Closure || $events!==[] || $partial([1,2])!==3 || $partial([3])!==3 || $events!==[['first',0],['second',1],['first',1],['second',2],['first',0],['second',3]]) throw new \\Exception('curried callback retention/order');
 $same=new \\RuntimeException('sentinel');
-foreach ([fn($acc)=>throw $same,fn($acc)=>fn($item)=>throw $same] as $throwing) {
+foreach ([fn($acc)=>throw $same,fn($acc,$item=null)=>\\func_num_args()>=2?(throw $same):fn($item)=>throw $same] as $throwing) {
   try {$fold($throwing,0,[1]);throw new \\Exception('not thrown');}catch(\\RuntimeException $e){if($e!==$same)throw new \\Exception('exception identity');}
 }
 $visits=[];$threshold=2;
@@ -385,7 +385,7 @@ if(majDemo_entry($object)!==$expected || $object->events!==$events || $events!==
 $calls=0;$GLOBALS['Demo_make']=function($value)use(&$calls){++$calls;return $value;};
 if(majDemo_once([1,2,3])!==6 || $calls!==1 || majDemo_oncemajFilter([1,2,4])!==[2,4] || $calls!==2)throw new \\Exception('input evaluated once');
 $overflow=outcome(fn()=>majDemo_entry([PHP_INT_MAX,1]));
-if($overflow[0]!=='TypeError' || !str_contains($overflow[1],'majData_majSemiring_intmajAdd(): Return value'))throw new \\Exception('overflow check');
+if($overflow[0]!=='TypeError' || !str_contains($overflow[1],'majData_majSemiring_intmajAdd') || !str_contains($overflow[1],'Return value'))throw new \\Exception('overflow check');
 echo "Done\\n";
 `;
 for (const [name, code] of [

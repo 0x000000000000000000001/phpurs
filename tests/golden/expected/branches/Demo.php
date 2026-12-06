@@ -19,12 +19,11 @@ function majDemo_classify__phpurs_exact(int $x0_0): int {
 }
 function majDemo_classify(int $x0_0): int|\Closure {
   $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo_classify';
   if ($__num < 1) {
+    $__fn = __NAMESPACE__ . '\\' . 'majDemo_classify';
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_classify__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_classify__phpurs_exact($x0_0);
 }
 $GLOBALS['Demo_classify'] = __NAMESPACE__ . '\\majDemo_classify';
 
@@ -41,12 +40,11 @@ goto end_branch_0;;
 }
 function majDemo_sign(int $x0_0): int|\Closure {
   $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo_sign';
   if ($__num < 1) {
+    $__fn = __NAMESPACE__ . '\\' . 'majDemo_sign';
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_sign__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_sign__phpurs_exact($x0_0);
 }
 $GLOBALS['Demo_sign'] = __NAMESPACE__ . '\\majDemo_sign';
 

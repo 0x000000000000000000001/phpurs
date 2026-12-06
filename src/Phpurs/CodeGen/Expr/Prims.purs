@@ -20,17 +20,18 @@ import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
-  , closureCaptures
   , translateValue
   , translateValues
-  , wrapInStmts
   )
 import Phpurs.CodeGen.Operators (isLogicalShortCircuit, translateOperator1, translateOperator2)
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (ModuleName(..))
-import PureScript.Backend.Optimizer.Syntax (BackendEffect(..), BackendOperator(..))
+import PureScript.Backend.Optimizer.Syntax
+  ( BackendEffect(..)
+  , BackendOperator(..)
+  , BackendOperator2(..)
+  )
 
 translateCtorSaturated
   :: Translate
@@ -96,13 +97,26 @@ translatePrimOp translate ctx nextId op =
         -- run when it is evaluated. A nested branch in the right operand would
         -- otherwise read fields of a constructor the left operand ruled out.
         lazyRight = isLogicalShortCircuit op2 && not (Array.null res2.stmts)
-        captures = Array.nub (closureCaptures ctx e2)
-        rightExpr = if lazyRight then wrapInStmts captures res2.stmts res2.expr else res2.expr
       in
-        { stmts: res1.stmts <> (if lazyRight then [] else res2.stmts)
-        , expr: translateOperator2 op2 res1.expr rightExpr
-        , nextId: res2.nextId
-        }
+        if lazyRight then
+          let
+            tmpName = "__sc_" <> show res2.nextId
+            cond = case op2 of
+              OpBooleanOr -> PhpUnaryOp "!" (PhpVar tmpName)
+              _ -> PhpVar tmpName
+            scStmts =
+              res1.stmts
+                <>
+                  [ PhpAssign tmpName res1.expr
+                  , PhpIf cond (res2.stmts <> [ PhpAssign tmpName res2.expr ]) []
+                  ]
+          in
+            { stmts: scStmts, expr: PhpVar tmpName, nextId: res2.nextId + 1 }
+        else
+          { stmts: res1.stmts <> res2.stmts
+          , expr: translateOperator2 op2 res1.expr res2.expr
+          , nextId: res2.nextId
+          }
 
 translatePrimEffect
   :: Translate -> TranslationContext -> Int -> BackendEffect TcoExpr -> TranslationResult
@@ -113,7 +127,7 @@ translatePrimEffect translate ctx nextId effect =
         res = translateValue translate ctx nextId val
       in
         { stmts: res.stmts
-        , expr: PhpNamedCall (RuntimeNames.qualified RuntimeNames.refNew) [ res.expr ]
+        , expr: PhpAssocArray [ { key: "value", value: res.expr } ]
         , nextId: res.nextId
         }
     EffectRefRead ref ->
@@ -121,7 +135,7 @@ translatePrimEffect translate ctx nextId effect =
         res = translateValue translate ctx nextId ref
       in
         { stmts: res.stmts
-        , expr: PhpNamedCall (RuntimeNames.qualified RuntimeNames.refRead) [ res.expr ]
+        , expr: PhpPropertyAccess res.expr "value"
         , nextId: res.nextId
         }
     EffectRefWrite ref val ->
@@ -130,8 +144,7 @@ translatePrimEffect translate ctx nextId effect =
         resVal = translateValue translate ctx resRef.nextId val
       in
         { stmts: resRef.stmts <> resVal.stmts
-        , expr: PhpNamedCall (RuntimeNames.qualified RuntimeNames.refWrite)
-            [ resRef.expr, resVal.expr ]
+        , expr: PhpAssignExpr (PhpPropertyAccess resRef.expr "value") resVal.expr
         , nextId: resVal.nextId
         }
 

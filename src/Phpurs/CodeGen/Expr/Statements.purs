@@ -21,6 +21,11 @@ import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Bindings (extractUncurriedAbs)
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
+import Phpurs.CodeGen.Expr.EffectLoops
+  ( discardEffectStmt
+  , tryTranslateTailRecBind
+  , tryTranslateTailRecLet
+  )
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , captureVariable
@@ -35,6 +40,7 @@ import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
 import Phpurs.FreeVars (freeVars)
 import Phpurs.CodeGen.Types (extractFuncType, getRetType, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
 import PureScript.Backend.Optimizer.CoreFn (Ident)
 import PureScript.Backend.Optimizer.FreeVars (localId)
@@ -52,26 +58,28 @@ translateLet
 translateLet translate ctx nextId ident level val body =
   if totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 then
     translate ctx nextId body
-  else
-    let
-      oldVarName = localId ident level
-      -- Non-tail siblings (e.g. two call arguments) keep unique names because
-      -- their statements run before either result expression is consumed.
-      -- The dedicated suffix also separates slots from parameters/captures.
-      varName = case ident of
-        Nothing
-          | isTail && Array.null loopCtx && not (Map.member oldVarName bound) &&
-              isSimpleBindingValue val ->
-              oldVarName <> "_slot"
-        _ -> oldVarName <> "_" <> show nextId
-      resVal = translateValue translate ctx nextId val
-      newBound = Map.insert oldVarName varName bound
-      resBody = translate (ctx { boundVars = newBound }) (resVal.nextId + 1) body
-    in
-      { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-      , expr: resBody.expr
-      , nextId: resBody.nextId
-      }
+  else case tryTranslateTailRecLet translate ctx nextId ident level val body of
+    Just lowered -> lowered
+    Nothing ->
+      let
+        oldVarName = localId ident level
+        -- Non-tail siblings (e.g. two call arguments) keep unique names because
+        -- their statements run before either result expression is consumed.
+        -- The dedicated suffix also separates slots from parameters/captures.
+        varName = case ident of
+          Nothing
+            | isTail && Array.null loopCtx && not (Map.member oldVarName bound) &&
+                isSimpleBindingValue val ->
+                oldVarName <> "_slot"
+          _ -> oldVarName <> "_" <> show nextId
+        resVal = translateValue translate ctx nextId val
+        newBound = Map.insert oldVarName varName bound
+        resBody = translate (ctx { boundVars = newBound }) (resVal.nextId + 1) body
+      in
+        { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
+        , expr: resBody.expr
+        , nextId: resBody.nextId
+        }
   where
   bound = ctx.boundVars
   loopCtx = ctx.loops
@@ -118,11 +126,16 @@ translateLetRec translate ctx nextId tcoExpr lvl binds body =
             , labelName: "tco_loop_" <> name <> "_" <> show nextId
             , direct: ctx.allowDirect && Array.null loopCtx && not (containsNestedLoop fn.body)
             }
+          loopBound = foldl (flip Map.delete) recCtx.boundVars fn.args
           resFnBody = translate
-            (recCtx { loops = [ loop ], isTail = true, inEffectBlock = false })
+            ( recCtx
+                { boundVars = loopBound, loops = [ loop ], isTail = true, inEffectBlock = false }
+            )
             nextId
             fn.body
-          mappedFvs = Array.filter (\v -> not (Array.elem v fn.args))
+          loopBodyStmts = wrapLoopBody loop resFnBody
+          mappedFvs = Array.filter
+            (\v -> not (Array.elem v fn.args) && (v /= name || mentionsVar name loopBodyStmts))
             (map (renameLocal recCtx) fn.fvs)
           captures = Array.nub (map (captureVariable recCtx) mappedFvs)
           outerLoopCaptures = foldMap
@@ -136,7 +149,7 @@ translateLetRec translate ctx nextId tcoExpr lvl binds body =
           returnType = getRetType (Array.length fn.args) types
           wrapper = PhpAssign name
             ( PhpFunction (outerLoopCaptures <> captures) params returnType
-                (wrapLoopBody loop resFnBody)
+                loopBodyStmts
             )
           resBody = translate recCtx (nextId + 1) body
         in
@@ -150,6 +163,17 @@ translateLetRec translate ctx nextId tcoExpr lvl binds body =
   bound = ctx.boundVars
   loopCtx = ctx.loops
   recVars = ctx.recursiveVars
+
+mentionsVar :: String -> Array PhpExpr -> Boolean
+mentionsVar target = Array.any go
+  where
+  go = case _ of
+    PhpVar v -> v == target
+    PhpFunction caps _ _ body ->
+      Array.any (\c -> c == target || c == ("&" <> target)) caps || Array.any go body
+    PhpCompactFunction caps _ _ body ->
+      Array.any (\c -> c == target || c == ("&" <> target)) caps || Array.any go body
+    other -> Array.any go (children other)
 
 translateLetRecBindings
   :: Translate
@@ -182,27 +206,44 @@ translateEffectBind
   :: Translate
   -> TranslationContext
   -> Int
+  -> TcoExpr
   -> Maybe Ident
   -> Level
   -> TcoExpr
   -> TcoExpr
   -> TranslationResult
-translateEffectBind translate ctx nextId ident level val body =
-  let
-    oldVarName = localId ident level
-    varName = oldVarName <> "_" <> show nextId
-    resVal = translate ((valueContext ctx) { inEffectBlock = true }) nextId val
-    newBound = Map.insert oldVarName varName bound
-    resBody = translate (ctx { boundVars = newBound, inEffectBlock = true })
-      (resVal.nextId + 1)
-      body
-    valExpr = executeIfOpaque val resVal.expr
-    bodyExpr = executeIfOpaque body resBody.expr
-  in
-    { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
-    , expr: bodyExpr
-    , nextId: resBody.nextId
-    }
+translateEffectBind translate ctx nextId tcoExpr ident level val body =
+  case tryTranslateTailRecBind translate ctx nextId tcoExpr of
+    Just lowered -> lowered
+    Nothing ->
+      let
+        resVal = translate ((valueContext ctx) { inEffectBlock = true }) nextId val
+        valExpr = executeIfOpaque val resVal.expr
+      in
+        if totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 then
+          let
+            execStmt = discardEffectStmt val resVal.expr
+            resBody = translate (ctx { inEffectBlock = true }) resVal.nextId body
+            bodyExpr = executeIfOpaque body resBody.expr
+          in
+            { stmts: resVal.stmts <> execStmt <> resBody.stmts
+            , expr: bodyExpr
+            , nextId: resBody.nextId
+            }
+        else
+          let
+            oldVarName = localId ident level
+            varName = oldVarName <> "_" <> show nextId
+            newBound = Map.insert oldVarName varName bound
+            resBody = translate (ctx { boundVars = newBound, inEffectBlock = true })
+              (resVal.nextId + 1)
+              body
+            bodyExpr = executeIfOpaque body resBody.expr
+          in
+            { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
+            , expr: bodyExpr
+            , nextId: resBody.nextId
+            }
   where
   bound = ctx.boundVars
 

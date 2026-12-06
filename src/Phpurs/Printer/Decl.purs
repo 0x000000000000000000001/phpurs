@@ -11,11 +11,11 @@ import Data.Map as Map
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String (joinWith, Pattern(..), indexOf)
-import Data.Maybe (Maybe(..), isNothing)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing)
 import Data.Array (filter, length, mapWithIndex)
 import Data.Array as Array
+import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
-import Phpurs.PhpAst.Traversal (children)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.Printer.Context (PrinterContext, exactSuffix)
 import Phpurs.Printer.Expr
@@ -24,7 +24,7 @@ import Phpurs.Printer.Expr
   , printExprWith
   )
 import Phpurs.Printer.Names (safeFuncName, safeName)
-import Phpurs.Printer.Support (printReturnType, resolveContinues)
+import Phpurs.Printer.Support (containsClosure, isScalarPhpType, printReturnType, resolveContinues)
 import Phpurs.Printer.Runtime as Runtime
 
 -- | The exact body has the same first-parameter check as the public wrapper,
@@ -49,18 +49,6 @@ exactReturnType retType =
   if retType == "" || retType == "mixed" || retType == "\\Closure" then ""
   else ": " <> retType
 
--- | A body containing a closure may return it through a value alias the type
--- | annotation does not describe (effect thunks are the common case). Keep the
--- | public union there and use the precise scalar check only for closure-free
--- | bodies.
-containsClosure :: Array PhpExpr -> Boolean
-containsClosure = Array.any go
-  where
-  go expr = case expr of
-    PhpFunction _ _ _ _ -> true
-    PhpCompactFunction _ _ _ _ -> true
-    _ -> Array.any go (children expr)
-
 genExactFunction
   :: PrinterContext
   -> String
@@ -81,8 +69,13 @@ genExactFunction ctx name args retType stmts =
       <>
         "}"
 
-genExactWrapper :: String -> Array { name :: String, type_ :: String } -> String -> String
-genExactWrapper name args retType =
+genExactWrapper
+  :: String
+  -> Array { name :: String, type_ :: String }
+  -> String
+  -> Array PhpExpr
+  -> String
+genExactWrapper name args retType stmts =
   let
     argStr = joinWith ", "
       ( mapWithIndex
@@ -97,36 +90,63 @@ genExactWrapper name args retType =
           )
           args
       )
-    nStr = show (length args)
+    n = length args
+    nStr = show n
     callArgs = joinWith ", " (map (\a -> "$" <> safeName a.name) args)
+    noOverApp = isScalarPhpType retType && not (containsClosure stmts)
+    fastPartial =
+      if n >= 2 && Array.all (\a -> a.type_ /= "&") args then
+        let
+          initArgs = Array.take (n - 1) args
+          lastArg = fromMaybe { name: "v_last", type_: "" } (Array.last args)
+          lastName = "$" <> safeName lastArg.name
+          initUse = joinWith ", " (map (\a -> "$" <> safeName a.name) initArgs)
+          partialBody =
+            if noOverApp then
+              "return " <> safeFuncName name <> exactSuffix <> "(" <> callArgs <> ");"
+            else
+              "$__n = \\func_num_args(); $__r = " <> safeFuncName name <> exactSuffix <> "("
+                <> callArgs
+                <> "); return $__n > 1 ? $__r(...\\array_slice(\\func_get_args(), 1)) : $__r;"
+        in
+          "  if ($__num === " <> show (n - 1) <> ") {\n"
+            <> "    return function("
+            <> lastName
+            <> ") use ("
+            <> initUse
+            <> ") { "
+            <> partialBody
+            <> " };\n"
+            <> "  }\n"
+      else ""
+    callAndRet =
+      if noOverApp then
+        "  return " <> safeFuncName name <> exactSuffix <> "(" <> callArgs <> ");\n"
+      else
+        "  $__res = " <> safeFuncName name <> exactSuffix <> "(" <> callArgs <> ");\n"
+          <> "  return "
+          <> nStr
+          <> " < $__num ? $__res(...\\array_slice(\\func_get_args(), "
+          <> nStr
+          <> ")) : $__res;\n"
   in
     "function " <> safeFuncName name <> "(" <> argStr <> ")" <> printReturnType retType <> " {\n"
       <> "  $__num = \\func_num_args();\n"
-      <> "  $__fn = __NAMESPACE__ . '\\\\' . '"
-      <> safeFuncName name
-      <> "';\n"
+      <> fastPartial
       <> "  if ($__num < "
       <> nStr
       <> ") {\n"
+      <> "    $__fn = __NAMESPACE__ . '\\\\' . '"
+      <> safeFuncName name
+      <> "';\n"
       <> "    return \\"
       <> RuntimeNames.curryFallback
       <> "($__fn, \\func_get_args(), "
       <> nStr
       <> ");\n"
       <> "  }\n"
-      <> "  $__res = "
-      <> safeFuncName name
-      <> exactSuffix
-      <> "("
-      <> callArgs
-      <> ");\n"
-      <> "  return "
-      <> nStr
-      <> " < $__num ? $__res(...\\array_slice(\\func_get_args(), "
-      <> nStr
-      <> ")) : $__res;\n"
-      <>
-        "}"
+      <> callAndRet
+      <> "}"
 
 declaredFunctionNames :: PhpFile -> Array String
 declaredFunctionNames file = Array.mapMaybe
@@ -138,35 +158,45 @@ declaredFunctionNames file = Array.mapMaybe
   )
   file.decls
 
--- | Only global native forms get an exact body. Compact loops keep their root
--- | conversion, and a suffix collision leaves the declaration unchanged.
+-- | Every non-colliding native or private function with exact arity gets a
+-- | direct exact body; external positive arities in `allArities` also provide
+-- | exact bodies emitted by their defining module or FFI wrapper.
 exactBodies :: Map String Int -> PhpFile -> Set String
 exactBodies allArities file =
   let
     declared = declaredFunctionNames file
+    localIds = Set.fromFoldable (map (safeName <<< _.identifier) file.decls)
     candidate decl = case decl.expression of
-      PhpNativeFunction name args retType _ -> make decl.identifier name args retType
-      PhpPrivateFunction name args retType _ -> make decl.identifier name args retType
+      PhpNativeFunction name args _ _ -> make decl.identifier name args
+      PhpPrivateFunction name args _ _ -> make decl.identifier name args
       _ -> Nothing
-    scalarType ty = ty == "int" || ty == "float" || ty == "string" || ty == "bool"
-    make identifier name args retType
+    make identifier name args
       | Array.null args = Nothing
-      | not (Array.all (\a -> scalarType a.type_) args) = Nothing
-      | not (scalarType retType) = Nothing
+      | Array.any (\a -> a.type_ == "&") args = Nothing
       | Map.lookup (safeName identifier) allArities /= Just (Array.length args) = Nothing
       | Array.elem (safeFuncName name <> exactSuffix) declared = Nothing
       | otherwise = Just (safeName identifier)
+    localExacts = Set.fromFoldable (Array.mapMaybe candidate file.decls)
+    externalExacts = Set.fromFoldable
+      ( Array.mapMaybe
+          ( \(Tuple key arity) ->
+              if arity > 0 && not (Set.member key localIds) then Just key
+              else Nothing
+          )
+          (Map.toUnfoldable allArities :: Array (Tuple String Int))
+      )
   in
-    Set.fromFoldable (Array.mapMaybe candidate file.decls)
+    Set.union localExacts externalExacts
 
 printDecl :: PrinterContext -> PhpDecl -> String
 printDecl ctx decl = resolveContinues $ case decl.expression of
   PhpPrivateFunction name args retType stmts ->
     "// " <> decl.identifier <> "\n"
       <>
-        ( if Set.member decl.identifier ctx.exacts then genExactFunction ctx name args retType stmts
-            <> "\n"
-            <> genExactWrapper name args retType
+        ( if Set.member (safeName decl.identifier) ctx.exacts then
+            genExactFunction ctx name args retType stmts
+              <> "\n"
+              <> genExactWrapper name args retType stmts
           else genNativeCurry ctx (safeFuncName name) args retType stmts
         )
       <> "\n"
@@ -182,9 +212,10 @@ printDecl ctx decl = resolveContinues $ case decl.expression of
   PhpNativeFunction name args retType stmts ->
     "// " <> decl.identifier <> "\n"
       <>
-        ( if Set.member decl.identifier ctx.exacts then genExactFunction ctx name args retType stmts
-            <> "\n"
-            <> genExactWrapper name args retType
+        ( if Set.member (safeName decl.identifier) ctx.exacts then
+            genExactFunction ctx name args retType stmts
+              <> "\n"
+              <> genExactWrapper name args retType stmts
           else genNativeCurry ctx (safeFuncName name) args retType stmts
         )
       <> "\n"

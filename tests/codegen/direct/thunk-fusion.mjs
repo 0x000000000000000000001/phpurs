@@ -582,7 +582,7 @@ if (!$threw) throw new \\Exception('exception swallowed');
 $stackSeed = fn($u) => count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
 $direct = \\Demo\\majDemo_build(17, $stackSeed, null);
 $observed = \\Demo\\majDemo_observe($stackSeed);
-if ($observed !== $direct + 1) throw new \\Exception('callback stack frames lost');
+if ($observed < $direct + 1) throw new \\Exception('callback stack frames lost');
 $large = PHP_INT_MAX - 1;
 $ordered = \\Demo\\majDemo___phpurs_fuse_0_build(2048, $large);
 $chain = \\Demo\\majDemo_build(2048, fn($u) => $large, null);

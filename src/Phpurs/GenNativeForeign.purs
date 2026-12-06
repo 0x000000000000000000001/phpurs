@@ -9,11 +9,12 @@ import Prelude
 import Data.Array as Array
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing)
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Types (exprTypeToPhpType)
+import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
 import Phpurs.Printer (printExpr, safeFuncName, safeName)
@@ -49,9 +50,26 @@ genForeignModule { moduleName: ModuleName name, bindings, source } =
           (String.replace (Pattern "<?php") (Replacement "") source)
       )
     hasSource = ffiCode /= ""
+    sourceExports =
+      if hasSource then Array.concatMap exportsOfLine (String.split (Pattern "\n") source)
+      else []
+    dynamicExports = Array.any (\entry -> String.contains (Pattern "$") entry.key) sourceExports
+    declaredArity ident =
+      if dynamicExports then Nothing
+      else case Array.filter (\entry -> entry.key == ident) sourceExports of
+        [ entry ] -> entry.arity
+        _ -> Nothing
     prepareBinding (Tuple (Ident ident) type_) =
       let
         fullName = phpModName <> "_" <> ident
+        flat = flattenFuncType (fromMaybe Any type_)
+        signature = case declaredArity ident of
+          Just found
+            | found > 0 && found < Array.length flat.args && isNothing (conversionFor flat.ret) ->
+                { args: Array.take found flat.args
+                , ret: Func (Array.drop found flat.args) flat.ret
+                }
+          _ -> flat
       in
         { identName: ident
         , globalKey: safeName fullName
@@ -61,10 +79,14 @@ genForeignModule { moduleName: ModuleName name, bindings, source } =
         , missingForeign: "throw new \\RuntimeException("
             <> printExpr Map.empty (PhpString ("Missing PHP FFI export: " <> name <> "." <> ident))
             <> ")"
-        , signature: flattenFuncType (fromMaybe Any type_)
+        , signature
         }
     prepared = map prepareBinding (Map.toUnfoldable bindings :: Array _)
-    mappings = String.joinWith "\n" (map genNativeWrapper prepared)
+    allFuncNames = map _.funcName prepared
+    hasExactFor binding =
+      not (Array.null binding.signature.args)
+        && not (Array.elem (binding.funcName <> exactSuffix) allFuncNames)
+    mappings = String.joinWith "\n" (map (\b -> genNativeWrapper (hasExactFor b) b) prepared)
     code =
       if hasSource then
         ffiBase <> " = \\call_user_func(function() {\n  $exports = [];\n"
@@ -79,7 +101,11 @@ genForeignModule { moduleName: ModuleName name, bindings, source } =
         ( map
             ( \binding -> Tuple binding.globalKey
                 ( if Array.null binding.signature.args then foreignValueArity
-                  else Array.length binding.signature.args
+                  else
+                    let
+                      n = Array.length binding.signature.args
+                    in
+                      if hasExactFor binding then n else -(n) - 1
                 )
             )
             prepared
@@ -239,8 +265,10 @@ arityOf line
                           else Array.length (String.split (Pattern ",") params)
                         )
 
-genNativeWrapper :: ForeignBinding -> String
-genNativeWrapper { globalKey, funcName, ffiBaseVar, exportKey, missingForeign, signature: flat } =
+genNativeWrapper :: Boolean -> ForeignBinding -> String
+genNativeWrapper
+  emitExact
+  { globalKey, funcName, ffiBaseVar, exportKey, missingForeign, signature: flat } =
   let
     arity = Array.length flat.args
     globalValue = "$GLOBALS['" <> globalKey <> "']"
@@ -282,42 +310,136 @@ genNativeWrapper { globalKey, funcName, ffiBaseVar, exportKey, missingForeign, s
                   (if i > 0 then " = null" else "")
           )
           flat.args
+        exactArgsWithTypes = Array.mapWithIndex
+          ( \i ty ->
+              let
+                phpTy = exprTypeToPhpType ty
+              in
+                (if phpTy == "" || i > 0 then "" else phpTy <> " ") <> "$v" <> show i
+          )
+          flat.args
         callArgs = map (\i -> "$v" <> show i) (Array.range 0 (arity - 1))
+        callArgsStr = String.joinWith ", " callArgs
 
         retPhpTy = exprTypeToPhpType flat.ret
         retTypeSig = if retPhpTy == "" then "" else ": " <> retPhpTy <> "|\\Closure"
+        exactRetTypeSig = if retPhpTy == "" then "" else ": " <> retPhpTy
 
-        globalDecl = case ffiBaseVar of
-          Just name -> "  global " <> name <> ";\n"
+        lookupAndCall = case ffiBaseVar of
+          Just name ->
+            "  static $f = null;\n"
+              <> "  if ($f === null) {\n"
+              <> "    global "
+              <> name
+              <> ";\n"
+              <> "    $f = "
+              <> ffiValue
+              <> ";\n"
+              <> "  }\n"
+              <> "  $__ret = $f("
+              <> callArgsStr
+              <> ");\n"
+          Nothing -> "  " <> missingForeign <> ";\n"
+
+        adaptation = case conversionFor flat.ret of
           Nothing -> ""
+          Just conversion -> "  $__ret = " <> applyConversion conversion "$__ret" <> ";\n"
+
+        exactFn =
+          if emitExact then
+            "function " <> funcName <> exactSuffix <> "("
+              <> String.joinWith ", " exactArgsWithTypes
+              <> ")"
+              <> exactRetTypeSig
+              <> " {\n"
+              <> lookupAndCall
+              <> adaptation
+              <> "  return $__ret;\n"
+              <> "}\n"
+          else ""
+
+        partialFastPath =
+          if not emitExact || arity < 2 then ""
+          else
+            let
+              lastArg = "$v" <> show (arity - 1)
+              capturedLast = String.joinWith ", "
+                (map (\i -> "$v" <> show i) (Array.range 0 (arity - 2)))
+              exactCall = funcName <> exactSuffix <> "(" <> callArgsStr <> ")"
+              retWrap nVar rVar =
+                if exprTypeToPhpType flat.ret /= "" then "return " <> rVar <> ";"
+                else "return " <> nVar <> " > 1 ? " <> rVar
+                  <> "(...\\array_slice(\\func_get_args(), 1)) : "
+                  <> rVar
+                  <> ";"
+              stepLast =
+                "  if ($__num === " <> show (arity - 1) <> ") {\n"
+                  <> "    return function("
+                  <> lastArg
+                  <> ") use ("
+                  <> capturedLast
+                  <> ") { $__n = \\func_num_args(); $__r = "
+                  <> exactCall
+                  <> "; "
+                  <> retWrap "$__n" "$__r"
+                  <> " };\n"
+                  <> "  }\n"
+              stepOneOfThree =
+                if arity == 3 then
+                  let
+                    retWrap2 =
+                      if exprTypeToPhpType flat.ret /= "" then "return $__r;"
+                      else "return $__n > 2 ? $__r(...\\array_slice(\\func_get_args(), 2)) : $__r;"
+                  in
+                    "  if ($__num === 1) {\n"
+                      <>
+                        "    return function($v1, $v2 = null) use ($v0) { $__n = \\func_num_args(); if ($__n < 2) { return function($v2) use ($v0, $v1) { $__n = \\func_num_args(); $__r = "
+                      <> exactCall
+                      <> "; "
+                      <> retWrap "$__n" "$__r"
+                      <> " }; } $__r = "
+                      <> exactCall
+                      <> "; "
+                      <> retWrap2
+                      <> " };\n"
+                      <> "  }\n"
+                else ""
+            in
+              stepLast <> stepOneOfThree
 
         fallbackStr =
           "  $__num = \\func_num_args();\n"
-            <> "  $__fn = __NAMESPACE__ . '\\\\"
-            <> funcName
-            <> "';\n"
+            <> partialFastPath
             <> "  if ($__num < "
             <> show arity
             <> ") {\n"
+            <> "    $__fn = __NAMESPACE__ . '\\\\"
+            <> funcName
+            <> "';\n"
             <> "    return \\"
             <> RuntimeNames.curryFallback
             <> "($__fn, \\func_get_args(), "
             <> show arity
             <> ");\n"
-            <>
-              "  }\n"
+            <> "  }\n"
+
+        wrapperBody =
+          if emitExact then
+            "  $__ret = " <> funcName <> exactSuffix <> "(" <> callArgsStr <> ");\n"
+              <> genForeignOverApp flat
+          else
+            lookupAndCall <> genForeignReturn flat
       in
-        "function " <> funcName <> "(" <> String.joinWith ", " argsWithTypes <> ")" <> retTypeSig
+        exactFn
+          <> "function "
+          <> funcName
+          <> "("
+          <> String.joinWith ", " argsWithTypes
+          <> ")"
+          <> retTypeSig
           <> " {\n"
           <> fallbackStr
-          <> globalDecl
-          <> "  $f = "
-          <> ffiValue
-          <> ";\n"
-          <> "  $__ret = $f("
-          <> String.joinWith ", " callArgs
-          <> ");\n"
-          <> genForeignReturn flat
+          <> wrapperBody
           <> "}\n"
           <> "$GLOBALS['"
           <> globalKey
@@ -333,9 +455,17 @@ genForeignReturn signature =
     adaptation = case conversionFor signature.ret of
       Nothing -> ""
       Just conversion -> "  $__ret = " <> applyConversion conversion "$__ret" <> ";\n"
-    arity = show (Array.length signature.args)
   in
-    adaptation <> "  return " <> arity
-      <> " < $__num ? $__ret(...\\array_slice(\\func_get_args(), "
-      <> arity
-      <> ")) : $__ret;\n"
+    adaptation <> genForeignOverApp signature
+
+genForeignOverApp :: ForeignSignature -> String
+genForeignOverApp signature =
+  if exprTypeToPhpType signature.ret /= "" then "  return $__ret;\n"
+  else
+    let
+      arity = show (Array.length signature.args)
+    in
+      "  return " <> arity
+        <> " < $__num ? $__ret(...\\array_slice(\\func_get_args(), "
+        <> arity
+        <> ")) : $__ret;\n"

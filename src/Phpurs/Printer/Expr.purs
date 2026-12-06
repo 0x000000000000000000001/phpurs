@@ -15,11 +15,14 @@ import Data.Maybe (Maybe(..))
 import Data.Array (length, mapWithIndex)
 import Data.Array as Array
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Traversal (children)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.Printer.Context (PrinterContext, emptyContext)
 import Phpurs.Printer.Names (printGlobal, safeName)
 import Phpurs.Printer.Support
-  ( extractSwitch
+  ( containsClosure
+  , extractSwitch
+  , isScalarPhpType
   , printCall
   , printCaptures
   , printReturnType
@@ -67,6 +70,11 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
 
     nStr = show (length args)
 
+    noOverApp = not compactRoot && isScalarPhpType retType && not (containsClosure stmts)
+    directStmts =
+      if Array.null stmts then ""
+      else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+
     fnBody =
       "  $__num = \\func_num_args();\n"
         <> "  $__fn = __NAMESPACE__ . '\\\\' . '"
@@ -81,18 +89,22 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
         <> nStr
         <> ");\n"
         <> "  }\n"
-        <> printCurryStatements ctx stmts
-        <> "  __end:\n"
         <>
-          ( if compactRoot then
-              "  if ($__res instanceof Phpurs_InternalCallable) { $__res = \\Closure::fromCallable($__res); }\n"
-            else ""
+          ( if noOverApp then directStmts
+            else
+              printCurryStatements ctx stmts
+                <> "  __end:\n"
+                <>
+                  ( if compactRoot then
+                      "  if ($__res instanceof Phpurs_InternalCallable) { $__res = \\Closure::fromCallable($__res); }\n"
+                    else ""
+                  )
+                <> "  return "
+                <> nStr
+                <> " < $__num ? $__res(...\\array_slice(\\func_get_args(), "
+                <> nStr
+                <> ")) : $__res;\n"
           )
-        <> "  return "
-        <> nStr
-        <> " < $__num ? $__res(...\\array_slice(\\func_get_args(), "
-        <> nStr
-        <> ")) : $__res;\n"
 
   in
     "function " <> name <> "(" <> argStr <> ")" <> retStr <> " {\n" <> fnBody <> "}"
@@ -116,10 +128,9 @@ genCurryWith
 genCurryWith ctx args retType captures stmts =
   let
     useClause = printCaptures captures
-    recursiveUseClause = printCaptures (captures <> [ "&__fn" ])
   in
     if length args == 0 then
-      "function()" <> recursiveUseClause <> printReturnType retType <> " {\n"
+      "function()" <> useClause <> printReturnType retType <> " {\n"
         <> (joinWith ";\n" (map (printExprWith ctx) stmts) <> ";")
         <> "\n}"
     else
@@ -138,46 +149,254 @@ genCurryWith ctx args retType captures stmts =
               args
           )
         nArgs = length args
-        fnBody = curryBody ctx nArgs stmts
+        noOverApp = isScalarPhpType retType && not (containsClosure stmts)
+        smallInline2 = nArgs == 2 && isSmallNonLoopBody stmts
       in
         if nArgs == 1 then
-          "function(" <> argStr <> ")" <> useClause <> " {\n" <> fnBody <> "}"
+          "function(" <> argStr <> ")" <> useClause <> " {\n"
+            <> curryBody ctx noOverApp 1 stmts
+            <> "}"
+        else if smallInline2 then
+          case args of
+            [ a0, a1 ] ->
+              let
+                a0Name = safeName a0.name
+                a1Arg =
+                  let
+                    t =
+                      if a1.type_ == "mixed" || a1.type_ == "" then ""
+                      else a1.type_ <> " "
+                  in
+                    t <> "$" <> safeName a1.name
+                innerCaptures = printCaptures (captures <> [ a0.name ])
+                innerFn =
+                  "function(" <> a1Arg <> ")" <> innerCaptures <> " {\n"
+                    <> curryBody ctx noOverApp 1 stmts
+                    <> "}"
+                directStmts =
+                  if Array.null stmts then ""
+                  else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+                body2 =
+                  if noOverApp then
+                    "  if (\\func_num_args() < 2) {\n    return " <> innerFn <> ";\n  }\n"
+                      <> directStmts
+                  else
+                    "  $__num = \\func_num_args();\n"
+                      <> "  if ($__num < 2) {\n    return "
+                      <> innerFn
+                      <> ";\n  }\n"
+                      <> printCurryStatements ctx stmts
+                      <> "  __end:\n"
+                      <>
+                        "  return $__num > 2 ? $__res(...\\array_slice(\\func_get_args(), 2)) : $__res;\n"
+                _ = a0Name
+              in
+                "function(" <> argStr <> ")" <> useClause <> " {\n" <> body2 <> "}"
+            _ -> ""
         else
-          "(function()" <> useClause <> " {\n"
-            <> "  $__fn = function("
-            <> argStr
-            <> ")"
-            <> recursiveUseClause
-            <> " {\n"
-            <> fnBody
-            <> "  };\n"
-            <> "  return $__fn;\n"
-            <>
-              "})()"
+          let
+            implArgStr = joinWith ", "
+              ( mapWithIndex
+                  ( \i a ->
+                      let
+                        t =
+                          if a.type_ == "mixed" then ""
+                          else if a.type_ /= "" && i == 0 then a.type_ <> " "
+                          else ""
+                      in
+                        t <> "$" <> safeName a.name
+                  )
+                  args
+              )
+            callArgStr = joinWith ", " (map (\a -> "$" <> safeName a.name) args)
+            directStmts =
+              if Array.null stmts then ""
+              else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+            nStr = show nArgs
+            callWithImpl = "$__impl(" <> callArgStr <> ")"
+            retImpl nCheck =
+              if noOverApp then "return " <> callWithImpl <> ";"
+              else "$__n = \\func_num_args(); $__r = " <> callWithImpl
+                <> "; return $__n > "
+                <> show nCheck
+                <> " ? $__r(...\\array_slice(\\func_get_args(), "
+                <> show nCheck
+                <> ")) : $__r;"
+            fastLastPartial = case Array.unsnoc args of
+              Just { init, last } | Array.length init >= 1 ->
+                let
+                  lastVar = "$" <> safeName last.name
+                  initVars = joinWith ", " (map (\a -> "$" <> safeName a.name) init)
+                in
+                  Just
+                    ( "    return function(" <> lastVar <> ") use ($__impl, " <> initVars <> ") { "
+                        <> retImpl 1
+                        <> " };\n"
+                    )
+              _ -> Nothing
+            underAppCheck = case args of
+              [ _, _ ] -> case fastLastPartial of
+                Just p ->
+                  "  if (" <> (if noOverApp then "\\func_num_args()" else "$__num") <> " < 2) {\n"
+                    <> p
+                    <> "  }\n"
+                Nothing -> ""
+              [ a0, a1, a2 ] ->
+                let
+                  a0Var = "$" <> safeName a0.name
+                  a1Var = "$" <> safeName a1.name
+                  a2Var = "$" <> safeName a2.name
+                  p2 =
+                    "    return function(" <> a2Var <> ") use ($__impl, " <> a0Var <> ", " <> a1Var
+                      <> ") { "
+                      <> retImpl 1
+                      <> " };\n"
+                  p1Inner =
+                    "return function(" <> a2Var <> ") use ($__impl, " <> a0Var <> ", " <> a1Var
+                      <> ") { "
+                      <> retImpl 1
+                      <> " };"
+                  p1Body =
+                    if noOverApp then
+                      "if (\\func_num_args() < 2) { " <> p1Inner <> " } return " <> callWithImpl <>
+                        ";"
+                    else
+                      "$__n = \\func_num_args(); if ($__n < 2) { " <> p1Inner <> " } $__r = "
+                        <> callWithImpl
+                        <>
+                          "; return $__n > 2 ? $__r(...\\array_slice(\\func_get_args(), 2)) : $__r;"
+                  p1 =
+                    "    return function(" <> a1Var <> ", " <> a2Var <> " = null) use ($__impl, "
+                      <> a0Var
+                      <> ") { "
+                      <> p1Body
+                      <> " };\n"
+                  numVar = if noOverApp then "$__num" else "$__num"
+                in
+                  (if noOverApp then "  $__num = \\func_num_args();\n" else "")
+                    <> "  if ("
+                    <> numVar
+                    <> " === 2) {\n"
+                    <> p2
+                    <> "  }\n"
+                    <> "  if ("
+                    <> numVar
+                    <> " === 1) {\n"
+                    <> p1
+                    <> "  }\n"
+                    <> "  if ("
+                    <> numVar
+                    <> " < 3) {\n"
+                    <> "    return \\"
+                    <> RuntimeNames.curryFallback
+                    <> "($__impl, \\func_get_args(), 3);\n"
+                    <> "  }\n"
+              _ ->
+                let
+                  prevStr = show (nArgs - 1)
+                  lastBranch = case fastLastPartial of
+                    Just p -> "  if ($__num === " <> prevStr <> ") {\n" <> p <> "  }\n"
+                    Nothing -> ""
+                in
+                  (if noOverApp then "  $__num = \\func_num_args();\n" else "")
+                    <> lastBranch
+                    <> "  if ($__num < "
+                    <> nStr
+                    <> ") {\n"
+                    <> "    return \\"
+                    <> RuntimeNames.curryFallback
+                    <> "($__impl, \\func_get_args(), "
+                    <> nStr
+                    <> ");\n"
+                    <> "  }\n"
+            outerBody =
+              if noOverApp then
+                underAppCheck
+                  <> "  return "
+                  <> callWithImpl
+                  <> ";\n"
+              else
+                "  $__num = \\func_num_args();\n"
+                  <> underAppCheck
+                  <> "  $__res = "
+                  <> callWithImpl
+                  <> ";\n"
+                  <> "  return $__num > "
+                  <> nStr
+                  <> " ? $__res(...\\array_slice(\\func_get_args(), "
+                  <> nStr
+                  <> ")) : $__res;\n"
+          in
+            "(function()" <> useClause <> " {\n"
+              <> "  $__impl = function("
+              <> implArgStr
+              <> ")"
+              <> useClause
+              <> " {\n"
+              <> directStmts
+              <> "  };\n"
+              <> "  return function("
+              <> argStr
+              <> ") use ($__impl) {\n"
+              <> outerBody
+              <> "  };\n"
+              <> "})()"
 
-curryBody :: PrinterContext -> Int -> Array PhpExpr -> String
-curryBody ctx nArgs stmts =
+isSmallNonLoopBody :: Array PhpExpr -> Boolean
+isSmallNonLoopBody stmts = countExprs stmts <= 32 && not (hasLoopOrLabel stmts)
+  where
+  countExprs xs = Array.foldl (\acc e -> acc + countOne e) 0 xs
+  countOne e = 1 + countExprs (children e)
+  hasLoopOrLabel xs = Array.any check xs
+  check = case _ of
+    PhpGoto _ -> true
+    PhpLabel _ -> true
+    PhpWhile _ _ -> true
+    e -> hasLoopOrLabel (children e)
+
+curryBody :: PrinterContext -> Boolean -> Int -> Array PhpExpr -> String
+curryBody ctx noOverApp nArgs stmts = curryBodyWithPartial ctx noOverApp nArgs Nothing stmts
+
+curryBodyWithPartial :: PrinterContext -> Boolean -> Int -> Maybe String -> Array PhpExpr -> String
+curryBodyWithPartial ctx noOverApp nArgs mbPartial stmts =
   let
     nStr = show nArgs
+    directStmts =
+      if Array.null stmts then ""
+      else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+    underAppBody = case mbPartial of
+      Just custom -> custom
+      Nothing ->
+        "    return \\"
+          <> RuntimeNames.curryFallback
+          <> "($__fn, \\func_get_args(), "
+          <> nStr
+          <> ");\n"
   in
-    "  $__num = \\func_num_args();\n"
-      <>
-        ( if nArgs == 1 then ""
-          else
-            "  if ($__num < " <> nStr <> ") {\n"
-              <> "    return \\"
-              <> RuntimeNames.curryFallback
-              <> "($__fn, \\func_get_args(), "
-              <> nStr
-              <> ");\n  }\n"
-        )
-      <> printCurryStatements ctx stmts
-      <> "  __end:\n"
-      <> "  return $__num > "
-      <> nStr
-      <> " ? $__res(...\\array_slice(\\func_get_args(), "
-      <> nStr
-      <> ")) : $__res;\n"
+    if noOverApp then
+      ( if nArgs == 1 then ""
+        else
+          "  if (\\func_num_args() < " <> nStr <> ") {\n"
+            <> underAppBody
+            <> "  }\n"
+      )
+        <> directStmts
+    else
+      "  $__num = \\func_num_args();\n"
+        <>
+          ( if nArgs == 1 then ""
+            else
+              "  if ($__num < " <> nStr <> ") {\n"
+                <> underAppBody
+                <> "  }\n"
+          )
+        <> printCurryStatements ctx stmts
+        <> "  __end:\n"
+        <> "  return $__num > "
+        <> nStr
+        <> " ? $__res(...\\array_slice(\\func_get_args(), "
+        <> nStr
+        <> ")) : $__res;\n"
 
 -- | Returns converge before the shared overapplication check. Rewriting stays
 -- | inside the current function; nested callable bodies keep their own returns.
@@ -195,9 +414,10 @@ genCompactFunction
   :: PrinterContext
   -> Array String
   -> Array { name :: String, type_ :: String }
+  -> String
   -> Array PhpExpr
   -> String
-genCompactFunction ctx captures args stmts =
+genCompactFunction ctx captures args retType stmts =
   let
     names = map (\v -> "$" <> safeName v) captures
     field i = "__capture" <> show i
@@ -209,6 +429,7 @@ genCompactFunction ctx captures args stmts =
           safeName a.name
       )
       args
+    noOverApp = isScalarPhpType retType && not (containsClosure stmts)
   in
     "new class(" <> joinWith ", " names <> ") implements Phpurs_InternalCallable {\n"
       <> joinWith "\n" declarations
@@ -223,7 +444,7 @@ genCompactFunction ctx captures args stmts =
       <> ") {\n"
       <> joinWith "\n" reload
       <> "\n"
-      <> curryBody ctx (length args) stmts
+      <> curryBody ctx noOverApp (length args) stmts
       <> "  }\n}"
 
 printExpr :: Map String Int -> PhpExpr -> String
@@ -232,7 +453,8 @@ printExpr allArities = printExprWith (emptyContext allArities)
 printExprWith :: PrinterContext -> PhpExpr -> String
 printExprWith ctx expr = case expr of
   PhpCompactLoop _ _ _ _ -> "/* ERROR: PhpCompactLoop inside expression */"
-  PhpCompactFunction captures args _ stmts -> genCompactFunction ctx captures args stmts
+  PhpCompactFunction captures args retType stmts -> genCompactFunction ctx captures args retType
+    stmts
   PhpNativeFunction _ _ _ _ -> "/* ERROR: PhpNativeFunction inside expression */"
   PhpPrivateFunction _ _ _ _ -> "/* ERROR: PhpPrivateFunction inside expression */"
   PhpGlobalAssign _ _ -> "/* ERROR: PhpGlobalAssign inside expression */"
@@ -304,6 +526,7 @@ printExprWith ctx expr = case expr of
   PhpContinue -> "continue /*__LVL__*/"
   PhpRaw raw -> raw
   PhpUnset name -> "unset($" <> name <> ")"
+  PhpNew cls [] -> cls <> "::$instance"
   PhpNew cls args -> "new " <> cls <> "(" <> joinWith ", " (map (printExprWith ctx) args) <> ")"
   PhpGoto lbl -> "goto " <> safeName lbl <> ";"
   PhpLabel lbl -> safeName lbl <> ":"

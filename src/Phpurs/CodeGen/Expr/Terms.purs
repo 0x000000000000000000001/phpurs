@@ -19,12 +19,14 @@ import Data.Array as Array
 import Data.Array.NonEmpty (toArray)
 import Data.Array.NonEmpty as NEA
 import Data.Foldable (foldl)
+import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
+import Phpurs.CodeGen.Expr.EffectLoops (translateEffectLoopCall)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures
@@ -122,41 +124,47 @@ translateApp translate ctx nextId tcoExpr fn args =
     case tailTarget of
       Just loop -> translateTailJump loop
         (translateValues translate ctx nextId flatArgs)
-      Nothing ->
-        let
-          resFn = translateValue translate ctx nextId fn
-          resArgs = translateValues translate ctx resFn.nextId (toArray args)
-          curriedCall = foldl (\acc expr -> PhpCall acc [ expr ]) resFn.expr resArgs.exprs
-        in
-          { stmts: resFn.stmts <> resArgs.stmts, expr: curriedCall, nextId: resArgs.nextId }
+      Nothing -> case translateEffectLoopCall translate ctx nextId tcoExpr of
+        Just lowered -> lowered
+        Nothing ->
+          let
+            resFn = translateValue translate ctx nextId fn
+            resArgs = translateValues translate ctx resFn.nextId (toArray args)
+            curriedCall = foldl (\acc expr -> PhpCall acc [ expr ]) resFn.expr resArgs.exprs
+          in
+            { stmts: resFn.stmts <> resArgs.stmts, expr: curriedCall, nextId: resArgs.nextId }
 
 translateUncurriedApp
   :: Translate
   -> TranslationContext
   -> Int
   -> TcoExpr
+  -> TcoExpr
   -> Array TcoExpr
   -> TranslationResult
-translateUncurriedApp translate ctx nextId fn args =
-  let
-    resFn = translateValue translate ctx nextId fn
-    resArgs = translateValues translate ctx resFn.nextId args
-    tailTarget = case resFn.expr of
-      PhpGlobalVar mbMod name ->
-        let
-          fullName = fromMaybe "" (map (\m -> String.joinWith "_" m <> "_") mbMod) <> name
-        in
-          findTailTarget ctx fullName
-      PhpVar name -> findTailTarget ctx name
-      _ -> Nothing
-  in
-    case tailTarget of
-      Just loop -> translateTailJump loop resArgs
-      Nothing ->
-        { stmts: resFn.stmts <> resArgs.stmts
-        , expr: PhpCall resFn.expr resArgs.exprs
-        , nextId: resArgs.nextId
-        }
+translateUncurriedApp translate ctx nextId tcoExpr fn args =
+  case translateEffectLoopCall translate ctx nextId tcoExpr of
+    Just lowered -> lowered
+    Nothing ->
+      let
+        resFn = translateValue translate ctx nextId fn
+        resArgs = translateValues translate ctx resFn.nextId args
+        tailTarget = case resFn.expr of
+          PhpGlobalVar mbMod name ->
+            let
+              fullName = fromMaybe "" (map (\m -> String.joinWith "_" m <> "_") mbMod) <> name
+            in
+              findTailTarget ctx fullName
+          PhpVar name -> findTailTarget ctx name
+          _ -> Nothing
+      in
+        case tailTarget of
+          Just loop -> translateTailJump loop resArgs
+          Nothing ->
+            { stmts: resFn.stmts <> resArgs.stmts
+            , expr: PhpCall resFn.expr resArgs.exprs
+            , nextId: resArgs.nextId
+            }
 
 translateUncurriedEffectApp
   :: Translate
@@ -185,10 +193,14 @@ translateAbs
   -> TranslationResult
 translateAbs translate ctx nextId tcoExpr args body =
   let
-    argsArray = map (\(Tuple mbI lvl) -> localId mbI lvl) (toArray args)
+    flattened = flattenNestedAbs (map (\(Tuple mbI lvl) -> localId mbI lvl) (toArray args)) body
+    argsArray = flattened.args
+    innerBody = flattened.body
     useVars = closureCaptures ctx tcoExpr
+    bodyBound = foldl (flip Map.delete) ctx.boundVars argsArray
 
-    resBody = translate ((valueContext ctx) { isTail = true }) nextId body
+    resBody = translate ((valueContext ctx) { boundVars = bodyBound, isTail = true }) nextId
+      innerBody
     types = extractFuncType tcoExpr
     argsWithTypes = zipArgsWithTypes argsArray types
     retType = getRetType (Array.length argsArray) types
@@ -198,6 +210,17 @@ translateAbs translate ctx nextId tcoExpr args body =
         (resBody.stmts <> [ PhpReturn resBody.expr ])
     , nextId: resBody.nextId
     }
+  where
+  flattenNestedAbs acc expr@(TcoExpr _ syntax) = case syntax of
+    Abs more inner ->
+      flattenNestedAbs (acc <> map (\(Tuple mbI lvl) -> localId mbI lvl) (toArray more)) inner
+    Typed _ inner ->
+      let
+        nested = flattenNestedAbs acc inner
+      in
+        if Array.length nested.args > Array.length acc then nested
+        else { args: acc, body: expr }
+    _ -> { args: acc, body: expr }
 
 translateUncurriedAbs
   :: Translate
@@ -211,8 +234,9 @@ translateUncurriedAbs translate ctx nextId tcoExpr args body =
   let
     argsArray = map (\(Tuple mbI lvl) -> localId mbI lvl) args
     useVars = closureCaptures ctx tcoExpr
+    bodyBound = foldl (flip Map.delete) ctx.boundVars argsArray
 
-    resBody = translate ((valueContext ctx) { isTail = true }) nextId body
+    resBody = translate ((valueContext ctx) { boundVars = bodyBound, isTail = true }) nextId body
     types = extractFuncType tcoExpr
     argsWithTypes = zipArgsWithTypes argsArray types
     retType = getRetType (Array.length argsArray) types
@@ -235,7 +259,9 @@ translateUncurriedEffectAbs translate ctx nextId tcoExpr args body =
   let
     argsArray = map (\(Tuple mbI lvl) -> localId mbI lvl) args
     useVars = closureCaptures ctx tcoExpr
-    resBody = translate ((valueContext ctx) { inEffectBlock = true }) nextId body
+    bodyBound = foldl (flip Map.delete) ctx.boundVars argsArray
+    resBody = translate ((valueContext ctx) { boundVars = bodyBound, inEffectBlock = true }) nextId
+      body
     types = extractFuncType tcoExpr
     argsWithTypes = zipArgsWithTypes argsArray types
     retType = getRetType (Array.length argsArray) types

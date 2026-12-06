@@ -309,7 +309,7 @@ for (const [label, emission] of [
         const consumer = expected['Consumer/index.php'].toString();
         assert.match(
           consumer,
-          /Library_keep\(42\)\)\(0\)/,
+          /\\Library\\majLibrary_keep__phpurs_exact\(42, 0\)/,
           'never-inline directive and imported implementation are both exercised',
         );
         assert.match(consumer, /Library_add/, 'partial FFI call exercises restored arities');

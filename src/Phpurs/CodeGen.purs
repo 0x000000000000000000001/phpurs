@@ -34,14 +34,18 @@ import Phpurs.CodeGen.Context
 import Phpurs.CodeGen.Declarations (translateBindingGroup, translateConstructors)
 import Phpurs.CodeGen.Expr (translateExpr) as Expr
 import Phpurs.CodeGen.Pipeline as Pipeline
-import Phpurs.CodeGen.Types (extractFuncType, remainingArity)
+import Phpurs.CodeGen.Types (extractFuncType)
 import Phpurs.CopyCleanup as CopyCleanup
 import Phpurs.EnumRegions as EnumRegions
 import Phpurs.ForeignTraversals (Traversals)
+import Phpurs.HoistCafs as HoistCafs
 import Phpurs.NativeCallbacks (Callbacks)
 import Phpurs.NullableConstructors as Nullable
 import Phpurs.PartialBindings as PartialBindings
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
+import Phpurs.Printer.Context (exactSuffix)
+import Phpurs.Printer.Names (safeFuncName, safeName)
+import Phpurs.Simplify as Simplify
 import Phpurs.StateFusion as StateFusion
 import Phpurs.TailInline as TailInline
 import Phpurs.ThunkFusion as ThunkFusion
@@ -76,7 +80,7 @@ translateWithStats callbacks traversals imports input =
     specialized = CallbackSpecialization.optimize callbacks stateFusion.module_
     arrays = ArrayCallbacks.optimize traversals callbacks specialized.module_
     regions = EnumRegions.optimize arrays.module_
-    mod = regions.module_
+    mod = Simplify.optimize regions.module_
     modNameStr = String.replaceAll (Pattern ".") (Replacement "_") (unwrap mod.name)
     modPrefix = modNameStr <> "_"
 
@@ -86,14 +90,31 @@ translateWithStats callbacks traversals imports input =
     decls = Array.concatMap
       (translateBindingGroup modNameStr (Set.isEmpty regions.privateConstructors))
       tcoBindings
-    moduleArities = Map.fromFoldable
-      ( Array.concatMap
-          ( \group -> map
-              (\(Tuple (Ident name) expr) -> Tuple (modPrefix <> name) (remainingArity expr))
-              group.bindings
+    declArities ds =
+      let
+        declared = Array.mapMaybe
+          ( \d -> case d.expression of
+              PhpNativeFunction name _ _ _ -> Just (safeFuncName name)
+              PhpPrivateFunction name _ _ _ -> Just (safeFuncName name)
+              PhpCompactLoop name _ _ _ -> Just (safeFuncName name)
+              _ -> Nothing
           )
-          tcoBindings
-      )
+          ds
+        entry d = case d.expression of
+          PhpNativeFunction name args _ _ | Array.length args > 0 ->
+            let
+              n = Array.length args
+              exact = not (Array.elem (safeFuncName name <> exactSuffix) declared)
+            in
+              Just (Tuple (safeName d.identifier) (if exact then n else -(n) - 1))
+          PhpPrivateFunction _ args _ _ | Array.length args > 0 ->
+            Just (Tuple (safeName d.identifier) (-(Array.length args) - 1))
+          PhpCompactLoop _ args _ _ | Array.length args > 0 ->
+            Just (Tuple (safeName d.identifier) (-(Array.length args) - 1))
+          _ -> Nothing
+      in
+        Map.fromFoldable (Array.mapMaybe entry ds)
+    moduleArities = declArities decls
 
     privateNames = Set.map (\ident -> modPrefix <> unwrap ident)
       ( Set.unions
@@ -184,6 +205,7 @@ translateWithStats callbacks traversals imports input =
     nullable = Nullable.lower nullableClasses privateWorkers
     cleaned = CopyCleanup.optimize { workers: regionWorkers, constructors: privateClasses } nullable
     owned = ArrayRefs.optimize arrayParams privateClasses cleaned
+    hoisted = HoistCafs.optimize owned
     passStats = Pipeline.aggregate
       [ { name: "PartialBindings", changed: not (Pipeline.refEq input partialBindings.module_) }
       , { name: "ThunkFusion"
@@ -196,5 +218,7 @@ translateWithStats callbacks traversals imports input =
       , { name: "ArrayCallbacks", changed: not (Pipeline.refEq specialized.module_ arrays.module_) }
       , { name: "EnumRegions", changed: not (Pipeline.refEq arrays.module_ regions.module_) }
       ]
+    finalDecls = hoisted.decls <> arrays.workers
+    finalArities = Map.union (declArities finalDecls) arrays.arities
   in
-    { file: owned { decls = owned.decls <> arrays.workers }, passStats }
+    { file: hoisted { decls = finalDecls, arities = finalArities }, passStats }

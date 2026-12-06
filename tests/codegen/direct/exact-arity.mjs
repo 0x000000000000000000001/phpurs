@@ -73,9 +73,8 @@ assert.match(section('use', 'partial'), /\\Demo\\majDemo_add__phpurs_exact\(\$x,
 assert.doesNotMatch(section('use', 'partial'), /\\Demo\\majDemo_add\(\$x, 2\)/);
 assert.match(section('partial', 'over'), /\(\$GLOBALS\['Demo_add'\]\)\(\$x\)/);
 assert.doesNotMatch(section('partial', 'over'), /majDemo_add__phpurs_exact/);
-assert.match(section('over', 'factory'), /\\Demo\\majDemo_add\(\$x, 2\)/);
-assert.doesNotMatch(section('over', 'factory'), /majDemo_add__phpurs_exact/);
-assert.doesNotMatch(section('factory', 'closureBody'), /majDemo_factory__phpurs_exact/);
+assert.match(section('over', 'factory'), /\(\\Demo\\majDemo_add__phpurs_exact\(\$x, 2\)\)\(3\)/);
+assert.match(section('factory', 'closureBody'), /majDemo_factory__phpurs_exact/);
 assert.match(
   section('closureBody', 'ref'),
   /function majDemo_closuremajBody__phpurs_exact\(int \$x\): int\|\\Closure/,
@@ -86,7 +85,7 @@ assert.doesNotMatch(
   /majDemo_collision__phpurs_exact\(/,
 );
 assert.match(section('nullArg', null), /function majDemo_nullmajArg\(\$x\): int\|\\Closure/);
-assert.doesNotMatch(section('nullArg', null), /majDemo_nullmajArg__phpurs_exact/);
+assert.match(section('nullArg', null), /function majDemo_nullmajArg__phpurs_exact\(\$x\): int/);
 
 const source =
   php +

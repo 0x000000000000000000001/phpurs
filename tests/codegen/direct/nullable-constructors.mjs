@@ -229,7 +229,7 @@ assert.doesNotMatch(php, /new \\Demo\\Demo___phpurs_enum_0_Empty\(/);
 assert.doesNotMatch(php, /instanceof \\Demo\\Demo___phpurs_enum_0_(Empty|Box)/);
 assert.match(php, /=== null/);
 assert.match(php, /!== null/);
-assert.match(php, /new \\Demo\\Demo_Empty\(/, 'public Empty remains boxed');
+assert.match(php, /\\Demo\\Demo_Empty::\$instance/, 'public Empty remains boxed');
 assert.match(php, /instanceof \\Demo\\Demo_Box/, 'public tag checks remain');
 assert.doesNotMatch(php, /\$GLOBALS\['[^']*__phpurs_enum_/);
 const run = spawnSync('php', [], {

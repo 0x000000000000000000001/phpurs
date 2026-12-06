@@ -558,11 +558,11 @@ foreach ([(object)[],new Demo_Link(7,(object)[])] as $bad) {
   if (outcome(fn()=>majDemo_fold($GLOBALS['Demo_add'],0,$bad))!==outcome(fn()=>majDemo_entry(null,$bad))) throw new \\Exception('original failure location');
 }
 $events=[];
-$callback=function($acc) use (&$events) { $events[]=['first',$acc]; return function($item) use (&$events,$acc) { $events[]=['second',$item]; return $acc+$item; }; };
+$callback=function($acc,$item=null) use (&$events) { $events[]=['first',$acc]; if (\\func_num_args()>=2) { $events[]=['second',$item]; return $acc+$item; } return function($item) use (&$events,$acc) { $events[]=['second',$item]; return $acc+$item; }; };
 $partial=majDemo_fold($callback,0);
 if (!$partial instanceof \\Closure || $events!==[] || $partial(listOf([1,2]))!==3 || $partial(listOf([3]))!==3 || $events!==[['first',0],['second',1],['first',1],['second',2],['first',0],['second',3]]) throw new \\Exception('public callback order/retention');
 $same=new \\RuntimeException('callback');
-foreach ([fn($acc)=>throw $same, fn($acc)=>fn($item)=>throw $same] as $throwing) {
+foreach ([fn($acc)=>throw $same, fn($acc,$item=null)=>\\func_num_args()>=2?(throw $same):fn($item)=>throw $same] as $throwing) {
   $caught=false; try { majDemo_fold($throwing,0,listOf([1])); } catch (\\RuntimeException $e) { $caught=true; if($e!==$same) throw new \\Exception('exception identity'); }
   if (!$caught) throw new \\Exception('exception swallowed');
 }

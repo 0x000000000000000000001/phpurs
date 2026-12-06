@@ -83,13 +83,13 @@ assert.match(
   /function phpurs_ref_new\(\$value\)/,
   'the runtime defines the ref helpers',
 );
-assert.match(php, /\\phpurs_ref_new\(/, 'refNew reaches the runtime');
-assert.match(php, /\\phpurs_ref_read\(/, 'refRead reaches the runtime');
-assert.match(php, /\\phpurs_ref_write\(/, 'refWrite reaches the runtime');
+assert.match(php, /\(object\)\["value" => \$x0_0\]/, 'refNew lowers directly to ref cell');
+assert.match(php, /\(\$r_1_0\)->\{'value'\}/, 'refRead accesses ref cell directly');
+assert.match(php, /\(\$r_1_0\)->\{'value'\} = /, 'refWrite mutates ref cell directly');
 assert.doesNotMatch(php, /TODO_PrimEffect/, 'no placeholder survives');
 assert.match(
   php,
-  /use \(\$x0_0, &\$__fn\)\s*\{\s*return \\phpurs_ref_new\(\$x0_0\)/,
+  /use \(\$x0_0\)\s*\{\s*return \(object\)\["value" => \$x0_0\]/,
   'deferred ref effects capture their variables',
 );
 

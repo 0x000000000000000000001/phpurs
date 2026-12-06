@@ -108,29 +108,22 @@ const module_ = {
 };
 const file = translate([])(module_);
 const php = printPhpFile(false)('')(file.arities)(file);
-const full = php.slice(
-  php.indexOf('function majDemo_full('),
-  php.indexOf('function majDemo_partial('),
-);
+const full = php.slice(php.indexOf('// Demo_full\n'), php.indexOf('// Demo_partial\n'));
 assert.doesNotMatch(full, /clone /, 'full update must not clone');
 assert.match(full, /\(object\)\["a" =>/);
 assert.match(full, /"b" => \(object\)\["c" =>/);
 assert.match(full, /"d" => \(object\)\["e" =>/);
 assert.match(
-  php.slice(php.indexOf('function majDemo_partial('), php.indexOf('function majDemo_throwing(')),
+  php.slice(php.indexOf('// Demo_partial\n'), php.indexOf('// Demo_throwing\n')),
   /clone /,
   'partial update keeps the clone',
 );
 assert.match(
-  php.slice(php.indexOf('function majDemo_globalmajUpdate(')),
+  php.slice(php.indexOf('// Demo_globalUpdate\n')),
   /clone /,
   'global base keeps the clone',
 );
-assert.match(
-  php.slice(php.indexOf('function majDemo_openmajUpdate(')),
-  /clone /,
-  'open row keeps the clone',
-);
+assert.match(php.slice(php.indexOf('// Demo_openUpdate\n')), /clone /, 'open row keeps the clone');
 
 const source =
   php +

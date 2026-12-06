@@ -1,8 +1,11 @@
 -- | Pure printer helpers: return annotations, captures, curry bodies and
 -- | switch recognition. Nothing here prints a child expression.
 module Phpurs.Printer.Support
-  ( extractSwitch
+  ( containsClosure
+  , extractSwitch
+  , flattenCalls
   , flattenUnaryCalls
+  , isScalarPhpType
   , printCall
   , printCaptures
   , printReturnType
@@ -21,9 +24,20 @@ import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith, replaceAll, Pattern(..), Replacement(..), take, drop)
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (mapBlocks)
+import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
+import Phpurs.PhpAst.Traversal (children, mapBlocks)
 import Phpurs.Printer.Names (globalIdentifier, nativeName, printGlobal, safeName)
+
+isScalarPhpType :: String -> Boolean
+isScalarPhpType ty = ty == "int" || ty == "float" || ty == "string" || ty == "bool"
+
+containsClosure :: Array PhpExpr -> Boolean
+containsClosure = Array.any go
+  where
+  go expr = case expr of
+    PhpFunction _ _ _ _ -> true
+    PhpCompactFunction _ _ _ _ -> true
+    _ -> Array.any go (children expr)
 
 flattenUnaryCalls :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
 flattenUnaryCalls (PhpCall fn args) | length args == 1 =
@@ -32,6 +46,14 @@ flattenUnaryCalls (PhpCall fn args) | length args == 1 =
   in
     Tuple innerFn (innerArgs <> args)
 flattenUnaryCalls other = Tuple other []
+
+flattenCalls :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
+flattenCalls (PhpCall fn args) | length args > 0 =
+  let
+    Tuple innerFn innerArgs = flattenCalls fn
+  in
+    Tuple innerFn (innerArgs <> args)
+flattenCalls other = Tuple other []
 
 printReturnType :: String -> String
 printReturnType retType =
@@ -123,7 +145,7 @@ resolveContinues str = foldl replaceLevel withoutMarkers (Array.range 1 15)
 printCall :: PrinterContext -> (PhpExpr -> String) -> PhpExpr -> String
 printCall ctx render expr =
   let
-    Tuple flatFn flatArgs = flattenUnaryCalls expr
+    Tuple flatFn flatArgs = flattenCalls expr
     nativeTarget = case flatFn of
       PhpGlobalVar mbMod ident ->
         let
@@ -132,33 +154,45 @@ printCall ctx render expr =
           funcName = nativeName mbMod ident
         in
           case Map.lookup idStr ctx.arities of
-            Just arity | arity > 0 && length flatArgs >= arity -> Just { funcName, arity, idStr }
+            Just rawArity
+              | rawArity > 0 && length flatArgs >= rawArity ->
+                  Just { funcName, arity: rawArity, idStr, hasExact: Set.member idStr ctx.exacts }
+              | rawArity < foreignValueArity && length flatArgs >= (-(rawArity) - 1) ->
+                  Just { funcName, arity: -(rawArity) - 1, idStr, hasExact: false }
             _ -> Nothing
       _ -> Nothing
   in
     case nativeTarget of
-      Just { funcName, arity, idStr } ->
-        let
-          directArgs = Array.take arity flatArgs
-          remainingArgs = Array.drop arity flatArgs
-          callStr = funcName <> "(" <> joinWith ", " (map (render) directArgs) <> ")"
-        in
-          if Set.member idStr ctx.exacts && length flatArgs == arity then
-            funcName <> exactSuffix <> "(" <> joinWith ", " (map (render) flatArgs) <>
-              ")"
-          else if length remainingArgs > 0 then
-            foldl (\acc a -> "(" <> acc <> ")(" <> render a <> ")") callStr remainingArgs
-          else
-            callStr
+      Just { funcName, arity, hasExact } ->
+        if hasExact then
+          let
+            directArgs = Array.take arity flatArgs
+            remainingArgs = Array.drop arity flatArgs
+            callStr = funcName <> exactSuffix <> "(" <> joinWith ", " (map render directArgs) <> ")"
+          in
+            if length remainingArgs > 0 then
+              "(" <> callStr <> ")(" <> joinWith ", " (map render remainingArgs) <> ")"
+            else
+              callStr
+        else
+          funcName <> "(" <> joinWith ", " (map render flatArgs) <> ")"
       Nothing ->
-        case expr of
-          PhpCall (PhpGlobalVar mbMod ident) args ->
-            "(" <> printGlobal ctx.arities mbMod ident <> ")("
-              <> joinWith ", " (map (render) args)
+        if length flatArgs > 0 then
+          case flatFn of
+            PhpGlobalVar mbMod ident ->
+              "(" <> printGlobal ctx.arities mbMod ident <> ")("
+                <> joinWith ", " (map render flatArgs)
+                <> ")"
+            PhpRaw raw -> raw <> "(" <> joinWith ", " (map render flatArgs) <> ")"
+            abs -> "(" <> render abs <> ")(" <> joinWith ", " (map render flatArgs) <> ")"
+        else
+          case expr of
+            PhpCall (PhpGlobalVar mbMod ident) args ->
+              "(" <> printGlobal ctx.arities mbMod ident <> ")("
+                <> joinWith ", " (map render args)
+                <> ")"
+            PhpCall (PhpRaw raw) args -> raw <> "(" <> joinWith ", " (map render args) <> ")"
+            PhpCall abs args -> "(" <> render abs <> ")("
+              <> joinWith ", " (map render args)
               <> ")"
-          PhpCall (PhpRaw raw) args -> raw <> "(" <> joinWith ", " (map (render) args)
-            <> ")"
-          PhpCall abs args -> "(" <> render abs <> ")("
-            <> joinWith ", " (map (render) args)
-            <> ")"
-          _ -> "/* ERROR: Impossible PhpCall match */"
+            _ -> "/* ERROR: Impossible PhpCall match */"

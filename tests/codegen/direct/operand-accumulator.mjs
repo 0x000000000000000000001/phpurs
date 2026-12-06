@@ -111,7 +111,7 @@ error_reporting(E_ALL);
 $events = [];
 $mark_99 = function ($value) use (&$events) { $events[] = $value; return $value; };
 $collect_98 = function ($a, $b) { return [$a, $b]; };
-$curried_97 = function ($a) { return function ($b) use ($a) { return [$a, $b]; }; };
+$curried_97 = function ($a, $b = null) { return \\func_num_args() >= 2 ? [$a, $b] : function ($b) use ($a) { return [$a, $b]; }; };
 ${php}
 echo json_encode([$events, $values[0](5), $values[1](5), $values[0](9), $values[1](9)], JSON_THROW_ON_ERROR);
 `,

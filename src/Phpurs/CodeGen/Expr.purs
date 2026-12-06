@@ -48,7 +48,7 @@ translateSyntax ctx nextId tcoExpr@(TcoExpr _ syntax) = case syntax of
   Var (Qualified moduleName (Ident name)) -> Terms.translateVar translateExpr nextId moduleName name
   Local ident level -> Terms.translateLocal translateExpr ctx nextId ident level
   App fn args -> Terms.translateApp translateExpr ctx nextId tcoExpr fn args
-  UncurriedApp fn args -> Terms.translateUncurriedApp translateExpr ctx nextId fn args
+  UncurriedApp fn args -> Terms.translateUncurriedApp translateExpr ctx nextId tcoExpr fn args
   UncurriedEffectApp fn args -> Terms.translateUncurriedEffectApp translateExpr ctx nextId fn args
   Abs args body -> Terms.translateAbs translateExpr ctx nextId tcoExpr args body
   UncurriedAbs args body -> Terms.translateUncurriedAbs translateExpr ctx nextId tcoExpr args body
@@ -61,7 +61,7 @@ translateSyntax ctx nextId tcoExpr@(TcoExpr _ syntax) = case syntax of
   LetRec lvl binds body ->
     Statements.translateLetRec translateExpr ctx nextId tcoExpr lvl binds body
   EffectBind ident level val body ->
-    Statements.translateEffectBind translateExpr ctx nextId ident level val body
+    Statements.translateEffectBind translateExpr ctx nextId tcoExpr ident level val body
   EffectPure e -> Statements.translateEffectPure translateExpr ctx nextId e
   EffectDefer e -> Statements.translateEffectDefer translateExpr ctx nextId tcoExpr e
   Branch pairs def ->

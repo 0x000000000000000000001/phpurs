@@ -24,8 +24,9 @@ import Phpurs.CodeGen.Types
   )
 import Phpurs.CompactLoops as CompactLoops
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (DataDecl, Ident(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
 translateConstructors :: String -> Set String -> Array DataDecl -> Array String
 translateConstructors modPrefix privateConstructors dataDecls =
@@ -51,10 +52,17 @@ translateConstructors modPrefix privateConstructors dataDecls =
                 -- private constructors never cross an FFI or public boundary. The
                 -- public `$tag` is part of the visible representation only.
                 tagDecl = if isPrivate then "" else "public $tag = '" <> safeTagStr <> "'; "
-                structDecl = "final class " <> structName <> " { " <> tagDecl
+                isNullary = Array.null ctor.fields
+                singletonDecl = if isNullary then "public static $instance; " else ""
+                singletonInit =
+                  if isNullary then "\n" <> structName <> "::$instance = new " <> structName <>
+                    "();"
+                  else ""
+                structDecl = "final class " <> structName <> " { " <> tagDecl <> singletonDecl
                   <> "public function __construct("
                   <> String.joinWith ", " argsStr
                   <> ") {} }"
+                  <> singletonInit
               in
                 [ structDecl ]
           )
@@ -103,38 +111,61 @@ translateBindingGroup moduleName allowDirect group = case group.bindings of
 -- | initialized once, then exposed through a forwarding wrapper of its remaining
 -- | arity. Plain values need only the global initialization.
 translateBinding :: TranslationContext -> String -> TcoExpr -> Array PhpDecl
-translateBinding ctx identifier expr = case extractUncurriedAbs expr of
-  Just fn ->
+translateBinding ctx identifier expr = case extractCtorDef expr of
+  Just ctor | not (Array.null ctor.fields) ->
     let
-      result = translateExpr (ctx { isTail = true }) 0 fn.body
+      safeCtorName = String.replaceAll (Pattern "'") (Replacement "_prime_") ctor.name
+      absClass = "\\" <> String.replaceAll (Pattern "_") (Replacement "\\") ctx.moduleName <> "\\"
+        <> ctx.moduleName
+        <> "_"
+        <> safeCtorName
       types = extractFuncType expr
-      params = zipArgsWithTypes fn.args types
-      returnType = getRetType (Array.length fn.args) types
+      params = zipArgsWithTypes ctor.fields types
+      returnType = getRetType (Array.length ctor.fields) types
     in
       [ { identifier
         , expression: PhpNativeFunction identifier params returnType
-            (result.stmts <> [ PhpReturn result.expr ])
+            [ PhpReturn (PhpNew absClass (map PhpVar ctor.fields)) ]
         }
       ]
-  Nothing ->
-    let
-      result = translateExpr ctx 0 expr
-      value = wrapInStmts [] result.stmts result.expr
-      arity = remainingArity expr
-    in
-      if arity > 0 then
-        let
-          closureName = identifier <> "_closure"
-          args = Array.mapWithIndex (\index _ -> "v_" <> show index) (Array.replicate arity unit)
-          call = PhpCall (PhpGlobalVar Nothing closureName) (map PhpVar args)
-          types = extractFuncType expr
-          params = zipArgsWithTypes args types
-          returnType = getRetType arity types
-        in
-          [ { identifier: closureName, expression: PhpGlobalAssign closureName value }
-          , { identifier
-            , expression: PhpNativeFunction identifier params returnType [ PhpReturn call ]
-            }
-          ]
-      else
-        [ { identifier, expression: PhpGlobalAssign identifier value } ]
+  _ -> case extractUncurriedAbs expr of
+    Just fn ->
+      let
+        result = translateExpr (ctx { isTail = true }) 0 fn.body
+        types = extractFuncType expr
+        params = zipArgsWithTypes fn.args types
+        returnType = getRetType (Array.length fn.args) types
+      in
+        [ { identifier
+          , expression: PhpNativeFunction identifier params returnType
+              (result.stmts <> [ PhpReturn result.expr ])
+          }
+        ]
+    Nothing ->
+      let
+        result = translateExpr ctx 0 expr
+        value = wrapInStmts [] result.stmts result.expr
+        arity = remainingArity expr
+      in
+        if arity > 0 then
+          let
+            closureName = identifier <> "_closure"
+            args = Array.mapWithIndex (\index _ -> "v_" <> show index) (Array.replicate arity unit)
+            call = PhpCall (PhpGlobalVar Nothing closureName) (map PhpVar args)
+            types = extractFuncType expr
+            params = zipArgsWithTypes args types
+            returnType = getRetType arity types
+          in
+            [ { identifier: closureName, expression: PhpGlobalAssign closureName value }
+            , { identifier
+              , expression: PhpNativeFunction identifier params returnType [ PhpReturn call ]
+              }
+            ]
+        else
+          [ { identifier, expression: PhpGlobalAssign identifier value } ]
+
+extractCtorDef :: TcoExpr -> Maybe { name :: String, fields :: Array String }
+extractCtorDef (TcoExpr _ syntax) = case syntax of
+  CtorDef _ _ (Ident name) fields -> Just { name, fields }
+  Typed _ inner -> extractCtorDef inner
+  _ -> Nothing

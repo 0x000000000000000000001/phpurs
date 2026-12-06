@@ -82,6 +82,11 @@ translateEffectLoopCall translate ctx nextId expr =
           "Control.Monad.Rec.Class", "tailRecM", [ dict, stepFn, initArg ]
             | ctx.inEffectBlock && isEffectOrStMonadRec dict ->
                 Just (translateDirectTailRec translate ctx nextId stepFn initArg)
+          "Foreign.Object.ST", "poke", [ k, v, obj ] | ctx.inEffectBlock ->
+            Just (translateForeignObjectPoke translate ctx nextId k v obj)
+          "Data.Foldable", "foldM", [ foldDict, monadDict, fn, initArg, xs ]
+            | ctx.inEffectBlock && isFoldableArray foldDict && isEffectOrStMonad monadDict ->
+                Just (translateFoldMEffect translate ctx nextId fn initArg xs)
           _, _, _ -> Nothing
       Accessor dict (GetProp "tailRecM")
         | ctx.inEffectBlock && isEffectOrStMonadRec dict -> case args of
@@ -93,6 +98,15 @@ translateEffectLoopCall translate ctx nextId expr =
   isEffectOrStMonadRec d = case peelTco d of
     Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "monadRecEffect")) -> true
     Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadRecST")) -> true
+    _ -> false
+
+  isFoldableArray d = case peelTco d of
+    Var (Qualified (Just (ModuleName "Data.Foldable")) (Ident "foldableArray")) -> true
+    _ -> false
+
+  isEffectOrStMonad d = case peelTco d of
+    Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
+    Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
     _ -> false
 
 translateDirectTailRec
@@ -154,6 +168,127 @@ translateDirectTailRec translate ctx nextId stepFn initArg =
             ]
       in
         { stmts: loopBlock, expr: PhpVar resVar, nextId: baseId + 1 }
+
+-- | Lower `Foreign.Object.ST.poke k v m` inside an Effect/ST block directly
+-- | into property assignment with NUL/`\x01` key escaping (zero thunk closure).
+translateForeignObjectPoke
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
+translateForeignObjectPoke translate ctx nextId kExpr vExpr objExpr =
+  let
+    resK = translateValue translate ctx nextId kExpr
+    resV = translateValue translate ctx resK.nextId vExpr
+    resObj = translateValue translate ctx resV.nextId objExpr
+    baseId = resObj.nextId
+    kVar = "__fo_k_" <> show baseId
+    ekVar = "__fo_ek_" <> show baseId
+    objVar = "__fo_obj_" <> show baseId
+    escapeExpr = PhpRaw
+      ( "($" <> kVar <> " !== '' && ($" <> kVar <> "[0] === \"\\0\" || $" <> kVar
+          <> "[0] === \"\\x01\")) ? \"\\x01\" . $"
+          <> kVar
+          <> " : $"
+          <> kVar
+      )
+  in
+    { stmts:
+        resK.stmts <> resV.stmts <> resObj.stmts <>
+          [ PhpAssign kVar resK.expr
+          , PhpAssign ekVar escapeExpr
+          , PhpAssign objVar resObj.expr
+          , PhpAssignExpr (PhpRaw ("($" <> objVar <> ")->{$" <> ekVar <> "}")) resV.expr
+          ]
+    , expr: PhpVar objVar
+    , nextId: baseId + 1
+    }
+
+-- | Lower `Data.Foldable.foldM foldableArray (monadEffect | monadST) fn init xs`
+-- | inside an Effect/ST block directly into a flat while loop with zero thunk/bind chain.
+translateFoldMEffect
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> TcoExpr
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+translateFoldMEffect translate ctx nextId fn initArg xs =
+  let
+    resInit = translateValue translate ctx nextId initArg
+    resXs = translateValue translate ctx resInit.nextId xs
+    baseId = resXs.nextId
+    accVar = "__efm_acc_" <> show baseId
+    srcVar = "__efm_src_" <> show baseId
+    lenVar = "__efm_len_" <> show baseId
+    iVar = "__efm_i_" <> show baseId
+    incI = PhpAssign iVar (PhpBinOp "+" (PhpVar iVar) (PhpInt 1))
+  in
+    case matchTwoArgAbs fn of
+      Just { p1Id, p1Lvl, p2Id, p2Lvl, body } ->
+        let
+          Tuple _ innerBody = unwrapDefer body
+          oldAcc = localId p1Id p1Lvl
+          oldX = localId p2Id p2Lvl
+          xVar = oldX <> "_" <> show (baseId + 1)
+          bodyCtx = (valueContext ctx)
+            { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
+            , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
+            , inEffectBlock = true
+            }
+          resBody = translate bodyCtx (baseId + 2) innerBody
+          bodyExpr = executeIfOpaque innerBody resBody.expr
+        in
+          { stmts:
+              resInit.stmts <> resXs.stmts <>
+                [ PhpAssign accVar resInit.expr
+                , PhpAssign srcVar resXs.expr
+                , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
+                , PhpAssign iVar (PhpInt 0)
+                , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
+                    ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
+                        <> resBody.stmts
+                        <> [ PhpAssign accVar bodyExpr, incI ]
+                    )
+                ]
+          , expr: PhpVar accVar
+          , nextId: resBody.nextId
+          }
+      Nothing ->
+        let
+          resFn = translateValue translate ctx (baseId + 1) fn
+          fnVar = "__efm_fn_" <> show resFn.nextId
+        in
+          { stmts:
+              resInit.stmts <> resXs.stmts <> resFn.stmts <>
+                [ PhpAssign fnVar resFn.expr
+                , PhpAssign accVar resInit.expr
+                , PhpAssign srcVar resXs.expr
+                , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
+                , PhpAssign iVar (PhpInt 0)
+                , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
+                    [ PhpAssign accVar
+                        ( PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
+                            [ PhpCall (PhpVar fnVar)
+                                [ PhpVar accVar, PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ]
+                            ]
+                        )
+                    , incI
+                    ]
+                ]
+          , expr: PhpVar accVar
+          , nextId: resFn.nextId + 1
+          }
+  where
+  matchTwoArgAbs e = case peelTco e of
+    Abs params body -> case NEA.toArray params of
+      [ Tuple p1Id p1Lvl, Tuple p2Id p2Lvl ] -> Just { p1Id, p1Lvl, p2Id, p2Lvl, body }
+      [ Tuple p1Id p1Lvl ] -> case matchSingleArgAbs body of
+        Just { paramId: p2Id, paramLvl: p2Lvl, body: inner } ->
+          Just { p1Id, p1Lvl, p2Id, p2Lvl, body: inner }
+        Nothing -> Nothing
+      _ -> Nothing
+    UncurriedAbs [ Tuple p1Id p1Lvl, Tuple p2Id p2Lvl ] body ->
+      Just { p1Id, p1Lvl, p2Id, p2Lvl, body }
+    _ -> Nothing
 
 translateRunEffect :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
 translateRunEffect translate ctx nextId eff =

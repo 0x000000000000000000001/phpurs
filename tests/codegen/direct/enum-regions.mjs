@@ -278,12 +278,12 @@ assert.match(treePhp, /final class Demo_Box[^\n]*public int \$value1/);
 assert.doesNotMatch(treePhp.match(/final class Demo___phpurs_enum_0_Box[^\n]*/)[0], /int \$value/);
 assert.doesNotMatch(
   treePhp.match(/final class Demo___phpurs_enum_0_Box[^\n]*/)[0],
-  /\$tag/,
+  /public const TAG|\$tag/,
   'private constructors carry no tag',
 );
 assert.match(
   treePhp,
-  /final class Demo_Box \{ public \$tag = 'Box';/,
+  /final class Demo_Box \{ public const TAG = 'Box';/,
   'public constructors keep the tag',
 );
 assert.ok(!/\$GLOBALS\['[^']*__phpurs_enum_/.test(treePhp));

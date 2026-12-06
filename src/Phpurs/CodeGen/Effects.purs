@@ -54,6 +54,12 @@ isEffectLoopCall expr =
           "Effect", "whileE", 2 -> true
           "Control.Monad.ST.Internal", "while", 2 -> true
           "Effect", "untilE", 1 -> true
+          "Foreign.Object.ST", "poke", 3 -> true
+          "Data.Foldable", "foldM", 5 ->
+            case Array.index args 0, Array.index args 1 of
+              Just foldDict, Just monadDict ->
+                isFoldableArray foldDict && isEffectOrStMonad monadDict
+              _, _ -> false
           "Control.Monad.Rec.Class", "tailRecM", 3 ->
             case Array.index args 0 of
               Just dict -> isEffectOrStMonadRec dict
@@ -66,6 +72,15 @@ isEffectLoopCall expr =
   isEffectOrStMonadRec d = case peel d of
     Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "monadRecEffect")) -> true
     Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadRecST")) -> true
+    _ -> false
+
+  isFoldableArray d = case peel d of
+    Var (Qualified (Just (ModuleName "Data.Foldable")) (Ident "foldableArray")) -> true
+    _ -> false
+
+  isEffectOrStMonad d = case peel d of
+    Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
+    Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
     _ -> false
 
   peel (TcoExpr _ s) = case s of

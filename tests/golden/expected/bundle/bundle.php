@@ -10,7 +10,7 @@ if (!function_exists('phpurs_abi_version')) {
   function phpurs_abi_version(): int { return PHPURS_ABI_VERSION; }
 }
 if (!function_exists('phpurs_variant_tag')) {
-  function phpurs_variant_tag($value) { return $value->tag; }
+  function phpurs_variant_tag($value) { return \property_exists($value, 'tag') ? $value->tag : $value::TAG; }
 }
 if (!function_exists('phpurs_variant_value')) {
   function phpurs_variant_value($value, int $index) { $field = 'value' . $index; return $value->$field; }

@@ -291,6 +291,56 @@ genCurryWith ctx args retType captures stmts =
                     <> RuntimeNames.curryFallback
                     <> "($__impl, \\func_get_args(), 3);\n"
                     <> "  }\n"
+              [ a0, a1, a2, a3 ] ->
+                let
+                  a0Var = "$" <> safeName a0.name
+                  a1Var = "$" <> safeName a1.name
+                  a2Var = "$" <> safeName a2.name
+                  a3Var = "$" <> safeName a3.name
+                  p3 =
+                    "    return function(" <> a3Var <> ") use ($__impl, " <> a0Var <> ", " <> a1Var
+                      <> ", "
+                      <> a2Var
+                      <> ") { "
+                      <> retImpl 1
+                      <> " };\n"
+                  p2Inner =
+                    "return function(" <> a3Var <> ") use ($__impl, " <> a0Var <> ", " <> a1Var
+                      <> ", "
+                      <> a2Var
+                      <> ") { "
+                      <> retImpl 1
+                      <> " };"
+                  p2Body =
+                    if noOverApp then
+                      "if (\\func_num_args() < 2) { " <> p2Inner <> " } return " <> callWithImpl <>
+                        ";"
+                    else
+                      "$__n = \\func_num_args(); if ($__n < 2) { " <> p2Inner <> " } $__r = "
+                        <> callWithImpl
+                        <>
+                          "; return $__n > 2 ? $__r(...\\array_slice(\\func_get_args(), 2)) : $__r;"
+                  p2 =
+                    "    return function(" <> a2Var <> ", " <> a3Var <> " = null) use ($__impl, "
+                      <> a0Var
+                      <> ", "
+                      <> a1Var
+                      <> ") { "
+                      <> p2Body
+                      <> " };\n"
+                in
+                  (if noOverApp then "  $__num = \\func_num_args();\n" else "")
+                    <> "  if ($__num === 3) {\n"
+                    <> p3
+                    <> "  }\n"
+                    <> "  if ($__num === 2) {\n"
+                    <> p2
+                    <> "  }\n"
+                    <> "  if ($__num < 4) {\n"
+                    <> "    return \\"
+                    <> RuntimeNames.curryFallback
+                    <> "($__impl, \\func_get_args(), 4);\n"
+                    <> "  }\n"
               _ ->
                 let
                   prevStr = show (nArgs - 1)

@@ -11,9 +11,9 @@ if (!\function_exists('phpurs_curry_fallback') || !\function_exists('phpurs_exec
 $GLOBALS['Prim_undefined'] = function() { throw new \Exception("undefined"); };
 
 
-final class Demo_Empty { public $tag = 'Empty'; public static $instance; public function __construct() {} }
+final class Demo_Empty { public const TAG = 'Empty'; public static $instance; public function __construct() {} }
 Demo_Empty::$instance = new Demo_Empty();
-final class Demo_Box { public $tag = 'Box'; public function __construct(public int $value0) {} }
+final class Demo_Box { public const TAG = 'Box'; public function __construct(public int $value0) {} }
 
 // Demo_Empty
 $GLOBALS['Demo_Empty'] = \Demo\Demo_Empty::$instance;

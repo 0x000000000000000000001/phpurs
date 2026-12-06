@@ -34,6 +34,7 @@ type TranslationContext =
   { moduleName :: String
   , recursiveVars :: Array String
   , boundVars :: Map String String -- Optimizer local IDs -> renamed PHP locals.
+  , scalarRecordVars :: Map String (Map String String) -- Local IDs -> prop -> scalar PHP local.
   , loops :: Array LoopContext
   , isTail :: Boolean
   , inEffectBlock :: Boolean -- Already lowering an effect-executing body.
@@ -46,6 +47,7 @@ initialContext moduleName =
   { moduleName
   , recursiveVars: []
   , boundVars: Map.empty
+  , scalarRecordVars: Map.empty
   , loops: []
   , isTail: false
   , inEffectBlock: false

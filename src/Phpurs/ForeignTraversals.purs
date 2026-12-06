@@ -77,6 +77,7 @@ fromForeign mn bindings source = case contract of
           [ "0233eeb307fce0499fb051f835f21a09c78cdd1447522fbe2b8067e53e7efe64"
           , "fae37d9d4cc2fc9585ae4e7b5d8ef893c7978c24dd8d280424353f30cdd049b4"
           , "2c1ad1f34abe3951456bfe99919f65ca92f545ee745cbe760851c02d469fa556"
+          , "9b84f900792d88bd1d07c1c099a476e9451fe7a3697cc625374d1b15f0fa40a7"
           ]
       }
     _ -> Nothing

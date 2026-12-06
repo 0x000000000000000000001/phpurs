@@ -163,6 +163,11 @@ step fuel expr@(NeutralExpr syntax) = case syntax of
         NeutralExpr (PrimOp (Op2 (op cmpOp) left right))
       _, _ -> expr
 
+  PrimOp (Op2 (OpIntOrd cmpOp) left right) ->
+    case simplifyStringLenZeroCmp cmpOp left right of
+      Just simplified -> simplified
+      Nothing -> expr
+
   _ -> expr
 
 peel :: NeutralExpr -> BackendSyntax NeutralExpr
@@ -177,6 +182,36 @@ wrapLets bindings body =
 rewrapLetFrames :: Array LetFrame -> NeutralExpr -> NeutralExpr
 rewrapLetFrames frames body =
   foldr (\f acc -> NeutralExpr (Let f.ident f.level f.value acc)) body frames
+
+simplifyStringLenZeroCmp :: BackendOperatorOrd -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+simplifyStringLenZeroCmp cmpOp left right =
+  case matchStringLen left, isZeroLit right of
+    Just s, true -> case cmpOp of
+      OpEq -> Just (strCmp OpEq s)
+      OpLte -> Just (strCmp OpEq s)
+      OpNotEq -> Just (strCmp OpNotEq s)
+      OpGt -> Just (strCmp OpNotEq s)
+      _ -> Nothing
+    _, _ -> case isZeroLit left, matchStringLen right of
+      true, Just s -> case cmpOp of
+        OpEq -> Just (strCmp OpEq s)
+        OpGte -> Just (strCmp OpEq s)
+        OpNotEq -> Just (strCmp OpNotEq s)
+        OpLt -> Just (strCmp OpNotEq s)
+        _ -> Nothing
+      _, _ -> Nothing
+  where
+  strCmp op s = NeutralExpr (PrimOp (Op2 (OpStringOrd op) s (NeutralExpr (Lit (LitString "")))))
+  isZeroLit e = case peel e of
+    Lit (LitInt 0) -> true
+    _ -> false
+  matchStringLen e = case peel e of
+    App fn args
+      | [ s ] <- NEA.toArray args -> case peel fn of
+          Var (Qualified (Just (ModuleName m)) (Ident "length"))
+            | m == "Data.String.CodeUnits" || m == "Data.String.CodePoints" -> Just s
+          _ -> Nothing
+    _ -> Nothing
 
 tryLowerCompose :: NeutralExpr -> Maybe NeutralExpr
 tryLowerCompose expr =

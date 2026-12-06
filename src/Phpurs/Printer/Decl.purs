@@ -97,27 +97,60 @@ genExactWrapper name args retType stmts =
     fastPartial =
       if n >= 2 && Array.all (\a -> a.type_ /= "&") args then
         let
+          exactCall = safeFuncName name <> exactSuffix <> "(" <> callArgs <> ")"
           initArgs = Array.take (n - 1) args
           lastArg = fromMaybe { name: "v_last", type_: "" } (Array.last args)
           lastName = "$" <> safeName lastArg.name
           initUse = joinWith ", " (map (\a -> "$" <> safeName a.name) initArgs)
           partialBody =
             if noOverApp then
-              "return " <> safeFuncName name <> exactSuffix <> "(" <> callArgs <> ");"
+              "return " <> exactCall <> ";"
             else
-              "$__n = \\func_num_args(); $__r = " <> safeFuncName name <> exactSuffix <> "("
-                <> callArgs
-                <> "); return $__n > 1 ? $__r(...\\array_slice(\\func_get_args(), 1)) : $__r;"
+              "$__n = \\func_num_args(); $__r = " <> exactCall
+                <> "; return $__n > 1 ? $__r(...\\array_slice(\\func_get_args(), 1)) : $__r;"
+          prev1 =
+            "  if ($__num === " <> show (n - 1) <> ") {\n"
+              <> "    return function("
+              <> lastName
+              <> ") use ("
+              <> initUse
+              <> ") { "
+              <> partialBody
+              <> " };\n"
+              <> "  }\n"
+          prev2 =
+            if n == 3 || n == 4 then
+              let
+                init2Args = Array.take (n - 2) args
+                penultArg = fromMaybe { name: "v_penult", type_: "" } (Array.index args (n - 2))
+                penultName = "$" <> safeName penultArg.name
+                init2Use = joinWith ", " (map (\a -> "$" <> safeName a.name) init2Args)
+                inner1 = "return function(" <> lastName <> ") use (" <> initUse <> ") { "
+                  <> partialBody
+                  <> " };"
+                body2 =
+                  if noOverApp then
+                    "if (\\func_num_args() < 2) { " <> inner1 <> " } return " <> exactCall <> ";"
+                  else
+                    "$__n = \\func_num_args(); if ($__n < 2) { " <> inner1 <> " } $__r = "
+                      <> exactCall
+                      <>
+                        "; return $__n > 2 ? $__r(...\\array_slice(\\func_get_args(), 2)) : $__r;"
+              in
+                "  if ($__num === " <> show (n - 2) <> ") {\n"
+                  <> "    return function("
+                  <> penultName
+                  <> ", "
+                  <> lastName
+                  <> " = null) use ("
+                  <> init2Use
+                  <> ") { "
+                  <> body2
+                  <> " };\n"
+                  <> "  }\n"
+            else ""
         in
-          "  if ($__num === " <> show (n - 1) <> ") {\n"
-            <> "    return function("
-            <> lastName
-            <> ") use ("
-            <> initUse
-            <> ") { "
-            <> partialBody
-            <> " };\n"
-            <> "  }\n"
+          prev1 <> prev2
       else ""
     callAndRet =
       if noOverApp then

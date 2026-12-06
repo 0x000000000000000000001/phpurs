@@ -49,9 +49,9 @@ translateConstructors modPrefix privateConstructors dataDecls =
                   )
                   ctor.fields
                 -- Generated pattern matches use `instanceof`, never a tag read, and
-                -- private constructors never cross an FFI or public boundary. The
-                -- public `$tag` is part of the visible representation only.
-                tagDecl = if isPrivate then "" else "public $tag = '" <> safeTagStr <> "'; "
+                -- private constructors never cross an FFI or public boundary. Keep
+                -- `TAG` as a class constant (zero per-instance memory/init cost).
+                tagDecl = if isPrivate then "" else "public const TAG = '" <> safeTagStr <> "'; "
                 isNullary = Array.null ctor.fields
                 singletonDecl = if isNullary then "public static $instance; " else ""
                 singletonInit =

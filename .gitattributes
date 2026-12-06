@@ -1,5 +1,9 @@
-# Handwritten compiler sources, host FFI and tests remain visible in diffs
-# and repository language statistics. Only reproducible outputs are generated.
+# Show only PHP in GitHub's language statistics.
+* linguist-detectable=false
+*.php linguist-detectable=true
+*.php linguist-vendored=false
+
+# Keep generated artifacts collapsed in reviews.
 /bin/phpurs.js linguist-generated=true
 /docs/compiler/source-map.md linguist-generated=true
 /docs/assets/*.svg linguist-generated=true

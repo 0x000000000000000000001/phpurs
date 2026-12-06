@@ -8,25 +8,21 @@ import Control.Monad.State (get, modify_)
 import Control.Monad.Trans.Class (lift)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (all, foldl, traverse_)
+import Data.Foldable (all, traverse_)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust)
-import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..), snd)
 import Phpurs.Budget as Budget
-import Phpurs.EnumRegions.Types (Check, CheckState, Constructor, Context, initial, regionNodeCount)
+import Phpurs.EnumRegions.Types (Check, Constructor, Context, regionNodeCount)
 import Phpurs.NullableConstructors as Nullable
 import Phpurs.Optimize.NeutralExpr (peel, signature)
 import PureScript.Backend.Optimizer.CoreFn
-  ( ConstructorType(..)
-  , DataDecl
+  ( DataDecl
   , ExprType(..)
   , Ident
   , Literal(..)
-  , ModuleName
-  , ProperName(..)
   , Qualified(..)
   )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))

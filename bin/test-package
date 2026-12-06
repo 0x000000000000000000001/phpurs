@@ -62,17 +62,11 @@ printf 'Building %s with Spago...\n' "$(basename "$PACKAGE_DIR")"
 # Package locks describe the test environment; a test run must not rewrite them.
 spago build --pure || fail 'PureScript compilation failed.'
 
-node -e '
-  const fs = require("node:fs");
-  const input = JSON.parse(fs.readFileSync("output/Test.Main/corefn.json", "utf8"));
-  if (!Array.isArray(input.dataDecls) || !Array.isArray(input.classDecls)) {
-    console.error("Test inputs lack TAST declarations. Put the TAST-capable purs on PATH.");
-    process.exit(1);
-  }
-' || fail 'Expected typed CoreFn for Test.Main.'
+node "$COMPILER_DIR/tools/check-tast.mjs" output/Test.Main/corefn.json ||
+  fail 'Expected typed CoreFn for Test.Main.'
 
 printf 'Generating PHP...\n'
-"$COMPILER_DIR/bin/phpurs" --main Test.Main || fail 'PHP generation failed.'
+"$COMPILER_DIR/bin/phpurs" --from-corefn --main Test.Main || fail 'PHP generation failed.'
 [[ -f output/Test.Main/main.mod.php ]] || fail 'Missing generated Test.Main entrypoint.'
 
 printf 'Running PHP tests...\n'

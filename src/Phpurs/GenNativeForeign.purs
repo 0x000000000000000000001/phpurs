@@ -141,7 +141,8 @@ flattenFuncType ty = case stripForAll ty of
       { args: args <> inner.args, ret: inner.ret }
   other -> { args: [], ret: other }
 
--- | Check the inline fragment's `$exports` table before emission. Conditional
+-- | Check fragment syntax and statically known arities before emission.
+-- | Missing keys are diagnosed only when their generated wrappers are used. Conditional
 -- | assignments keep runtime demand-driven semantics and are reported as
 -- | dynamic: the key is accepted, arity is not checked.
 validate
@@ -168,12 +169,6 @@ validate name bindings source =
       -- Loop-generated tables (`$exports["mkEffectFn$i"]`) cannot be checked
       -- key by key; the runtime wrapper still reports missing exports.
       dynamic = Array.any (\entry -> String.contains (Pattern "$") entry.key) exports
-      missing = Array.mapMaybe
-        ( \binding ->
-            if Array.elem binding.identName keys then Nothing
-            else Just (name <> ": missing PHP FFI export '" <> binding.identName <> "'")
-        )
-        bindings
       arityError binding =
         case Array.find (\entry -> entry.key == binding.identName) exports of
           Just entry
@@ -322,12 +317,25 @@ genNativeWrapper { globalKey, funcName, ffiBaseVar, exportKey, missingForeign, s
           <> "  $__ret = $f("
           <> String.joinWith ", " callArgs
           <> ");\n"
-          <> "  return "
-          <> adaptReturn flat.ret "$__ret"
-          <> ";\n"
+          <> genForeignReturn flat
           <> "}\n"
           <> "$GLOBALS['"
           <> globalKey
           <> "'] = __NAMESPACE__ . '\\\\"
           <> funcName
           <> "';\n"
+
+-- | Match generated functions: adapt the saturated result once, then apply any
+-- | remaining arguments when a polymorphic return was instantiated to a function.
+genForeignReturn :: ForeignSignature -> String
+genForeignReturn signature =
+  let
+    adaptation = case conversionFor signature.ret of
+      Nothing -> ""
+      Just conversion -> "  $__ret = " <> applyConversion conversion "$__ret" <> ";\n"
+    arity = show (Array.length signature.args)
+  in
+    adaptation <> "  return " <> arity
+      <> " < $__num ? $__ret(...\\array_slice(\\func_get_args(), "
+      <> arity
+      <> ")) : $__ret;\n"

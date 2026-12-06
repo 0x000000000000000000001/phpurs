@@ -1,7 +1,14 @@
 {
   "pbo": {
+    "package": "backend-optimizer",
     "repository": "0x000000000000000000001/purescript-backend-optimizer",
-    "path": "../../purescript-backend-optimizer-phpurs",
-    "revision": "ef2fdae421ff998352a77407d861540d6b287928"
+    "path": "../../purescript-backend-optimizer",
+    "revision": "bc0038d62cb0c7c7ad287372350759fca56c1e53"
+  },
+  "mu": {
+    "package": "mu",
+    "repository": "0x000000000000000000001/mu",
+    "path": "../../mu",
+    "revision": "7e4a1186bf9bca8355ffb62f7c7960438e5f323a"
   }
 }

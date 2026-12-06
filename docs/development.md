@@ -1,36 +1,63 @@
 # Development
 
-## Build
+## Compiler hosts
 
-The canonical path is:
+Both hosts embed mu, the optimizer and the PHP generator. The launcher
+`bin/phpurs` uses `bin/phpurs-native` when available; `PHPURS_JS=1` selects
+the Node.js host explicitly.
 
 ```sh
-npm run build
+npm ci                 # install dependencies and build bin/phpurs.js
+npm run build          # rebuild the Node.js host
+npm run build:native   # build bin/phpurs-native with gopurs and Go
 ```
 
-It runs `spago build` and then `tools/bundle.mjs`, which produces
-`bin/phpurs.js` with the toolchain identity and the module cache enabled.
-`bin/phpurs.js` is ignored by Git and rebuilt on demand.
+The JavaScript build runs `spago build` with the npm compiler, then
+`tools/bundle.mjs` embeds the toolchain identity and enables the module cache.
+Both compiler binaries are ignored by Git and rebuilt on demand.
+The Nix flake builds the Node.js host with `nix build .#default` and provides
+its development tools through `nix develop`.
 
-The benchmark runner `altbak.pub-phpurs/bin/php/run -c` uses the same
+The native build needs a current gopurs executable, Go, the `gopurs-*` library
+checkouts and the registry dependencies in `.spago`. By default it finds
+gopurs at `../../gopurs/gopurs/bin/gopurs`, its libraries under `../../gopurs`,
+and the shared source dependencies below. `tools/build-native.sh --help`
+lists build flags; `GOPURS_BIN`, `GOPURS_LIBRARY_ROOT` and
+`PHPURS_SPAGO_CACHE` override those locations. The native build compiles
+sources in memory through mu and does not invoke Node.js or `purs`.
+
+Application compilation is independent of the host choice. Both hosts can
+compile sources with mu (`--spago` or `--sources`) or consume existing TAST
+(`--from-corefn`). The latter requires application output from the
+TAST-capable PureScript fork; the npm compiler is only for building phpurs.
+See [compiler inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs).
+
+The benchmark runner `altbak.pub-phpurs/bin/php/run -c` also uses
 `tools/bundle.mjs` after its `spago build` pinned to the host compiler.
 
-## PBO toolchain
+## Source toolchain
 
-`spago.yaml` resolves the optimizer from
-`../../purescript-backend-optimizer-phpurs`. The expected revision is pinned in
-`tools/toolchain.json`; `npm run check:toolchain` verifies the checkout and the
-path declared in `spago.yaml`. `./bin/setup` clones the repository at that
-revision when missing.
+`spago.yaml` resolves the shared source dependencies from
+`../../purescript-backend-optimizer` and `../../mu`. Their repository paths
+and expected revisions live in `tools/toolchain.json`.
+`npm run check:toolchain` checks both checkouts and their paths in
+`spago.yaml`. `./bin/setup` clones missing checkouts at the
+pinned revisions and leaves existing checkouts in place.
+
+The native build uses the same source directories by default. Use
+`PHPURS_PBO_DIR` or `PHPURS_MU_DIR` to select another checkout for a targeted
+experiment; record those revisions when comparing results.
 
 ## CI
 
-`.github/workflows/check.yml` replays on every PR: formatting, conventions,
-source map, docs, shell, build, golden and tests. The workflow recreates the
-local layout (`phpurs/phpurs` and `purescript-backend-optimizer-phpurs` side by
-side under the workspace), installs Node 22 and PHP 8.4, installs shellcheck,
-checks the PBO revision and the PR title, then runs `npm run check`. npm and
-Spago caches are shared between runs.
+`.github/workflows/check.yml` checks formatting, conventions, the source map,
+docs, shell scripts, the JavaScript build, golden files and codegen tests.
+It recreates the local layout with `phpurs/phpurs`,
+`purescript-backend-optimizer` and `mu` under the workspace, installs Node 22
+and PHP 8.4, and verifies both source revisions and the PR title. npm and
+Spago caches are shared between runs. Coverage, Nix and the TAST smoke test
+are separate non-blocking checks; the smoke test skips when the fork is
+unavailable.
 
 ## Formatting and organization
 
@@ -108,6 +135,21 @@ Families and conventions are described in
 CLI tests use `bin/phpurs.js` by default and can replace it through
 `PHPURS_TEST_CLI`. PHP execution tests disable the CLI OPcache.
 
+The TAST smoke test compiles a real language fixture and executes its PHP:
+
+```sh
+npm run test:tast-smoke
+PHPURS_TAST_PURS=/path/to/purs npm run test:tast-smoke
+PHPURS_TAST_FIXTURE=FunctionFFIBoundary npm run test:tast-smoke
+```
+
+`tests/tast/smoke.mjs` finds the built fork under `../../purescript` by
+default. `PHPURS_TAST_PURS` accepts its executable or checkout directory.
+The script puts that executable on a private `PATH`, and the language runner
+checks that the generated CoreFn contains TAST declarations before invoking
+phpurs. A missing default fork skips the smoke test; an invalid explicit
+compiler path fails. This smoke test is separate from `npm run check`.
+
 Language fixtures and PHP packages have their own runners:
 
 ```sh
@@ -151,13 +193,14 @@ check behaviour and PHP output for frozen inputs.
 ## Cleaning
 
 `npm run clean` removes local outputs and caches (`output`, `.spago`,
-`.purmeta`, `bin/phpurs.js`, the `tests/runner` scratch space and `.tmp-*`).
+`.purmeta`, `bin/phpurs.js`, the runner's output/cache directories,
+`.tmp-home` and `.tmp-cache`).
 `npm run clean -- --dry-run` lists the targets without deleting anything. No
 target outside the repository is accepted.
 
 ## Generated outputs
 
-- `output/`, `.spago/`, `.purmeta/`, caches and `bin/phpurs.js` are ignored.
+- `output/`, `.spago/`, `.purmeta/`, caches and both compiler binaries are ignored.
 - The npm package is filtered by `.npmignore`; do not reintroduce audits, tests
   or caches there.
 - Historical audits stay in `audit/` and are indexed by `audit/README.md`.

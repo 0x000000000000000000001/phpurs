@@ -1,12 +1,12 @@
 # Working on the compiler
 
-The backend is a PureScript program compiled to JavaScript and run by Node.js.
-The programs it translates are compiled to enriched CoreFn by the TAST fork.
+The backend is a PureScript program with native Go and Node.js hosts. Both
+accept PureScript sources through embedded mu or pre-generated TAST files.
 This page is the hub; the detailed contracts live in the pages below.
 
 | Page | Contents |
 | --- | --- |
-| [pipeline.md](compiler/pipeline.md) | Two compiler roles, architecture, pass order and the generated source map |
+| [pipeline.md](compiler/pipeline.md) | Compiler hosts, input selection, pass order and the generated source map |
 | [passes.md](compiler/passes.md) | Contract cards for the eleven local passes |
 | [lowering.md](compiler/lowering.md) | Expression translation and PHP AST traversal contracts |
 | [printing.md](compiler/printing.md) | Expression, declaration and module printing |
@@ -16,19 +16,14 @@ This page is the hub; the detailed contracts live in the pages below.
 
 ## Build and run
 
-- **Build phpurs:** `npm run build` compiles `src` into `output` and bundles
-  `Main` into `bin/phpurs.js` with the toolchain identity and module cache.
-- **Build a PHP program:** put the TAST-capable `purs` on `PATH`, then run the
-  application's Spago build. Its `corefn.json` must include `dataDecls`,
-  `classDecls` and `typeTable`.
+Use `npm run build` for the Node.js host or `npm run build:native` for the
+native executable. The [development guide](development.md#compiler-hosts) describes
+checkout preparation, prerequisites and host selection.
 
-Keep npm's local compiler selection scoped to the host build. Exporting this
-checkout's `node_modules/.bin` into the application environment selects the
-wrong `purs` for PHP generation.
-
-The local optimizer dependency and sibling layout are described in the
-[README](../README.md#development) and
-[development.md](development.md).
+In an application, `phpurs --spago --main Main` compiles sources through mu;
+`phpurs --from-corefn --main Main` reads existing TAST files. See
+[compiler hosts and application inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs)
+for the automatic selection rules and the separate TAST-fork path.
 
 ## Validation commands
 

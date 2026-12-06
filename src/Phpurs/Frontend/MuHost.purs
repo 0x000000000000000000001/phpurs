@@ -1,3 +1,4 @@
+-- | Host services and native acceleration hooks used by the embedded Mu frontend.
 module Phpurs.Frontend.MuHost
   ( muHost
   , perfOps
@@ -61,7 +62,15 @@ foreign import mkdirAll :: String -> Effect WriteResult
 foreign import packExistingKeys :: String -> Effect (Array String)
 foreign import readPackEntries :: String -> Array String -> Effect (Array ReadFileItem)
 foreign import writePackEntries :: String -> Boolean -> Array WriteFileItem -> Effect WriteResult
-foreign import writeColdCache :: String -> String -> Array String -> Array String -> Array String -> Array String -> Effect WriteResult
+foreign import writeColdCache
+  :: String
+  -> String
+  -> Array String
+  -> Array String
+  -> Array String
+  -> Array String
+  -> Effect WriteResult
+
 foreign import startAsyncOutputWriter :: String -> Effect Int
 foreign import enqueueOutputFile :: Int -> String -> String -> String
 foreign import flushAsyncOutputWriter :: forall a. a -> Effect WriteResult
@@ -78,6 +87,7 @@ foreign import runDag
   -> (res -> env -> env)
   -> (res -> Boolean)
   -> Array res
+
 foreign import printLine :: String -> Effect Unit
 foreign import printErrLine :: String -> Effect Unit
 foreign import printCompiledSummary :: String -> Boolean -> Array String -> Effect Unit
@@ -107,23 +117,31 @@ foreign import computeAncestors :: Array Int -> Array Int -> Array Int -> Array 
 
 parseNumber :: String -> Maybe Number
 parseNumber s =
-  let res = parseNumberImpl s
-  in if res.ok then Just res.value else Nothing
+  let
+    res = parseNumberImpl s
+  in
+    if res.ok then Just res.value else Nothing
 
 parseHexInt :: String -> Maybe Int
 parseHexInt s =
-  let res = parseHexIntImpl s
-  in if res.ok then Just res.value else Nothing
+  let
+    res = parseHexIntImpl s
+  in
+    if res.ok then Just res.value else Nothing
 
 newPtrMemo :: Int -> PtrMemo
 newPtrMemo capHint =
-  let m = newNativePtrMemo capHint
-  in PtrMemo (\f x -> nativePtrMemoApply m f x)
+  let
+    m = newNativePtrMemo capHint
+  in
+    PtrMemo (\f x -> nativePtrMemoApply m f x)
 
 newStrInterner :: Int -> StrInterner
 newStrInterner capHint =
-  let m = newNativeStrInterner capHint
-  in StrInterner (\s -> nativeStrIntern m s)
+  let
+    m = newNativeStrInterner capHint
+  in
+    StrInterner (\s -> nativeStrIntern m s)
 
 -- | Go/JS-accelerated `MuPerfOps` owned by `phpurs` (zero FFI dependency inside `mu`).
 perfOps :: MuPerfOps
@@ -140,7 +158,8 @@ perfOps =
   , parseHexInt: \s -> parseHexInt s
   , charFromCode: \c -> charFromCode c
   , mkCodePointSource: \s ->
-      let ncp = newNativeCodePoints s
+      let
+        ncp = newNativeCodePoints s
       in
         { cps: nativeCodePointsArray ncp
         , slice: \start end -> nativeCodePointsSlice ncp start end

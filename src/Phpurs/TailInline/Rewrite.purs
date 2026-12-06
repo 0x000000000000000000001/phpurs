@@ -11,9 +11,7 @@ import Prelude
 import Data.Array as Array
 import Data.Foldable (foldMap, foldr)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
-import Data.String as String
-import Data.Tuple (Tuple(..))
+import Data.Maybe (Maybe(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (mapBlocks)
 import Phpurs.TailInline.Proof (capturedNames, nodes, readNames, returnLabels)

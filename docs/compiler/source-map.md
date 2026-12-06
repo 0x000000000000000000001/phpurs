@@ -6,6 +6,8 @@ hand; `npm run check:source-map` fails when this page is stale.
 | Module | Responsibility |
 | --- | --- |
 | [`Main`](../../src/Main.purs) | Load typed modules, invoke the optimizer and coordinate PHP file emission. |
+| [`Main.Generate`](../../src/Main/Generate.purs) | Restore cached modules or optimize, translate and publish fresh PHP modules. |
+| [`Main.Inputs`](../../src/Main/Inputs.purs) | Select the typed frontend and retain input fingerprints for the PHP cache. |
 | [`Main.Options`](../../src/Main/Options.purs) | Parsed build options shared by the Main orchestration. |
 | [`Main.Outputs`](../../src/Main/Outputs.purs) | Final PHP output emission: entrypoints, bundles, runtime, Composer and bounded cleanup of obsolete owned files. |
 | [`Main.Prepare`](../../src/Main/Prepare.purs) | Capture FFI inputs, resolve package roots, build callback evidence and prepare the persistent cache for one build. |
@@ -20,7 +22,7 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.ArrayRefs.Rebuild`](../../src/Phpurs/ArrayRefs/Rebuild.purs) | Rewrite owned-node rebuilds into in-place field writes. |
 | [`Phpurs.ArrayRefs.Support`](../../src/Phpurs/ArrayRefs/Support.purs) | Small PHP-AST helpers shared by ownership analysis and rebuild rewriting. |
 | [`Phpurs.AstMetrics`](../../src/Phpurs/AstMetrics.purs) | Count occurrences in the optimized expression tree, including Typed and TypeApp wrappers, but excluding type metadata and binding/group wrappers. |
-| [`Phpurs.Budget`](../../src/Phpurs/Budget.purs) | Safety valves shared by the local passes. |
+| [`Phpurs.Budget`](../../src/Phpurs/Budget.purs) | Shared work bounds and allocation capacities. |
 | [`Phpurs.BuildCache`](../../src/Phpurs/BuildCache.purs) | Connect a complete captured key plan to the optional module-state store. |
 | [`Phpurs.BuildInputs`](../../src/Phpurs/BuildInputs.purs) | Capture each input once: the key and decoder/codegen consume the same bytes. |
 | [`Phpurs.BuildProfile`](../../src/Phpurs/BuildProfile.purs) | Invocation-local, observational timings. |
@@ -52,6 +54,10 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.FileEmission`](../../src/Phpurs/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
 | [`Phpurs.ForeignTraversals`](../../src/Phpurs/ForeignTraversals.purs) | Exact contracts for the PHP traversal bodies consumed by ArrayCallbacks. |
 | [`Phpurs.FreeVars`](../../src/Phpurs/FreeVars.purs) | Reuse exact scope-aware results for immutable TcoExpr nodes. |
+| [`Phpurs.Frontend.Compile`](../../src/Phpurs/Frontend/Compile.purs) | Discover, compile and restore typed source modules for the PHP backend. |
+| [`Phpurs.Frontend.MuBridge`](../../src/Phpurs/Frontend/MuBridge.purs) | Convert Mu typed modules to PBO while retaining shared type metadata. |
+| [`Phpurs.Frontend.MuHost`](../../src/Phpurs/Frontend/MuHost.purs) | Host services and native acceleration hooks used by the embedded Mu frontend. |
+| [`Phpurs.Frontend.SpagoSources`](../../src/Phpurs/Frontend/SpagoSources.purs) | Resolve source files, FFI package roots and warning settings from Spago metadata. |
 | [`Phpurs.GenNativeForeign`](../../src/Phpurs/GenNativeForeign.purs) | Prepare a module's foreign exports and their public PHP calling wrappers. |
 | [`Phpurs.Metrics`](../../src/Phpurs/Metrics.purs) | Measure named build phases and return the measured result. |
 | [`Phpurs.ModuleCache`](../../src/Phpurs/ModuleCache.purs) | Optional, versioned storage. |

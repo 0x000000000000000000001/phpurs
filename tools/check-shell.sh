@@ -6,10 +6,11 @@ set -euo pipefail
 # silently skipping the static analysis.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 files=()
-for file in "$root"/bin/*; do
+for file in "$root"/bin/* "$root"/tools/*.sh; do
   [ -f "$file" ] || continue
+  [[ "$(head -c 2 "$file")" == '#!' ]] || continue
   case "$(head -n 1 "$file")" in
-    *bash* | *sh*) files+=("$file") ;;
+    \#!*bash* | \#!*sh) files+=("$file") ;;
   esac
 done
 

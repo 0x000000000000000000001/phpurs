@@ -73,12 +73,17 @@ function inputModule(name, modulePath, foreign, imports = []) {
 }
 
 function invokeBuild(root, args, failure = null) {
-  return spawnSync(process.execPath, ['--input-type=module', '--eval', runMain, '--', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: { ...process.env, PHPURS_TEST_IO_ERROR: JSON.stringify(failure) },
-  });
+  // --eval omits the script entry in process.argv; mirror a real CLI launch.
+  return spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', runMain, '--', 'phpurs', ...args],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, PHPURS_TEST_IO_ERROR: JSON.stringify(failure) },
+    },
+  );
 }
 
 function build(root, args) {

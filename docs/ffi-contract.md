@@ -76,3 +76,10 @@ best-effort basis only: loop-generated tables, aliases and partial fragments
 keep runtime demand-driven diagnostics, and extra helper exports are allowed.
 A missing key therefore still reports `Missing PHP FFI export:
 <Module>.<name>` when the wrapper is first demanded.
+
+Generated wrappers support partial application. Once the declared arguments
+are supplied, they call the FFI export once and adapt its result according to
+the foreign return type. If a polymorphic result is a function, the wrapper
+then forwards any extra arguments to that function. Returned effects remain
+deferred until invoked. This compiler calling convention leaves the strict
+arity check of `phpurs_apply` unchanged.

@@ -83,7 +83,7 @@ option and an explicit `vendor/autoload.php` generate different fallback code in
 `EntryPoint`. The key preserves that distinction and does not normalize those
 paths. Ordered FFI roots are also preserved.
 
-With today's `Main.loadDirectives`, the initial directive input is the UTF-8
+`Main.Prepare` loads PBO's directives; the initial directive input is the UTF-8
 `defaultDirectives` string. If a future caller combines directive sources, their
 ordered, unambiguously framed contents must all participate. Module-local
 directives are already part of each raw CoreFn fingerprint. Compiler-provided

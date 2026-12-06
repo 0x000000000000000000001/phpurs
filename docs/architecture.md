@@ -1,14 +1,17 @@
 # PHPurs backend architecture
 
-PHPurs turns the typed CoreFn (TAST / `tcorefn`) of the PureScript fork,
-optimized by PBO, into PHP, then publishes modules, entrypoints and bundles.
+PHPurs compiles PureScript through the embedded mu frontend, or reads typed
+CoreFn (TAST / `tcorefn`) produced by the PureScript fork. PBO optimizes those
+typed modules before PHPurs publishes PHP modules, entrypoints and bundles.
 This page is the overview; detailed contracts live in `compiler.md`,
 `ffi-boundaries.md` and the audit reports.
 
 ## Pipeline
 
 ```text
-typed TAST / CoreFn (output/*/corefn.json)
+PureScript sources -> embedded mu -> typed modules
+                            or
+TAST / CoreFn files (output/*/corefn.json)
   -> PBO, directives and FFI contracts
   -> optimized BackendModule
   -> CodeGen (TCO analysis, bindings, expressions)
@@ -20,13 +23,20 @@ typed TAST / CoreFn (output/*/corefn.json)
 
 ## Inputs and orchestration
 
-- `Main` loads CoreFn, selects main modules and computes the import closure
-  (`Main.Selection`).
+- `Main` coordinates input loading, preparation, generation and finalization.
+  `Main.Inputs` selects the source frontend or existing TAST files and captures
+  their fingerprints; `Main.Selection` selects main modules and their import
+  closure.
+- `Phpurs.Frontend.Compile` coordinates mu; `SpagoSources` resolves sources from
+  the workspace lockfile, `MuBridge` adapts typed modules to PBO, and `MuHost`
+  supplies the JavaScript/Go host capabilities. The selection rules are in
+  [the pipeline guide](compiler/pipeline.md#compiler-hosts-and-application-inputs).
 - `Main.Options` normalizes flags and budgets.
 - `Main.Prepare` resolves Spago/FFI roots, captures FFI sources, prepares
   callbacks and the cache.
-- PBO (`buildModules`) optimizes the selected modules and returns
-  `BackendModule` values.
+- `Main.Generate` connects PBO's `buildModules` hooks to module restoration,
+  PHP translation, publication and cache writes. PBO returns optimized
+  `BackendModule` values for modules that need generation.
 
 ## PHP generation
 

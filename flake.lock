@@ -74,6 +74,23 @@
         "type": "github"
       }
     },
+    "mu": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796512649,
+        "narHash": "sha256-6P6fwKhitiYKGTYAojRAbCoDDscPL6ZiI1+noXJtoGQ=",
+        "owner": "0x000000000000000000001",
+        "repo": "mu",
+        "rev": "7e4a1186bf9bca8355ffb62f7c7960438e5f323a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "0x000000000000000000001",
+        "repo": "mu",
+        "rev": "7e4a1186bf9bca8355ffb62f7c7960438e5f323a",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1784555310,
@@ -93,17 +110,17 @@
     "pbo": {
       "flake": false,
       "locked": {
-        "lastModified": 1792753861,
-        "narHash": "sha256-pEXuSsBEtS0jhGGuHXR9PYkn54peMITiIxRnAVjCc9k=",
+        "lastModified": 1796513394,
+        "narHash": "sha256-aWbjwvndNu3J19+UdAdJYWEWglIXbgVEpb+xn/g9J+I=",
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "ef2fdae421ff998352a77407d861540d6b287928",
+        "rev": "bc0038d62cb0c7c7ad287372350759fca56c1e53",
         "type": "github"
       },
       "original": {
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "ef2fdae421ff998352a77407d861540d6b287928",
+        "rev": "bc0038d62cb0c7c7ad287372350759fca56c1e53",
         "type": "github"
       }
     },
@@ -181,6 +198,7 @@
       "inputs": {
         "flake-compat": "flake-compat",
         "mkSpagoDerivation": "mkSpagoDerivation",
+        "mu": "mu",
         "nixpkgs": "nixpkgs",
         "pbo": "pbo",
         "purescript-overlay": "purescript-overlay",

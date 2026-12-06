@@ -7,11 +7,10 @@ import Prelude
 import Control.Monad.State (State, get, modify_, runState)
 import Control.Monad.State.Trans (runStateT)
 import Data.Array as A
-import Data.Foldable (foldl, foldr)
-import Data.List (List(..))
+import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe, isJust)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
@@ -21,7 +20,7 @@ import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.EnumRegions.Proof (compactLayout, infer, isEnum, scalar)
-import Phpurs.EnumRegions.Types (Constructor, Context, initial, regionNodeCount)
+import Phpurs.EnumRegions.Types (Context, initial, regionNodeCount)
 import Phpurs.NullableConstructors as Nullable
 import Phpurs.Optimize.Names (freshPrefixFor)
 import Phpurs.Optimize.NeutralExpr (peel, signature)
@@ -33,7 +32,6 @@ import PureScript.Backend.Optimizer.CoreFn
   , ExprType(..)
   , Ident(..)
   , Literal(..)
-  , ModuleName
   , ProperName(..)
   , Qualified(..)
   )
@@ -45,8 +43,6 @@ import PureScript.Backend.Optimizer.Syntax
   , BackendOperator2(..)
   , BackendOperatorOrd(..)
   , BackendSyntax(..)
-  , Level
-  , Pair(..)
   )
 import PureScript.Backend.Optimizer.Syntax as Syn
 

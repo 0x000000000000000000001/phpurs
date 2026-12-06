@@ -17,9 +17,13 @@ phpurs/
   ...
 ```
 
-Build the compiler with `npm run build` in its checkout. Application and library
-tests require the TAST-capable `purs` fork on `PATH`, Spago, and PHP 8.4 or newer.
-The compiler's npm dependencies select its separate host compiler. See the
+Build the compiler with `npm run build:native` (autonomous native binary) or
+`npm run build` (Node.js host) in its checkout. Standalone applications can
+compile directly through embedded `mu` without `purs` or Node.js (see the
+[README](../README.md)); the sibling library `bin/test` and `bin/modtest`
+runners currently use `spago build --pure` with the TAST-capable `purs` fork on
+`PATH`, Spago, and PHP 8.4 or newer. The compiler's npm dependencies select its
+separate host compiler. See the
 [compiler development guide](development.md).
 
 Install the Composer dependencies declared by each package before its tests.

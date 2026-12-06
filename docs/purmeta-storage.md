@@ -40,7 +40,7 @@ tags, and does not guarantee sharing of reconstructed constructor objects.
 V8 bytes can also differ for equal values. Consequently neither successful
 decoding, byte equality nor matching timestamps establishes cross-build validity.
 The low-level implementation contract is documented in
-`purescript-backend-optimizer-phpurs/docs/purmeta-cache.md`.
+`purescript-backend-optimizer/docs/purmeta-cache.md` in the configured sibling checkout.
 
 ## Invalidation and restoration
 

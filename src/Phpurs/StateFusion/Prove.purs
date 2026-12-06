@@ -16,12 +16,10 @@ import Phpurs.Optimize.NeutralExpr
   ( Binder
   , bounded
   , hasType
-  , int
   , integer
   , isLocalBinder
   , peel
   , require
-  , typed
   )
 import Phpurs.Optimize.ScalarWorker (Step)
 import Phpurs.StateFusion.Types (Builder, Layout)

@@ -33,7 +33,7 @@
     "prepare": "npm run build",
     "prepublishOnly": "npm run check",
     "test:coverage": "c8 --include 'output/Phpurs.*/**/*.js' --reporter=text-summary --reporter=json-summary node --test --test-concurrency=1 tests/codegen/direct/*.mjs tests/codegen/cli/*.mjs tests/codegen/ffi/*.mjs",
-    "test:tast-smoke": "node tools/tast-smoke.mjs"
+    "test:tast-smoke": "node tests/tast/smoke.mjs"
   },
   "dependencies": {
     "esbuild": "^0.28.1",

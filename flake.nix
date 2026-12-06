@@ -18,18 +18,22 @@
     };
 
     # Pure `nix build` for spago projects, driven entirely by spago.lock.
-    # Handles both registry packages (integrity hashes in the lock) and the
-    # git-pinned backend-optimizer fork (locked rev).
+    # Registry packages use the integrity hashes recorded in the lock.
     mkSpagoDerivation = {
       url = "github:jeslie0/mkSpagoDerivation";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.ps-overlay.follows = "purescript-overlay";
     };
 
-    # Local backend source is a relative-path package in spago.lock; supply
-    # the pinned fork so `spago build` can resolve it in the Nix sandbox.
+    # Keep these source dependencies aligned with tools/toolchain.json.
+    # Their local Spago paths are replaced with store paths in the sandbox.
     pbo = {
-      url = "github:0x000000000000000000001/purescript-backend-optimizer/ef2fdae421ff998352a77407d861540d6b287928";
+      url = "github:0x000000000000000000001/purescript-backend-optimizer/bc0038d62cb0c7c7ad287372350759fca56c1e53";
+      flake = false;
+    };
+
+    mu = {
+      url = "github:0x000000000000000000001/mu/7e4a1186bf9bca8355ffb62f7c7960438e5f323a";
       flake = false;
     };
 
@@ -40,7 +44,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, pbo, purs-tast, ... }@inputs:
+  outputs = { self, nixpkgs, pbo, mu, purs-tast, ... }@inputs:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
 
@@ -74,8 +78,9 @@
             spagoLock = ./spago.lock;
 
             preBuild = ''
-              sed -i "s|path: '../../purescript-backend-optimizer-phpurs'|path: '${pbo}'|" spago.yaml
-              sed -i "s|\"path\": \"../../purescript-backend-optimizer-phpurs\"|\"path\": \"${pbo}\"|" spago.lock
+              substituteInPlace spago.yaml spago.lock \
+                --replace-fail '../../purescript-backend-optimizer' '${pbo}' \
+                --replace-fail '../../mu' '${mu}'
             '';
 
             nativeBuildInputs = [
@@ -85,19 +90,14 @@
               pkgs.makeWrapper
             ];
 
-            # Mirror tools/bundle.mjs with the Nix esbuild: the npm wrapper
-            # embeds the CJS bundle and installs a tiny launcher. This avoids
-            # purs-backend-es output, which crashes on this compiler/Node pair.
+            # Bundle with Nix's esbuild without installing npm dependencies.
             buildPhase = ''
-              runHook preBuild
               spago build
               ${pkgs.esbuild}/bin/esbuild output/Main/index.js \
                 --bundle --platform=node --format=cjs --outfile=phpurs-backend.cjs
-              runHook postBuild
             '';
 
             installPhase = ''
-              runHook preInstall
               mkdir -p $out/libexec/phpurs $out/bin
               cp phpurs-backend.cjs $out/libexec/phpurs/phpurs-backend.cjs
               cat > $out/libexec/phpurs/phpurs.js <<'EOF'
@@ -105,8 +105,8 @@
               require('./phpurs-backend.cjs').main();
               EOF
               makeWrapper ${pkgs.nodejs-slim}/bin/node $out/bin/phpurs \
+                --add-flags "--stack-size=4096 --expose-gc" \
                 --add-flags "$out/libexec/phpurs/phpurs.js"
-              runHook postInstall
             '';
 
             meta = {
@@ -141,16 +141,15 @@
         {
           build = self.packages.${system}.default;
 
-          # The compiler run outside a spago project must fail gracefully
-          # rather than crash the wrapper: nonzero exit, complaining about
-          # the missing output/ directory. This asserts the node wrapper,
-          # the slim runtime, and the bundle are all wired correctly.
+          # Exercise both CLI parsing and a missing typed CoreFn input.
           smoke = pkgs.runCommand "phpurs-smoke" { } ''
-            if ${self.packages.${system}.default}/bin/phpurs 2> err.log; then
-              echo "expected nonzero exit outside a project" >&2
+            ${self.packages.${system}.default}/bin/phpurs --help > help.log
+            grep -q 'Usage:' help.log
+            if ${self.packages.${system}.default}/bin/phpurs --from-corefn --output missing-corefn 2> err.log; then
+              echo "expected nonzero exit for missing typed CoreFn input" >&2
               exit 1
             fi
-            grep -q "output" err.log
+            grep -q 'missing-corefn' err.log
             touch $out
           '';
         });

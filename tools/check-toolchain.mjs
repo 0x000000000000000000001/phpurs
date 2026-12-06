@@ -1,40 +1,61 @@
-// Verify that the optimizer checkout matches the revision pinned for this
-// compiler. A build against another PBO revision is not the reviewed toolchain.
+// Verify the source dependencies used by both the JS and native hosts.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const config = JSON.parse(fs.readFileSync(path.join(root, 'tools', 'toolchain.json'), 'utf8'));
-const expected = config.pbo.revision;
-const checkout = path.resolve(root, config.pbo.path);
+const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/toolchain.json'), 'utf8'));
+const spago = fs.readFileSync(path.join(root, 'spago.yaml'), 'utf8');
+const flake = fs.readFileSync(path.join(root, 'flake.nix'), 'utf8');
+const flakeLock = JSON.parse(fs.readFileSync(path.join(root, 'flake.lock'), 'utf8'));
+const workflow = fs.readFileSync(path.join(root, '.github/workflows/check.yml'), 'utf8');
+const ciRevisions = new Map(
+  [...workflow.matchAll(/repository: ([^\r\n]+)\r?\n\s+ref: ([^\r\n]+)/g)].map((match) => [
+    match[1].trim(),
+    match[2].trim(),
+  ]),
+);
+const declaredPaths = new Map(
+  [...spago.matchAll(/^    ([a-z0-9-]+):\r?\n      path: ['"]?([^'"\r\n]+)['"]?\s*$/gm)].map(
+    (match) => [match[1], match[2].trim()],
+  ),
+);
 const errors = [];
-
-if (!fs.existsSync(checkout)) {
-  errors.push(
-    `${config.pbo.path} is missing; clone ${config.pbo.repository} there or run ./bin/setup`,
-  );
-} else {
-  const actual = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
-    encoding: 'utf8',
-  }).trim();
-  if (!actual.startsWith(expected)) {
-    errors.push(
-      `PBO checkout is at ${actual.slice(0, 12)}, expected ${expected.slice(0, 12)}; ` +
-        'update tools/toolchain.json with the reviewed revision',
-    );
+for (const [name, dependency] of Object.entries(config)) {
+  const checkout = path.resolve(root, dependency.path);
+  if (!fs.existsSync(checkout)) {
+    errors.push(`${dependency.path} is missing; run ./bin/setup`);
+  } else {
+    const actual = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+    }).trim();
+    if (actual !== dependency.revision) {
+      errors.push(
+        `${name} checkout is at ${actual.slice(0, 12)}, expected ${dependency.revision.slice(0, 12)}; update tools/toolchain.json with the reviewed revision`,
+      );
+    }
+  }
+  if (declaredPaths.get(dependency.package) !== dependency.path) {
+    errors.push(`spago.yaml does not point ${dependency.package} at ${dependency.path}`);
+  }
+  const locked = flakeLock.nodes[name]?.locked;
+  if (
+    locked?.rev !== dependency.revision ||
+    `${locked?.owner}/${locked?.repo}` !== dependency.repository ||
+    !flake.includes(`"github:${dependency.repository}/${dependency.revision}"`)
+  ) {
+    errors.push(`flake.nix and flake.lock must pin ${name} to the reviewed toolchain revision`);
+  }
+  if (ciRevisions.get(dependency.repository) !== dependency.revision) {
+    errors.push(`.github/workflows/check.yml must pin ${name} to the reviewed toolchain revision`);
   }
 }
-
-const spago = fs.readFileSync(path.join(root, 'spago.yaml'), 'utf8');
-if (!spago.includes(`path: '${config.pbo.path}'`)) {
-  errors.push(`spago.yaml does not point backend-optimizer at ${config.pbo.path}`);
-}
-
 if (errors.length > 0) {
   for (const error of errors) console.error(`toolchain: ${error}`);
   process.exitCode = 1;
 } else {
-  console.log(`Toolchain: PBO ${expected.slice(0, 12)} at ${config.pbo.path}`);
+  for (const [name, dependency] of Object.entries(config)) {
+    console.log(`Toolchain: ${name} ${dependency.revision.slice(0, 12)} at ${dependency.path}`);
+  }
 }

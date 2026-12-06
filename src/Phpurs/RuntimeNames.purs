@@ -10,7 +10,6 @@ module Phpurs.RuntimeNames
   , phpursNonCancellable
   , phpursRecordGet
   , phpursRoot
-  , phpursRootConst
   , phpursVariantTag
   , phpursVariantValue
   , promiseMap
@@ -27,9 +26,6 @@ import Prelude
 -- | Generated-output root, resolved once from the runtime file.
 phpursRoot :: String
 phpursRoot = "phpurs_root"
-
-phpursRootConst :: String
-phpursRootConst = "PHPURS_ROOT"
 
 phpursAffFromOperation :: String
 phpursAffFromOperation = "phpurs_aff_from_operation"

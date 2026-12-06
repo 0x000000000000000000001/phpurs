@@ -1,3 +1,4 @@
+-- | Convert Mu typed modules to PBO while retaining shared type metadata.
 module Phpurs.Frontend.MuBridge
   ( muModuleToCoreFn
   ) where
@@ -10,8 +11,9 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.Frontend.MuHost as Host
-import Mu.Api (ptrMemoApply)
+import Mu.Api (PtrMemo, ptrMemoApply)
 import Mu.CoreFn.Types as Mu
 import PureScript.Backend.Optimizer.CoreFn as Pbo
 
@@ -26,36 +28,7 @@ import PureScript.Backend.Optimizer.CoreFn as Pbo
 muModuleToCoreFn :: Mu.Module -> Pbo.Module Pbo.Ann
 muModuleToCoreFn mod =
   let
-    tyMemo = Host.newPtrMemo 256
-
-    convType :: Mu.CoreFnType -> Pbo.ExprType
-    convType t = case t of
-      Mu.CFInt -> Pbo.Int
-      Mu.CFNumber -> Pbo.Number
-      Mu.CFString -> Pbo.String
-      Mu.CFBoolean -> Pbo.Boolean
-      Mu.CFChar -> Pbo.Char
-      Mu.CFUnit -> Pbo.Unit
-      Mu.CFAny -> Pbo.Any
-      Mu.CFTypeLevelString s -> Pbo.TypeLevelString s
-      Mu.CFTypeVar v -> Pbo.TypeVar v
-      _ -> ptrMemoApply tyMemo convTypeCompound t
-
-    convTypeCompound :: Mu.CoreFnType -> Pbo.ExprType
-    convTypeCompound = case _ of
-      Mu.CFArray t -> Pbo.Array (convType t)
-      Mu.CFAdt parts args -> Pbo.ADT (String.joinWith "." parts) parts (map convType args)
-      Mu.CFTypeApp c args -> Pbo.TypeApp (convType c) (map convType args)
-      Mu.CFFunc args ret -> Pbo.Func (map convType args) (convType ret)
-      Mu.CFRow fields mbTail ->
-        Pbo.Row (map (\(Tuple lbl t) -> Tuple lbl (convType t)) fields) (map convType mbTail)
-      Mu.CFRecord inner -> Pbo.Record (convType inner)
-      Mu.CFForAll vars body -> Pbo.ForAll vars (convType body)
-      Mu.CFConstrainedType constraints body ->
-        Pbo.ConstrainedType
-          (map (\(Tuple cls args) -> Tuple cls (map convType args)) constraints)
-          (convType body)
-      other -> convType other
+    convType = typeConverter (Host.newPtrMemo Budget.typeMemoCapacity)
 
     modName = convModName mod.moduleName
     span =
@@ -64,13 +37,16 @@ muModuleToCoreFn mod =
       , end: mod.sourceSpan.end
       }
     imports =
-      map (\(Tuple ann mn) -> Pbo.Import (convAnn convType modName ann) (convModName mn)) mod.imports
+      map (\(Tuple ann mn) -> Pbo.Import (convAnn convType modName ann) (convModName mn))
+        mod.imports
     exports = map Pbo.Ident mod.exports
     reExports =
       Array.concatMap
-        (\(Tuple mn names) ->
-          let pmn = convModName mn
-          in map (\n -> Pbo.ReExport pmn (Pbo.Ident n)) names
+        ( \(Tuple mn names) ->
+            let
+              pmn = convModName mn
+            in
+              map (\n -> Pbo.ReExport pmn (Pbo.Ident n)) names
         )
         mod.reExports
     dataDecls = map (convDataDecl convType) mod.dataDecls
@@ -94,6 +70,39 @@ muModuleToCoreFn mod =
       , comments: []
       }
 
+-- | Share converted type nodes within one module, including recursive conversions.
+typeConverter :: PtrMemo -> Mu.CoreFnType -> Pbo.ExprType
+typeConverter tyMemo = convType
+  where
+  convType :: Mu.CoreFnType -> Pbo.ExprType
+  convType t = case t of
+    Mu.CFInt -> Pbo.Int
+    Mu.CFNumber -> Pbo.Number
+    Mu.CFString -> Pbo.String
+    Mu.CFBoolean -> Pbo.Boolean
+    Mu.CFChar -> Pbo.Char
+    Mu.CFUnit -> Pbo.Unit
+    Mu.CFAny -> Pbo.Any
+    Mu.CFTypeLevelString s -> Pbo.TypeLevelString s
+    Mu.CFTypeVar v -> Pbo.TypeVar v
+    _ -> ptrMemoApply tyMemo convTypeCompound t
+
+  convTypeCompound :: Mu.CoreFnType -> Pbo.ExprType
+  convTypeCompound = case _ of
+    Mu.CFArray t -> Pbo.Array (convType t)
+    Mu.CFAdt parts args -> Pbo.ADT (String.joinWith "." parts) parts (map convType args)
+    Mu.CFTypeApp c args -> Pbo.TypeApp (convType c) (map convType args)
+    Mu.CFFunc args ret -> Pbo.Func (map convType args) (convType ret)
+    Mu.CFRow fields mbTail ->
+      Pbo.Row (map (\(Tuple lbl t) -> Tuple lbl (convType t)) fields) (map convType mbTail)
+    Mu.CFRecord inner -> Pbo.Record (convType inner)
+    Mu.CFForAll vars body -> Pbo.ForAll vars (convType body)
+    Mu.CFConstrainedType constraints body ->
+      Pbo.ConstrainedType
+        (map (\(Tuple cls args) -> Tuple cls (map convType args)) constraints)
+        (convType body)
+    other -> convType other
+
 convModName :: Mu.ModuleName -> Pbo.ModuleName
 convModName parts = Pbo.ModuleName (String.joinWith "." parts)
 
@@ -114,18 +123,18 @@ convUsage :: Pbo.ModuleName -> Mu.UsageInfo -> Maybe Pbo.SourceUsage
 convUsage curMod u =
   let
     bu = map
-      (\b ->
-        { binding: Pbo.SourceBindingId { moduleName: curMod, bindingId: b.bindingId }
-        , maxUses: b.maxUses
-        , hasEscapingUseContext: b.hasEscapingUseContext
-        }
+      ( \b ->
+          { binding: Pbo.SourceBindingId { moduleName: curMod, bindingId: b.bindingId }
+          , maxUses: b.maxUses
+          , hasEscapingUseContext: b.hasEscapingUseContext
+          }
       )
       u.bindingUsage
     vu = map
-      (\v ->
-        { binding: Pbo.SourceBindingId { moduleName: curMod, bindingId: v.bindingId }
-        , lastLocalUse: if v.lastLocalUse then Just true else Nothing
-        }
+      ( \v ->
+          { binding: Pbo.SourceBindingId { moduleName: curMod, bindingId: v.bindingId }
+          , lastLocalUse: if v.lastLocalUse then Just true else Nothing
+          }
       )
       u.variableUse
   in
@@ -169,10 +178,16 @@ convClassDecl convType c =
 convBind :: (Mu.CoreFnType -> Pbo.ExprType) -> Pbo.ModuleName -> Mu.Bind -> Pbo.Bind Pbo.Ann
 convBind convType curMod = case _ of
   Mu.NonRec ann ident expr ->
-    Pbo.NonRec (Pbo.Binding (convAnn convType curMod ann) (Pbo.Ident ident) (convExpr convType curMod expr))
+    Pbo.NonRec
+      (Pbo.Binding (convAnn convType curMod ann) (Pbo.Ident ident) (convExpr convType curMod expr))
   Mu.Rec bs ->
     Pbo.Rec
-      (map (\b -> Pbo.Binding (convAnn convType curMod b.ann) (Pbo.Ident b.ident) (convExpr convType curMod b.expr)) bs)
+      ( map
+          ( \b -> Pbo.Binding (convAnn convType curMod b.ann) (Pbo.Ident b.ident)
+              (convExpr convType curMod b.expr)
+          )
+          bs
+      )
 
 convExpr :: (Mu.CoreFnType -> Pbo.ExprType) -> Pbo.ModuleName -> Mu.Expr -> Pbo.Expr Pbo.Ann
 convExpr convType curMod = go
@@ -183,7 +198,9 @@ convExpr convType curMod = go
     Mu.Literal ann lit ->
       Pbo.ExprLit (convAnn convType curMod ann) (convLit go lit)
     Mu.Constructor ann typeName ctorName fields ->
-      Pbo.ExprConstructor (convAnn convType curMod ann) (Pbo.ProperName typeName) (Pbo.Ident ctorName) fields
+      Pbo.ExprConstructor (convAnn convType curMod ann) (Pbo.ProperName typeName)
+        (Pbo.Ident ctorName)
+        fields
     Mu.Accessor ann field expr ->
       Pbo.ExprAccessor (convAnn convType curMod ann) (go expr) field
     Mu.ObjectUpdate ann expr _ upds ->
@@ -200,7 +217,11 @@ convExpr convType curMod = go
     Mu.Let ann binds body ->
       Pbo.ExprLet (convAnn convType curMod ann) (map (convBind convType curMod) binds) (go body)
 
-convAlt :: (Mu.CoreFnType -> Pbo.ExprType) -> Pbo.ModuleName -> Mu.CaseAlternative -> Pbo.CaseAlternative Pbo.Ann
+convAlt
+  :: (Mu.CoreFnType -> Pbo.ExprType)
+  -> Pbo.ModuleName
+  -> Mu.CaseAlternative
+  -> Pbo.CaseAlternative Pbo.Ann
 convAlt convType curMod (Mu.CaseAlternative binders res) =
   Pbo.CaseAlternative
     (map (convBinder convType curMod) binders)
@@ -208,7 +229,10 @@ convAlt convType curMod (Mu.CaseAlternative binders res) =
       Right expr -> Pbo.Unconditional (convExpr convType curMod expr)
       Left guards ->
         Pbo.Guarded
-          (map (\(Tuple g e) -> Pbo.Guard (convExpr convType curMod g) (convExpr convType curMod e)) guards)
+          ( map
+              (\(Tuple g e) -> Pbo.Guard (convExpr convType curMod g) (convExpr convType curMod e))
+              guards
+          )
 
 convBinder :: (Mu.CoreFnType -> Pbo.ExprType) -> Pbo.ModuleName -> Mu.Binder -> Pbo.Binder Pbo.Ann
 convBinder convType curMod = go

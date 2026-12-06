@@ -24,7 +24,7 @@ function majDemo_add(int $v0, $v1 = null): int|\Closure {
   global $ffi_Demo;
   $f = (\array_key_exists("add", $ffi_Demo) ? $ffi_Demo["add"] : (throw new \RuntimeException("Missing PHP FFI export: Demo.add")));
   $__ret = $f($v0, $v1);
-  return $__ret;
+  return 2 < $__num ? $__ret(...\array_slice(\func_get_args(), 2)) : $__ret;
 }
 $GLOBALS['Demo_add'] = __NAMESPACE__ . '\\majDemo_add';
 

@@ -29,10 +29,12 @@ is the project overview; `todo.md` is the maintainer's working backlog (French).
 - [Build profile](build-profile.md) — phase spans and JSON output.
 - [Purmeta profile](purmeta-profile.md) — PBO cache diagnostics.
 - [Purmeta storage](purmeta-storage.md) — `.purmeta` format and invalidation.
+- [Optimizer diagnostics](optimizer-diagnostics.md) — rewrite limits, progress and failing modules.
 
 ## FFI and decisions
 
-- [FFI boundaries](ffi-boundaries.md) — JavaScript modules called by the compiler.
+- [PHP runtime ABI](ffi-contract.md) — PHP fragments, exports, representations and effects.
+- [Compiler FFI boundaries](ffi-boundaries.md) — system access and host primitives.
 - [Decision records](decisions/README.md) — ADR-001 to ADR-007.
 
 ## Tests and history

@@ -32,11 +32,10 @@ npm run check:commit -- "feat(ast): describe the change"
 
 ## Accepted size exceptions
 
-No module exceeds 400 lines since the `CodeGen/Expr` split (M3-01) on
-2026-10-31. The remaining function exceptions are listed with their current
-size in `tools/conventions-baseline.json`; the largest are
-`Statements.translateLetRec` (72), `Statements.translateBranch` (69) and
-`Update.tryFusedUpdate` (68).
+`tools/conventions-baseline.json` is the authoritative list of accepted module
+and function exceptions, with their reviewed size. Keep the numbers there so
+source changes do not leave a second inventory stale. The convention check
+rejects growth and asks for an obsolete exception to be removed after a split.
 
 ## Names
 
@@ -81,8 +80,7 @@ size in `tools/conventions-baseline.json`; the largest are
 ## Documentation
 
 - `README.md` and `docs/` are English; `todo.md` is the French working backlog.
-- Every maintained page is linked from `docs/index.md` once the M5-02 split
-  lands. Links and anchors must resolve (`npm run check:docs`).
+- Every maintained page is linked from `docs/index.md` or its topic index. Links and anchors must resolve (`npm run check:docs`).
 - Per-pass contracts live in `docs/compiler/passes.md`; decisions live in
   `docs/decisions/`.
 - `docs/compiler.md` is a hub of at most 250 lines; details move under

@@ -17,6 +17,7 @@ function fixture(t, configuration = 'regular') {
   const calls = path.join(root, 'calls');
   for (const directory of [
     path.join(compiler, 'bin'),
+    path.join(compiler, 'tools'),
     path.join(compiler, 'output'),
     path.join(library, 'output'),
     path.join(library, '.spago'),
@@ -29,6 +30,10 @@ function fixture(t, configuration = 'regular') {
   fs.copyFileSync(
     new URL('../../../bin/test-package', import.meta.url),
     path.join(compiler, 'bin/test-package'),
+  );
+  fs.copyFileSync(
+    new URL('../../../tools/check-tast.mjs', import.meta.url),
+    path.join(compiler, 'tools/check-tast.mjs'),
   );
   const originalConfig = 'package:\n  name: original-config\n';
   fs.writeFileSync(path.join(library, 'spago.php.yaml'), 'package:\n  name: php-config\n');
@@ -175,7 +180,7 @@ test('package runner: builds with --pure and clears only its package output', (t
   assert.match(result.stdout, /Tests passed: phpurs-example/);
   assert.deepEqual(result.calls, [
     { stage: 'spago', cwd: library, args: 'build --pure' },
-    { stage: 'phpurs', cwd: library, args: '--main Test.Main' },
+    { stage: 'phpurs', cwd: library, args: '--from-corefn --main Test.Main' },
     {
       stage: 'php:main.mod.php',
       cwd: library,

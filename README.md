@@ -27,12 +27,22 @@ It emits typed **PHP 8.4+** modules (or a single-file bundle), collects Composer
 
 ## Quick start
 
-Build `phpurs` from source (requires [`gopurs`](https://github.com/0x000000000000000000001/gopurs) and Go for the native binary, or use Nix / Node.js):
+Build `phpurs` from source. The native build requires a current
+[`gopurs`](https://github.com/0x000000000000000000001/gopurs), its library
+checkouts and Go. Initial setup installs the shared PBO/mu sources and the
+Spago dependencies:
 
 ```bash
 git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs
-bash tools/build-native.sh   # Builds bin/phpurs-native (add bin/ to your PATH)
+./bin/setup
+npm ci                      # Also builds the optional Node.js host
+npm run check:toolchain
+npm run build:native        # Builds bin/phpurs-native; add bin/ to your PATH
 ```
+
+Once dependencies are available, the native build and application compilation
+run without Node.js or `purs`. See [development](docs/development.md) for
+checkout locations and build options.
 
 In an existing [Spago](https://github.com/purescript/spago) project (using `phpurs-*` ports in `spago.lock` or local `path:` overrides):
 
@@ -56,7 +66,7 @@ phpurs --main Main --autoload-path vendor/autoload.php
 # Compile from pre-generated TAST CoreFn instead of embedded mu
 phpurs --from-corefn --main Main
 
-# Build or run via Nix flake (see flake.nix)
+# Build the Node.js host or enter its development shell with Nix
 nix build .#default
 nix develop
 
@@ -125,9 +135,10 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.4 Zend JIT, Node 2
 ## Development
 
 ```bash
-bash tools/build-native.sh   # Rebuild the native binary (mu + PBO + phpurs via gopurs)
-npm ci                       # Or build the JS host (bin/phpurs.js)
-npm run check                # Run format, docs, golden, and codegen checks
+npm run build:native   # Rebuild the native host (mu + PBO + phpurs via gopurs)
+npm run build          # Rebuild the Node.js host (bin/phpurs.js)
+npm run check          # Formatting, structure, docs, build, golden, codegen tests
+npm run test:tast-smoke # Compile and run a fixture with the local TAST fork
 ```
 
 See [development](docs/development.md), [contributing](CONTRIBUTING.md), [conventions](docs/conventions.md), and [PHP libraries](docs/libraries.md).

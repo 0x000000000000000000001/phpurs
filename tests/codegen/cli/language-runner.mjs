@@ -9,11 +9,15 @@ import { temporaryRoot } from '../fixtures/cli.mjs';
 function fixture(t) {
   const root = temporaryRoot(t, 'phpurs-language-runner-');
   const project = path.join(root, 'phpurs');
-  for (const directory of ['bin', 'tests/passing', 'tests/runner']) {
+  for (const directory of ['bin', 'tools', 'tests/passing', 'tests/runner']) {
     fs.mkdirSync(path.join(project, directory), { recursive: true });
   }
   fs.mkdirSync(path.join(root, 'phpurs-prelude'));
   fs.copyFileSync(new URL('../../../bin/test', import.meta.url), path.join(project, 'bin/test'));
+  fs.copyFileSync(
+    new URL('../../../tools/check-tast.mjs', import.meta.url),
+    path.join(project, 'tools/check-tast.mjs'),
+  );
   fs.writeFileSync(path.join(project, 'bin/pkg'), 'CORE_PACKAGES=(prelude)\n');
   for (const name of ['Alpha', 'Beta', '2136']) {
     fs.writeFileSync(path.join(project, `tests/passing/${name}.purs`), `module ${name} where\n`);
@@ -27,12 +31,16 @@ if [[ "\${RUNNER_FAIL:-}" == '${command}' ]]; then
   printf '%s\\n' '${command} failure detail' >&2
   exit 37
 fi
+if [[ '${command}' == spago ]]; then
+  mkdir -p output-test/Main
+  printf '%s\\n' "$RUNNER_CORE_JSON" > output-test/Main/corefn.json
+fi
 `,
       { mode: 0o755 },
     );
   }
   const calls = path.join(root, 'calls');
-  function run(args, fail = '') {
+  function run(args, fail = '', core = { dataDecls: [], classDecls: [] }) {
     fs.writeFileSync(calls, '');
     const result = spawnSync('bash', [path.join(project, 'bin/test'), ...args], {
       cwd: root,
@@ -43,6 +51,7 @@ fi
         PATH: path.join(project, 'bin') + path.delimiter + process.env.PATH,
         RUNNER_CALLS: calls,
         RUNNER_FAIL: fail,
+        RUNNER_CORE_JSON: JSON.stringify(core),
       },
     });
     assert.equal(result.error, undefined);
@@ -116,3 +125,13 @@ test('language runner: clean removes the actual fixture output cache', (t) => {
   assert.equal(fs.existsSync(cache), false);
   assert.deepEqual(result.calls, ['npm', 'spago', 'phpurs', 'php']);
 });
+
+for (const core of [{}, { dataDecls: [] }, { dataDecls: {}, classDecls: [] }]) {
+  test(`language runner: rejects untyped CoreFn ${JSON.stringify(core)} before PHP generation`, (t) => {
+    const { run } = fixture(t);
+    const result = run(['Alpha'], '', core);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Test inputs lack TAST declarations/);
+    assert.deepEqual(result.calls, ['spago']);
+  });
+}

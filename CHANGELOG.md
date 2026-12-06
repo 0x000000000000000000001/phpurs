@@ -9,6 +9,10 @@ section records work that is not published yet.
 
 ### Added
 
+- Autonomous native host (`bin/phpurs-native` via `npm run build:native`) and
+  embedded `mu` PureScript frontend (`Phpurs.Frontend.*`, `--spago`,
+  `--spago-test`, `--sources`, `--from-corefn`, `--emit-tcorefn`,
+  `--json-errors`) for zero-Node.js / zero-`purs` application builds.
 - `Phpurs.Pass`: shared pass guard, binding traversal, scan budget and private
   names; `PartialBindings`, `ThunkFusion`, `StateFusion`,
   `CallbackSpecialization`, `ArrayCallbacks` and `EnumRegions` migrated.

@@ -1,6 +1,6 @@
--- | Safety valves shared by the local passes. They bound the work a pass may
--- | attempt on one module; they are not performance tuning knobs. Change one
--- | together with a boundary test and an entry in `docs/decisions/`.
+-- | Shared work bounds and allocation capacities. Pass bounds are safety valves,
+-- | not performance tuning knobs; change them with a boundary test and a decision
+-- | in `docs/decisions/`. Initial capacities do not limit admitted source programs.
 module Phpurs.Budget
   ( attempts
   , boundedDepth
@@ -32,6 +32,7 @@ module Phpurs.Budget
   , stateFuel
   , successorNodes
   , workerLimit
+  , typeMemoCapacity
   ) where
 
 -- | Binding groups a pass may inspect in a module.
@@ -146,3 +147,7 @@ sizeWidth = 64
 -- | Level bound used by the partial-binding encoding checks.
 levelBound :: Int
 levelBound = 8192
+
+-- | Initial capacity of the per-module Mu type memo; it grows as needed.
+typeMemoCapacity :: Int
+typeMemoCapacity = 256

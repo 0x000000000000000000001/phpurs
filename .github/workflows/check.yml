@@ -24,14 +24,20 @@ jobs:
         with:
           path: phpurs/phpurs
 
-      # Mirror the documented local layout: ../../purescript-backend-optimizer-phpurs
-      # relative to the phpurs checkout, at the revision pinned in tools/toolchain.json.
+      # Mirror the local dependency paths and revisions in tools/toolchain.json.
       - name: Checkout pinned PBO fork
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/purescript-backend-optimizer
-          ref: ef2fdae421ff998352a77407d861540d6b287928
-          path: purescript-backend-optimizer-phpurs
+          ref: bc0038d62cb0c7c7ad287372350759fca56c1e53
+          path: purescript-backend-optimizer
+
+      - name: Checkout pinned mu compiler
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/mu
+          ref: 7e4a1186bf9bca8355ffb62f7c7960438e5f323a
+          path: mu
 
       - name: Checkout phpurs-prelude
         uses: actions/checkout@v4
@@ -121,7 +127,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codegen-tests
-          path: codegen-tests.log
+          path: phpurs/phpurs/codegen-tests.log
           if-no-files-found: ignore
 
       - name: Coverage report (non-blocking)

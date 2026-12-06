@@ -4,24 +4,36 @@ This page covers the two compiler roles, the pipeline overview and the pass
 order. Per-pass contract cards live in [passes.md](passes.md); the generated
 module map is in [source-map.md](source-map.md).
 
-## Two compiler roles
+## Compiler hosts and application inputs
 
-The backend is a PureScript program compiled to JavaScript and run by Node.js.
-The programs it translates are compiled to enriched CoreFn by the TAST fork.
+The compiler is written in PureScript. `npm run build` uses this checkout's
+npm compiler and Spago to produce the Node.js host, `bin/phpurs.js`.
+`npm run build:native` uses gopurs and Go to produce `bin/phpurs-native`.
+The `bin/phpurs` launcher selects the native executable; `PHPURS_JS=1`
+selects Node.js. Both hosts embed mu, PBO and the PHP generator.
 
-- **Build phpurs:** `npm run build` uses the upstream `purescript@0.15.16` and
-  Spago development dependencies in this checkout. It compiles `src` into
-  `output`; `tools/bundle.mjs` packages `Main` into the standalone `bin/phpurs.js`.
-- **Build a PHP program:** put the TAST-capable `purs` on `PATH`, then run the
-  application's Spago build. Its `corefn.json` must include `dataDecls`,
-  `classDecls` and `typeTable`.
+Application input is a separate choice:
 
-Keep npm's local compiler selection scoped to the host build. Exporting this
-checkout's `node_modules/.bin` into the application environment selects the
-wrong `purs` for PHP generation.
+| Invocation | Input |
+| --- | --- |
+| `phpurs --spago --main Main` | Sources resolved from the application's Spago workspace and compiled by embedded mu. |
+| `phpurs --sources 'src/**/*.purs' --main Main` | Explicit sources/globs compiled by mu; repeat `--sources` for dependencies. |
+| `phpurs --from-corefn --main Main` | Existing TAST files under `--output` (default `output`). |
+| `phpurs --main Main` | Uses existing TAST when present; otherwise uses mu when `spago.yaml` exists, or attempts to load existing TAST without a workspace. |
 
-The local optimizer dependency and sibling library layout are described in
-the [README](../../README.md#development).
+`--spago` and explicit `--sources` select mu even when `--from-corefn` is also
+present. `--spago-test` includes test sources; `--emit-tcorefn` also writes TAST
+files from the mu frontend. Run `phpurs --help` for package selection,
+warning/error options and output paths.
+
+The file-based path requires the TAST-capable `purs` fork to compile the
+application first: its `corefn.json` files carry `dataDecls`, `classDecls` and
+`typeTable`. Upstream untyped CoreFn is not a substitute. Keep this checkout's
+npm compiler scoped to the host build; adding `node_modules/.bin` to the
+application's `PATH` can select an upstream compiler instead of the TAST fork.
+
+The [development guide](../development.md) describes the local PBO/mu
+checkouts, native dependencies, build commands and test runners.
 
 ## Architecture
 

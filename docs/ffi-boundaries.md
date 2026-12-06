@@ -1,8 +1,9 @@
-# JavaScript / PureScript FFI boundaries
+# Compiler host FFI boundaries
 
-This page describes the JavaScript modules called by the compiler. Boundaries
-stay thin: data conversion, system access and operations that cannot reasonably
-be expressed in PureScript.
+This page describes the host primitives called by the compiler. JavaScript
+implementations support the Node.js host; adjacent `.go` implementations
+support the native executable. Their PureScript signatures define the shared
+boundary: data conversion, system access and host-specific operations.
 
 ## Principles
 
@@ -32,17 +33,20 @@ The stable runtime contract is in [ffi-contract.md](ffi-contract.md).
 
 | JS module | Wrapper | Inputs / outputs | Errors |
 | --- | --- | --- | --- |
+| `CodeGen/Pipeline.js` | `Phpurs.CodeGen.Pipeline` | Reference identity for pass results | Pure, no errors |
 | `ComposerMerge.js` | `Phpurs.ComposerMerge` | Output directory and package roots; writes the merged manifest | Missing, unreadable or malformed manifests are ignored; write errors propagate |
 | `BuildInputs.js` | `Phpurs.BuildInputs` | Paths, concurrency, missing-file test | No business validation |
 | `BuildProfile.js` | `Phpurs.BuildProfile` | Profile, spans, phases, JSON | A failing action ends the span as failed, then rethrows |
 | `CacheKey.js` | `Phpurs.CacheKey` | Context, inputs, dependencies, keys | `Either String` for invalid cwd/input/dependency |
 | `FileEmission.js` | `Phpurs.FileEmission` | Path, missing-file test | File-system errors propagate |
 | `FreeVars.js` | `Phpurs.FreeVars` | TAST graph memoization | Callback errors propagate |
+| `Frontend/MuHost.js` | `Phpurs.Frontend.MuHost` | mu filesystem, cache, source and host capabilities | Reads/writes return structured results; probes represent unavailable inputs as absent |
 | `Metrics.js` | `Phpurs.Metrics` | Monotonic clock | None |
 | `ModuleCache.js` | `Phpurs.ModuleCache` | Module states, V8 serialization, checksums | `Nothing` on read or `false` on write for invalid data and file-system errors |
 | `OutputManifest.js` | `Phpurs.OutputManifest` | Output tracking, manifest, cleanup | Invalid entries are ignored; file-system errors propagate |
 | `PackagePaths.js` | `Phpurs.PackagePaths` | Spago/FFI directories, candidate paths | File-system errors propagate |
-| `Printer/Expr.js` | `Phpurs.Printer.Expr` | PHP names, escaping, 32-bit integers | Pure, no errors |
+| `Printer/Expr.js` | `Phpurs.Printer.Expr` | PHP escaping and 32-bit integers | Pure, no errors |
+| `Printer/Names.js` | `Phpurs.Printer.Names` | PHP identifier escaping | Pure, no errors |
 | `PurmetaBudget.js` | `Phpurs.PurmetaBudget` | PBO memory budget | `Either String` for a missing/invalid value |
 | `RewriteLimit.js` | `Phpurs.RewriteLimit` | Rewrite limit | `Either String` for a missing/invalid value |
 

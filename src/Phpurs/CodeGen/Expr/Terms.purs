@@ -162,7 +162,9 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case flatFn o
         in
           Just
             { stmts: resArg.stmts <> bindArg.stmts
-                <> [ PhpAssign b0Var (PhpNamedCall "\\ord" [ PhpArrayIndex bindArg.ref (PhpInt 0) ]) ]
+                <>
+                  [ PhpAssign b0Var (PhpNamedCall "\\ord" [ PhpArrayIndex bindArg.ref (PhpInt 0) ])
+                  ]
             , expr: PhpTernary (PhpBinOp "<" (PhpVar b0Var) (PhpInt 128)) (PhpVar b0Var) fallback
             , nextId: bindArg.nextId + 1
             }
@@ -188,7 +190,8 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case flatFn o
           inAscii = PhpBinOp "&&"
             (PhpBinOp ">=" bindArg.ref (PhpInt 0))
             (PhpBinOp "<" bindArg.ref (PhpInt 128))
-          justAscii = PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpNamedCall "\\chr" [ bindArg.ref ] ]
+          justAscii = PhpNew "\\Data\\Maybe\\Data_Maybe_Just"
+            [ PhpNamedCall "\\chr" [ bindArg.ref ] ]
           fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_charmajTomajEnum__phpurs_exact"
             [ bindArg.ref ]
         in
@@ -377,8 +380,10 @@ translateUncurriedIntrinsic translate ctx nextId fn args = case peelFn fn, args 
             { stmts: resXs.stmts <> resI.stmts
                 <> [ PhpAssign xsVar resXs.expr, PhpAssign iVar resI.expr ]
             , expr: PhpTernary inBounds
-                (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar) ])
-                (PhpNew "\\Data\\Maybe\\Data_Maybe_Nothing" [])
+                ( PhpNew "\\Data\\Maybe\\Data_Maybe_Just"
+                    [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar) ]
+                )
+                (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
             , nextId: baseId + 1
             }
   _, _ -> Nothing
@@ -421,7 +426,7 @@ translateUncurriedEffectIntrinsic translate ctx nextId fn args = case peelFn fn,
                 <> [ PhpAssign iVar resI.expr, PhpAssign xsVar resXs.expr ]
             , expr: PhpTernary inBounds
                 (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpArrayIndex arrExpr (PhpVar iVar) ])
-                (PhpNew "\\Data\\Maybe\\Data_Maybe_Nothing" [])
+                (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
             , nextId: baseId + 1
             }
   Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "pokeImpl")), [ i, val, xs ] ->
@@ -444,7 +449,8 @@ translateUncurriedEffectIntrinsic translate ctx nextId fn args = case peelFn fn,
             , PhpAssign xsVar resXs.expr
             , PhpAssign okVar (PhpBoolean false)
             , PhpIf inBounds
-                [ PhpAssignExpr (PhpRaw ("($" <> xsVar <> ")->{'value'}[$" <> iVar <> "]")) resV.expr
+                [ PhpAssignExpr (PhpRaw ("($" <> xsVar <> ")->{'value'}[$" <> iVar <> "]"))
+                    resV.expr
                 , PhpAssign okVar (PhpBoolean true)
                 ]
                 []

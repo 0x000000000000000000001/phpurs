@@ -37,7 +37,8 @@ rootHelpers =
     <> "  function phpurs_abi_version(): int { return PHPURS_ABI_VERSION; }\n"
     <> "}\n"
     <> "if (!function_exists('phpurs_variant_tag')) {\n"
-    <> "  function phpurs_variant_tag($value) { return \\property_exists($value, 'tag') ? $value->tag : $value::TAG; }\n"
+    <>
+      "  function phpurs_variant_tag($value) { return \\property_exists($value, 'tag') ? $value->tag : $value::TAG; }\n"
     <> "}\n"
     <> "if (!function_exists('phpurs_variant_value')) {\n"
     <>

@@ -46,11 +46,11 @@
 - [x] Validé les empreintes SHA-256 exactes sur les 12 modules CoreFn (`diagnostics.py --suite JsonTypedAst --mode pure --processes 3`).
 
 ## Étape 6 — Tests, formatage et régressions généralisées
-- [ ] Ajouter des tests de régression généralisés dans `tests/codegen/direct/general-optimizations.mjs` pour toutes les nouvelles passes Vague 6.
-- [ ] Valider `npm run format:check`, `npm run build` (0 warning), `npm run test:golden` (13/13), `npm run test:codegen` (100 % verts).
+- [x] Ajouté des tests de régression généralisés dans `tests/codegen/direct/general-optimizations.mjs` pour toutes les nouvelles passes Vague 6 (`PureLoops`, `ArrayLoops`, `composeImpl`, `enumFromTo`, `Data.List`, `sortWith`, `nub`, `foldM`, intrinsics `Number`/`Enum`/`Lazy`/`ST`, `Simplify`, currying arité 4, parité tableaux clairsemés/`ArrayIterator`) + vérification directe des edge cases FFI PHP.
+- [x] Validé `npm run format:check`, `npm run build` (0 warning), `npm run test:golden` (13/13), `npm run test:codegen` (179/179 verts).
 
 ## Étape 7 — Campagne finale 3 processus (106/106) et publication
-- [ ] Lancer la campagne gelée 3 processus validés (`measure.py` pour 103 core+library + `diagnostics.py --suite all --mode pure --processes 3`).
-- [ ] Archiver le JSON complet dans `altbak.pub/docs/benchmark-results/`.
-- [ ] Mettre à jour `altbak.pub/README.md` (`#### PHP`, toutes les lignes + récapitulatifs) et régénérer les 110 SVGs via `node bin/gen-readme-charts.mjs`.
-- [ ] Synchroniser aussi les SVGs de `phpurs/phpurs/docs/assets/` si souhaité.
+- [x] Lancé la campagne gelée 3 processus validés (`measure.py` pour 103 core+library : `147.08 ms` = `64.74 ms` core + `82.34 ms` library ; `diagnostics.py --suite all --mode pure --processes 3` : `ArrayIndexing 9.56 ms`, `JsonDecoding 10.27 ms`, `JsonTypedAst 76.58 ms`).
+- [x] Archivé le JSON complet dans `altbak.pub-phpurs/docs/benchmark-results/2026-12-07-phpurs-wave6-full106.json`.
+- [x] Mis à jour `altbak.pub-phpurs/README.md` (`#### PHP`, colonne 1 `php-pure` uniquement : **Total `243.49 ms`**, **`/JS = 0.97x`**, **`/C = 10.44x`**, **`Q₂/JS = 1.68x`**, **`G/JS = 1.56x`**, **`μ/JS = 5.60x`**, **`Q₂/C = 77.16x`**, **`G/C = 114.41x`**) via `bin/benchmark/php_readme.py` et régénéré les 110 SVGs via `node bin/gen-readme-charts.mjs`.
+- [x] Vérifié les 6 SVGs `core-php-*.svg` (`243.49 ms`, `10.44x`, `0.97x`) ; `phpurs/phpurs/docs/assets/bench-runtime-*.svg` sont des graphes 14-tests séparés laissés intacts.

@@ -81,7 +81,9 @@ normalizeIterableStmt srcVar =
     [ PhpAssign srcVar
         ( PhpRaw
             ( "\\is_array($" <> srcVar <> ") ? \\array_values($" <> srcVar
-                <> ") : \\iterator_to_array($" <> srcVar <> ", false)"
+                <> ") : \\iterator_to_array($"
+                <> srcVar
+                <> ", false)"
             )
         )
     ]
@@ -100,9 +102,15 @@ translateArrayLoopCall translate ctx nextId expr =
             case split2 args of
               Just { a: fn, b: xs, extra } -> case matchOneArgAbs fn of
                 Just abs1 ->
-                  pure (applyExtraArgs translate ctx (lowerArrayMap translate ctx nextId abs1 xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx (lowerArrayMap translate ctx nextId abs1 xs)
+                        extra
+                    )
                 Nothing | isTopLevelVar fn ->
-                  pure (applyExtraArgs translate ctx (lowerArrayMapVar translate ctx nextId fn xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx (lowerArrayMapVar translate ctx nextId fn xs)
+                        extra
+                    )
                 _ -> Nothing
               Nothing -> Nothing
 
@@ -111,9 +119,17 @@ translateArrayLoopCall translate ctx nextId expr =
               Just { a: fn, b: xs, extra } ->
                 case matchTwoArgAbs fn of
                   Just abs2 ->
-                    pure (applyExtraArgs translate ctx (lowerMapWithIndex translate ctx nextId abs2 xs) extra)
+                    pure
+                      ( applyExtraArgs translate ctx
+                          (lowerMapWithIndex translate ctx nextId abs2 xs)
+                          extra
+                      )
                   Nothing | isTupleCtor fn ->
-                    pure (applyExtraArgs translate ctx (lowerMapWithIndexTuple translate ctx nextId xs) extra)
+                    pure
+                      ( applyExtraArgs translate ctx
+                          (lowerMapWithIndexTuple translate ctx nextId xs)
+                          extra
+                      )
                   _ -> Nothing
               Nothing -> Nothing
 
@@ -121,9 +137,17 @@ translateArrayLoopCall translate ctx nextId expr =
             case split3 args of
               Just { a: fn, b: initArg, c: xs, extra } -> case matchTwoArgAbs fn of
                 Just abs2 ->
-                  pure (applyExtraArgs translate ctx (lowerFoldlArray translate ctx nextId abs2 initArg xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx
+                        (lowerFoldlArray translate ctx nextId abs2 initArg xs)
+                        extra
+                    )
                 Nothing | isTopLevelVar fn ->
-                  pure (applyExtraArgs translate ctx (lowerFoldlArrayVar translate ctx nextId fn initArg xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx
+                        (lowerFoldlArrayVar translate ctx nextId fn initArg xs)
+                        extra
+                    )
                 _ -> Nothing
               Nothing -> Nothing
 
@@ -131,9 +155,17 @@ translateArrayLoopCall translate ctx nextId expr =
             case split3 args of
               Just { a: fn, b: initArg, c: xs, extra } -> case matchTwoArgAbs fn of
                 Just abs2 ->
-                  pure (applyExtraArgs translate ctx (lowerFoldrArray translate ctx nextId abs2 initArg xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx
+                        (lowerFoldrArray translate ctx nextId abs2 initArg xs)
+                        extra
+                    )
                 Nothing | isTopLevelVar fn ->
-                  pure (applyExtraArgs translate ctx (lowerFoldrArrayVar translate ctx nextId fn initArg xs) extra)
+                  pure
+                    ( applyExtraArgs translate ctx
+                        (lowerFoldrArrayVar translate ctx nextId fn initArg xs)
+                        extra
+                    )
                 _ -> Nothing
               Nothing -> Nothing
 
@@ -150,11 +182,20 @@ translateArrayLoopCall translate ctx nextId expr =
               Just { a: fn, b: xs, c: ys, extra } ->
                 case matchTwoArgAbs fn of
                   Just abs2 ->
-                    pure (applyExtraArgs translate ctx (lowerZipWith translate ctx nextId abs2 xs ys) extra)
+                    pure
+                      ( applyExtraArgs translate ctx (lowerZipWith translate ctx nextId abs2 xs ys)
+                          extra
+                      )
                   Nothing | isTupleCtor fn ->
-                    pure (applyExtraArgs translate ctx (lowerZipTuple translate ctx nextId xs ys) extra)
+                    pure
+                      ( applyExtraArgs translate ctx (lowerZipTuple translate ctx nextId xs ys)
+                          extra
+                      )
                   Nothing | isTopLevelVar fn ->
-                    pure (applyExtraArgs translate ctx (lowerZipWithVar translate ctx nextId fn xs ys) extra)
+                    pure
+                      ( applyExtraArgs translate ctx (lowerZipWithVar translate ctx nextId fn xs ys)
+                          extra
+                      )
                   _ -> Nothing
               Nothing -> Nothing
 
@@ -224,9 +265,17 @@ translateArrayLoopCall translate ctx nextId expr =
               Just { a: dictEnum, b: dictUnfold, c: lo, d: hi, extra }
                 | isQualified "Data.Enum" "enumInt" dictEnum ->
                     if isQualified "Data.Unfoldable1" "unfoldable1Array" dictUnfold then
-                      pure (applyExtraArgs translate ctx (lowerEnumFromToIntArray translate ctx nextId lo hi) extra)
+                      pure
+                        ( applyExtraArgs translate ctx
+                            (lowerEnumFromToIntArray translate ctx nextId lo hi)
+                            extra
+                        )
                     else if isQualified "Data.List.Types" "unfoldable1List" dictUnfold then
-                      pure (applyExtraArgs translate ctx (lowerEnumFromToIntList translate ctx nextId lo hi) extra)
+                      pure
+                        ( applyExtraArgs translate ctx
+                            (lowerEnumFromToIntList translate ctx nextId lo hi)
+                            extra
+                        )
                     else Nothing
               _ -> Nothing
 
@@ -234,21 +283,28 @@ translateArrayLoopCall translate ctx nextId expr =
             case split2 args of
               Just { a: fn, b: xs, extra } -> do
                 abs1 <- matchOneArgAbs fn
-                pure (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
+                pure
+                  (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
               Nothing -> Nothing
 
           "Data.List", "filter" ->
             case split2 args of
               Just { a: fn, b: xs, extra } -> do
                 abs1 <- matchOneArgAbs fn
-                pure (applyExtraArgs translate ctx (lowerListFilter translate ctx nextId abs1 xs) extra)
+                pure
+                  ( applyExtraArgs translate ctx (lowerListFilter translate ctx nextId abs1 xs)
+                      extra
+                  )
               Nothing -> Nothing
 
           "Data.List", "zipWith" ->
             case split3 args of
               Just { a: fn, b: xs, c: ys, extra } -> do
                 abs2 <- matchTwoArgAbs fn
-                pure (applyExtraArgs translate ctx (lowerListZipWith translate ctx nextId abs2 xs ys) extra)
+                pure
+                  ( applyExtraArgs translate ctx (lowerListZipWith translate ctx nextId abs2 xs ys)
+                      extra
+                  )
               Nothing -> Nothing
 
           "Data.Foldable", "foldl" ->
@@ -257,7 +313,11 @@ translateArrayLoopCall translate ctx nextId expr =
                 | isQualified "Data.List.Types" "foldableList" dict ->
                     case matchTwoArgAbs fn of
                       Just abs2 ->
-                        pure (applyExtraArgs translate ctx (lowerListFoldl translate ctx nextId abs2 initArg xs) extra)
+                        pure
+                          ( applyExtraArgs translate ctx
+                              (lowerListFoldl translate ctx nextId abs2 initArg xs)
+                              extra
+                          )
                       Nothing -> Nothing
               _ -> Nothing
 
@@ -288,14 +348,19 @@ translateArrayLoopCall translate ctx nextId expr =
             case split3 args of
               Just { a: fn, b: initArg, c: xs, extra } -> do
                 abs2 <- matchTwoArgAbs fn
-                pure (applyExtraArgs translate ctx (lowerListFoldl translate ctx nextId abs2 initArg xs) extra)
+                pure
+                  ( applyExtraArgs translate ctx
+                      (lowerListFoldl translate ctx nextId abs2 initArg xs)
+                      extra
+                  )
               Nothing -> Nothing
       Accessor dict (GetProp "map")
         | isQualified "Data.List.Types" "functorList" dict ->
             case split2 args of
               Just { a: fn, b: xs, extra } -> do
                 abs1 <- matchOneArgAbs fn
-                pure (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
+                pure
+                  (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
               Nothing -> Nothing
       _ -> Nothing
 
@@ -639,7 +704,9 @@ emitFoldlMapWithIndexTuple translate ctx baseId foldAbs initExpr srcExpr =
             , PhpAssign iVar (PhpInt 0)
             , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
                 ( [ PhpAssign tupVar
-                      (PhpNew tupleClass [ PhpVar iVar, PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ])
+                      ( PhpNew tupleClass
+                          [ PhpVar iVar, PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ]
+                      )
                   ]
                     <> resBody.stmts
                     <> [ PhpAssign accVar resBody.expr, incStmt iVar ]
@@ -787,9 +854,10 @@ emitFoldlFilter translate ctx baseId foldAbs predAbs initExpr srcExpr =
         , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
             ( [ PhpAssign elVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
                 <> resPred.stmts
-                <> [ PhpIf resPred.expr (resFold.stmts <> [ PhpAssign accVar resFold.expr ]) []
-                   , incStmt iVar
-                   ]
+                <>
+                  [ PhpIf resPred.expr (resFold.stmts <> [ PhpAssign accVar resFold.expr ]) []
+                  , incStmt iVar
+                  ]
             )
         ]
     , accVar
@@ -1181,66 +1249,75 @@ tryFuseCompose translate ctx nextId wholeExpr outer inner =
     Just { a: foldFn, b: initArg } | Just foldAbs <- matchTwoArgAbs foldFn ->
       case matchCall1 "Data.FunctorWithIndex" "mapWithIndexArray" inner of
         Just mapFn | isTupleCtor mapFn ->
-          Just (buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-            (\c nid iv sv -> emitFoldlMapWithIndexTuple translate c nid foldAbs iv sv))
+          Just
+            ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
+                (\c nid iv sv -> emitFoldlMapWithIndexTuple translate c nid foldAbs iv sv)
+            )
         Just mapFn | Just mapAbs <- matchTwoArgAbs mapFn ->
-          Just (buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-            (\c nid iv sv -> emitFoldlMapWithIndex translate c nid foldAbs mapAbs iv sv))
+          Just
+            ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
+                (\c nid iv sv -> emitFoldlMapWithIndex translate c nid foldAbs mapAbs iv sv)
+            )
         _ -> case matchCall1 "Data.Functor" "arrayMap" inner of
           Just mapFn | Just mapAbs <- matchOneArgAbs mapFn ->
-            Just (buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-              (\c nid iv sv -> emitFoldlArrayMap translate c nid foldAbs mapAbs iv sv))
+            Just
+              ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
+                  (\c nid iv sv -> emitFoldlArrayMap translate c nid foldAbs mapAbs iv sv)
+              )
           _ -> case matchCall1 "Data.Array" "filterImpl" inner of
             Just predFn | Just predAbs <- matchOneArgAbs predFn ->
-              Just (buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-                (\c nid iv sv -> emitFoldlFilter translate c nid foldAbs predAbs iv sv))
-            _ -> Nothing
-    _ -> case matchCall1 "Data.Functor" "arrayMap" outer, matchCall1 "Data.Functor" "arrayMap" inner of
-      Just outerFn, Just innerFn
-        | Just outerAbs <- matchOneArgAbs outerFn
-        , Just innerAbs <- matchOneArgAbs innerFn ->
-            let
-              xsVar = "__al_xs_" <> show nextId
-              baseId = nextId + 1
-              lenVar = "__al_len_" <> show baseId
-              outVar = "__al_out_" <> show baseId
-              iVar = "__al_i_" <> show baseId
-              oldIn = localId innerAbs.pId innerAbs.pLvl
-              inVar = oldIn <> "_" <> show (baseId + 1)
-              inCtx = (valueContext ctx)
-                { boundVars = Map.insert oldIn inVar ctx.boundVars
-                , scalarRecordVars = Map.delete oldIn ctx.scalarRecordVars
-                }
-              resIn = translateValue translate inCtx (baseId + 2) innerAbs.body
-              oldOut = localId outerAbs.pId outerAbs.pLvl
-              outP = oldOut <> "_" <> show resIn.nextId
-              outCtx = (valueContext ctx)
-                { boundVars = Map.insert oldOut outP ctx.boundVars
-                , scalarRecordVars = Map.delete oldOut ctx.scalarRecordVars
-                }
-              resOut = translateValue translate outCtx (resIn.nextId + 1) outerAbs.body
-              useVars = closureCaptures ctx wholeExpr
-              fnBody =
-                [ normalizeIterableStmt xsVar
-                , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar xsVar ])
-                , PhpAssign outVar (PhpArray [])
-                , PhpAssign iVar (PhpInt 0)
-                , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-                    ( [ PhpAssign inVar (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)) ]
-                        <> resIn.stmts
-                        <> [ PhpAssign outP resIn.expr ]
-                        <> resOut.stmts
-                        <> [ pushStmt outVar resOut.expr, incStmt iVar ]
-                    )
-                , PhpReturn (PhpVar outVar)
-                ]
-            in
               Just
-                { stmts: []
-                , expr: PhpFunction useVars [ { name: xsVar, type_: "" } ] "" fnBody
-                , nextId: resOut.nextId
-                }
-      _, _ -> Nothing
+                ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
+                    (\c nid iv sv -> emitFoldlFilter translate c nid foldAbs predAbs iv sv)
+                )
+            _ -> Nothing
+    _ ->
+      case matchCall1 "Data.Functor" "arrayMap" outer, matchCall1 "Data.Functor" "arrayMap" inner of
+        Just outerFn, Just innerFn
+          | Just outerAbs <- matchOneArgAbs outerFn
+          , Just innerAbs <- matchOneArgAbs innerFn ->
+              let
+                xsVar = "__al_xs_" <> show nextId
+                baseId = nextId + 1
+                lenVar = "__al_len_" <> show baseId
+                outVar = "__al_out_" <> show baseId
+                iVar = "__al_i_" <> show baseId
+                oldIn = localId innerAbs.pId innerAbs.pLvl
+                inVar = oldIn <> "_" <> show (baseId + 1)
+                inCtx = (valueContext ctx)
+                  { boundVars = Map.insert oldIn inVar ctx.boundVars
+                  , scalarRecordVars = Map.delete oldIn ctx.scalarRecordVars
+                  }
+                resIn = translateValue translate inCtx (baseId + 2) innerAbs.body
+                oldOut = localId outerAbs.pId outerAbs.pLvl
+                outP = oldOut <> "_" <> show resIn.nextId
+                outCtx = (valueContext ctx)
+                  { boundVars = Map.insert oldOut outP ctx.boundVars
+                  , scalarRecordVars = Map.delete oldOut ctx.scalarRecordVars
+                  }
+                resOut = translateValue translate outCtx (resIn.nextId + 1) outerAbs.body
+                useVars = closureCaptures ctx wholeExpr
+                fnBody =
+                  [ normalizeIterableStmt xsVar
+                  , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar xsVar ])
+                  , PhpAssign outVar (PhpArray [])
+                  , PhpAssign iVar (PhpInt 0)
+                  , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
+                      ( [ PhpAssign inVar (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)) ]
+                          <> resIn.stmts
+                          <> [ PhpAssign outP resIn.expr ]
+                          <> resOut.stmts
+                          <> [ pushStmt outVar resOut.expr, incStmt iVar ]
+                      )
+                  , PhpReturn (PhpVar outVar)
+                  ]
+              in
+                Just
+                  { stmts: []
+                  , expr: PhpFunction useVars [ { name: xsVar, type_: "" } ] "" fnBody
+                  , nextId: resOut.nextId
+                  }
+        _, _ -> Nothing
 
 buildFusedFoldClosure
   :: Translate
@@ -1269,7 +1346,8 @@ buildFusedFoldClosure translate ctx nextId wholeExpr initArg emitLoop =
       PhpGlobalVar _ _ -> false
       _ -> true
     initVar = "__al_init_" <> show baseId
-    initStmts = if initNeedBind then resInit.stmts <> [ PhpAssign initVar resInit.expr ] else resInit.stmts
+    initStmts =
+      if initNeedBind then resInit.stmts <> [ PhpAssign initVar resInit.expr ] else resInit.stmts
     initExprInClosure = if initNeedBind then PhpVar initVar else resInit.expr
     baseCaps = closureCaptures ctx wholeExpr
     useVars =
@@ -1341,7 +1419,8 @@ split2 args = case Array.uncons args of
     Nothing -> Nothing
   Nothing -> Nothing
 
-split3 :: Array TcoExpr -> Maybe { a :: TcoExpr, b :: TcoExpr, c :: TcoExpr, extra :: Array TcoExpr }
+split3
+  :: Array TcoExpr -> Maybe { a :: TcoExpr, b :: TcoExpr, c :: TcoExpr, extra :: Array TcoExpr }
 split3 args = case Array.uncons args of
   Just { head: a, tail: t1 } -> case Array.uncons t1 of
     Just { head: b, tail: t2 } -> case Array.uncons t2 of
@@ -1638,7 +1717,9 @@ lowerFoldMArray translate ctx nextId mKind fn initArg xs =
                 , PhpAssign resVar PhpNull
                 , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
                     ( [ PhpAssign stepVar
-                          (PhpCall (PhpVar fnVar) [ PhpVar accVar, PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ])
+                          ( PhpCall (PhpVar fnVar)
+                              [ PhpVar accVar, PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ]
+                          )
                       ]
                         <> dispatch
                         <> [ incStmt iVar ]
@@ -1723,7 +1804,8 @@ translateFoldMStep translate ctx mKind accVar resVar nextLabel doneLabel nextId 
         let
           res = translateValue translate ctx nextId e
         in
-          { stmts: res.stmts <> [ PhpAssign resVar (PhpNew leftClass [ res.expr ]), PhpGoto doneLabel ]
+          { stmts: res.stmts <>
+              [ PhpAssign resVar (PhpNew leftClass [ res.expr ]), PhpGoto doneLabel ]
           , nextId: res.nextId
           }
       FoldMMaybe,
@@ -2065,7 +2147,8 @@ isTopLevelVar expr = case peelTco expr of
   Var (Qualified (Just _) _) -> true
   _ -> false
 
-lowerArrayMapVar :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+lowerArrayMapVar
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerArrayMapVar translate ctx nextId fn xs =
   let
     resFn = translateValue translate ctx nextId fn
@@ -2109,7 +2192,8 @@ lowerFoldlArrayVar translate ctx nextId fn initArg xs =
         resFn.stmts <> resInit.stmts <> resXs.stmts <>
           [ PhpAssign accVar resInit.expr
           , PhpAssign srcVar resXs.expr
-          , PhpIf (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
+          , PhpIf
+              (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
               [ PhpAssign accVar
                   ( PhpCall (PhpGlobalVar (Just [ "Data", "Foldable" ]) "foldlArray")
                       [ resFn.expr, PhpVar accVar, PhpVar srcVar ]
@@ -2146,7 +2230,8 @@ lowerFoldrArrayVar translate ctx nextId fn initArg xs =
         resFn.stmts <> resInit.stmts <> resXs.stmts <>
           [ PhpAssign accVar resInit.expr
           , PhpAssign srcVar resXs.expr
-          , PhpIf (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
+          , PhpIf
+              (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
               [ PhpAssign accVar
                   ( PhpCall (PhpGlobalVar (Just [ "Data", "Foldable" ]) "foldrArray")
                       [ resFn.expr, PhpVar accVar, PhpVar srcVar ]
@@ -2235,7 +2320,8 @@ onlyTupleFields :: Level -> TcoExpr -> Boolean
 onlyTupleFields target expr@(TcoExpr _ syntax) = case syntax of
   Typed _ inner -> onlyTupleFields target inner
   Syn.TypeApp inner _ -> onlyTupleFields target inner
-  Accessor base (GetCtorField (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) _ _ _ prop _)
+  Accessor base
+    (GetCtorField (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) _ _ _ prop _)
     | isLocalTco target base && (prop == "value0" || prop == "value1") ->
         true
   Local _ l | l == target ->

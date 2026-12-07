@@ -317,7 +317,8 @@ emitLoopJump translate ctx loopState loopLabel nextId nextArg = case loopState o
           , nextId: res.nextId + 1
           }
 
-emitLoopJumpExpr :: LoopState -> String -> Int -> PhpExpr -> { stmts :: Array PhpExpr, nextId :: Int }
+emitLoopJumpExpr
+  :: LoopState -> String -> Int -> PhpExpr -> { stmts :: Array PhpExpr, nextId :: Int }
 emitLoopJumpExpr loopState loopLabel nextId payloadExpr = case loopState of
   BoxedParam paramVar ->
     { stmts: [ PhpAssign paramVar payloadExpr, PhpGoto loopLabel ]
@@ -433,7 +434,8 @@ translatePureRecStep translate ctx kind loopState loopLabel resVar doneLabel nex
         let
           res = translateValue translate ctx nextId errVal
         in
-          { stmts: res.stmts <> [ PhpAssign resVar (PhpNew leftClass [ res.expr ]), PhpGoto doneLabel ]
+          { stmts: res.stmts <>
+              [ PhpAssign resVar (PhpNew leftClass [ res.expr ]), PhpGoto doneLabel ]
           , nextId: res.nextId
           }
       _ ->
@@ -455,7 +457,8 @@ translatePureRecStep translate ctx kind loopState loopLabel resVar doneLabel nex
                         jumpRes.stmts
                         []
                     , PhpIf (PhpInstanceOf innerVal doneClass)
-                        [ PhpAssign resVar (PhpNew rightClass [ PhpPropertyAccess innerVal "value0" ])
+                        [ PhpAssign resVar
+                            (PhpNew rightClass [ PhpPropertyAccess innerVal "value0" ])
                         , PhpGoto doneLabel
                         ]
                         []
@@ -492,7 +495,8 @@ translatePureRecStep translate ctx kind loopState loopLabel resVar doneLabel nex
                         jumpRes.stmts
                         []
                     , PhpIf (PhpInstanceOf innerVal doneClass)
-                        [ PhpAssign resVar (PhpNew justClass [ PhpPropertyAccess innerVal "value0" ])
+                        [ PhpAssign resVar
+                            (PhpNew justClass [ PhpPropertyAccess innerVal "value0" ])
                         , PhpGoto doneLabel
                         ]
                         []
@@ -619,8 +623,9 @@ findScalarRecordKeys kind paramLvl body = do
   first <- Array.head payloads
   firstKeys <- recordKeySet first
   if Set.isEmpty firstKeys then Nothing
-  else if all (\p -> recordKeySet p == Just firstKeys) payloads
-    && all (\k -> Set.member k firstKeys) accessedProps then
+  else if
+    all (\p -> recordKeySet p == Just firstKeys) payloads
+      && all (\k -> Set.member k firstKeys) accessedProps then
     Just (Array.fromFoldable firstKeys)
   else
     Nothing

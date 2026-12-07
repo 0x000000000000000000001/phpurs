@@ -10,7 +10,7 @@ module Phpurs.Printer.Expr
 import Prelude
 
 import Data.Map (Map)
-import Data.String (joinWith, replaceAll, Pattern(..), Replacement(..))
+import Data.String (joinWith, replaceAll, take, Pattern(..), Replacement(..))
 import Data.Maybe (Maybe(..))
 import Data.Array (length, mapWithIndex)
 import Data.Array as Array
@@ -20,7 +20,8 @@ import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.Printer.Context (PrinterContext, emptyContext)
 import Phpurs.Printer.Names (printGlobal, safeName)
 import Phpurs.Printer.Support
-  ( containsClosure
+  ( allReturnsNonCallable
+  , containsClosure
   , extractSwitch
   , isScalarPhpType
   , printCall
@@ -70,19 +71,21 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
 
     nStr = show (length args)
 
-    noOverApp = not compactRoot && isScalarPhpType retType && not (containsClosure stmts)
+    noOverApp = not compactRoot
+      && (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+      && not (containsClosure stmts)
     directStmts =
       if Array.null stmts then ""
       else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
 
     fnBody =
       "  $__num = \\func_num_args();\n"
-        <> "  $__fn = __NAMESPACE__ . '\\\\' . '"
-        <> name
-        <> "';\n"
         <> "  if ($__num < "
         <> nStr
         <> ") {\n"
+        <> "    $__fn = "
+        <> name
+        <> "(...);\n"
         <> "    return \\"
         <> RuntimeNames.curryFallback
         <> "($__fn, \\func_get_args(), "
@@ -149,7 +152,8 @@ genCurryWith ctx args retType captures stmts =
               args
           )
         nArgs = length args
-        noOverApp = isScalarPhpType retType && not (containsClosure stmts)
+        noOverApp = (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+          && not (containsClosure stmts)
         smallInline2 = nArgs == 2 && isSmallNonLoopBody stmts
       in
         if nArgs == 1 then
@@ -393,16 +397,22 @@ genCurryWith ctx args retType captures stmts =
               <> "})()"
 
 isSmallNonLoopBody :: Array PhpExpr -> Boolean
-isSmallNonLoopBody stmts = countExprs stmts <= 32 && not (hasLoopOrLabel stmts)
+isSmallNonLoopBody stmts = countExprs stmts <= 48 && not (hasLoop stmts)
   where
   countExprs xs = Array.foldl (\acc e -> acc + countOne e) 0 xs
   countOne e = 1 + countExprs (children e)
-  hasLoopOrLabel xs = Array.any check xs
+  hasLoop xs = Array.any check xs
   check = case _ of
-    PhpGoto _ -> true
-    PhpLabel _ -> true
+    PhpGoto lbl -> isLoopLabel lbl
+    PhpLabel lbl -> isLoopLabel lbl
     PhpWhile _ _ -> true
-    e -> hasLoopOrLabel (children e)
+    PhpContinue -> true
+    e -> hasLoop (children e)
+  isLoopLabel lbl =
+    let
+      p = take 9 lbl
+    in
+      p == "tco_loop_" || p == "tco_pure_"
 
 curryBody :: PrinterContext -> Boolean -> Int -> Array PhpExpr -> String
 curryBody ctx noOverApp nArgs stmts = curryBodyWithPartial ctx noOverApp nArgs Nothing stmts
@@ -506,6 +516,7 @@ printExprWith ctx expr = case expr of
   PhpCompactFunction captures args retType stmts -> genCompactFunction ctx captures args retType
     stmts
   PhpNativeFunction _ _ _ _ -> "/* ERROR: PhpNativeFunction inside expression */"
+  PhpUncurriedFunction _ _ _ _ -> "/* ERROR: PhpUncurriedFunction inside expression */"
   PhpPrivateFunction _ _ _ _ -> "/* ERROR: PhpPrivateFunction inside expression */"
   PhpGlobalAssign _ _ -> "/* ERROR: PhpGlobalAssign inside expression */"
   PhpFunction captures args retType stmts ->
@@ -542,12 +553,12 @@ printExprWith ctx expr = case expr of
   PhpAssignExpr left v -> printExprWith ctx left <> " = " <> printExprWith ctx v
   PhpIf cond thenStmts elseStmts ->
     case extractSwitch expr of
-      Just sw -> printExprWith ctx
+      Just sw | length sw.cases >= 2 -> printExprWith ctx
         ( PhpSwitch sw.subject
             (map (\branch -> { matchCases: [ branch.val ], stmts: branch.body }) sw.cases)
             (Just sw.defaultBody)
         )
-      Nothing ->
+      _ ->
         let
           thenBody = joinWith ";\n" (map (printExprWith ctx) thenStmts) <> ";"
         in

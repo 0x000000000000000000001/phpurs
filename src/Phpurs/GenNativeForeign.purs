@@ -413,9 +413,9 @@ genNativeWrapper
             <> "  if ($__num < "
             <> show arity
             <> ") {\n"
-            <> "    $__fn = __NAMESPACE__ . '\\\\"
+            <> "    $__fn = "
             <> funcName
-            <> "';\n"
+            <> "(...);\n"
             <> "    return \\"
             <> RuntimeNames.curryFallback
             <> "($__fn, \\func_get_args(), "
@@ -443,9 +443,9 @@ genNativeWrapper
           <> "}\n"
           <> "$GLOBALS['"
           <> globalKey
-          <> "'] = __NAMESPACE__ . '\\\\"
+          <> "'] = "
           <> funcName
-          <> "';\n"
+          <> "(...);\n"
 
 -- | Match generated functions: adapt the saturated result once, then apply any
 -- | remaining arguments when a polymorphic return was instantiated to a function.

@@ -5,6 +5,7 @@ module Phpurs.CodeGen.Bindings
   , analyzeBindings
   , isSafeRecursiveInit
   , extractUncurriedAbs
+  , isDirectUncurriedAbs
   ) where
 
 import Prelude
@@ -108,3 +109,11 @@ extractUncurriedAbs tcoExpr@(Tco.TcoExpr _ syntax) = case syntax of
         Nothing -> Just { args: thisArgs, body, fvs: Array.fromFoldable (freeVars tcoExpr) }
   Typed _ inner -> extractUncurriedAbs inner
   _ -> Nothing
+
+-- | True when the outermost lambda is an explicit `UncurriedAbs` (e.g. `mkFn2`..`mkFn10`),
+-- | which is never partially applied in PureScript.
+isDirectUncurriedAbs :: Tco.TcoExpr -> Boolean
+isDirectUncurriedAbs (Tco.TcoExpr _ syntax) = case syntax of
+  UncurriedAbs args _ -> not (Array.null args)
+  Typed _ inner -> isDirectUncurriedAbs inner
+  _ -> false

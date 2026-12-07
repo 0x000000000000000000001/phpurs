@@ -34,13 +34,14 @@ import Phpurs.CodeGen.Expr.Support
   , closureCaptures
   , flattenApp
   , renameLocal
+  , totalUsagesOf
   , translateValue
   , translateValues
   )
 import Phpurs.CodeGen.Tco (findTailTarget, translateTailJump)
 import Phpurs.CodeGen.Types (extractFuncType, getRetType, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
   , Literal(..)
@@ -124,9 +125,9 @@ translateApp translate ctx nextId tcoExpr fn args =
       _ -> Nothing
   in
     case tailTarget of
-      Just loop -> translateTailJump loop
-        (translateValues translate ctx nextId flatArgs)
-      Nothing -> case translateEffectLoopCall translate ctx nextId tcoExpr of
+      Just loop | Array.length flatArgs == Array.length loop.params ->
+        translateTailJump loop (translateValues translate ctx nextId flatArgs)
+      _ -> case translateEffectLoopCall translate ctx nextId tcoExpr of
         Just lowered -> lowered
         Nothing -> case translatePureRecCall translate ctx nextId tcoExpr of
           Just lowered -> lowered
@@ -149,9 +150,11 @@ translatePrimitiveIntrinsic
   -> TcoExpr
   -> Array TcoExpr
   -> Maybe TranslationResult
-translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case flatFn of
-  TcoExpr _ (Var (Qualified (Just (ModuleName modName)) (Ident fnName))) ->
+translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr flatFn of
+  Var (Qualified (Just (ModuleName modName)) (Ident fnName)) ->
     case modName, fnName, flatArgs of
+      "Data.Ord", name, [ lt, eq, gt, x, y ] | isPrimOrdImpl name ->
+        translatePrimOrdImpl translate ctx nextId name lt eq gt x y
       "Data.Enum", "toCharCode", [ arg ] ->
         let
           resArg = translateValue translate ctx nextId arg
@@ -209,28 +212,409 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case flatFn o
             , expr: PhpNamedCall "\\floatval" [ resArg.expr ]
             , nextId: resArg.nextId
             }
-      "Data.Lazy", "defer", [ arg ] ->
+      "Data.Int", "fromString", [ arg ] | ctx.moduleName /= "Data_Int" ->
         let
           resArg = translateValue translate ctx nextId arg
         in
           Just
             { stmts: resArg.stmts
-            , expr: PhpNew "\\Data\\Lazy\\Phpurs_Lazy" [ resArg.expr ]
+            , expr: PhpNamedCall "\\Data\\Int\\phpurs_int_from_string_10" [ resArg.expr ]
             , nextId: resArg.nextId
             }
-      "Data.Lazy", "force", [ arg ] ->
+      "Data.Number", "fromString", [ arg ] | ctx.moduleName /= "Data_Number" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpNamedCall "\\Data\\Number\\phpurs_number_from_string" [ resArg.expr ]
+            , nextId: resArg.nextId
+            }
+      "Data.String.CodeUnits", "countPrefix", [ pArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resP = translateValue translate ctx nextId pArg
+              bp = bindSimple resP.nextId "__cu_cp_" resP.expr
+              resS = translateValue translate ctx bp.nextId sArg
+            in
+              Just
+                { stmts: resP.stmts <> bp.stmts <> resS.stmts
+                , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_count_prefix"
+                    [ bp.ref, resS.expr ]
+                , nextId: resS.nextId
+                }
+      "Data.String.CodeUnits", "charAt", [ iArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resI = translateValue translate ctx nextId iArg
+              bi = bindSimple resI.nextId "__cu_i_" resI.expr
+              resS = translateValue translate ctx bi.nextId sArg
+              chVar = "__cu_ch_" <> show resS.nextId
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+            in
+              Just
+                { stmts: resI.stmts <> bi.stmts <> resS.stmts
+                    <>
+                      [ PhpAssign chVar
+                          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_char_at"
+                              [ resS.expr, bi.ref ]
+                          )
+                      ]
+                , expr: PhpTernary (PhpBinOp "===" (PhpVar chVar) PhpNull) nothingExpr
+                    (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpVar chVar ])
+                , nextId: resS.nextId + 1
+                }
+      "Data.String.CodeUnits", "indexOf", [ patArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resP = translateValue translate ctx nextId patArg
+              bp = bindSimple resP.nextId "__cu_p_" resP.expr
+              resS = translateValue translate ctx bp.nextId sArg
+              idxVar = "__cu_io_" <> show resS.nextId
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+            in
+              Just
+                { stmts: resP.stmts <> bp.stmts <> resS.stmts
+                    <>
+                      [ PhpAssign idxVar
+                          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_index_of"
+                              [ bp.ref, resS.expr ]
+                          )
+                      ]
+                , expr: PhpTernary (PhpBinOp "<" (PhpVar idxVar) (PhpInt 0)) nothingExpr
+                    (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpVar idxVar ])
+                , nextId: resS.nextId + 1
+                }
+      "Data.String.CodeUnits", "indexOf'", [ patArg, startArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resP = translateValue translate ctx nextId patArg
+              bp = bindSimple resP.nextId "__cu_p_" resP.expr
+              resSt = translateValue translate ctx bp.nextId startArg
+              bst = bindSimple resSt.nextId "__cu_st_" resSt.expr
+              resS = translateValue translate ctx bst.nextId sArg
+              idxVar = "__cu_io_" <> show resS.nextId
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+            in
+              Just
+                { stmts: resP.stmts <> bp.stmts <> resSt.stmts <> bst.stmts <> resS.stmts
+                    <>
+                      [ PhpAssign idxVar
+                          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_index_of_at"
+                              [ bp.ref, bst.ref, resS.expr ]
+                          )
+                      ]
+                , expr: PhpTernary (PhpBinOp "<" (PhpVar idxVar) (PhpInt 0)) nothingExpr
+                    (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpVar idxVar ])
+                , nextId: resS.nextId + 1
+                }
+      "Data.String.CodeUnits", "lastIndexOf", [ patArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resP = translateValue translate ctx nextId patArg
+              bp = bindSimple resP.nextId "__cu_p_" resP.expr
+              resS = translateValue translate ctx bp.nextId sArg
+              idxVar = "__cu_lio_" <> show resS.nextId
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+            in
+              Just
+                { stmts: resP.stmts <> bp.stmts <> resS.stmts
+                    <>
+                      [ PhpAssign idxVar
+                          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of"
+                              [ bp.ref, resS.expr ]
+                          )
+                      ]
+                , expr: PhpTernary (PhpBinOp "<" (PhpVar idxVar) (PhpInt 0)) nothingExpr
+                    (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpVar idxVar ])
+                , nextId: resS.nextId + 1
+                }
+      "Data.String.CodeUnits", "lastIndexOf'", [ patArg, startArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resP = translateValue translate ctx nextId patArg
+              bp = bindSimple resP.nextId "__cu_p_" resP.expr
+              resSt = translateValue translate ctx bp.nextId startArg
+              bst = bindSimple resSt.nextId "__cu_st_" resSt.expr
+              resS = translateValue translate ctx bst.nextId sArg
+              idxVar = "__cu_lio_" <> show resS.nextId
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+            in
+              Just
+                { stmts: resP.stmts <> bp.stmts <> resSt.stmts <> bst.stmts <> resS.stmts
+                    <>
+                      [ PhpAssign idxVar
+                          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of_at"
+                              [ bp.ref, bst.ref, resS.expr ]
+                          )
+                      ]
+                , expr: PhpTernary (PhpBinOp "<" (PhpVar idxVar) (PhpInt 0)) nothingExpr
+                    (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpVar idxVar ])
+                , nextId: resS.nextId + 1
+                }
+      "Data.String.CodeUnits", "length", [ sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resS = translateValue translate ctx nextId sArg
+            in
+              Just
+                { stmts: resS.stmts
+                , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_length" [ resS.expr ]
+                , nextId: resS.nextId
+                }
+      "Data.String.CodeUnits", "drop", [ nArg, sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resN = translateValue translate ctx nextId nArg
+              bn = bindSimple resN.nextId "__cu_n_" resN.expr
+              resS = translateValue translate ctx bn.nextId sArg
+            in
+              Just
+                { stmts: resN.stmts <> bn.stmts <> resS.stmts
+                , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_drop"
+                    [ resS.expr, bn.ref ]
+                , nextId: resS.nextId
+                }
+      "Data.String.CodeUnits", "uncons", [ sArg ]
+        | ctx.moduleName /= "Data_String_CodeUnits" ->
+            let
+              resS = translateValue translate ctx nextId sArg
+              bs = bindSimple resS.nextId "__cu_s_" resS.expr
+              nothingExpr = PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance"
+              asciiJust = PhpNew "\\Data\\Maybe\\Data_Maybe_Just"
+                [ PhpAssocArray
+                    [ { key: "head", value: PhpArrayIndex bs.ref (PhpInt 0) }
+                    , { key: "tail", value: PhpNamedCall "\\substr" [ bs.ref, PhpInt 1 ] }
+                    ]
+                ]
+              fallback = PhpNamedCall
+                "\\Data\\String\\CodeUnits\\majData_majString_majCodemajUnits_uncons__phpurs_exact"
+                [ bs.ref ]
+            in
+              Just
+                { stmts: resS.stmts <> bs.stmts
+                , expr: PhpTernary
+                    (PhpBinOp "===" bs.ref (PhpString ""))
+                    nothingExpr
+                    ( PhpTernary
+                        ( PhpBinOp "<"
+                            (PhpNamedCall "\\ord" [ PhpArrayIndex bs.ref (PhpInt 0) ])
+                            (PhpInt 128)
+                        )
+                        asciiJust
+                        fallback
+                    )
+                , nextId: bs.nextId
+                }
+      "Data.Lazy", "defer", [ arg ] ->
+        case peelExpr arg of
+          Abs params body
+            | [ Tuple pId pLvl ] <- NEA.toArray params
+            , totalUsagesOf (TcoLocal pId pLvl) (tcoAnalysisOf body) == 0 ->
+                if isCheapLazyVal body then
+                  let
+                    resVal = translateValue translate ctx nextId body
+                  in
+                    Just
+                      { stmts: resVal.stmts
+                      , expr: PhpNamedCall "\\Data\\Lazy\\Phpurs_Lazy::of" [ resVal.expr ]
+                      , nextId: resVal.nextId
+                      }
+                else
+                  let
+                    bodyCtx = (valueContext ctx)
+                      { loops = [], isTail = false, inEffectBlock = false }
+                    resBody = translate bodyCtx nextId body
+                    useVars = Array.nub (closureCaptures ctx body)
+                  in
+                    Just
+                      { stmts: []
+                      , expr: PhpNew "\\Data\\Lazy\\Phpurs_Lazy"
+                          [ PhpFunction useVars [] "" (resBody.stmts <> [ PhpReturn resBody.expr ])
+                          ]
+                      , nextId: resBody.nextId
+                      }
+          _ ->
+            let
+              resArg = translateValue translate ctx nextId arg
+            in
+              Just
+                { stmts: resArg.stmts
+                , expr: PhpNew "\\Data\\Lazy\\Phpurs_Lazy" [ resArg.expr ]
+                , nextId: resArg.nextId
+                }
+      "Data.Lazy", "force", argsArr | Just { head: arg, tail: extra } <- Array.uncons argsArr ->
         let
           resArg = translateValue translate ctx nextId arg
           lzVar = "__lz_" <> show resArg.nextId
+          forced = PhpTernary
+            (PhpPropertyAccess (PhpVar lzVar) "done")
+            (PhpPropertyAccess (PhpVar lzVar) "v")
+            (PhpRaw ("($" <> lzVar <> ")->force()"))
+        in
+          if Array.null extra then
+            Just
+              { stmts: resArg.stmts <> [ PhpAssign lzVar resArg.expr ]
+              , expr: forced
+              , nextId: resArg.nextId + 1
+              }
+          else
+            let
+              resExtra = translateValues translate ctx (resArg.nextId + 1) extra
+            in
+              Just
+                { stmts: resArg.stmts <> [ PhpAssign lzVar resArg.expr ] <> resExtra.stmts
+                , expr: PhpCall forced resExtra.exprs
+                , nextId: resExtra.nextId
+                }
+      "Record.Unsafe", "unsafeGet", [ keyArg, recArg ] ->
+        let
+          resK = translateValue translate ctx nextId keyArg
+          resR = translateValue translate ctx resK.nextId recArg
+          bk = bindSimple resR.nextId "__rug_k_" resK.expr
+          br = bindSimple bk.nextId "__rug_r_" resR.expr
+        in
+          case bk.ref, br.ref of
+            PhpString ks, _ ->
+              Just
+                { stmts: resK.stmts <> resR.stmts <> bk.stmts <> br.stmts
+                , expr: PhpTernary
+                    (PhpNamedCall "\\is_object" [ br.ref ])
+                    (PhpBinOp "??" (PhpPropertyAccess br.ref ks) PhpNull)
+                    (PhpBinOp "??" (PhpArrayIndex br.ref (PhpString ks)) PhpNull)
+                , nextId: br.nextId
+                }
+            PhpVar kv, PhpVar rv ->
+              Just
+                { stmts: resK.stmts <> resR.stmts <> bk.stmts <> br.stmts
+                , expr: PhpRaw
+                    ( "(\\is_object($" <> rv <> ") ? ($" <> rv <> "->{$" <> kv <> "} ?? null) : ($"
+                        <> rv
+                        <> "[$"
+                        <> kv
+                        <> "] ?? null))"
+                    )
+                , nextId: br.nextId
+                }
+            _, _ -> Nothing
+      "Record.Builder", "copyRecord", [ recArg ] ->
+        let
+          resR = translateValue translate ctx nextId recArg
+          br = bindSimple resR.nextId "__rb_c_" resR.expr
         in
           Just
-            { stmts: resArg.stmts <> [ PhpAssign lzVar resArg.expr ]
-            , expr: PhpTernary
-                (PhpPropertyAccess (PhpVar lzVar) "done")
-                (PhpPropertyAccess (PhpVar lzVar) "v")
-                (PhpRaw ("($" <> lzVar <> ")->force()"))
-            , nextId: resArg.nextId + 1
+            { stmts: resR.stmts <> br.stmts
+            , expr: PhpTernary (PhpNamedCall "\\is_object" [ br.ref ]) (PhpClone br.ref) br.ref
+            , nextId: br.nextId
             }
+      "Record.Builder", "unsafeInsert", [ keyArg, valArg, recArg ] ->
+        let
+          resK = translateValue translate ctx nextId keyArg
+          resV = translateValue translate ctx resK.nextId valArg
+          resR = translateValue translate ctx resV.nextId recArg
+          bk = bindSimple resR.nextId "__rb_k_" resK.expr
+          br = bindSimple bk.nextId "__rb_r_" resR.expr
+        in
+          case bk.ref, br.ref of
+            PhpString ks, PhpVar rv | isSimpleFieldName ks ->
+              Just
+                { stmts: resK.stmts <> resV.stmts <> resR.stmts <> bk.stmts <> br.stmts
+                    <>
+                      [ PhpIf (PhpNamedCall "\\is_array" [ PhpVar rv ])
+                          [ PhpAssignExpr (PhpArrayIndex (PhpVar rv) (PhpString ks)) resV.expr ]
+                          [ PhpAssignExpr (PhpPropertyAccess (PhpVar rv) ks) resV.expr ]
+                      ]
+                , expr: PhpVar rv
+                , nextId: br.nextId
+                }
+            _, _ -> Nothing
+      "Record.Builder", "unsafeDelete", [ keyArg, recArg ] ->
+        let
+          resK = translateValue translate ctx nextId keyArg
+          resR = translateValue translate ctx resK.nextId recArg
+          bk = bindSimple resR.nextId "__rb_k_" resK.expr
+          br = bindSimple bk.nextId "__rb_r_" resR.expr
+        in
+          case bk.ref, br.ref of
+            PhpString ks, PhpVar rv | isSimpleFieldName ks ->
+              Just
+                { stmts: resK.stmts <> resR.stmts <> bk.stmts <> br.stmts
+                    <>
+                      [ PhpIf (PhpNamedCall "\\is_array" [ PhpVar rv ])
+                          [ PhpRaw ("unset($" <> rv <> "[\"" <> ks <> "\"])") ]
+                          [ PhpRaw ("unset($" <> rv <> "->{'" <> ks <> "'})") ]
+                      ]
+                , expr: PhpVar rv
+                , nextId: br.nextId
+                }
+            _, _ -> Nothing
+      "Record.Builder", "unsafeRename", [ k1Arg, k2Arg, recArg ] ->
+        let
+          resK1 = translateValue translate ctx nextId k1Arg
+          resK2 = translateValue translate ctx resK1.nextId k2Arg
+          resR = translateValue translate ctx resK2.nextId recArg
+          br = bindSimple resR.nextId "__rb_r_" resR.expr
+        in
+          case resK1.expr, resK2.expr, br.ref of
+            PhpString k1, PhpString k2, PhpVar rv | isSimpleFieldName k1 && isSimpleFieldName k2 ->
+              Just
+                { stmts: resK1.stmts <> resK2.stmts <> resR.stmts <> br.stmts
+                    <>
+                      [ PhpIf (PhpNamedCall "\\is_array" [ PhpVar rv ])
+                          [ PhpAssignExpr (PhpArrayIndex (PhpVar rv) (PhpString k2))
+                              (PhpArrayIndex (PhpVar rv) (PhpString k1))
+                          , PhpRaw ("unset($" <> rv <> "[\"" <> k1 <> "\"])")
+                          ]
+                          [ PhpAssignExpr (PhpPropertyAccess (PhpVar rv) k2)
+                              (PhpPropertyAccess (PhpVar rv) k1)
+                          , PhpRaw ("unset($" <> rv <> "->{'" <> k1 <> "'})")
+                          ]
+                      ]
+                , expr: PhpVar rv
+                , nextId: br.nextId
+                }
+            _, _, _ -> Nothing
+      "Record.Builder", "unsafeModify", [ keyArg, fnArg, recArg ] ->
+        case peelExpr fnArg of
+          Abs params fnBody | [ Tuple pId pLvl ] <- NEA.toArray params ->
+            let
+              resK = translateValue translate ctx nextId keyArg
+              resR = translateValue translate ctx resK.nextId recArg
+              br = bindSimple resR.nextId "__rb_r_" resR.expr
+            in
+              case resK.expr, br.ref of
+                PhpString ks, PhpVar rv | isSimpleFieldName ks ->
+                  let
+                    oldP = localId pId pLvl
+                    curVar = "__rb_v_" <> show br.nextId
+                    bodyCtx = (valueContext ctx)
+                      { boundVars = Map.insert oldP curVar ctx.boundVars
+                      , scalarRecordVars = Map.delete oldP ctx.scalarRecordVars
+                      }
+                    resBody = translateValue translate bodyCtx (br.nextId + 1) fnBody
+                  in
+                    Just
+                      { stmts: resK.stmts <> resR.stmts <> br.stmts
+                          <>
+                            [ PhpAssign curVar
+                                ( PhpTernary (PhpNamedCall "\\is_array" [ PhpVar rv ])
+                                    (PhpArrayIndex (PhpVar rv) (PhpString ks))
+                                    (PhpPropertyAccess (PhpVar rv) ks)
+                                )
+                            ]
+                          <> resBody.stmts
+                          <>
+                            [ PhpIf (PhpNamedCall "\\is_array" [ PhpVar rv ])
+                                [ PhpAssignExpr (PhpArrayIndex (PhpVar rv) (PhpString ks))
+                                    resBody.expr
+                                ]
+                                [ PhpAssignExpr (PhpPropertyAccess (PhpVar rv) ks) resBody.expr ]
+                            ]
+                      , expr: PhpVar rv
+                      , nextId: resBody.nextId
+                      }
+                _, _ -> Nothing
+          _ -> Nothing
       "Data.Number", name, [ arg ] | Just phpFn <- unaryNumberBuiltin name ->
         let
           resArg = translateValue translate ctx nextId arg
@@ -251,8 +635,63 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case flatFn o
             , nextId: resB.nextId
             }
       _, _, _ -> Nothing
+  UncurriedApp innerFn [ lt, eq, gt ]
+    | Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) <- peelExpr innerFn
+    , isPrimOrdImpl name
+    , [ x, y ] <- flatArgs ->
+        translatePrimOrdImpl translate ctx nextId name lt eq gt x y
   _ -> Nothing
   where
+  isSimpleFieldName s =
+    s /= ""
+      && not (String.contains (Pattern "'") s)
+      && not (String.contains (Pattern "\"") s)
+      && not (String.contains (Pattern "\\") s)
+      && not (String.contains (Pattern "$") s)
+      && not (String.contains (Pattern "\n") s)
+      && not (String.contains (Pattern "\r") s)
+
+  isCheapLazyVal e = case peelExpr e of
+    Lit (LitInt _) -> true
+    Lit (LitNumber _) -> true
+    Lit (LitString _) -> true
+    Lit (LitChar _) -> true
+    Lit (LitBoolean _) -> true
+    Local _ _ -> true
+    Var _ -> true
+    _ -> false
+
+  peelExpr (TcoExpr _ s) = case s of
+    Typed _ inner -> peelExpr inner
+    TypeApp inner _ -> peelExpr inner
+    other -> other
+
+  isPrimOrdImpl name =
+    name == "ordIntImpl"
+      || name == "ordStringImpl"
+      || name == "ordCharImpl"
+      || name == "ordBooleanImpl"
+      || name == "ordNumberImpl"
+
+  translatePrimOrdImpl tr c nid name lt eq gt x y =
+    let
+      res = translateValues tr c nid [ lt, eq, gt, x, y ]
+    in
+      case res.exprs of
+        [ ltE, eqE, gtE, xE, yE ] ->
+          let
+            bx = bindSimple res.nextId "__ox_" xE
+            by = bindSimple bx.nextId "__oy_" yE
+            lhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " bx.ref else bx.ref
+            rhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " by.ref else by.ref
+          in
+            Just
+              { stmts: res.stmts <> bx.stmts <> by.stmts
+              , expr: PhpTernary (PhpBinOp "<" lhs rhs) ltE
+                  (PhpTernary (PhpBinOp "===" lhs rhs) eqE gtE)
+              , nextId: by.nextId
+              }
+        _ -> Nothing
   bindSimple nid prefix e = case e of
     PhpVar _ -> { stmts: [], ref: e, nextId: nid }
     PhpInt _ -> { stmts: [], ref: e, nextId: nid }
@@ -354,6 +793,20 @@ translateUncurriedIntrinsic
   -> Array TcoExpr
   -> Maybe TranslationResult
 translateUncurriedIntrinsic translate ctx nextId fn args = case peelFn fn, args of
+  Var (Qualified (Just (ModuleName "Record.Unsafe.Union")) (Ident "unsafeUnionFn")), [ r1, r2 ] ->
+    let
+      res1 = translateValue translate ctx nextId r1
+      res2 = translateValue translate ctx res1.nextId r2
+    in
+      Just
+        { stmts: res1.stmts <> res2.stmts
+        , expr: PhpUnaryOp "(object)"
+            ( PhpBinOp "+"
+                (PhpUnaryOp "(array)" res1.expr)
+                (PhpUnaryOp "(array)" res2.expr)
+            )
+        , nextId: res2.nextId
+        }
   Var (Qualified (Just (ModuleName "Data.Array")) (Ident "unsafeIndexImpl")), [ xs, i ] ->
     let
       resXs = translateValue translate ctx nextId xs
@@ -386,6 +839,60 @@ translateUncurriedIntrinsic translate ctx nextId fn args = case peelFn fn, args 
                 (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
             , nextId: baseId + 1
             }
+  Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)), [ lt, eq, gt, x, y ]
+    | name == "ordIntImpl" || name == "ordStringImpl" || name == "ordCharImpl"
+        || name == "ordBooleanImpl"
+        || name == "ordNumberImpl" ->
+        let
+          res = translateValues translate ctx nextId [ lt, eq, gt, x, y ]
+        in
+          case res.exprs of
+            [ ltE, eqE, gtE, xE, yE ] ->
+              let
+                xVar = "__ox_" <> show res.nextId
+                yVar = "__oy_" <> show (res.nextId + 1)
+                lhs =
+                  if name == "ordNumberImpl" then PhpUnaryOp "(float) " (PhpVar xVar)
+                  else PhpVar xVar
+                rhs =
+                  if name == "ordNumberImpl" then PhpUnaryOp "(float) " (PhpVar yVar)
+                  else PhpVar yVar
+              in
+                Just
+                  { stmts: res.stmts <> [ PhpAssign xVar xE, PhpAssign yVar yE ]
+                  , expr: PhpTernary (PhpBinOp "<" lhs rhs) ltE
+                      (PhpTernary (PhpBinOp "===" lhs rhs) eqE gtE)
+                  , nextId: res.nextId + 2
+                  }
+            _ -> Nothing
+  App innerFn innerArgs, [ x, y ]
+    | Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) <- peelFn innerFn
+    , [ lt, eq, gt ] <- toArray innerArgs
+    , name == "ordIntImpl" || name == "ordStringImpl" || name == "ordCharImpl"
+        || name == "ordBooleanImpl"
+        || name == "ordNumberImpl" ->
+        let
+          res = translateValues translate ctx nextId [ lt, eq, gt, x, y ]
+        in
+          case res.exprs of
+            [ ltE, eqE, gtE, xE, yE ] ->
+              let
+                xVar = "__ox_" <> show res.nextId
+                yVar = "__oy_" <> show (res.nextId + 1)
+                lhs =
+                  if name == "ordNumberImpl" then PhpUnaryOp "(float) " (PhpVar xVar)
+                  else PhpVar xVar
+                rhs =
+                  if name == "ordNumberImpl" then PhpUnaryOp "(float) " (PhpVar yVar)
+                  else PhpVar yVar
+              in
+                Just
+                  { stmts: res.stmts <> [ PhpAssign xVar xE, PhpAssign yVar yE ]
+                  , expr: PhpTernary (PhpBinOp "<" lhs rhs) ltE
+                      (PhpTernary (PhpBinOp "===" lhs rhs) eqE gtE)
+                  , nextId: res.nextId + 2
+                  }
+            _ -> Nothing
   _, _ -> Nothing
   where
   peelFn (TcoExpr _ s) = case s of

@@ -1,7 +1,8 @@
 -- | Recognize explicit effect syntax and decide whether an expression must be
 -- | executed through the runtime effect helper.
 module Phpurs.CodeGen.Effects
-  ( isEffectLoopCall
+  ( isAllEffectBranch
+  , isEffectLoopCall
   , isEffectNode
   , executeIfOpaque
   ) where

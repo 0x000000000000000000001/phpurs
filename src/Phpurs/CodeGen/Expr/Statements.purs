@@ -34,17 +34,16 @@ import Phpurs.CodeGen.Expr.Support
   , renameLocal
   , totalUsagesOf
   , translateValue
-  , wrapInStmts
+  , translateValues
   )
 import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
-import Phpurs.FreeVars (freeVars)
 import Phpurs.CodeGen.Types (extractFuncType, getRetType, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
 import PureScript.Backend.Optimizer.CoreFn (Ident)
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (Level, Pair(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
 
 translateLet
   :: Translate
@@ -112,57 +111,145 @@ translateLetRec translate ctx nextId tcoExpr lvl binds body =
     -- directly rather than constructing and searching a singleton loop table.
     loopBinding = case bindings of
       [ Tuple ident value ] | (unwrap (tcoAnalysisOf tcoExpr)).role.isLoop ->
-        map (\fn -> { name: renameLocal recCtx (localId (Just ident) lvl), value, fn })
+        map (\fn -> { ident, name: renameLocal recCtx (localId (Just ident) lvl), value, fn })
           (extractUncurriedAbs value)
       _ -> Nothing
   in
     case loopBinding of
-      Just { name, value, fn } ->
-        let
-          loop =
-            { ident: name
-            , params: fn.args
-            , varPrefix: "__tco_var_" <> name <> "_" <> show nextId <> "_"
-            , labelName: "tco_loop_" <> name <> "_" <> show nextId
-            , direct: ctx.allowDirect && Array.null loopCtx && not (containsNestedLoop fn.body)
-            }
-          loopBound = foldl (flip Map.delete) recCtx.boundVars fn.args
-          resFnBody = translate
-            ( recCtx
-                { boundVars = loopBound, loops = [ loop ], isTail = true, inEffectBlock = false }
-            )
-            nextId
-            fn.body
-          loopBodyStmts = wrapLoopBody loop resFnBody
-          mappedFvs = Array.filter
-            (\v -> not (Array.elem v fn.args) && (v /= name || mentionsVar name loopBodyStmts))
-            (map (renameLocal recCtx) fn.fvs)
-          captures = Array.nub (map (captureVariable recCtx) mappedFvs)
-          outerLoopCaptures = foldMap
-            ( \outer -> map
-                (\param -> "&" <> (if outer.direct then param else outer.varPrefix <> param))
-                outer.params
-            )
-            loopCtx
-          types = extractFuncType value
-          params = zipArgsWithTypes fn.args types
-          returnType = getRetType (Array.length fn.args) types
-          wrapper = PhpAssign name
-            ( PhpFunction (outerLoopCaptures <> captures) params returnType
-                loopBodyStmts
-            )
-          resBody = translate recCtx (nextId + 1) body
-        in
-          { stmts: initStmts <> [ wrapper ] <> resBody.stmts
-          , expr: resBody.expr
-          , nextId: resBody.nextId
-          }
+      Just { ident, name, value, fn } ->
+        case extractImmediateSelfCall ident lvl (Array.length fn.args) body of
+          Just initArgs ->
+            let
+              resInit = translateValues translate ctx nextId initArgs
+              inlineParams = Array.mapWithIndex
+                (\i p -> p <> "_il_" <> show nextId <> "_" <> show i)
+                fn.args
+              inlineBound = foldl
+                (\m (Tuple oldP newP) -> Map.insert oldP newP m)
+                recCtx.boundVars
+                (Array.zip fn.args inlineParams)
+              inlineLoop =
+                { ident: name
+                , params: inlineParams
+                , varPrefix: "__tco_var_" <> name <> "_" <> show nextId <> "_"
+                , labelName: "tco_loop_" <> name <> "_" <> show nextId
+                , direct: ctx.allowDirect && not (containsNestedLoop fn.body)
+                , effectLoop: false
+                }
+              resInline = translate
+                ( recCtx
+                    { boundVars = inlineBound
+                    , loops = [ inlineLoop ]
+                    , isTail = true
+                    , inEffectBlock = false
+                    }
+                )
+                resInit.nextId
+                fn.body
+            in
+              if not (mentionsVar name resInline.stmts) && not (mentionsVar name [ resInline.expr ]) then
+                let
+                  initAssigns =
+                    if inlineLoop.direct then
+                      Array.zipWith PhpAssign inlineParams resInit.exprs
+                    else
+                      Array.zipWith (\p e -> PhpAssign (inlineLoop.varPrefix <> p) e) inlineParams
+                        resInit.exprs
+                  prologue =
+                    if inlineLoop.direct then [ PhpLabel inlineLoop.labelName ]
+                    else
+                      [ PhpLabel inlineLoop.labelName ]
+                        <> map (\p -> PhpAssign p (PhpVar (inlineLoop.varPrefix <> p))) inlineParams
+                in
+                  { stmts: resInit.stmts <> initAssigns <> prologue <> resInline.stmts
+                  , expr: resInline.expr
+                  , nextId: resInline.nextId
+                  }
+              else
+                emitLoopClosure recCtx initStmts name value fn
+          Nothing -> emitLoopClosure recCtx initStmts name value fn
 
       Nothing -> translateLetRecBindings translate recCtx lvl nextId initStmts bindings body
   where
   bound = ctx.boundVars
   loopCtx = ctx.loops
   recVars = ctx.recursiveVars
+
+  emitLoopClosure recCtx initStmts name value fn =
+    let
+      loop =
+        { ident: name
+        , params: fn.args
+        , varPrefix: "__tco_var_" <> name <> "_" <> show nextId <> "_"
+        , labelName: "tco_loop_" <> name <> "_" <> show nextId
+        , direct: ctx.allowDirect && Array.null loopCtx && not (containsNestedLoop fn.body)
+        , effectLoop: false
+        }
+      loopBound = foldl (flip Map.delete) recCtx.boundVars fn.args
+      resFnBody = translate
+        ( recCtx
+            { boundVars = loopBound, loops = [ loop ], isTail = true, inEffectBlock = false }
+        )
+        nextId
+        fn.body
+      loopBodyStmts = wrapLoopBody loop resFnBody
+      mappedFvs = Array.filter
+        (\v -> not (Array.elem v fn.args) && (v /= name || mentionsVar name loopBodyStmts))
+        (map (renameLocal recCtx) fn.fvs)
+      captures = Array.nub (map (captureVariable recCtx) mappedFvs)
+      outerLoopCaptures = foldMap
+        ( \outer -> map
+            (\param -> "&" <> (if outer.direct then param else outer.varPrefix <> param))
+            outer.params
+        )
+        loopCtx
+      types = extractFuncType value
+      params = zipArgsWithTypes fn.args types
+      returnType = getRetType (Array.length fn.args) types
+      wrapper = PhpAssign name
+        ( PhpFunction (outerLoopCaptures <> captures) params returnType
+            loopBodyStmts
+        )
+      resBody = translate recCtx (nextId + 1) body
+    in
+      { stmts: initStmts <> [ wrapper ] <> resBody.stmts
+      , expr: resBody.expr
+      , nextId: resBody.nextId
+      }
+
+extractImmediateSelfCall :: Ident -> Level -> Int -> TcoExpr -> Maybe (Array TcoExpr)
+extractImmediateSelfCall ident lvl arity body =
+  if totalUsagesOf (TcoLocal (Just ident) lvl) (tcoAnalysisOf body) /= 1 then Nothing
+  else case peelTco body of
+    App _ _ ->
+      let
+        Tuple head allArgs = collectFlatTcoApps body
+      in
+        if Array.length allArgs == arity && isSelfLocal ident lvl head then
+          Just allArgs
+        else Nothing
+    UncurriedApp fnExpr args
+      | Array.length args == arity && isSelfLocal ident lvl fnExpr ->
+          Just args
+    _ -> Nothing
+  where
+  collectFlatTcoApps e = case peelTco e of
+    App fnExpr args ->
+      let
+        Tuple h earlier = collectFlatTcoApps fnExpr
+      in
+        Tuple h (earlier <> toArray args)
+    _ -> Tuple e []
+
+  peelTco (TcoExpr _ s) = case s of
+    Typed _ inner -> peelTco inner
+    TypeApp inner _ -> peelTco inner
+    _ -> s
+
+  isSelfLocal targetId targetLvl expr = case peelTco expr of
+    Local (Just id) l -> id == targetId && l == targetLvl
+    Local Nothing l -> l == targetLvl
+    _ -> false
 
 mentionsVar :: String -> Array PhpExpr -> Boolean
 mentionsVar target = Array.any go
@@ -223,8 +310,11 @@ translateEffectBind translate ctx nextId tcoExpr ident level val body =
         if totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 then
           let
             execStmt = discardEffectStmt val resVal.expr
-            resBody = translate (ctx { inEffectBlock = true }) resVal.nextId body
-            bodyExpr = executeIfOpaque body resBody.expr
+            resBody = translate (ctx { inEffectBlock = true, inEffectTail = true }) resVal.nextId
+              body
+            bodyExpr =
+              if endsWithGoto resBody.stmts then resBody.expr
+              else executeIfOpaque body resBody.expr
           in
             { stmts: resVal.stmts <> execStmt <> resBody.stmts
             , expr: bodyExpr
@@ -235,10 +325,13 @@ translateEffectBind translate ctx nextId tcoExpr ident level val body =
             oldVarName = localId ident level
             varName = oldVarName <> "_" <> show nextId
             newBound = Map.insert oldVarName varName bound
-            resBody = translate (ctx { boundVars = newBound, inEffectBlock = true })
+            resBody = translate
+              (ctx { boundVars = newBound, inEffectBlock = true, inEffectTail = true })
               (resVal.nextId + 1)
               body
-            bodyExpr = executeIfOpaque body resBody.expr
+            bodyExpr =
+              if endsWithGoto resBody.stmts then resBody.expr
+              else executeIfOpaque body resBody.expr
           in
             { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
             , expr: bodyExpr
@@ -247,6 +340,10 @@ translateEffectBind translate ctx nextId tcoExpr ident level val body =
   where
   bound = ctx.boundVars
 
+  endsWithGoto stmts = case Array.last stmts of
+    Just (PhpGoto _) -> true
+    _ -> false
+
 translateEffectPure
   :: Translate
   -> TranslationContext
@@ -254,7 +351,7 @@ translateEffectPure
   -> TcoExpr
   -> TranslationResult
 translateEffectPure translate ctx nextId e =
-  translate (ctx { inEffectBlock = false }) nextId e
+  translate (valueContext ctx) nextId e
 
 translateEffectDefer
   :: Translate
@@ -290,15 +387,11 @@ translateBranch translate ctx nextId pairs def =
           let
             resCond = translateValue translate ctx acc.nextId condExpr
             resBody = translate ctx resCond.nextId bodyExpr
-            condWrapped = wrapInStmts
-              (map (renameLocal ctx) (Array.fromFoldable (freeVars condExpr)))
-              resCond.stmts
-              resCond.expr
-            ifNode = PhpIf condWrapped
+            ifNode = PhpIf resCond.expr
               (resBody.stmts <> [ PhpAssign tmpVar resBody.expr, PhpGoto labelName ])
               []
           in
-            { stmts: acc.stmts <> [ ifNode ], nextId: resBody.nextId }
+            { stmts: acc.stmts <> resCond.stmts <> [ ifNode ], nextId: resBody.nextId }
       )
       { stmts: [], nextId: resDef.nextId + 1 }
       (toArray pairs)

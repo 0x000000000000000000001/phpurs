@@ -19,6 +19,7 @@ data PhpExpr
       (Array PhpExpr)
   | PhpCompactLoop String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
   | PhpNativeFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
+  | PhpUncurriedFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
   | PhpPrivateFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
   | PhpGlobalAssign String PhpExpr
   | PhpVar String
@@ -74,6 +75,13 @@ type PhpDecl =
 -- | at module load. Keep the marker in module state for cached consumers too.
 foreignValueArity :: Int
 foreignValueArity = -1
+
+-- | Arity-table offset for direct exact functions (`PhpUncurriedFunction` and
+-- | closure-free `PhpPrivateFunction`): an entry `-(n) - directExactArityOffset`
+-- | means exact arity `n` at the bare function name (no `__phpurs_exact` suffix)
+-- | with excess-argument splitting at call sites.
+directExactArityOffset :: Int
+directExactArityOffset = 1000
 
 type PhpFile =
   { namespace :: Array String

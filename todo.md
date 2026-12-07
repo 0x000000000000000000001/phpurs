@@ -54,3 +54,53 @@
 - [x] Archivé le JSON complet dans `altbak.pub-phpurs/docs/benchmark-results/2026-12-07-phpurs-wave6-full106.json`.
 - [x] Mis à jour `altbak.pub-phpurs/README.md` (`#### PHP`, colonne 1 `php-pure` uniquement : **Total `243.49 ms`**, **`/JS = 0.97x`**, **`/C = 10.44x`**, **`Q₂/JS = 1.68x`**, **`G/JS = 1.56x`**, **`μ/JS = 5.60x`**, **`Q₂/C = 77.16x`**, **`G/C = 114.41x`**) via `bin/benchmark/php_readme.py` et régénéré les 110 SVGs via `node bin/gen-readme-charts.mjs`.
 - [x] Vérifié les 6 SVGs `core-php-*.svg` (`243.49 ms`, `10.44x`, `0.97x`) ; `phpurs/phpurs/docs/assets/bench-runtime-*.svg` sont des graphes 14-tests séparés laissés intacts.
+
+
+---
+
+# Plan d'optimisation `phpurs` — Vagues 7–10 (campagne complète & passage WIP → Stable)
+
+**Baseline de départ (Vague 6, `2026-12-07-phpurs-wave6-full106.json`, 106/106 tests, 3 processus) :**
+- **Total 106 tests :** `243.49 ms` (`/C = 10.44x`, `/JS = 0.97x`)
+- **Ratios `/C` :** `μ = 61798.01x`, `Q₂ = 77.16x`, `Q₄ = 4163037.92x`, `G = 114.41x`
+- **Ratios `/JS` :** `μ = 5.60x`, `Q₂ = 1.68x`, `Q₄ = 222.96x`, `G = 1.56x`
+
+## Vague 7 — ABI d'appel, fonctions privées & arithmétique 32-bit
+- [x] **First-class callables (`fn(...)`)** pour `$GLOBALS['Mod_fn']` (supprime le lookup de table de fonctions par chaîne à chaque appel dynamique — ×1.77 mesuré).
+- [x] **Fonctions directes pour `UncurriedAbs` (`FnN` / `EffectFnN`)** au top-level (`PhpUncurriedFunction`, zéro `func_num_args()`, zéro wrapper currying — `fn5-loop` 714 → 98.5 μs, ×7.24 !).
+- [x] **`PhpPrivateFunction` direct** pour les workers privés sans closure (`EnumRegions` / `NullableConstructors` / `ArrayRefs` — `Red-Black Tree` 56.0 → 52.8 ms).
+- [x] **Closures propres sans over-app (`allReturnsNonCallable`)** pour toute lambda retournant un scalaire, ADT (`PhpNew`), record (`PhpAssocArray`), clone ou tableau.
+- [x] **Multiplication Int32 exacte en 64-bit entier** lorsque un facteur est une constante `|k| <= 2^22` (bit-identique à `(a * b) | 0` IEEE 754 float64), fallback float64 sinon (`int/bits-hash-10000` 100 % exact).
+- [x] Élimination des auto-copies invariantes dans `translateTailJump` direct + mesure complète des 103 tests (103/103 verts, 179/179 `test:codegen` verts, 0 warning).
+
+## Vague 8 — Workers `LetRec` locaux, élimination `pgfail`, `compose`/`const`/`StateT`
+- [x] **Eta-expansion & lambda-lifting des workers `LetRec`** (`Phpurs.LetRecLift` : unwrap top-level `LetRec`, eta-expansion `Abs ps (LetRec ... (Local go))`, hoisting de propriété unique `dict.compare`, lifting local en `PhpPrivateFunction`).
+- [x] **Inlining des `LetRec` TCO locaux à usage unique** en boucles `goto` inline dans `CodeGen/Expr/Statements.purs` (`Data.Map.Internal.lookup`, `Test.ListSortGuardStruct1000`, etc.).
+- [x] **Encodage d'arité direct exact (`directExactArityOffset`)** pour `PhpUncurriedFunction` & `PhpPrivateFunction` sans closure (`unsafeBalancedNode`, `unsafeUnionWith`, `unsafeSplit`, `calc5Fn` sans `func_num_args()` ni `goto __end`).
+- [x] **Élimination des thunks d'échec de garde `$_dollar_pgfail`** (`tryInlinePgFailLet` + alpha-renaming `State Int` dans `Simplify.purs`, débloque TCO dans les branches gardées — `list/sort-guard-struct-1000` 7.28 → 3.75 ms, ×1.94 !).
+- [x] **Réductions algébriques `Simplify.purs` & `HoistCafs.purs` :** `Data.Function.const`, `composeImpl` (identité & fusion 2-args `closures/compose-chain-5000` ×1.85), eta-expansion des callbacks `foldlArray`/`foldrArray`, hoisting `Control.*`/`Data.*` + dicts `Effect` purs dans les thunks imbriqués (`transformers/reader-state-effect-1000` 3.14 → 2.05 ms, ×1.53 !).
+- [x] Mesure complète des 103 tests (103/103 verts, `Sum103` 147.08 → 136.33 ms soit **-10.75 ms** dès Vague 8).
+
+## Vague 9 — Ownership/scalarisation records TCO, réutilisation d'arbres, spécialisation `Ord`, `Lazy`/`Record`/`CodeUnits`/`Traversable`/`Effect-TCO`
+- [x] **Vague 9A (`Phpurs.TcoRecordOpt`, `Statements.purs`, `Terms.purs`) :**
+  - Scalarisation des records littéraux imbriqués et plats dans les boucles TCO (`Deep Record Updates` `1033.28 → 19.57 μs`, ×52.8 !).
+  - Mutation in-place par ownership unique (`clone` une seule fois à l'itération 0 avec staging des RHS pour swaps/aliasing — `record/set-small/medium/large` `31.8/41.9/58.9 → 10.2 μs`, ×3.1 à ×5.8 !).
+  - Élimination des IIFE dans les conditions de branche + inlining 5-args `Data.Ord.ord*Impl`.
+- [x] **Vague 9B (`ArrayRefs/Rebuild.purs`, `CodeGen.purs`, `Printer/Decl.purs`) :**
+  - Réutilisation linéaire des nœuds d'arbres détenus lors de restructurations multi-nœuds (rotations, noircissement racine) + élision d'impression `&` pour paramètres objets seuls (`stripObjectOnlyByRef` — `Red-Black Tree` `56.01 → 39.05 ms`, `0.46x` de V8 !).
+- [x] **Vague 9C (`Phpurs.OrdSpec`, `LetRecLift.purs`, `Simplify.purs`, `Terms.purs`, `ArrayLoops.purs`, `Printer/Expr.purs`, FFI) :**
+  - Aplatissement des `App` curryfiés imbriqués + lifting mutuel top-down 2..6 workers (`descending`/`ascending`/`sequences` dans `Data.List.sortBy`) + abaissement 2-args `composeImpl` + suppression des `switch` 1-cas + `isSmallNonLoopBody` avec labels avant `end_branch_*`.
+  - **Spécialisation interprocédurale `OrdSpec` (Phases A, B, C)** avec sémantique exacte des chaînes numériques PHP (`"01"` vs `"1"` → `GT`) : `Data.Map.Internal`, `Data.Set`, `Data.List.sortBy`, `ordTuple`/`ordMaybe`/`ordEither` (`list/sort-guard-struct-1000` `7.28 → 3.45 ms`, `map/composite-key-1000` `6.66 → 4.91 ms`, `map/union-with-asymmetric-2000` `12.24 → 10.09 ms`, `set/ops-1000` `5.67 → 4.11 ms`, `list/sort-groupby-2000` `3.14 → 2.14 ms`).
+  - `Data.Lazy` (`Phpurs_Lazy::of`, `force (defer ...)` éliminé, thunk 0-arg propre), `Record.Unsafe.Union` en C `(object) (((array) $r1) + ((array) $r2))` (`record/merge-show-1000` `1621 → 1120 μs`), intrinsics `Record.Builder.*` (`record/builder-rowops-1000` `684 → 210 μs`, `0.47x` de V8 !), fusion `Data.List` `foldl <<< zipWith/map`.
+- [x] **Vagues 9D–9E (`CodeUnits.php`, `Traversable.php`, `Int.php`, `Number.php`, `HoistCafs.purs`, `Simplify.purs`, `LetRecLift.purs`, `Declarations.purs`, `Printer/Decl.purs`) :**
+  - Cache MRU de préfixe ASCII O(N²) → O(1) dans `CodeUnits.php` (`string/indexOf-hit-10000` `2.95 → 0.40 μs`, ×7.3 !), intrinsics directs `Data.String.CodeUnits.{charAt,indexOf,indexOf',lastIndexOf,lastIndexOf',length,drop,uncons,countPrefix}`, `Data.Int.fromString` (`185.5 → 53.3 μs`, ×3.5) et `Data.Number.fromString` (`194.5 → 82.6 μs`, ×2.35).
+  - Chemin rapide `State` (`StateT s Identity`) par sonde de paramétricité O(1) + cache MRU 2-slots dans `Data/Traversable.php`.
+  - Fix `HoistCafs.purs` pour les closures PHP 8 (`static` est par instance dans une closure `use (...)` → slots globaux `$GLOBALS['__phpurs_caf_<ns>_<id>']` dans les closures, `static` conservé dans les fonctions nommées) + hoisting des `PhpFunction` fermés.
+  - `Simplify.purs` (`let x = e in x → e`, `const` 1-arg, scalarisation générale `tryElimCtorLet`, forwarding partiel de constructeurs purs, identité & projection `Data.Tuple.Tuple`, êta-réduction locale `(\x -> f x) → f`) → `ast/traverse-state-2000` `2686 → 942 μs` (**-64.9 %** !).
+  - `LetRecLift.purs` (êta-lifting de `Branch`-de-`Abs` et `Branch`-d'effets) + **Effect-TCO** (`effectLoop`/`inEffectTail` dans `Declarations.purs`/`Statements.purs`/`Tco.purs`) → `transformers/reader-state-effect-1000` `3137 → 755 μs` (**-75.9 %** !).
+  - Liaison directe `$GLOBALS['Mod_f'] = majMod_f__phpurs_exact(...)` pour toutes les fonctions unaires `noOverApp` (`Printer/Decl.purs`).
+
+## Vague 10 — Validation complète, campagne gelée 3 processus, promotion WIP → Stable & publication
+- [x] Tests de régression généralisés ajoutés dans `tests/codegen/direct/general-optimizations.mjs` (4 nouvelles suites couvrant Vagues 7–9E + edge cases FFI) ; `npm run format:check`, `npm run build` (0 warning), `npm run test:golden` (13/13), `npm run test:codegen` (**183/183 verts**).
+- [x] Campagne gelée 3 processus validés (106/106 tests : `measure.py` + `diagnostics.py`), archivée dans `altbak.pub-phpurs/docs/benchmark-results/2026-12-07-phpurs-wave10-full106.json`.
+- [x] **Promotion `WIP → Stable` (96 Stable + 10 WIP)** dans `altbak.pub-phpurs/README.md` via `bin/benchmark/php_readme.py` (`php-ffi` & `php-fficc` conservés intacts), mise à jour de `bin/gen-readme-charts.mjs` & `bin/benchmark/status_suite.py`, et régénération des 110 SVGs (`core-php-*.svg` en mode `stable` : **`176.98 ms`**, **`/JS = 0.72x`**, **`G/JS = 0.99x`**, **`Q₂/JS = 1.24x`** ; Total 106/106 : **`203.74 ms`**, **`/JS = 0.81x`**, **`/C = 8.73x`**, **`G/JS = 1.18x`**, **`Q₂/JS = 1.43x`**, **`μ/JS = 4.32x`**).

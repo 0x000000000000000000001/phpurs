@@ -666,7 +666,7 @@ emitFoldlMapWithIndexTuple translate ctx baseId foldAbs initExpr srcExpr =
   in
     if canScalarize then
       let
-        tupMap = Map.insert "value1" elVar (Map.singleton "value0" iVar)
+        tupMap = Map.insert "value1" elVar (Map.insert "value0" iVar Map.empty)
         bodyCtx = (valueContext ctx)
           { boundVars = Map.delete oldTup (Map.insert oldAcc accVar ctx.boundVars)
           , scalarRecordVars = Map.insert oldTup tupMap
@@ -2090,37 +2090,142 @@ lowerListZipWith translate ctx nextId zipAbs xs ys =
 lowerListFoldl
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerListFoldl translate ctx nextId foldAbs initArg xs =
-  let
-    resInit = translateValue translate ctx nextId initArg
-    resXs = translateValue translate ctx resInit.nextId xs
-    baseId = resXs.nextId
-    accVar = "__ll_acc_" <> show baseId
-    curVar = "__ll_cur_" <> show baseId
-    oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
-    oldX = localId foldAbs.p2Id foldAbs.p2Lvl
-    xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
-      , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
-      }
-    resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
-  in
-    { stmts:
-        resInit.stmts <> resXs.stmts <>
-          [ PhpAssign accVar resInit.expr
-          , PhpAssign curVar resXs.expr
-          , PhpWhile (PhpInstanceOf (PhpVar curVar) consClass)
-              ( [ PhpAssign xVar (PhpPropertyAccess (PhpVar curVar) "value0") ]
-                  <> resBody.stmts
-                  <>
-                    [ PhpAssign accVar resBody.expr
-                    , PhpAssign curVar (PhpPropertyAccess (PhpVar curVar) "value1")
+  case matchCall3 "Data.List" "zipWith" xs of
+    Just { a: zipFn, b: xsA, c: xsB } | Just zipAbs <- matchTwoArgAbs zipFn ->
+      let
+        resInit = translateValue translate ctx nextId initArg
+        resA = translateValue translate ctx resInit.nextId xsA
+        resB = translateValue translate ctx resA.nextId xsB
+        baseId = resB.nextId
+        accVar = "__ll_acc_" <> show baseId
+        curA = "__ll_ca_" <> show baseId
+        curB = "__ll_cb_" <> show baseId
+        oldA = localId zipAbs.p1Id zipAbs.p1Lvl
+        oldB = localId zipAbs.p2Id zipAbs.p2Lvl
+        aVar = oldA <> "_" <> show (baseId + 1)
+        bVar = oldB <> "_" <> show (baseId + 2)
+        zipCtx = (valueContext ctx)
+          { boundVars = Map.insert oldB bVar (Map.insert oldA aVar ctx.boundVars)
+          , scalarRecordVars = Map.delete oldB (Map.delete oldA ctx.scalarRecordVars)
+          }
+        resZip = translateValue translate zipCtx (baseId + 3) zipAbs.body
+        oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
+        oldX = localId foldAbs.p2Id foldAbs.p2Lvl
+        xVar = oldX <> "_" <> show resZip.nextId
+        foldCtx = (valueContext ctx)
+          { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
+          , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
+          }
+        resFold = translateValue translate foldCtx (resZip.nextId + 1) foldAbs.body
+      in
+        { stmts:
+            resInit.stmts <> resA.stmts <> resB.stmts <>
+              [ PhpAssign accVar resInit.expr
+              , PhpAssign curA resA.expr
+              , PhpAssign curB resB.expr
+              , PhpWhile
+                  ( PhpBinOp "&&"
+                      (PhpInstanceOf (PhpVar curA) consClass)
+                      (PhpInstanceOf (PhpVar curB) consClass)
+                  )
+                  ( [ PhpAssign aVar (PhpPropertyAccess (PhpVar curA) "value0")
+                    , PhpAssign bVar (PhpPropertyAccess (PhpVar curB) "value0")
                     ]
-              )
-          ]
-    , expr: PhpVar accVar
-    , nextId: resBody.nextId
-    }
+                      <> resZip.stmts
+                      <> [ PhpAssign xVar resZip.expr ]
+                      <> resFold.stmts
+                      <>
+                        [ PhpAssign accVar resFold.expr
+                        , PhpAssign curA (PhpPropertyAccess (PhpVar curA) "value1")
+                        , PhpAssign curB (PhpPropertyAccess (PhpVar curB) "value1")
+                        ]
+                  )
+              ]
+        , expr: PhpVar accVar
+        , nextId: resFold.nextId
+        }
+    _ -> case matchCall2 "Data.List.Types" "listMap" xs of
+      Just { a: mapFn, b: srcList } | Just mapAbs <- matchOneArgAbs mapFn ->
+        let
+          resInit = translateValue translate ctx nextId initArg
+          resXs = translateValue translate ctx resInit.nextId srcList
+          baseId = resXs.nextId
+          accVar = "__ll_acc_" <> show baseId
+          curVar = "__ll_cur_" <> show baseId
+          oldM = localId mapAbs.pId mapAbs.pLvl
+          mVar = oldM <> "_" <> show (baseId + 1)
+          mapCtx = (valueContext ctx)
+            { boundVars = Map.insert oldM mVar ctx.boundVars
+            , scalarRecordVars = Map.delete oldM ctx.scalarRecordVars
+            }
+          resMap = translateValue translate mapCtx (baseId + 2) mapAbs.body
+          oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
+          oldX = localId foldAbs.p2Id foldAbs.p2Lvl
+          xVar = oldX <> "_" <> show resMap.nextId
+          foldCtx = (valueContext ctx)
+            { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
+            , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
+            }
+          resFold = translateValue translate foldCtx (resMap.nextId + 1) foldAbs.body
+        in
+          { stmts:
+              resInit.stmts <> resXs.stmts <>
+                [ PhpAssign accVar resInit.expr
+                , PhpAssign curVar resXs.expr
+                , PhpWhile (PhpInstanceOf (PhpVar curVar) consClass)
+                    ( [ PhpAssign mVar (PhpPropertyAccess (PhpVar curVar) "value0") ]
+                        <> resMap.stmts
+                        <> [ PhpAssign xVar resMap.expr ]
+                        <> resFold.stmts
+                        <>
+                          [ PhpAssign accVar resFold.expr
+                          , PhpAssign curVar (PhpPropertyAccess (PhpVar curVar) "value1")
+                          ]
+                    )
+                ]
+          , expr: PhpVar accVar
+          , nextId: resFold.nextId
+          }
+      _ ->
+        let
+          resInit = translateValue translate ctx nextId initArg
+          resXs = translateValue translate ctx resInit.nextId xs
+          baseId = resXs.nextId
+          accVar = "__ll_acc_" <> show baseId
+          curVar = "__ll_cur_" <> show baseId
+          oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
+          oldX = localId foldAbs.p2Id foldAbs.p2Lvl
+          xVar = oldX <> "_" <> show (baseId + 1)
+          bodyCtx = (valueContext ctx)
+            { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
+            , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
+            }
+          resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
+        in
+          { stmts:
+              resInit.stmts <> resXs.stmts <>
+                [ PhpAssign accVar resInit.expr
+                , PhpAssign curVar resXs.expr
+                , PhpWhile (PhpInstanceOf (PhpVar curVar) consClass)
+                    ( [ PhpAssign xVar (PhpPropertyAccess (PhpVar curVar) "value0") ]
+                        <> resBody.stmts
+                        <>
+                          [ PhpAssign accVar resBody.expr
+                          , PhpAssign curVar (PhpPropertyAccess (PhpVar curVar) "value1")
+                          ]
+                    )
+                ]
+          , expr: PhpVar accVar
+          , nextId: resBody.nextId
+          }
+
+matchCall3 :: String -> String -> TcoExpr -> Maybe { a :: TcoExpr, b :: TcoExpr, c :: TcoExpr }
+matchCall3 modName fnName expr = case flattenAnyCall expr of
+  Tuple head [ a, b, c ] -> case peelTco head of
+    Var (Qualified (Just (ModuleName m)) (Ident n)) | m == modName && n == fnName ->
+      Just { a, b, c }
+    _ -> Nothing
+  _ -> Nothing
 
 matchCall1 :: String -> String -> TcoExpr -> Maybe TcoExpr
 matchCall1 modName fnName expr = case flattenAnyCall expr of

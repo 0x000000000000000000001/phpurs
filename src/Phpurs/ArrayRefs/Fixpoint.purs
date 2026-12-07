@@ -63,6 +63,7 @@ functionParts = case _ of
   PhpCompactFunction _ args _ body -> Just { args, body }
   PhpCompactLoop _ args _ body -> Just { args, body }
   PhpNativeFunction _ args _ body -> Just { args, body }
+  PhpUncurriedFunction _ args _ body -> Just { args, body }
   PhpPrivateFunction _ args _ body -> Just { args, body }
   _ -> Nothing
 
@@ -72,6 +73,7 @@ setFunction e args body = case e of
   PhpCompactFunction c _ ret _ -> PhpCompactFunction c args ret body
   PhpCompactLoop name _ ret _ -> PhpCompactLoop name args ret body
   PhpNativeFunction name _ ret _ -> PhpNativeFunction name args ret body
+  PhpUncurriedFunction name _ ret _ -> PhpUncurriedFunction name args ret body
   PhpPrivateFunction name _ ret _ -> PhpPrivateFunction name args ret body
   _ -> e
 

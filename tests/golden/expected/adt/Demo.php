@@ -30,13 +30,12 @@ goto end_branch_0;;
 function majDemo_choose(int $x0_0) {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_choose';
+    $__fn = majDemo_choose(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_choose__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_choose__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_choose'] = __NAMESPACE__ . '\\majDemo_choose';
+$GLOBALS['Demo_choose'] = majDemo_choose__phpurs_exact(...);
 
 // Demo_read
 function majDemo_read__phpurs_exact($x0_0): int {
@@ -52,12 +51,12 @@ goto end_branch_0;;
 function majDemo_read($x0_0): int|\Closure {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_read';
+    $__fn = majDemo_read(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
   return majDemo_read__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_read'] = __NAMESPACE__ . '\\majDemo_read';
+$GLOBALS['Demo_read'] = majDemo_read__phpurs_exact(...);
 
 // Demo_score
 function majDemo_score__phpurs_exact(int $x0_0): int {
@@ -67,40 +66,23 @@ function majDemo_score__phpurs_exact(int $x0_0): int {
 function majDemo_score(int $x0_0): int|\Closure {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_score';
+    $__fn = majDemo_score(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
   return majDemo_score__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_score'] = __NAMESPACE__ . '\\majDemo_score';
+$GLOBALS['Demo_score'] = majDemo_score__phpurs_exact(...);
 
 // Demo___phpurs_enum_0_choose
 function majDemo___phpurs_enum_0_choose($x0_0) {
-  $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo___phpurs_enum_0_choose';
-  if ($__num < 1) {
-    return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
-  }
   if (($x0_0 > 0)) {
-$__res = 0;
-goto __end;;
+return 0;
 };
-  $__res = 1;
-  goto __end;;
-  __end:
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return 1;
 }
 
 // Demo___phpurs_enum_0_read
 function majDemo___phpurs_enum_0_read($x0_0) {
-  $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo___phpurs_enum_0_read';
-  if ($__num < 1) {
-    return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
-  }
-  $__res = match ($x0_0) { 0 => 1, default => 2 };
-  goto __end;;
-  __end:
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return match ($x0_0) { 0 => 1, default => 2 };
 }
 

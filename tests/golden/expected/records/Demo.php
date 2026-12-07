@@ -20,13 +20,12 @@ function majDemo_make__phpurs_exact(int $x0_0) {
 function majDemo_make(int $x0_0) {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_make';
+    $__fn = majDemo_make(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_make__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_make__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_make'] = __NAMESPACE__ . '\\majDemo_make';
+$GLOBALS['Demo_make'] = majDemo_make__phpurs_exact(...);
 
 // Demo_read
 function majDemo_read__phpurs_exact($x0_0): int {
@@ -35,12 +34,12 @@ function majDemo_read__phpurs_exact($x0_0): int {
 function majDemo_read($x0_0): int|\Closure {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_read';
+    $__fn = majDemo_read(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
   return majDemo_read__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_read'] = __NAMESPACE__ . '\\majDemo_read';
+$GLOBALS['Demo_read'] = majDemo_read__phpurs_exact(...);
 
 // Demo_bump
 function majDemo_bump__phpurs_exact($x0_0) {
@@ -49,11 +48,10 @@ function majDemo_bump__phpurs_exact($x0_0) {
 function majDemo_bump($x0_0) {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_bump';
+    $__fn = majDemo_bump(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
-  $__res = majDemo_bump__phpurs_exact($x0_0);
-  return 1 < $__num ? $__res(...\array_slice(\func_get_args(), 1)) : $__res;
+  return majDemo_bump__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_bump'] = __NAMESPACE__ . '\\majDemo_bump';
+$GLOBALS['Demo_bump'] = majDemo_bump__phpurs_exact(...);
 

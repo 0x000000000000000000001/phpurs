@@ -30,13 +30,13 @@ function majDemo_add(int $v0, $v1 = null): int|\Closure {
     return function($v1) use ($v0) { $__n = \func_num_args(); $__r = majDemo_add__phpurs_exact($v0, $v1); return $__r; };
   }
   if ($__num < 2) {
-    $__fn = __NAMESPACE__ . '\\majDemo_add';
+    $__fn = majDemo_add(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 2);
   }
   $__ret = majDemo_add__phpurs_exact($v0, $v1);
   return $__ret;
 }
-$GLOBALS['Demo_add'] = __NAMESPACE__ . '\\majDemo_add';
+$GLOBALS['Demo_add'] = majDemo_add(...);
 
 function majDemo_label() {
   return \array_key_exists('Demo_label', $GLOBALS) ? $GLOBALS['Demo_label'] : (throw new \RuntimeException("Missing PHP FFI export: Demo.label"));

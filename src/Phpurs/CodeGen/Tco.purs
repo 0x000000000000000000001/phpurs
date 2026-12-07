@@ -32,7 +32,8 @@ containsNestedLoop (TcoExpr _ syntax) = case syntax of
 
 findTailTarget :: TranslationContext -> String -> Maybe LoopContext
 findTailTarget ctx ident =
-  if ctx.isTail then Array.find (\loop -> loop.ident == ident) ctx.loops
+  if ctx.isTail then
+    Array.find (\loop -> loop.ident == ident && (not loop.effectLoop || ctx.inEffectTail)) ctx.loops
   else Nothing
 
 -- | Save every argument before updating any loop parameter: recursive calls
@@ -40,21 +41,29 @@ findTailTarget ctx ident =
 translateTailJump :: LoopContext -> TranslatedValues -> TranslationResult
 translateTailJump loop args =
   let
-    tempName index = "__tco_" <> show (args.nextId + index)
-    saveArgs = Array.mapWithIndex (\index expr -> PhpAssign (tempName index) expr) args.exprs
-    assignParams = Array.mapWithIndex
-      ( \index _ ->
-          let
-            param = fromMaybe "" (Array.index loop.params index)
-          in
-            PhpAssign (if loop.direct then param else loop.varPrefix <> param)
-              (PhpVar (tempName index))
+    updates = Array.mapMaybe identity
+      ( Array.mapWithIndex
+          ( \index expr ->
+              let
+                param = fromMaybe "" (Array.index loop.params index)
+              in
+                if loop.direct && expr == PhpVar param then Nothing
+                else Just { param, expr }
+          )
+          args.exprs
       )
-      args.exprs
+    tempName index = "__tco_" <> show (args.nextId + index)
+    saveArgs = Array.mapWithIndex (\index u -> PhpAssign (tempName index) u.expr) updates
+    assignParams = Array.mapWithIndex
+      ( \index u ->
+          PhpAssign (if loop.direct then u.param else loop.varPrefix <> u.param)
+            (PhpVar (tempName index))
+      )
+      updates
   in
     { stmts: args.stmts <> saveArgs <> assignParams <> [ PhpGoto loop.labelName ]
     , expr: PhpNull
-    , nextId: args.nextId + Array.length args.exprs
+    , nextId: args.nextId + Array.length updates
     }
 
 -- | Local closures and native functions use the same loop-entry protocol.

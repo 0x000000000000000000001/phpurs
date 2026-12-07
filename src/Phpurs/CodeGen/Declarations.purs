@@ -5,14 +5,17 @@ module Phpurs.CodeGen.Declarations (translateBindingGroup, translateConstructors
 import Prelude
 
 import Data.Array as Array
+import Data.Array.NonEmpty as NEA
+import Data.Foldable (any)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.CodeGen.Bindings (AnalyzedBindingGroup, extractUncurriedAbs)
+import Phpurs.CodeGen.Bindings (AnalyzedBindingGroup, extractUncurriedAbs, isDirectUncurriedAbs)
 import Phpurs.CodeGen.Context (TranslationContext, initialContext)
+import Phpurs.CodeGen.Effects (isAllEffectBranch, isEffectNode)
 import Phpurs.CodeGen.Expr (translateExpr, wrapInStmts)
 import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
 import Phpurs.CodeGen.Types
@@ -25,8 +28,9 @@ import Phpurs.CodeGen.Types
 import Phpurs.CompactLoops as CompactLoops
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
-import PureScript.Backend.Optimizer.CoreFn (DataDecl, Ident(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
+import PureScript.Backend.Optimizer.CoreFn (DataDecl, Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
+import PureScript.Backend.Optimizer.Syntax as Syn
 
 translateConstructors :: String -> Set String -> Array DataDecl -> Array String
 translateConstructors modPrefix privateConstructors dataDecls =
@@ -80,24 +84,59 @@ translateBindingGroup moduleName allowDirect group = case group.bindings of
     in
       case extractUncurriedAbs expr of
         Just fn ->
-          let
-            loop =
-              { ident: identifier
-              , params: fn.args
-              , varPrefix: "__tco_var_" <> identifier <> "_"
-              , labelName: "tco_loop_" <> identifier
-              , direct: allowDirect && not (containsNestedLoop fn.body)
-              }
-            result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
-            types = extractFuncType expr
-            params = zipArgsWithTypes fn.args types
-            returnType = getRetType (Array.length fn.args) types
-          in
-            [ { identifier
-              , expression: CompactLoops.optimize loop.labelName types
-                  (PhpNativeFunction identifier params returnType (wrapLoopBody loop result))
-              }
-            ]
+          case matchEffectDeferBody fn.body of
+            Just effBody
+              | not (isDirectUncurriedAbs expr)
+              , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
+                  let
+                    loop =
+                      { ident: identifier
+                      , params: fn.args
+                      , varPrefix: "__tco_var_" <> identifier <> "_"
+                      , labelName: "tco_loop_" <> identifier
+                      , direct: allowDirect && not (containsNestedLoop effBody)
+                      , effectLoop: true
+                      }
+                    result = translateExpr
+                      (ctx { loops = [ loop ], isTail = true, inEffectBlock = true })
+                      0
+                      effBody
+                    types = extractFuncType expr
+                    params = zipArgsWithTypes fn.args types
+                    returnType = getRetType (Array.length fn.args) types
+                    thunkBody = wrapLoopBody loop result
+                    thunk = PhpFunction fn.args [] "" thunkBody
+                  in
+                    [ { identifier
+                      , expression: PhpNativeFunction identifier params returnType
+                          [ PhpReturn thunk ]
+                      }
+                    ]
+            _ ->
+              let
+                loop =
+                  { ident: identifier
+                  , params: fn.args
+                  , varPrefix: "__tco_var_" <> identifier <> "_"
+                  , labelName: "tco_loop_" <> identifier
+                  , direct: allowDirect && not (containsNestedLoop fn.body)
+                  , effectLoop: false
+                  }
+                result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
+                types = extractFuncType expr
+                params = zipArgsWithTypes fn.args types
+                returnType = getRetType (Array.length fn.args) types
+                body = wrapLoopBody loop result
+              in
+                [ { identifier
+                  , expression:
+                      if isDirectUncurriedAbs expr then
+                        PhpUncurriedFunction identifier params returnType body
+                      else
+                        CompactLoops.optimize loop.labelName types
+                          (PhpNativeFunction identifier params returnType body)
+                  }
+                ]
         Nothing -> translateBinding ctx identifier expr
   _ -> Array.concatMap
     ( \(Tuple (Ident name) expr) -> translateBinding
@@ -137,8 +176,12 @@ translateBinding ctx identifier expr = case extractCtorDef expr of
         returnType = getRetType (Array.length fn.args) types
       in
         [ { identifier
-          , expression: PhpNativeFunction identifier params returnType
-              (result.stmts <> [ PhpReturn result.expr ])
+          , expression:
+              (if isDirectUncurriedAbs expr then PhpUncurriedFunction else PhpNativeFunction)
+                identifier
+                params
+                returnType
+                (result.stmts <> [ PhpReturn result.expr ])
           }
         ]
     Nothing ->
@@ -169,3 +212,44 @@ extractCtorDef (TcoExpr _ syntax) = case syntax of
   CtorDef _ _ (Ident name) fields -> Just { name, fields }
   Typed _ inner -> extractCtorDef inner
   _ -> Nothing
+
+matchEffectDeferBody :: TcoExpr -> Maybe TcoExpr
+matchEffectDeferBody e@(TcoExpr _ syntax) = case syntax of
+  EffectDefer inner -> Just inner
+  Typed _ inner -> matchEffectDeferBody inner
+  Syn.TypeApp inner _ -> matchEffectDeferBody inner
+  _ | isEffectNode e || isAllEffectBranch e -> Just e
+  _ -> Nothing
+
+hasSelfEffectTailCall :: String -> Int -> TcoExpr -> Boolean
+hasSelfEffectTailCall targetIdent arity = go false
+  where
+  go inBindCont e@(TcoExpr _ syntax) = case syntax of
+    Typed _ inner -> go inBindCont inner
+    Syn.TypeApp inner _ -> go inBindCont inner
+    Let _ _ _ body -> go inBindCont body
+    EffectBind _ _ _ cont -> go true cont
+    Branch pairs def -> any (\(Pair _ b) -> go inBindCont b) pairs || go inBindCont def
+    App _ _ | inBindCont ->
+      let
+        Tuple head args = flattenAppExpr e
+      in
+        Array.length args == arity && isTargetVar head
+    _ -> false
+
+  flattenAppExpr e@(TcoExpr _ s) = case s of
+    Typed _ inner -> flattenAppExpr inner
+    Syn.TypeApp inner _ -> flattenAppExpr inner
+    App fn args ->
+      let
+        Tuple h earlier = flattenAppExpr fn
+      in
+        Tuple h (earlier <> NEA.toArray args)
+    _ -> Tuple e []
+
+  isTargetVar (TcoExpr _ s) = case s of
+    Typed _ inner -> isTargetVar inner
+    Syn.TypeApp inner _ -> isTargetVar inner
+    Var (Qualified (Just (ModuleName m)) (Ident n)) ->
+      (String.replaceAll (Pattern ".") (Replacement "_") m <> "_" <> n) == targetIdent
+    _ -> false

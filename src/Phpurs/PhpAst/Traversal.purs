@@ -34,6 +34,7 @@ childrenWithScope scope = case _ of
   PhpCompactFunction _ _ _ body -> scoped body
   PhpCompactLoop _ _ _ body -> scoped body
   PhpNativeFunction _ _ _ body -> scoped body
+  PhpUncurriedFunction _ _ _ body -> scoped body
   PhpPrivateFunction _ _ _ body -> scoped body
   PhpGlobalAssign _ e -> scoped [ e ]
   PhpVar _ -> []
@@ -85,6 +86,7 @@ mapChildren f = case _ of
   PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret (map f body)
   PhpCompactLoop name args ret body -> PhpCompactLoop name args ret (map f body)
   PhpNativeFunction name args ret body -> PhpNativeFunction name args ret (map f body)
+  PhpUncurriedFunction name args ret body -> PhpUncurriedFunction name args ret (map f body)
   PhpPrivateFunction name args ret body -> PhpPrivateFunction name args ret (map f body)
   PhpGlobalAssign name e -> PhpGlobalAssign name (f e)
   PhpVar name -> PhpVar name

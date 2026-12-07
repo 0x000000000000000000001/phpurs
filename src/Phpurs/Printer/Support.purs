@@ -1,7 +1,8 @@
 -- | Pure printer helpers: return annotations, captures, curry bodies and
 -- | switch recognition. Nothing here prints a child expression.
 module Phpurs.Printer.Support
-  ( containsClosure
+  ( allReturnsNonCallable
+  , containsClosure
   , extractSwitch
   , flattenCalls
   , flattenUnaryCalls
@@ -21,10 +22,11 @@ import Data.Map as Map
 import Data.Set as Set
 import Phpurs.Printer.Context (PrinterContext, exactSuffix)
 import Data.Foldable (foldl)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isNothing)
 import Data.String (joinWith, replaceAll, Pattern(..), Replacement(..), take, drop)
+import Data.String as String
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
+import Phpurs.PhpAst (PhpExpr(..), directExactArityOffset, foreignValueArity)
 import Phpurs.PhpAst.Traversal (children, mapBlocks)
 import Phpurs.Printer.Names (globalIdentifier, nativeName, printGlobal, safeName)
 
@@ -38,6 +40,90 @@ containsClosure = Array.any go
     PhpFunction _ _ _ _ -> true
     PhpCompactFunction _ _ _ _ -> true
     _ -> Array.any go (children expr)
+
+-- | True when every `return` statement in `stmts` provably yields a PHP value
+-- | that is not callable (scalar, ADT instance, record, array, null). Used to
+-- | omit runtime over-application checks on functions and closures.
+allReturnsNonCallable :: Array String -> Array PhpExpr -> Boolean
+allReturnsNonCallable paramNames stmts =
+  let
+    params = Set.fromFoldable paramNames
+
+    collectAssigns :: Array PhpExpr -> Array (Tuple String PhpExpr)
+    collectAssigns = concatMap go
+      where
+      go = case _ of
+        PhpAssign v rhs -> [ Tuple v rhs ]
+        PhpIf _ t e -> collectAssigns t <> collectAssigns e
+        PhpWhile _ b -> collectAssigns b
+        PhpSwitch _ cases def ->
+          concatMap (\c -> collectAssigns c.stmts) cases <> maybeAssigns def
+        _ -> []
+      maybeAssigns = case _ of
+        Just xs -> collectAssigns xs
+        Nothing -> []
+
+    collectReturns :: Array PhpExpr -> Array PhpExpr
+    collectReturns = concatMap go
+      where
+      go = case _ of
+        PhpReturn e -> [ e ]
+        PhpIf _ t e -> collectReturns t <> collectReturns e
+        PhpWhile _ b -> collectReturns b
+        PhpSwitch _ cases def ->
+          concatMap (\c -> collectReturns c.stmts) cases <> maybeRets def
+        _ -> []
+      maybeRets = case _ of
+        Just xs -> collectReturns xs
+        Nothing -> []
+    assigns = collectAssigns stmts
+    assignMap = foldl
+      ( \acc (Tuple v rhs) ->
+          case Map.lookup v acc of
+            Just prev -> Map.insert v (Array.snoc prev rhs) acc
+            Nothing -> Map.insert v [ rhs ] acc
+      )
+      Map.empty
+      assigns
+
+    isNonCallableExpr :: Set.Set String -> PhpExpr -> Boolean
+    isNonCallableExpr knownSafe = case _ of
+      PhpInt _ -> true
+      PhpNumber _ -> true
+      PhpString _ -> true
+      PhpBoolean _ -> true
+      PhpNull -> true
+      PhpNew _ _ -> true
+      PhpClone _ -> true
+      PhpAssocArray _ -> true
+      PhpArray _ -> true
+      PhpBinOp _ _ _ -> true
+      PhpUnaryOp _ _ -> true
+      PhpInstanceOf _ _ -> true
+      PhpTernary _ t f -> isNonCallableExpr knownSafe t && isNonCallableExpr knownSafe f
+      PhpRaw s ->
+        not (isNothing (String.stripSuffix (Pattern "::$instance") s))
+      PhpVar v -> Set.member v knownSafe
+      _ -> false
+
+    stepSafe :: Set.Set String -> Set.Set String
+    stepSafe cur = foldl
+      ( \acc (Tuple v rhss) ->
+          if Set.member v params || Set.member v acc then acc
+          else if Array.all (isNonCallableExpr cur) rhss then Set.insert v acc
+          else acc
+      )
+      cur
+      (Map.toUnfoldable assignMap :: Array (Tuple String (Array PhpExpr)))
+    fixSafe cur =
+      let
+        next = stepSafe cur
+      in
+        if next == cur then cur else fixSafe next
+    safeVars = fixSafe Set.empty
+    rets = collectReturns stmts
+  in
+    not (Array.null rets) && Array.all (isNonCallableExpr safeVars) rets
 
 flattenUnaryCalls :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
 flattenUnaryCalls (PhpCall fn args) | length args == 1 =
@@ -156,19 +242,34 @@ printCall ctx render expr =
           case Map.lookup idStr ctx.arities of
             Just rawArity
               | rawArity > 0 && length flatArgs >= rawArity ->
-                  Just { funcName, arity: rawArity, idStr, hasExact: Set.member idStr ctx.exacts }
-              | rawArity < foreignValueArity && length flatArgs >= (-(rawArity) - 1) ->
-                  Just { funcName, arity: -(rawArity) - 1, idStr, hasExact: false }
+                  let
+                    isExact = Set.member idStr ctx.exacts
+                  in
+                    Just { funcName, arity: rawArity, hasExact: isExact, splitExcess: isExact }
+              | rawArity <= -directExactArityOffset
+                  && length flatArgs >= (-(rawArity) - directExactArityOffset) ->
+                  Just
+                    { funcName
+                    , arity: -(rawArity) - directExactArityOffset
+                    , hasExact: false
+                    , splitExcess: true
+                    }
+              | rawArity < foreignValueArity
+                  && rawArity > -directExactArityOffset
+                  && length flatArgs >= (-(rawArity) - 1) ->
+                  Just { funcName, arity: -(rawArity) - 1, hasExact: false, splitExcess: false }
             _ -> Nothing
       _ -> Nothing
   in
     case nativeTarget of
-      Just { funcName, arity, hasExact } ->
-        if hasExact then
+      Just { funcName, arity, hasExact, splitExcess } ->
+        if splitExcess then
           let
             directArgs = Array.take arity flatArgs
             remainingArgs = Array.drop arity flatArgs
-            callStr = funcName <> exactSuffix <> "(" <> joinWith ", " (map render directArgs) <> ")"
+            callStr = funcName <> (if hasExact then exactSuffix else "") <> "("
+              <> joinWith ", " (map render directArgs)
+              <> ")"
           in
             if length remainingArgs > 0 then
               "(" <> callStr <> ")(" <> joinWith ", " (map render remainingArgs) <> ")"

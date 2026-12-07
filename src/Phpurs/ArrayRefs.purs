@@ -55,7 +55,7 @@ optimize candidates privateClasses file =
         ownNames = map _.name fn.args
         promoted = A.mapMaybe identity
           (A.mapWithIndex (\i a -> if Set.member i ours then Just a.name else Nothing) fn.args)
-        body' = mutateRebuilds privateClasses promoted fn.body
+        body' = mutateRebuilds refs privateClasses promoted fn.body
         body'' = rewriteBody refs ownNames ours body'
         args' = A.mapWithIndex (\i a -> if Set.member i ours then a { type_ = "&" } else a) fn.args
       in

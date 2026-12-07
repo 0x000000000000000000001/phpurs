@@ -212,12 +212,12 @@ $GLOBALS['Prim_undefined'] = function() { throw new \Exception("undefined"); };
 // Demo_main
 function majDemo_main(): int|\Closure {
   $__num = \func_num_args();
-  $__fn = __NAMESPACE__ . '\\' . 'majDemo_main';
   if ($__num < 0) {
+    $__fn = majDemo_main(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 0);
   }
   return ($GLOBALS['Demo_add'])(1, 2);
 }
-$GLOBALS['Demo_main'] = __NAMESPACE__ . '\\majDemo_main';
+$GLOBALS['Demo_main'] = majDemo_main(...);
 
 }

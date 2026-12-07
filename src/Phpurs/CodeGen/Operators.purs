@@ -75,15 +75,19 @@ translateOperator2 operator left right = case operator of
     let
       l = wrapInt32IfNeeded left
       r = wrapInt32IfNeeded right
-      isSmallInt = case _ of
+      -- IEEE 754 float64 represents every integer in [-2^53, 2^53] exactly.
+      -- When one operand is a literal in [-2^22, 2^22], |l * r| <= 2^31 * 2^22 = 2^53,
+      -- so exact 64-bit integer multiplication is bit-for-bit identical to JS `(a * b) | 0`.
+      -- Otherwise keep float64 multiplication to preserve exact PureScript/JS Int semantics.
+      isExactFloat64Factor = case _ of
         PhpInt k -> k >= -4194304 && k <= 4194304
         _ -> false
     in
-      if isSmallInt l || isSmallInt r then
+      if isExactFloat64Factor l || isExactFloat64Factor r then
         wrapInt32 (PhpBinOp "*" l r)
       else
         wrapInt32
-          (PhpUnaryOp "(int)" (PhpBinOp "*" (PhpUnaryOp "(float)" l) (PhpUnaryOp "(float)" r)))
+          (PhpUnaryOp "(int) " (PhpBinOp "*" (PhpUnaryOp "(float) " l) (PhpUnaryOp "(float) " r)))
   -- PHP's `/` can return a float for integer operands.
   OpIntNum OpDivide -> PhpNamedCall "\\intdiv" [ left, right ]
   OpIntNum OpMod -> binary "%"

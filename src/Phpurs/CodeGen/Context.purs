@@ -26,6 +26,7 @@ type LoopContext =
   , varPrefix :: String
   , labelName :: String
   , direct :: Boolean
+  , effectLoop :: Boolean
   }
 
 -- | Lexical scope and evaluation position for one expression. A value operand
@@ -38,6 +39,7 @@ type TranslationContext =
   , loops :: Array LoopContext
   , isTail :: Boolean
   , inEffectBlock :: Boolean -- Already lowering an effect-executing body.
+  , inEffectTail :: Boolean -- Inside an `EffectBind` continuation where opaque effects execute.
   , allowDirect :: Boolean -- Parameters may replace buffered TCO registers.
   }
 
@@ -51,8 +53,9 @@ initialContext moduleName =
   , loops: []
   , isTail: false
   , inEffectBlock: false
+  , inEffectTail: false
   , allowDirect: true
   }
 
 valueContext :: TranslationContext -> TranslationContext
-valueContext ctx = ctx { loops = [], isTail = false, inEffectBlock = false }
+valueContext ctx = ctx { loops = [], isTail = false, inEffectBlock = false, inEffectTail = false }

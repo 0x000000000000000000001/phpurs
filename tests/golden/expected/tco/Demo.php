@@ -31,10 +31,10 @@ goto end_branch_0;;
 function majDemo_loop(int $x0_0): int|\Closure {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_loop';
+    $__fn = majDemo_loop(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
   return majDemo_loop__phpurs_exact($x0_0);
 }
-$GLOBALS['Demo_loop'] = __NAMESPACE__ . '\\majDemo_loop';
+$GLOBALS['Demo_loop'] = majDemo_loop__phpurs_exact(...);
 

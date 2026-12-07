@@ -27,10 +27,10 @@ function majDemo_echo__phpurs_exact(string $value_0): string {
 function majDemo_echo(string $value_0): string|\Closure {
   $__num = \func_num_args();
   if ($__num < 1) {
-    $__fn = __NAMESPACE__ . '\\' . 'majDemo_echo';
+    $__fn = majDemo_echo(...);
     return \phpurs_curry_fallback($__fn, \func_get_args(), 1);
   }
   return majDemo_echo__phpurs_exact($value_0);
 }
-$GLOBALS['Demo_echo'] = __NAMESPACE__ . '\\majDemo_echo';
+$GLOBALS['Demo_echo'] = majDemo_echo__phpurs_exact(...);
 

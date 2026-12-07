@@ -16,6 +16,7 @@ import Data.Array (filter, length, mapWithIndex)
 import Data.Array as Array
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Traversal (children)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.Printer.Context (PrinterContext, exactSuffix)
 import Phpurs.Printer.Expr
@@ -24,7 +25,13 @@ import Phpurs.Printer.Expr
   , printExprWith
   )
 import Phpurs.Printer.Names (safeFuncName, safeName)
-import Phpurs.Printer.Support (containsClosure, isScalarPhpType, printReturnType, resolveContinues)
+import Phpurs.Printer.Support
+  ( allReturnsNonCallable
+  , containsClosure
+  , isScalarPhpType
+  , printReturnType
+  , resolveContinues
+  )
 import Phpurs.Printer.Runtime as Runtime
 
 -- | The exact body has the same first-parameter check as the public wrapper,
@@ -93,7 +100,8 @@ genExactWrapper name args retType stmts =
     n = length args
     nStr = show n
     callArgs = joinWith ", " (map (\a -> "$" <> safeName a.name) args)
-    noOverApp = isScalarPhpType retType && not (containsClosure stmts)
+    noOverApp = (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+      && not (containsClosure stmts)
     fastPartial =
       if n >= 2 && Array.all (\a -> a.type_ /= "&") args then
         let
@@ -169,9 +177,9 @@ genExactWrapper name args retType stmts =
       <> "  if ($__num < "
       <> nStr
       <> ") {\n"
-      <> "    $__fn = __NAMESPACE__ . '\\\\' . '"
+      <> "    $__fn = "
       <> safeFuncName name
-      <> "';\n"
+      <> "(...);\n"
       <> "    return \\"
       <> RuntimeNames.curryFallback
       <> "($__fn, \\func_get_args(), "
@@ -185,6 +193,7 @@ declaredFunctionNames :: PhpFile -> Array String
 declaredFunctionNames file = Array.mapMaybe
   ( \decl -> case decl.expression of
       PhpNativeFunction name _ _ _ -> Just (safeFuncName name)
+      PhpUncurriedFunction name _ _ _ -> Just (safeFuncName name)
       PhpPrivateFunction name _ _ _ -> Just (safeFuncName name)
       PhpCompactLoop name _ _ _ -> Just (safeFuncName name)
       _ -> Nothing
@@ -201,7 +210,6 @@ exactBodies allArities file =
     localIds = Set.fromFoldable (map (safeName <<< _.identifier) file.decls)
     candidate decl = case decl.expression of
       PhpNativeFunction name args _ _ -> make decl.identifier name args
-      PhpPrivateFunction name args _ _ -> make decl.identifier name args
       _ -> Nothing
     make identifier name args
       | Array.null args = Nothing
@@ -224,45 +232,130 @@ exactBodies allArities file =
 printDecl :: PrinterContext -> PhpDecl -> String
 printDecl ctx decl = resolveContinues $ case decl.expression of
   PhpPrivateFunction name args retType stmts ->
-    "// " <> decl.identifier <> "\n"
-      <>
-        ( if Set.member (safeName decl.identifier) ctx.exacts then
-            genExactFunction ctx name args retType stmts
-              <> "\n"
-              <> genExactWrapper name args retType stmts
-          else genNativeCurry ctx (safeFuncName name) args retType stmts
-        )
-      <> "\n"
+    if containsClosure stmts then
+      "// " <> decl.identifier <> "\n"
+        <> genNativeCurry ctx (safeFuncName name) args retType stmts
+        <> "\n"
+    else
+      let
+        statements =
+          if Array.null stmts then ""
+          else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+        resultType = exactReturnType retType
+      in
+        "// " <> decl.identifier <> "\n"
+          <> "function "
+          <> safeFuncName name
+          <> "("
+          <> exactArgStr args
+          <> ")"
+          <> resultType
+          <> " {\n"
+          <> statements
+          <> "}\n"
+  PhpUncurriedFunction name args retType stmts ->
+    let
+      statements =
+        if Array.null stmts then ""
+        else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
+      resultType =
+        if containsClosure stmts then printReturnType retType else exactReturnType retType
+    in
+      "// " <> decl.identifier <> "\n"
+        <> "function "
+        <> safeFuncName name
+        <> "("
+        <> exactArgStr args
+        <> ")"
+        <> resultType
+        <> " {\n"
+        <> statements
+        <> "}\n"
+        <> "$GLOBALS['"
+        <> safeName decl.identifier
+        <> "'] = "
+        <> safeFuncName name
+        <> "(...);\n"
   PhpCompactLoop name args retType stmts ->
     "// " <> decl.identifier <> "\n"
       <> genNativeCurryWithRoot true ctx (safeFuncName name) args retType stmts
       <> "\n"
       <> "$GLOBALS['"
       <> safeName decl.identifier
-      <> "'] = __NAMESPACE__ . '\\\\"
+      <> "'] = "
       <> safeFuncName name
-      <> "';\n"
+      <> "(...);\n"
   PhpNativeFunction name args retType stmts ->
-    "// " <> decl.identifier <> "\n"
-      <>
-        ( if Set.member (safeName decl.identifier) ctx.exacts then
-            genExactFunction ctx name args retType stmts
-              <> "\n"
-              <> genExactWrapper name args retType stmts
-          else genNativeCurry ctx (safeFuncName name) args retType stmts
-        )
-      <> "\n"
-      <> "$GLOBALS['"
-      <> safeName decl.identifier
-      <> "'] = __NAMESPACE__ . '\\\\"
-      <> safeFuncName name
-      <> "';\n"
+    let
+      isExact = Set.member (safeName decl.identifier) ctx.exacts
+      directUnaryExact = isExact
+        && Array.length args == 1
+        && (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+        && not (containsClosure stmts)
+      globalTarget =
+        if directUnaryExact then safeFuncName name <> exactSuffix
+        else safeFuncName name
+    in
+      "// " <> decl.identifier <> "\n"
+        <>
+          ( if isExact then
+              genExactFunction ctx name args retType stmts
+                <> "\n"
+                <> genExactWrapper name args retType stmts
+            else genNativeCurry ctx (safeFuncName name) args retType stmts
+          )
+        <> "\n"
+        <> "$GLOBALS['"
+        <> safeName decl.identifier
+        <> "'] = "
+        <> globalTarget
+        <> "(...);\n"
   PhpGlobalAssign name expr ->
     "// " <> decl.identifier <> "\n$GLOBALS['" <> safeName name <> "'] = " <> printExprWith ctx expr
       <> ";\n"
   expr ->
     "// " <> decl.identifier <> "\n$" <> safeName decl.identifier <> " = " <> printExprWith ctx expr
       <> ";\n"
+
+-- | Elide `&` at print time on `PhpPrivateFunction` parameters when no function
+-- | in the module mutates an array element or reassigns a `&` parameter: PHP
+-- | objects are handles, so passing them by value avoids per-call IS_REFERENCE
+-- | boxing while preserving identical in-place property mutations.
+stripObjectOnlyByRef :: Array PhpDecl -> Array PhpDecl
+stripObjectOnlyByRef decls =
+  if Array.any declNeedsByRef decls then decls
+  else map stripDecl decls
+  where
+  declNeedsByRef d = case d.expression of
+    PhpPrivateFunction _ args _ stmts -> bodyNeedsByRef args stmts
+    PhpNativeFunction _ args _ stmts -> bodyNeedsByRef args stmts
+    PhpUncurriedFunction _ args _ stmts -> bodyNeedsByRef args stmts
+    PhpCompactLoop _ args _ stmts -> bodyNeedsByRef args stmts
+    _ -> false
+
+  bodyNeedsByRef args stmts =
+    let
+      refParams = Set.fromFoldable
+        (Array.mapMaybe (\a -> if a.type_ == "&" then Just a.name else Nothing) args)
+    in
+      Array.any (exprNeedsByRef refParams) stmts
+
+  exprNeedsByRef refParams = go
+    where
+    go = case _ of
+      PhpAssignExpr (PhpArrayIndex _ _) _ -> true
+      PhpAssign name _ | Set.member name refParams -> true
+      other -> Array.any go (children other)
+
+  stripDecl d = case d.expression of
+    PhpPrivateFunction name args ret stmts ->
+      d
+        { expression = PhpPrivateFunction name
+            (map (\a -> if a.type_ == "&" then a { type_ = "" } else a) args)
+            ret
+            stmts
+        }
+    _ -> d
 
 -- | Assemble a complete PHP module: namespace/imports, runtime, FFI, data
 -- | declarations and bindings. Bundle mode uses a bracketed namespace.
@@ -299,7 +392,7 @@ printPhpFile isBundle ffiString allArities file =
       else ""
     rawDeclsStr = compactRuntime <> joinWith "\n" file.rawDecls
     ctx = { arities: allArities, exacts: exactBodies allArities file }
-    decls = joinWith "\n" $ map (printDecl ctx) file.decls
+    decls = joinWith "\n" $ map (printDecl ctx) (stripObjectOnlyByRef file.decls)
     body = ffiString <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls
     mentions token = not (isNothing (indexOf (Pattern token) body))
     usesHelpers =

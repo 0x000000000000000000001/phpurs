@@ -18,6 +18,7 @@ const samples = {
   PhpCompactFunction: () => new Ast.PhpCompactFunction([], [], '', [leaf]),
   PhpCompactLoop: () => new Ast.PhpCompactLoop('loop', [], '', [leaf]),
   PhpNativeFunction: () => new Ast.PhpNativeFunction('f', [], '', [leaf]),
+  PhpUncurriedFunction: () => new Ast.PhpUncurriedFunction('f', [], '', [leaf]),
   PhpPrivateFunction: () => new Ast.PhpPrivateFunction('f', [], '', [leaf]),
   PhpGlobalAssign: () => new Ast.PhpGlobalAssign('x', leaf),
   PhpVar: () => leaf,

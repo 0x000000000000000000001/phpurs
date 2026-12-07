@@ -211,11 +211,13 @@ step ctx fuel expr@(NeutralExpr syntax) = case syntax of
                   Just inlinedPg -> simplify ctx (fuel - 1) inlinedPg
                   Nothing -> case tryInlinePartialLocalApp ctx lvl val body of
                     Just inlinedPartial -> simplify ctx (fuel - 1) inlinedPartial
-                    Nothing -> case tryInlineSingleCallLet lvl val body of
-                      Just inlined -> simplify ctx (fuel - 1) inlined
-                      Nothing -> case tryCommuteLetBranch ident lvl val body of
-                        Just commuted -> simplify ctx (fuel - 1) commuted
-                        Nothing -> NeutralExpr (Let ident lvl val body)
+                    Nothing -> case tryFuseLazyLet lvl val body of
+                      Just fusedLazy -> simplify ctx (fuel - 1) fusedLazy
+                      Nothing -> case tryInlineSingleCallLet lvl val body of
+                        Just inlined -> simplify ctx (fuel - 1) inlined
+                        Nothing -> case tryCommuteLetBranch ident lvl val body of
+                          Just commuted -> simplify ctx (fuel - 1) commuted
+                          Nothing -> NeutralExpr (Let ident lvl val body)
 
   LetRec goLvl binds recBody ->
     case tryUncurrySaturatedLetRec goLvl binds recBody of
@@ -1374,6 +1376,149 @@ commuteBranchApp fn args = case args of
           rewrapLetFrames frames body'
         else
           rewrapLetFrames frames (NeutralExpr (Let mbId lvl arg body'))
+
+-- | Fuse `let l = Data.Lazy.defer (\_ -> thunkBody) in body` when `l` is
+-- | referenced exactly once in `body` as `Data.Lazy.force l` without crossing
+-- | any non-defer lambda, `LetRec`, `EffectDefer`, or `EffectBind` (so
+-- | `thunkBody` still executes at most once and at the exact same point in time).
+tryFuseLazyLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryFuseLazyLet lvl val body = case matchLazyDefer val of
+  Nothing -> Nothing
+  Just thunkBody ->
+    if countLevel lvl body /= 1 then Nothing
+    else replaceSingleForce lvl thunkBody (freeLevels thunkBody) body
+  where
+  matchLazyDefer e =
+    let
+      Tuple head args = collectFlatApps e
+    in
+      case peel head, args of
+        Var (Qualified (Just (ModuleName "Data.Lazy")) (Ident "defer")), [ thunk ] ->
+          case peel thunk of
+            Abs params inner
+              | [ Tuple _ pLvl ] <- NEA.toArray params
+              , countLevel pLvl inner == 0 -> Just inner
+            _ -> Nothing
+        _, _ -> Nothing
+
+  replaceSingleForce :: Level -> NeutralExpr -> Set Level -> NeutralExpr -> Maybe NeutralExpr
+  replaceSingleForce target rep repFvs expr@(NeutralExpr syntax) =
+    if countLevel target expr == 0 then Nothing
+    else case syntax of
+      App fn args ->
+        let
+          Tuple h allArgs = collectFlatApps expr
+        in
+          case peel h, A.uncons allArgs of
+            Var (Qualified (Just (ModuleName "Data.Lazy")) (Ident "force")),
+            Just { head: firstArg, tail: restArgs }
+              | isLocalLevel target firstArg
+              , A.all (\a -> countLevel target a == 0) restArgs ->
+                  case NEA.fromArray restArgs of
+                    Just neRest -> Just (NeutralExpr (App rep neRest))
+                    Nothing -> Just rep
+            Var (Qualified (Just (ModuleName "Data.Lazy")) (Ident "defer")),
+            Just { head: thunkArg, tail: [] } ->
+              case peel thunkArg of
+                Abs params inner
+                  | [ Tuple _ pLvl ] <- NEA.toArray params
+                  , pLvl /= target
+                  , not (Set.member pLvl repFvs) ->
+                      replaceSingleForce target rep repFvs inner <#> \inner' ->
+                        NeutralExpr (App h (NEA.singleton (NeutralExpr (Abs params inner'))))
+                _ -> Nothing
+            _, _ ->
+              if
+                countLevel target fn == 1 && A.all (\a -> countLevel target a == 0)
+                  (NEA.toArray args) then
+                map (\fn' -> NeutralExpr (App fn' args)) (replaceSingleForce target rep repFvs fn)
+              else if countLevel target fn == 0 then
+                replaceInArr (NEA.toArray args) >>= NEA.fromArray <#> \args' ->
+                  NeutralExpr (App fn args')
+              else Nothing
+
+      UncurriedApp fn args ->
+        if countLevel target fn == 1 && A.all (\a -> countLevel target a == 0) args then
+          map (\fn' -> NeutralExpr (UncurriedApp fn' args))
+            (replaceSingleForce target rep repFvs fn)
+        else if countLevel target fn == 0 then
+          replaceInArr args <#> \args' -> NeutralExpr (UncurriedApp fn args')
+        else Nothing
+
+      Let ident bLvl v b ->
+        if countLevel target v == 1 && countLevel target b == 0 then
+          map (\v' -> NeutralExpr (Let ident bLvl v' b)) (replaceSingleForce target rep repFvs v)
+        else if countLevel target v == 0 && bLvl /= target && not (Set.member bLvl repFvs) then
+          map (\b' -> NeutralExpr (Let ident bLvl v b')) (replaceSingleForce target rep repFvs b)
+        else Nothing
+
+      Typed ty e -> map (\e' -> NeutralExpr (Typed ty e')) (replaceSingleForce target rep repFvs e)
+
+      Syn.TypeApp e ty ->
+        map (\e' -> NeutralExpr (Syn.TypeApp e' ty)) (replaceSingleForce target rep repFvs e)
+
+      Accessor e acc ->
+        map (\e' -> NeutralExpr (Accessor e' acc)) (replaceSingleForce target rep repFvs e)
+
+      PrimOp (Op1 op1 e) ->
+        map (\e' -> NeutralExpr (PrimOp (Op1 op1 e'))) (replaceSingleForce target rep repFvs e)
+
+      PrimOp (Op2 op2 e1 e2) ->
+        if countLevel target e1 == 1 && countLevel target e2 == 0 then
+          map (\e1' -> NeutralExpr (PrimOp (Op2 op2 e1' e2)))
+            (replaceSingleForce target rep repFvs e1)
+        else if countLevel target e1 == 0 && countLevel target e2 == 1 then
+          map (\e2' -> NeutralExpr (PrimOp (Op2 op2 e1 e2')))
+            (replaceSingleForce target rep repFvs e2)
+        else Nothing
+
+      CtorSaturated qual ct tyName tag fields ->
+        replaceInCtorFields fields <#> \fs -> NeutralExpr (CtorSaturated qual ct tyName tag fs)
+
+      Branch pairs def ->
+        let
+          pairsArr = NEA.toArray pairs
+          inDef = countLevel target def == 1
+          noneInPairs = A.all (\(Pair c b) -> countLevel target c == 0 && countLevel target b == 0)
+            pairsArr
+        in
+          if inDef && noneInPairs then
+            map (\d -> NeutralExpr (Branch pairs d)) (replaceSingleForce target rep repFvs def)
+          else if not inDef then
+            replaceInPairs pairsArr >>= NEA.fromArray <#> \nePs -> NeutralExpr (Branch nePs def)
+          else Nothing
+
+      _ -> Nothing
+    where
+    replaceInArr arr = go 0
+      where
+      go i
+        | i >= A.length arr = Nothing
+        | otherwise = case A.index arr i of
+            Just el | countLevel target el == 1 ->
+              replaceSingleForce target rep repFvs el >>= \el' -> A.updateAt i el' arr
+            _ -> go (i + 1)
+
+    replaceInCtorFields arr = go 0
+      where
+      go i
+        | i >= A.length arr = Nothing
+        | otherwise = case A.index arr i of
+            Just (Tuple fName el) | countLevel target el == 1 ->
+              replaceSingleForce target rep repFvs el >>= \el' ->
+                A.updateAt i (Tuple fName el') arr
+            _ -> go (i + 1)
+
+    replaceInPairs arr = go 0
+      where
+      go i
+        | i >= A.length arr = Nothing
+        | otherwise = case A.index arr i of
+            Just (Pair c b) | countLevel target c == 1 && countLevel target b == 0 ->
+              replaceSingleForce target rep repFvs c >>= \c' -> A.updateAt i (Pair c' b) arr
+            Just (Pair c b) | countLevel target c == 0 && countLevel target b == 1 ->
+              replaceSingleForce target rep repFvs b >>= \b' -> A.updateAt i (Pair c b') arr
+            _ -> go (i + 1)
 
 -- | Inline a `Let`-bound lambda (`Abs` or `UncurriedAbs`) or pure partial
 -- | data constructor application when it is referenced exactly once in direct

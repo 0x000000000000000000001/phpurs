@@ -52,6 +52,7 @@ import Phpurs.Printer.Support (containsClosure)
 import Phpurs.ReturnUnbox as ReturnUnbox
 import Phpurs.Simplify as Simplify
 import Phpurs.StateFusion as StateFusion
+import Phpurs.StringCursor as StringCursor
 import Phpurs.TailInline as TailInline
 import Phpurs.TcoRecordOpt as TcoRecordOpt
 import Phpurs.ThunkFusion as ThunkFusion
@@ -236,7 +237,7 @@ translateWithStats callbacks traversals imports input =
       privateClasses
     owned = ArrayRefs.optimize arrayParams nonNullPrivateClasses cleaned
     hoisted = ReturnUnbox.optimize
-      (OrdSpec.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned)))
+      (OrdSpec.optimize (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned))))
     passStats = Pipeline.aggregate
       [ { name: "PartialBindings", changed: not (Pipeline.refEq input partialBindings.module_) }
       , { name: "ThunkFusion"

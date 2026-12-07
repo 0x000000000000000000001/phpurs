@@ -73,17 +73,16 @@ translateOperator2 operator left right = case operator of
   OpIntNum OpSubtract -> binary "-"
   OpIntNum OpMultiply ->
     let
-      l = wrapInt32IfNeeded left
-      r = wrapInt32IfNeeded right
       -- IEEE 754 float64 represents every integer in [-2^53, 2^53] exactly.
-      -- When one operand is a literal in [-2^22, 2^22], |l * r| <= 2^31 * 2^22 = 2^53,
+      -- When one operand is proven bounded in [-2^22, 2^22], |l * r| <= 2^31 * 2^22 = 2^53,
       -- so exact 64-bit integer multiplication is bit-for-bit identical to JS `(a * b) | 0`.
       -- Otherwise keep float64 multiplication to preserve exact PureScript/JS Int semantics.
-      isExactFloat64Factor = case _ of
-        PhpInt k -> k >= -4194304 && k <= 4194304
-        _ -> false
+      lSmall = isExactFloat64Factor left
+      rSmall = isExactFloat64Factor right
+      l = if lSmall then left else wrapInt32IfNeeded left
+      r = if rSmall then right else wrapInt32IfNeeded right
     in
-      if isExactFloat64Factor l || isExactFloat64Factor r then
+      if lSmall || rSmall then
         wrapInt32 (PhpBinOp "*" l r)
       else
         wrapInt32
@@ -105,6 +104,34 @@ translateOperator2 operator left right = case operator of
 
 wrapInt32 :: PhpExpr -> PhpExpr
 wrapInt32 expr = PhpBinOp ">>" (PhpBinOp "<<" expr (PhpInt 32)) (PhpInt 32)
+
+isExactFloat64Factor :: PhpExpr -> Boolean
+isExactFloat64Factor e = case intAbsBound e of
+  Just _ -> true
+  Nothing -> false
+
+intAbsBound :: PhpExpr -> Maybe Int
+intAbsBound = case _ of
+  PhpInt k
+    | k >= -4194304 && k <= 4194304 -> Just (if k < 0 then -k else k)
+  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> intAbsBound inner
+  PhpBinOp "%" _ (PhpInt k)
+    | k /= 0 && k >= -4194304 && k <= 4194304 ->
+        Just ((if k < 0 then -k else k) - 1)
+  PhpBinOp "&" _ (PhpInt m)
+    | m >= 0 && m <= 4194304 -> Just m
+  PhpBinOp "&" (PhpInt m) _
+    | m >= 0 && m <= 4194304 -> Just m
+  PhpBinOp "+" a b -> do
+    ba <- intAbsBound a
+    bb <- intAbsBound b
+    if ba + bb <= 4194304 then Just (ba + bb) else Nothing
+  PhpBinOp "-" a b -> do
+    ba <- intAbsBound a
+    bb <- intAbsBound b
+    if ba + bb <= 4194304 then Just (ba + bb) else Nothing
+  PhpUnaryOp "-" a -> intAbsBound a
+  _ -> Nothing
 
 wrapInt32IfNeeded :: PhpExpr -> PhpExpr
 wrapInt32IfNeeded expr = case expr of

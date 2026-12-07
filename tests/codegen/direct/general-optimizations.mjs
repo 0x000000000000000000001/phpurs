@@ -2004,3 +2004,242 @@ if (\\Demo\\majDemo_uncurriedmajLift(10) !== 55) throw new \\Exception('uncurrie
 `,
   );
 });
+
+test('Wave 12: StringCursor (ASCII fast-path + UTF-16 fallback), Lazy fusion, charToEnum nullable-Maybe, bounded int32 mul, CU length MRU', () => {
+  const fldVal0 = (e) =>
+    new S.Accessor(
+      e,
+      new S.GetCtorField(q('Just', 'Data.Maybe'), T.SumType.value, 'Maybe', 'Just', 'value0', 0),
+    );
+  const modInt = (a, b) => new S.PrimOp(new S.Op2(new S.OpIntNum(S.OpMod.value), a, b));
+  const bandInt = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitAnd.value, a, b));
+  const eqChar = (a, b) => new S.PrimOp(new S.Op2(new S.OpCharOrd(S.OpEq.value), a, b));
+  const defer = (body) => app(v('defer', 'Data.Lazy'), [abs([99], body)]);
+  const force = (e) => app(v('force', 'Data.Lazy'), [e]);
+
+  // 1. Data.Enum.charToEnum nullable-Maybe deforestation
+  const toCharOrQ = new Tuple(
+    'toCharOrQ',
+    abs(
+      [0],
+      new S.Let(
+        new Just('mc'),
+        1,
+        app(v('charToEnum', 'Data.Enum'), [loc(0)]),
+        new S.Branch(
+          [
+            new S.Pair(isTag('Nothing', 'Data.Maybe', loc(1, 'mc')), litStr('?')),
+            new S.Pair(isTag('Just', 'Data.Maybe', loc(1, 'mc')), fldVal0(loc(1, 'mc'))),
+          ],
+          new S.Fail('unreachable'),
+        ),
+      ),
+    ),
+  );
+
+  // 2. Bounded int32 multiply (mod & bitand) avoids (float) cast; unbounded retains (float)
+  const mulMod = new Tuple(
+    'mulMod',
+    abs([0, 1], mulInt(add(lit(1), modInt(loc(0), lit(3))), loc(1))),
+  );
+  const mulMask = new Tuple('mulMask', abs([0, 1], mulInt(bandInt(loc(0), lit(255)), loc(1))));
+  const mulBig = new Tuple('mulBig', abs([0, 1], mulInt(loc(0), loc(1))));
+
+  // 3. Data.Lazy single-use fusion vs multi-force & escaping lambda refusal
+  const lazyFused = new Tuple(
+    'lazyFused',
+    abs(
+      [0],
+      new S.Let(
+        new Just('l1'),
+        1,
+        defer(add(loc(0), lit(1))),
+        new S.Let(
+          new Just('l2'),
+          2,
+          defer(mulInt(force(loc(1, 'l1')), lit(3))),
+          defer(add(force(loc(2, 'l2')), lit(5))),
+        ),
+      ),
+    ),
+  );
+  // Multi-force must NOT fuse (must preserve single evaluation)
+  const lazyMulti = new Tuple(
+    'lazyMulti',
+    abs(
+      [0],
+      new S.Let(
+        new Just('l1'),
+        1,
+        defer(app(loc(0), [lit(1)])),
+        add(force(loc(1, 'l1')), force(loc(1, 'l1'))),
+      ),
+    ),
+  );
+  // Force inside an ordinary lambda must NOT fuse (must memoize across calls)
+  const lazyInLam = new Tuple(
+    'lazyInLam',
+    abs(
+      [0],
+      new S.Let(
+        new Just('l1'),
+        1,
+        defer(app(loc(0), [lit(1)])),
+        abs([2], add(force(loc(1, 'l1')), loc(2))),
+      ),
+    ),
+  );
+
+  // 4. StringCursor TCO loop: uncons + countPrefix + drop (including negative/huge drop) + length
+  const isLowerA = new Tuple('isLowerA', abs([0], eqChar(loc(0), litStr('a'))));
+  const scanRuns = new Tuple(
+    'scanRuns',
+    abs(
+      [0, 1, 2],
+      new S.Let(
+        new Just('u'),
+        3,
+        app(v('uncons', 'Data.String.CodeUnits'), [loc(0)]),
+        new S.Branch(
+          [
+            new S.Pair(isTag('Nothing', 'Data.Maybe', loc(3, 'u')), loc(2)),
+            new S.Pair(
+              isTag('Just', 'Data.Maybe', loc(3, 'u')),
+              new S.Branch(
+                [
+                  new S.Pair(
+                    app(v('isLowerA'), [prop(fldVal0(loc(3, 'u')), 'head')]),
+                    new S.Let(
+                      new Just('cnt'),
+                      4,
+                      app(v('countPrefix', 'Data.String.CodeUnits'), [
+                        v('isLowerA'),
+                        prop(fldVal0(loc(3, 'u')), 'tail'),
+                      ]),
+                      app(v('scanRuns'), [
+                        app(v('drop', 'Data.String.CodeUnits'), [
+                          add(loc(4, 'cnt'), loc(1)),
+                          prop(fldVal0(loc(3, 'u')), 'tail'),
+                        ]),
+                        loc(1),
+                        add(
+                          add(loc(2), add(lit(1), loc(4, 'cnt'))),
+                          app(v('length', 'Data.String.CodeUnits'), [
+                            prop(fldVal0(loc(3, 'u')), 'tail'),
+                          ]),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ],
+                app(v('scanRuns'), [
+                  prop(fldVal0(loc(3, 'u')), 'tail'),
+                  loc(1),
+                  add(loc(2), lit(100)),
+                ]),
+              ),
+            ),
+          ],
+          new S.Fail('unreachable'),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([
+    {
+      recursive: false,
+      bindings: [toCharOrQ, mulMod, mulMask, mulBig, lazyFused, lazyMulti, lazyInLam, isLowerA],
+    },
+    { recursive: true, bindings: [scanRuns] },
+  ]);
+
+  const toCharSec = php.slice(php.indexOf('// Demo_toCharOrQ'), php.indexOf('// Demo_mulMod'));
+  assert.doesNotMatch(
+    toCharSec,
+    /new \\Data\\Maybe\\Data_Maybe_Just/,
+    'charToEnum Maybe box eliminated',
+  );
+  const mulModSec = php.slice(php.indexOf('// Demo_mulMod'), php.indexOf('// Demo_mulBig'));
+  assert.doesNotMatch(mulModSec, /\(float\)/, 'bounded mod/bitand multiply uses exact 64-bit int');
+  const mulBigSec = php.slice(php.indexOf('// Demo_mulBig'), php.indexOf('// Demo_lazyFused'));
+  assert.match(mulBigSec, /\(float\)/, 'unbounded multiply keeps float64 parity');
+  const lazyFusedSec = php.slice(
+    php.indexOf('// Demo_lazyFused'),
+    php.indexOf('// Demo_lazyMulti'),
+  );
+  assert.equal(
+    (lazyFusedSec.match(/new \\Data\\Lazy\\Phpurs_Lazy/g) || []).length,
+    1,
+    '3-stage single-use Lazy chain fused into 1 Phpurs_Lazy',
+  );
+  const scanSec = php.slice(php.indexOf('// Demo_scanRuns'));
+  assert.match(scanSec, /phpurs_cu_is_ascii_prefix/, 'StringCursor emits ASCII fast-path guard');
+  assert.match(scanSec, /_sc_ascii:/, 'StringCursor suffixes duplicated labels');
+  assert.match(
+    scanSec,
+    /majDemo_ismajLowermajA__phpurs_exact\(\(\$x0_0\)\[\$__sc_k_/,
+    'StringCursor devirtualizes module-local countPrefix predicate in while loop',
+  );
+
+  const extraStubs = `
+namespace Data\\Enum {
+  function majData_majEnum_charmajTomajEnum__phpurs_exact($c) {
+    if ($c < 0 || $c > 65535) return \\Data\\Maybe\\Data_Maybe_Nothing::$instance;
+    return new \\Data\\Maybe\\Data_Maybe_Just(\\mb_chr($c, 'UTF-8'));
+  }
+}
+namespace Data\\String\\CodeUnits {
+  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/CodeUnits.php')));
+  function majData_majString_majCodemajUnits_uncons__phpurs_exact($s) {
+    $ch = phpurs_cu_char_at($s, 0);
+    if ($ch === null) return \\Data\\Maybe\\Data_Maybe_Nothing::$instance;
+    return new \\Data\\Maybe\\Data_Maybe_Just((object)['head' => $ch, 'tail' => substr($s, strlen($ch))]);
+  }
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+// 1. charToEnum nullable-Maybe (ASCII, Unicode, out-of-range)
+if (\\Demo\\majDemo_tomajCharmajOrmajQ(65) !== 'A') throw new \\Exception('charToEnum ASCII');
+if (\\Demo\\majDemo_tomajCharmajOrmajQ(233) !== "\\xC3\\xA9") throw new \\Exception('charToEnum Unicode');
+if (\\Demo\\majDemo_tomajCharmajOrmajQ(-1) !== '?' || \\Demo\\majDemo_tomajCharmajOrmajQ(70000) !== '?') {
+  throw new \\Exception('charToEnum out-of-range');
+}
+// 2. Bounded & unbounded int32 mul parity (including negative mod & int32 overflow)
+if (\\Demo\\majDemo_mulmajMod(-2, 1000000) !== -1000000) throw new \\Exception('mulMod negative');
+if (\\Demo\\majDemo_mulmajMod(2, 0x40000000) !== -1073741824) throw new \\Exception('mulMod wrap32');
+if (\\Demo\\majDemo_mulmajMask(0x10ff, 100) !== 25500) throw new \\Exception('mulMask');
+// In JS IEEE-754 float64, (0x7fffffff * 0x7fffffff) | 0 === 0 (exact 64-bit int would give 1)
+if (\\Demo\\majDemo_mulmajBig(0x7fffffff, 0x7fffffff) !== 0) throw new \\Exception('mulBig JS float64 parity');
+// 3. Lazy fusion & memoization guards
+$lz = \\Demo\\majDemo_lazymajFused(10);
+if ($lz->force() !== 38 || $lz->force() !== 38) throw new \\Exception('lazyFused');
+$calls = 0;
+$tick = static function($_) use (&$calls) { $calls++; return 7; };
+if (\\Demo\\majDemo_lazymajMulti($tick) !== 14 || $calls !== 1) throw new \\Exception("lazyMulti calls=$calls");
+$calls2 = 0;
+$tick2 = static function($_) use (&$calls2) { $calls2++; return 10; };
+$fn = \\Demo\\majDemo_lazymajInmajLam($tick2);
+if ($fn(1) !== 11 || $fn(2) !== 12 || $calls2 !== 1) throw new \\Exception("lazyInLam calls=$calls2");
+// 4. StringCursor: empty, ASCII, negative drop, over-length drop, UTF-8 + surrogate pair fallback
+if (\\Demo\\majDemo_scanmajRuns('', 0, 0) !== 0) throw new \\Exception('scanRuns empty');
+// "aaabaa": 'a' run(3) + len("aabaa")=5 -> drop(2,"aabaa")="baa"; 'b' +100; 'a' run(2)+len("a")=1 -> drop(1,"a")="" => 3+5+100+2+1 = 111
+if (\\Demo\\majDemo_scanmajRuns('aaabaa', 0, 0) !== 111) throw new \\Exception('scanRuns ascii: ' . \\Demo\\majDemo_scanmajRuns('aaabaa', 0, 0));
+// Negative drop: drop(cnt + (-10)) clamps to 0, so "aa" -> 'a' cnt=1, tail="a", drop(-9,"a")="a", next 'a' cnt=0, tail="", drop(-10,"")="" => (2+1)+(1+0) = 4
+if (\\Demo\\majDemo_scanmajRuns('aa', -10, 0) !== 4) throw new \\Exception('scanRuns neg drop: ' . \\Demo\\majDemo_scanmajRuns('aa', -10, 0));
+// Huge drop: drop(cnt + 999) clamps to len -> "aab" stops after first 'a' run: 2 + 2 = 4
+if (\\Demo\\majDemo_scanmajRuns('aab', 999, 0) !== 4) throw new \\Exception('scanRuns huge drop: ' . \\Demo\\majDemo_scanmajRuns('aab', 999, 0));
+// UTF-8 & surrogate pair fallback: "aa\\xC3\\xA9a": 'a' cnt=1, tail="a\\xC3\\xA9a" (len 3) -> drop(1)="\\xC3\\xA9a"; 'é' +100; 'a' cnt=0, tail="" (len 0) => 2+3+100+1+0 = 106
+if (\\Demo\\majDemo_scanmajRuns("aa\\xC3\\xA9a", 0, 0) !== 106) throw new \\Exception('scanRuns utf8: ' . \\Demo\\majDemo_scanmajRuns("aa\\xC3\\xA9a", 0, 0));
+// 5. phpurs_cu_length MRU cache: empty, ASCII, UTF-8, astral surrogate (2 code units), alternating strings
+$u1 = "a\\xC3\\xA9\\xF0\\x9F\\x98\\x80b"; // 1 + 1 + 2 + 1 = 5 code units
+$u2 = "hello";
+if (\\Data\\String\\CodeUnits\\phpurs_cu_length('') !== 0) throw new \\Exception('cu_len empty');
+if (\\Data\\String\\CodeUnits\\phpurs_cu_length($u1) !== 5 || \\Data\\String\\CodeUnits\\phpurs_cu_length($u1) !== 5) throw new \\Exception('cu_len unicode MRU');
+if (\\Data\\String\\CodeUnits\\phpurs_cu_length($u2) !== 5 || \\Data\\String\\CodeUnits\\phpurs_cu_length($u1) !== 5) throw new \\Exception('cu_len alternating');
+`,
+    extraStubs,
+  );
+});

@@ -230,10 +230,10 @@ tryTranslateUnconsLet translate ctx nextId ident level val body
             l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
           other -> foldl (\acc child -> acc && go child) true other
 
--- | Deforest `let x = Data.String.CodeUnits.{charAt, indexOf, indexOf', lastIndexOf, lastIndexOf'} ... in body`
--- | when `x` is only inspected via `OpIsTag Data.Maybe.{Just,Nothing}` and `x.value0`
--- | without escaping or being captured by closures. Eliminates `new Data_Maybe_Just(...)`
--- | allocations on every character/substring lookup.
+-- | Deforest `let x = Data.String.CodeUnits.{charAt, indexOf, indexOf', lastIndexOf, lastIndexOf'} ...`
+-- | and `let x = Data.Enum.charToEnum ... in body` when `x` is only inspected via
+-- | `OpIsTag Data.Maybe.{Just,Nothing}` and `x.value0` without escaping or being
+-- | captured by closures. Eliminates `new Data_Maybe_Just(...)` allocations.
 tryTranslateNullableMaybeLet
   :: Translate
   -> TranslationContext
@@ -243,115 +243,157 @@ tryTranslateNullableMaybeLet
   -> TcoExpr
   -> TcoExpr
   -> Maybe TranslationResult
-tryTranslateNullableMaybeLet translate ctx nextId ident level val body
-  | ctx.moduleName == "Data_String_CodeUnits" = Nothing
-  | otherwise =
-      if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
-      else case matchNullableCall val of
-        Nothing -> Nothing
-        Just { helper, args, swapFirstTwo, prefix, nonNegative } ->
-          let
-            resArgs = translateValues translate ctx nextId args
-            callArgs =
-              if swapFirstTwo then case resArgs.exprs of
-                [ a, b ] -> [ b, a ]
-                other -> other
-              else resArgs.exprs
-            varName = prefix <> show resArgs.nextId
-            oldKey = localId ident level
-            nextCtx = ctx
-              { nullableMaybeVars = Map.insert oldKey { varName, nonNegative } ctx.nullableMaybeVars
-              , scalarRecordVars =
-                  Map.insert oldKey (Map.insert "value0" varName Map.empty) ctx.scalarRecordVars
-              }
-            resBody = translate nextCtx (resArgs.nextId + 1) body
-          in
+tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
+  if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
+  else case matchCharToEnum val of
+    Just cArg | ctx.moduleName /= "Data_Enum" ->
+      let
+        resC = translateValue translate ctx nextId cArg
+        uid = resC.nextId
+        cVar = "__ce_c_" <> show uid
+        chVar = "__ce_ch_" <> show uid
+        fbVar = "__ce_fb_" <> show uid
+        oldKey = localId ident level
+        nextCtx = ctx
+          { nullableMaybeVars = Map.insert oldKey { varName: chVar, nonNegative: false }
+              ctx.nullableMaybeVars
+          , scalarRecordVars =
+              Map.insert oldKey (Map.insert "value0" chVar Map.empty) ctx.scalarRecordVars
+          }
+        resBody = translate nextCtx (uid + 1) body
+        inAscii = PhpBinOp "&&" (PhpBinOp ">=" (PhpVar cVar) (PhpInt 0))
+          (PhpBinOp "<" (PhpVar cVar) (PhpInt 128))
+        decodeStmt = PhpIf inAscii
+          [ PhpAssign chVar (PhpNamedCall "\\chr" [ PhpVar cVar ]) ]
+          [ PhpAssign fbVar
+              ( PhpNamedCall "\\Data\\Enum\\majData_majEnum_charmajTomajEnum__phpurs_exact"
+                  [ PhpVar cVar ]
+              )
+          , PhpAssign chVar
+              ( PhpTernary
+                  (PhpInstanceOf (PhpVar fbVar) "\\Data\\Maybe\\Data_Maybe_Just")
+                  (PhpPropertyAccess (PhpVar fbVar) "value0")
+                  PhpNull
+              )
+          ]
+      in
+        Just
+          { stmts: resC.stmts <> [ PhpAssign cVar resC.expr, decodeStmt ] <> resBody.stmts
+          , expr: resBody.expr
+          , nextId: resBody.nextId
+          }
+    _ | ctx.moduleName == "Data_String_CodeUnits" -> Nothing
+    _ -> case matchNullableCall val of
+      Nothing -> Nothing
+      Just { helper, args, swapFirstTwo, prefix, nonNegative } ->
+        let
+          resArgs = translateValues translate ctx nextId args
+          callArgs =
+            if swapFirstTwo then case resArgs.exprs of
+              [ a, b ] -> [ b, a ]
+              other -> other
+            else resArgs.exprs
+          varName = prefix <> show resArgs.nextId
+          oldKey = localId ident level
+          nextCtx = ctx
+            { nullableMaybeVars = Map.insert oldKey { varName, nonNegative } ctx.nullableMaybeVars
+            , scalarRecordVars =
+                Map.insert oldKey (Map.insert "value0" varName Map.empty) ctx.scalarRecordVars
+            }
+          resBody = translate nextCtx (resArgs.nextId + 1) body
+        in
+          Just
+            { stmts: resArgs.stmts <> [ PhpAssign varName (PhpNamedCall helper callArgs) ]
+                <> resBody.stmts
+            , expr: resBody.expr
+            , nextId: resBody.nextId
+            }
+  where
+  peelT (TcoExpr _ s) = case s of
+    Typed _ inner -> peelT inner
+    Syn.TypeApp inner _ -> peelT inner
+    other -> other
+
+  matchCharToEnum e = case peelT e of
+    App fn args
+      | Var (Qualified (Just (ModuleName "Data.Enum")) (Ident "charToEnum")) <- peelT fn
+      , [ cArg ] <- toArray args -> Just cArg
+    _ -> Nothing
+
+  matchNullableCall e = case peelT e of
+    App fn args -> case peelT fn, toArray args of
+      Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident name)), xs ->
+        case name, xs of
+          "charAt", [ iArg, sArg ] ->
             Just
-              { stmts: resArgs.stmts <> [ PhpAssign varName (PhpNamedCall helper callArgs) ]
-                  <> resBody.stmts
-              , expr: resBody.expr
-              , nextId: resBody.nextId
+              { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_char_at"
+              , args: [ iArg, sArg ]
+              , swapFirstTwo: true
+              , prefix: "__cu_ch_"
+              , nonNegative: false
               }
-      where
-      peelT (TcoExpr _ s) = case s of
-        Typed _ inner -> peelT inner
-        Syn.TypeApp inner _ -> peelT inner
-        other -> other
-
-      matchNullableCall e = case peelT e of
-        App fn args -> case peelT fn, toArray args of
-          Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident name)), xs ->
-            case name, xs of
-              "charAt", [ iArg, sArg ] ->
-                Just
-                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_char_at"
-                  , args: [ iArg, sArg ]
-                  , swapFirstTwo: true
-                  , prefix: "__cu_ch_"
-                  , nonNegative: false
-                  }
-              "indexOf", [ patArg, sArg ] ->
-                Just
-                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of"
-                  , args: [ patArg, sArg ]
-                  , swapFirstTwo: false
-                  , prefix: "__cu_io_"
-                  , nonNegative: true
-                  }
-              "indexOf'", [ patArg, startArg, sArg ] ->
-                Just
-                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of_at"
-                  , args: [ patArg, startArg, sArg ]
-                  , swapFirstTwo: false
-                  , prefix: "__cu_io_"
-                  , nonNegative: true
-                  }
-              "lastIndexOf", [ patArg, sArg ] ->
-                Just
-                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of"
-                  , args: [ patArg, sArg ]
-                  , swapFirstTwo: false
-                  , prefix: "__cu_lio_"
-                  , nonNegative: true
-                  }
-              "lastIndexOf'", [ patArg, startArg, sArg ] ->
-                Just
-                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of_at"
-                  , args: [ patArg, startArg, sArg ]
-                  , swapFirstTwo: false
-                  , prefix: "__cu_lio_"
-                  , nonNegative: true
-                  }
-              _, _ -> Nothing
+          "indexOf", [ patArg, sArg ] ->
+            Just
+              { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of"
+              , args: [ patArg, sArg ]
+              , swapFirstTwo: false
+              , prefix: "__cu_io_"
+              , nonNegative: true
+              }
+          "indexOf'", [ patArg, startArg, sArg ] ->
+            Just
+              { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of_at"
+              , args: [ patArg, startArg, sArg ]
+              , swapFirstTwo: false
+              , prefix: "__cu_io_"
+              , nonNegative: true
+              }
+          "lastIndexOf", [ patArg, sArg ] ->
+            Just
+              { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of"
+              , args: [ patArg, sArg ]
+              , swapFirstTwo: false
+              , prefix: "__cu_lio_"
+              , nonNegative: true
+              }
+          "lastIndexOf'", [ patArg, startArg, sArg ] ->
+            Just
+              { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of_at"
+              , args: [ patArg, startArg, sArg ]
+              , swapFirstTwo: false
+              , prefix: "__cu_lio_"
+              , nonNegative: true
+              }
           _, _ -> Nothing
-        _ -> Nothing
+      _, _ -> Nothing
+    _ -> Nothing
 
-      onlyUsesMaybeTagAndVal :: Maybe Ident -> Level -> TcoExpr -> Boolean
-      onlyUsesMaybeTagAndVal targetIdent target = go
-        where
-        go (TcoExpr _ syntax) = case syntax of
-          PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident tag))) subj)
-            | (tag == "Just" || tag == "Nothing")
-            , Local _ l <- peelT subj
-            , l == target -> true
-          Accessor subj (GetCtorField _ _ _ _ "value0" 0)
-            | Local _ l <- peelT subj
-            , l == target -> true
-          Local _ l -> l /= target
-          Let _ l v b -> go v && (l == target || go b)
-          EffectBind _ l v b -> go v && (l == target || go b)
-          Abs params b ->
-            Array.any (\(Tuple _ l) -> l == target) (toArray params)
-              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-          UncurriedAbs params b ->
-            Array.any (\(Tuple _ l) -> l == target) params
-              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-          UncurriedEffectAbs params b ->
-            Array.any (\(Tuple _ l) -> l == target) params
-              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-          LetRec l binds b ->
-            l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
-          other -> foldl (\acc child -> acc && go child) true other
+  onlyUsesMaybeTagAndVal :: Maybe Ident -> Level -> TcoExpr -> Boolean
+  onlyUsesMaybeTagAndVal targetIdent target = go
+    where
+    go (TcoExpr _ syntax) = case syntax of
+      PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident tag))) subj)
+        | (tag == "Just" || tag == "Nothing")
+        , Local _ l <- peelT subj
+        , l == target -> true
+      Accessor subj (GetCtorField _ _ _ _ "value0" 0)
+        | Local _ l <- peelT subj
+        , l == target -> true
+      Local _ l -> l /= target
+      Let _ l v b -> go v && (l == target || go b)
+      EffectBind _ l v b -> go v && (l == target || go b)
+      Abs params b ->
+        Array.any (\(Tuple _ l) -> l == target) (toArray params)
+          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+      UncurriedAbs params b ->
+        Array.any (\(Tuple _ l) -> l == target) params
+          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+      UncurriedEffectAbs params b ->
+        Array.any (\(Tuple _ l) -> l == target) params
+          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+      LetRec l binds b ->
+        l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
+      other -> foldl (\acc child -> acc && go child) true other
 
 translateLetRec
   :: Translate

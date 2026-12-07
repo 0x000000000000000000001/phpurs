@@ -17,7 +17,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
-import Phpurs.CodeGen.Effects (executeIfOpaque, isEffectNode)
+import Phpurs.CodeGen.Effects (executeIfOpaque, isAllEffectBranch, isEffectNode)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , totalUsagesOf
@@ -79,6 +79,10 @@ translateEffectLoopCall translate ctx nextId expr =
             Just (translateWhileLoop translate ctx nextId cond body)
           "Effect", "untilE", [ body ] | ctx.inEffectBlock ->
             Just (translateUntilLoop translate ctx nextId body)
+          "Effect.Exception", "try", [ action ] | ctx.inEffectBlock ->
+            Just (translateTryEffect translate ctx nextId action)
+          "Effect.Exception", "catchException", [ handler, action ] | ctx.inEffectBlock ->
+            Just (translateCatchEffect translate ctx nextId handler action)
           "Control.Monad.Rec.Class", "tailRecM", [ dict, stepFn, initArg ]
             | ctx.inEffectBlock && isEffectOrStMonadRec dict ->
                 Just (translateDirectTailRec translate ctx nextId stepFn initArg)
@@ -108,6 +112,136 @@ translateEffectLoopCall translate ctx nextId expr =
     Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
     Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
     _ -> false
+
+translateTryEffect
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
+translateTryEffect translate ctx nextId action =
+  let
+    resVar = "__try_res_" <> show nextId
+    errVar = "__try_err_" <> show nextId
+    effCtx = ctx { inEffectBlock = true, isTail = false, loops = [] }
+    catchStmts =
+      [ PhpAssign resVar (PhpNew "\\Data\\Either\\Data_Either_Left" [ PhpVar errVar ]) ]
+  in
+    case peelTco action of
+      EffectDefer inner ->
+        let
+          resInner = translate effCtx (nextId + 1) inner
+          valExpr = executeIfOpaque inner resInner.expr
+          tryStmts = resInner.stmts
+            <> [ PhpAssign resVar (PhpNew "\\Data\\Either\\Data_Either_Right" [ valExpr ]) ]
+        in
+          { stmts: [ PhpAssign resVar PhpNull, PhpTryCatch tryStmts errVar catchStmts ]
+          , expr: PhpVar resVar
+          , nextId: resInner.nextId
+          }
+      _ | isEffectNode action || isAllEffectBranch action ->
+        let
+          resAct = translate effCtx (nextId + 1) action
+          tryStmts = resAct.stmts
+            <> [ PhpAssign resVar (PhpNew "\\Data\\Either\\Data_Either_Right" [ resAct.expr ]) ]
+        in
+          { stmts: [ PhpAssign resVar PhpNull, PhpTryCatch tryStmts errVar catchStmts ]
+          , expr: PhpVar resVar
+          , nextId: resAct.nextId
+          }
+      _ ->
+        let
+          resAct = translateValue translate ctx (nextId + 1) action
+          actVar = "__try_act_" <> show resAct.nextId
+          execExpr = PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
+            [ PhpVar actVar ]
+          tryStmts =
+            [ PhpAssign resVar (PhpNew "\\Data\\Either\\Data_Either_Right" [ execExpr ]) ]
+        in
+          { stmts: resAct.stmts
+              <>
+                [ PhpAssign actVar resAct.expr
+                , PhpAssign resVar PhpNull
+                , PhpTryCatch tryStmts errVar catchStmts
+                ]
+          , expr: PhpVar resVar
+          , nextId: resAct.nextId + 1
+          }
+
+translateCatchEffect
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+translateCatchEffect translate ctx nextId handler action =
+  let
+    resVar = "__catch_res_" <> show nextId
+    errVar = "__catch_err_" <> show nextId
+    effCtx = ctx { inEffectBlock = true, isTail = false, loops = [] }
+    handlerPrep = case matchSingleArgAbs handler of
+      Just abs1 -> { preStmts: [], inline: Just abs1, hVar: Nothing, nextId: nextId + 1 }
+      Nothing ->
+        let
+          resH = translateValue translate ctx (nextId + 1) handler
+          hVar = "__catch_h_" <> show resH.nextId
+        in
+          { preStmts: resH.stmts <> [ PhpAssign hVar resH.expr ]
+          , inline: Nothing
+          , hVar: Just hVar
+          , nextId: resH.nextId + 1
+          }
+    tryPrep = case peelTco action of
+      EffectDefer inner ->
+        let
+          resInner = translate effCtx handlerPrep.nextId inner
+          valExpr = executeIfOpaque inner resInner.expr
+        in
+          { preStmts: []
+          , tryStmts: resInner.stmts <> [ PhpAssign resVar valExpr ]
+          , nextId: resInner.nextId
+          }
+      _ | isEffectNode action || isAllEffectBranch action ->
+        let
+          resAct = translate effCtx handlerPrep.nextId action
+        in
+          { preStmts: []
+          , tryStmts: resAct.stmts <> [ PhpAssign resVar resAct.expr ]
+          , nextId: resAct.nextId
+          }
+      _ ->
+        let
+          resAct = translateValue translate ctx handlerPrep.nextId action
+          actVar = "__catch_act_" <> show resAct.nextId
+          execExpr = PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
+            [ PhpVar actVar ]
+        in
+          { preStmts: resAct.stmts <> [ PhpAssign actVar resAct.expr ]
+          , tryStmts: [ PhpAssign resVar execExpr ]
+          , nextId: resAct.nextId + 1
+          }
+    catchRes = case handlerPrep.inline of
+      Just { paramId, paramLvl, body: hBody } ->
+        let
+          oldName = localId paramId paramLvl
+          catchCtx = effCtx
+            { boundVars = Map.insert oldName errVar ctx.boundVars
+            , scalarRecordVars = Map.delete oldName ctx.scalarRecordVars
+            }
+          hInner = case peelTco hBody of
+            EffectDefer inner -> inner
+            _ -> hBody
+          resH = translate catchCtx tryPrep.nextId hInner
+          valExpr = executeIfOpaque hInner resH.expr
+        in
+          { catchStmts: resH.stmts <> [ PhpAssign resVar valExpr ], nextId: resH.nextId }
+      Nothing -> case handlerPrep.hVar of
+        Just hv ->
+          let
+            execCall = PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
+              [ PhpCall (PhpVar hv) [ PhpVar errVar ] ]
+          in
+            { catchStmts: [ PhpAssign resVar execCall ], nextId: tryPrep.nextId }
+        Nothing ->
+          { catchStmts: [ PhpAssign resVar PhpNull ], nextId: tryPrep.nextId }
+  in
+    { stmts: handlerPrep.preStmts <> tryPrep.preStmts
+        <> [ PhpAssign resVar PhpNull, PhpTryCatch tryPrep.tryStmts errVar catchRes.catchStmts ]
+    , expr: PhpVar resVar
+    , nextId: catchRes.nextId
+    }
 
 translateDirectTailRec
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult

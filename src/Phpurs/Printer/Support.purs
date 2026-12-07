@@ -6,6 +6,7 @@ module Phpurs.Printer.Support
   , extractSwitch
   , flattenCalls
   , flattenUnaryCalls
+  , isNonCallablePhpType
   , isScalarPhpType
   , printCall
   , printCaptures
@@ -33,6 +34,9 @@ import Phpurs.Printer.Names (globalIdentifier, nativeName, printGlobal, safeName
 isScalarPhpType :: String -> Boolean
 isScalarPhpType ty = ty == "int" || ty == "float" || ty == "string" || ty == "bool"
 
+isNonCallablePhpType :: String -> Boolean
+isNonCallablePhpType ty = isScalarPhpType ty || ty == "!noncallable"
+
 containsClosure :: Array PhpExpr -> Boolean
 containsClosure = Array.any go
   where
@@ -56,6 +60,7 @@ allReturnsNonCallable paramNames stmts =
         PhpAssign v rhs -> [ Tuple v rhs ]
         PhpIf _ t e -> collectAssigns t <> collectAssigns e
         PhpWhile _ b -> collectAssigns b
+        PhpTryCatch t _ c -> collectAssigns t <> collectAssigns c
         PhpSwitch _ cases def ->
           concatMap (\c -> collectAssigns c.stmts) cases <> maybeAssigns def
         _ -> []
@@ -70,6 +75,7 @@ allReturnsNonCallable paramNames stmts =
         PhpReturn e -> [ e ]
         PhpIf _ t e -> collectReturns t <> collectReturns e
         PhpWhile _ b -> collectReturns b
+        PhpTryCatch t _ c -> collectReturns t <> collectReturns c
         PhpSwitch _ cases def ->
           concatMap (\c -> collectReturns c.stmts) cases <> maybeRets def
         _ -> []
@@ -143,7 +149,7 @@ flattenCalls other = Tuple other []
 
 printReturnType :: String -> String
 printReturnType retType =
-  if retType == "mixed" || retType == "" then ""
+  if retType == "mixed" || retType == "" || retType == "!noncallable" then ""
   else if retType == "\\Closure" then ": \\Closure"
   else ": " <> retType <> "|\\Closure"
 

@@ -38,6 +38,7 @@ import Phpurs.CodeGen.Types (extractFuncType)
 import Phpurs.CopyCleanup as CopyCleanup
 import Phpurs.EnumRegions as EnumRegions
 import Phpurs.ForeignTraversals (Traversals)
+import Phpurs.GenericDeforest as GenericDeforest
 import Phpurs.HoistCafs as HoistCafs
 import Phpurs.LetRecLift as LetRecLift
 import Phpurs.NativeCallbacks (Callbacks)
@@ -48,6 +49,7 @@ import Phpurs.PhpAst (PhpExpr(..), PhpFile, directExactArityOffset)
 import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.Printer.Names (safeFuncName, safeName)
 import Phpurs.Printer.Support (containsClosure)
+import Phpurs.ReturnUnbox as ReturnUnbox
 import Phpurs.Simplify as Simplify
 import Phpurs.StateFusion as StateFusion
 import Phpurs.TailInline as TailInline
@@ -84,9 +86,12 @@ translateWithStats callbacks traversals imports input =
     specialized = CallbackSpecialization.optimize callbacks stateFusion.module_
     arrays = ArrayCallbacks.optimize traversals callbacks specialized.module_
     regions = EnumRegions.optimize arrays.module_
-    simplified = Simplify.optimize regions.module_
+    deforested = GenericDeforest.optimize regions.module_
+    simplified = Simplify.optimize deforested
     lifted = LetRecLift.optimize simplified
-    mod = lifted.module_
+    mod =
+      if Set.isEmpty lifted.privateNames then lifted.module_
+      else Simplify.optimize lifted.module_
     modNameStr = String.replaceAll (Pattern ".") (Replacement "_") (unwrap mod.name)
     modPrefix = modNameStr <> "_"
 
@@ -230,7 +235,8 @@ translateWithStats callbacks traversals imports input =
     nonNullPrivateClasses = Set.filter (\c -> Map.lookup c nullableClasses /= Just true)
       privateClasses
     owned = ArrayRefs.optimize arrayParams nonNullPrivateClasses cleaned
-    hoisted = OrdSpec.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned))
+    hoisted = ReturnUnbox.optimize
+      (OrdSpec.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned)))
     passStats = Pipeline.aggregate
       [ { name: "PartialBindings", changed: not (Pipeline.refEq input partialBindings.module_) }
       , { name: "ThunkFusion"

@@ -50,6 +50,20 @@ ordGT = "\\Data\\Ordering\\Data_Ordering_GT"
 cloneSuffix :: String
 cloneSuffix = "__phpurs_ord_native"
 
+pairCloneSuffix :: String
+pairCloneSuffix = "__phpurs_ord_pair"
+
+pairCmpSlot :: String
+pairCmpSlot = "__phpurs_ord_pair_prim_cmp"
+
+data OrdMode
+  = OrdPrim
+  | OrdPair
+
+modeSuffix :: OrdMode -> String
+modeSuffix OrdPrim = cloneSuffix
+modeSuffix OrdPair = pairCloneSuffix
+
 type FnInfo =
   { declId :: String
   , localName :: String
@@ -87,11 +101,14 @@ optimize file =
         if Map.isEmpty specA && Map.isEmpty specB then file.decls
         else
           let
-            clonesA = A.mapMaybe (buildCloneA file.namespace localToId specA) fnList
-            clonesB = A.mapMaybe (buildCloneB file.namespace localToId specA specB) fnList
+            clonesA = A.mapMaybe (buildCloneA OrdPrim file.namespace localToId specA) fnList
+            clonesB = A.mapMaybe (buildCloneB OrdPrim file.namespace localToId specA specB) fnList
+            pairClonesA = A.mapMaybe (buildCloneA OrdPair file.namespace localToId specA) fnList
+            pairClonesB = A.mapMaybe (buildCloneB OrdPair file.namespace localToId specA specB)
+              fnList
             rewrittenDecls = map (guardDecl file.namespace specA specB) file.decls
           in
-            clonesA <> clonesB <> rewrittenDecls
+            clonesA <> clonesB <> pairClonesA <> pairClonesB <> rewrittenDecls
 
       -- Phase C: closure-level `($dict)->{'compare'}($a, $b)` specialization
       -- (e.g. `ordTuple`, `ordMaybe`, `ordEither`, composite `Ord` instances).
@@ -109,15 +126,23 @@ extractFnInfo modPrefix existingIds decl =
       Nothing -> Nothing
       Just localName -> case decl.expression of
         PhpNativeFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) ->
+          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
               Just { declId: decl.identifier, localName, funcName, args, retType, body }
         PhpUncurriedFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) ->
+          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
               Just { declId: decl.identifier, localName, funcName, args, retType, body }
         PhpPrivateFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) ->
+          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
               Just { declId: decl.identifier, localName, funcName, args, retType, body }
         _ -> Nothing
+  where
+  hasTryCatch = any go
+    where
+    go = case _ of
+      PhpTryCatch _ _ _ -> true
+      PhpFunction _ _ _ _ -> false
+      PhpCompactFunction _ _ _ _ -> false
+      other -> any go (children other)
 
 -- | Greatest fixed point finding `(declId, paramIdx)` pairs whose comparator
 -- | parameter is exclusively consumed by valid `Ordering` tests or forwarded
@@ -549,21 +574,23 @@ hasDirectOrdUse cVar = any goStmt
 
 -- | Build a specialized `PhpPrivateFunction` clone for a Phase A function.
 buildCloneA
-  :: Array String
+  :: OrdMode
+  -> Array String
   -> Map String String
   -> Map String SpecTarget
   -> FnInfo
   -> Maybe PhpDecl
-buildCloneA ns localToId specA fn = case Map.lookup fn.declId specA of
+buildCloneA mode ns localToId specA fn = case Map.lookup fn.declId specA of
   Nothing -> Nothing
   Just t -> case A.index fn.args t.paramIdx of
     Nothing -> Nothing
     Just cArg ->
       let
+        suffix = modeSuffix mode
         cloneArgs = map (\a -> a { type_ = "" }) (dropAt t.paramIdx fn.args)
-        cloneBody = (rewriteBlock ns localToId specA cArg.name 0 fn.body).stmts
-        cloneId = fn.declId <> cloneSuffix
-        cloneFuncName = fn.funcName <> cloneSuffix
+        cloneBody = (rewriteBlock mode ns localToId specA cArg.name 0 fn.body).stmts
+        cloneId = fn.declId <> suffix
+        cloneFuncName = fn.funcName <> suffix
       in
         Just
           { identifier: cloneId
@@ -572,20 +599,22 @@ buildCloneA ns localToId specA fn = case Map.lookup fn.declId specA of
 
 -- | Build a specialized `PhpPrivateFunction` clone for a Phase B function.
 buildCloneB
-  :: Array String
+  :: OrdMode
+  -> Array String
   -> Map String String
   -> Map String SpecTarget
   -> Map String LeadingSpec
   -> FnInfo
   -> Maybe PhpDecl
-buildCloneB ns localToId specA specB fn = case Map.lookup fn.declId specB of
+buildCloneB mode ns localToId specA specB fn = case Map.lookup fn.declId specB of
   Nothing -> Nothing
   Just b ->
     let
+      suffix = modeSuffix mode
       cloneArgs = map (\a -> a { type_ = "" }) b.usedArgs
-      cloneBody = (rewriteBlock ns localToId specA b.cVar 0 b.restStmts).stmts
-      cloneId = fn.declId <> cloneSuffix
-      cloneFuncName = b.funcName <> cloneSuffix
+      cloneBody = (rewriteBlock mode ns localToId specA b.cVar 0 b.restStmts).stmts
+      cloneId = fn.declId <> suffix
+      cloneFuncName = b.funcName <> suffix
     in
       Just
         { identifier: cloneId
@@ -632,22 +661,34 @@ prependGuardA ns t args body = case A.index args t.paramIdx of
     let
       callArgs = map (PhpVar <<< _.name) (dropAt t.paramIdx args)
       cloneTarget = PhpGlobalVar (Just ns) (t.localName <> cloneSuffix)
+      pairTarget = PhpGlobalVar (Just ns) (t.localName <> pairCloneSuffix)
       guard = PhpIf (nativeCmpCheck cArg.name)
         [ PhpReturn (PhpCall cloneTarget callArgs) ]
         []
+      pairGuard = PhpIf (pairCmpCheck cArg.name)
+        [ PhpReturn (PhpCall pairTarget callArgs) ]
+        []
     in
-      A.cons guard body
+      [ guard, pairGuard ] <> body
 
 prependGuardB :: Array String -> LeadingSpec -> Array PhpExpr
 prependGuardB ns b =
   let
     callArgs = map (PhpVar <<< _.name) b.usedArgs
     cloneTarget = PhpGlobalVar (Just ns) (b.localName <> cloneSuffix)
+    pairTarget = PhpGlobalVar (Just ns) (b.localName <> pairCloneSuffix)
     guard = PhpIf (nativeCmpCheck b.cVar)
       [ PhpReturn (PhpCall cloneTarget callArgs) ]
       []
+    pairGuard = PhpIf (pairCmpCheck b.cVar)
+      [ PhpReturn (PhpCall pairTarget callArgs) ]
+      []
   in
-    [ b.initStmt, guard ] <> b.restStmts
+    [ b.initStmt, guard, pairGuard ] <> b.restStmts
+
+pairCmpCheck :: String -> PhpExpr
+pairCmpCheck cVar =
+  PhpBinOp "===" (PhpVar cVar) (PhpRaw ("($GLOBALS['" <> pairCmpSlot <> "'] ?? false)"))
 
 nativeCmpCheck :: String -> PhpExpr
 nativeCmpCheck cVar = nativeCmpCheckExpr (PhpVar cVar)
@@ -696,9 +737,17 @@ specializeClosureOrd expr = case expr of
                 [ g0 ] -> g0
                 [ g0, g1 ] -> PhpBinOp "&&" g0 g1
                 _ -> PhpBoolean false
+              fastFn = PhpFunction fastCaps args ret fastBody
+              taggedFastFn = case args of
+                [ xArg, yArg ]
+                  | A.null fastCaps
+                  , A.length specDicts == 2
+                  , isLexicographicPairBody xArg.name yArg.name fastBody ->
+                      PhpBinOp "??=" (PhpGlobalSlot pairCmpSlot) fastFn
+                _ -> fastFn
             in
               PhpTernary cond
-                (PhpFunction fastCaps args ret fastBody)
+                taggedFastFn
                 (PhpFunction caps args ret body0)
           else PhpFunction caps args ret body0
   other -> mapChildren specializeClosureOrd other
@@ -754,34 +803,89 @@ rewriteDictCompareCalls specSet = go
     PhpPropertyAccess (PhpVar v) "compare" -> Set.member v specSet
     _ -> false
 
--- | Rewrite a statement block for the native-comparator clone, threading an
+isLexicographicPairBody :: String -> String -> Array PhpExpr -> Boolean
+isLexicographicPairBody xVar yVar = case _ of
+  [ PhpAssign cmp0 rhs0
+  , PhpAssign tVar PhpNull
+  , PhpIf (PhpInstanceOf (PhpVar cmp0') eqCls)
+      [ PhpAssign tVar1 rhs1, PhpGoto lbl ]
+      []
+  , PhpAssign tVar2 (PhpVar cmp0'')
+  , PhpLabel lbl'
+  , PhpReturn (PhpVar tVar3)
+  ] ->
+    cmp0' == cmp0
+      && cmp0'' == cmp0
+      && eqCls == ordEQ
+      && tVar1 == tVar
+      && tVar2 == tVar
+      && tVar3 == tVar
+      && lbl' == lbl
+      && isPrimCmpTernary (PhpPropertyAccess (PhpVar xVar) "value0")
+        (PhpPropertyAccess (PhpVar yVar) "value0")
+        rhs0
+      && isPrimCmpTernary (PhpPropertyAccess (PhpVar xVar) "value1")
+        (PhpPropertyAccess (PhpVar yVar) "value1")
+        rhs1
+  _ -> false
+  where
+  isPrimCmpTernary a b = case _ of
+    PhpTernary (PhpBinOp "<" a1 b1) (PhpRaw lt)
+      (PhpTernary (PhpBinOp "===" a2 b2) (PhpRaw eq) (PhpRaw gt)) ->
+      a1 == a && b1 == b && a2 == a && b2 == b
+        && lt == (ordLT <> "::$instance")
+        && eq == (ordEQ <> "::$instance")
+        && gt == (ordGT <> "::$instance")
+    _ -> false
+
+-- | Rewrite a statement block for the specialized comparator clone, threading an
 -- | explicit temporary counter without monadic boxing.
 rewriteBlock
-  :: Array String
+  :: OrdMode
+  -> Array String
   -> Map String String
   -> Map String SpecTarget
   -> String
   -> Int
   -> Array PhpExpr
   -> { stmts :: Array PhpExpr, nextId :: Int }
-rewriteBlock ns localToId specA cVar = go
+rewriteBlock mode ns localToId specA cVar = go
   where
   go nextId stmts = case A.uncons stmts of
     Nothing -> { stmts: [], nextId }
     Just { head: stmt, tail: rest } -> case stmt of
       PhpAssign ordVar rhs | Just { a, b } <- matchCall2 cVar rhs ->
         let
-          a' = rewriteExpr ns localToId specA cVar a
-          b' = rewriteExpr ns localToId specA cVar b
+          a' = rewriteExpr mode ns localToId specA cVar a
+          b' = rewriteExpr mode ns localToId specA cVar b
           ra = bindIfNeeded "a" nextId a' rest
           rb = bindIfNeeded "b" ra.nextId b' rest
-          subbedRest = substOrdVar ordVar ra.ref rb.ref rest
-          rRest = go rb.nextId subbedRest
+          rPair = case mode of
+            OrdPrim ->
+              { bind: []
+              , subbed: substOrdVar OrdPrim ordVar ra.ref rb.ref Nothing rest
+              , nextId: rb.nextId
+              }
+            OrdPair ->
+              let
+                a0Var = "__ord_a0_" <> show rb.nextId
+                b0Var = "__ord_b0_" <> show (rb.nextId + 1)
+                pairBinds =
+                  [ PhpAssign a0Var (PhpPropertyAccess ra.ref "value0")
+                  , PhpAssign b0Var (PhpPropertyAccess rb.ref "value0")
+                  ]
+                pairInfo = Just { a0: PhpVar a0Var, b0: PhpVar b0Var }
+              in
+                { bind: pairBinds
+                , subbed: substOrdVar OrdPair ordVar ra.ref rb.ref pairInfo rest
+                , nextId: rb.nextId + 2
+                }
+          rRest = go rPair.nextId rPair.subbed
         in
-          { stmts: ra.bind <> rb.bind <> rRest.stmts, nextId: rRest.nextId }
+          { stmts: ra.bind <> rb.bind <> rPair.bind <> rRest.stmts, nextId: rRest.nextId }
       _ ->
         let
-          rStmt = rewriteStmt ns localToId specA cVar nextId stmt
+          rStmt = rewriteStmt mode ns localToId specA cVar nextId stmt
           rRest = go rStmt.nextId rest
         in
           { stmts: A.cons rStmt.stmt rRest.stmts, nextId: rRest.nextId }
@@ -806,27 +910,28 @@ rewriteBlock ns localToId specA cVar = go
         { bind: [ PhpAssign tmp expr ], ref: PhpVar tmp, nextId: nextId + 1 }
 
 rewriteStmt
-  :: Array String
+  :: OrdMode
+  -> Array String
   -> Map String String
   -> Map String SpecTarget
   -> String
   -> Int
   -> PhpExpr
   -> { stmt :: PhpExpr, nextId :: Int }
-rewriteStmt ns localToId specA cVar nextId = case _ of
+rewriteStmt mode ns localToId specA cVar nextId = case _ of
   PhpIf cond t e ->
     let
-      rt = rewriteBlock ns localToId specA cVar nextId t
-      re = rewriteBlock ns localToId specA cVar rt.nextId e
+      rt = rewriteBlock mode ns localToId specA cVar nextId t
+      re = rewriteBlock mode ns localToId specA cVar rt.nextId e
     in
-      { stmt: PhpIf (rewriteExpr ns localToId specA cVar cond) rt.stmts re.stmts
+      { stmt: PhpIf (rewriteExpr mode ns localToId specA cVar cond) rt.stmts re.stmts
       , nextId: re.nextId
       }
   PhpWhile cond b ->
     let
-      rb = rewriteBlock ns localToId specA cVar nextId b
+      rb = rewriteBlock mode ns localToId specA cVar nextId b
     in
-      { stmt: PhpWhile (rewriteExpr ns localToId specA cVar cond) rb.stmts
+      { stmt: PhpWhile (rewriteExpr mode ns localToId specA cVar cond) rb.stmts
       , nextId: rb.nextId
       }
   PhpSwitch subj cases def ->
@@ -834,10 +939,10 @@ rewriteStmt ns localToId specA cVar nextId = case _ of
       rCases = foldl
         ( \acc c ->
             let
-              r = rewriteBlock ns localToId specA cVar acc.nextId c.stmts
+              r = rewriteBlock mode ns localToId specA cVar acc.nextId c.stmts
             in
               { cases: A.snoc acc.cases
-                  { matchCases: map (rewriteExpr ns localToId specA cVar) c.matchCases
+                  { matchCases: map (rewriteExpr mode ns localToId specA cVar) c.matchCases
                   , stmts: r.stmts
                   }
               , nextId: r.nextId
@@ -848,34 +953,36 @@ rewriteStmt ns localToId specA cVar nextId = case _ of
       rDef = case def of
         Just d ->
           let
-            r = rewriteBlock ns localToId specA cVar rCases.nextId d
+            r = rewriteBlock mode ns localToId specA cVar rCases.nextId d
           in
             { def: Just r.stmts, nextId: r.nextId }
         Nothing -> { def: Nothing, nextId: rCases.nextId }
     in
-      { stmt: PhpSwitch (rewriteExpr ns localToId specA cVar subj) rCases.cases rDef.def
+      { stmt: PhpSwitch (rewriteExpr mode ns localToId specA cVar subj) rCases.cases rDef.def
       , nextId: rDef.nextId
       }
-  other -> { stmt: rewriteExpr ns localToId specA cVar other, nextId }
+  other -> { stmt: rewriteExpr mode ns localToId specA cVar other, nextId }
 
 rewriteExpr
-  :: Array String
+  :: OrdMode
+  -> Array String
   -> Map String String
   -> Map String SpecTarget
   -> String
   -> PhpExpr
   -> PhpExpr
-rewriteExpr ns localToId specA cVar = go
+rewriteExpr mode ns localToId specA cVar = go
   where
+  suffix = modeSuffix mode
   go expr = case expr of
     PhpUnaryOp "!" (PhpInstanceOf inner cls)
       | isOrdClass cls
       , Just { a, b } <- matchCall2 cVar inner ->
-          nativeOrdCondNeg cls (go a) (go b)
+          modeOrdCondNeg mode cls (go a) (go b)
     PhpInstanceOf inner cls
       | isOrdClass cls
       , Just { a, b } <- matchCall2 cVar inner ->
-          nativeOrdCond Set.empty cls (go a) (go b)
+          modeOrdCond mode Set.empty cls (go a) (go b) Nothing
     PhpCall fn args ->
       case matchPeerCall ns localToId expr of
         Just { targetId, args: flatArgs }
@@ -884,14 +991,14 @@ rewriteExpr ns localToId specA cVar = go
           , A.index flatArgs t.paramIdx == Just (PhpVar cVar) ->
               let
                 newArgs = map go (dropAt t.paramIdx flatArgs)
-                target = PhpGlobalVar (Just ns) (t.localName <> cloneSuffix)
+                target = PhpGlobalVar (Just ns) (t.localName <> suffix)
               in
                 PhpCall target newArgs
         _ -> PhpCall (go fn) (map go args)
     PhpFunction caps args ret body ->
-      PhpFunction caps args ret (rewriteBlock ns localToId specA cVar 0 body).stmts
+      PhpFunction caps args ret (rewriteBlock mode ns localToId specA cVar 0 body).stmts
     PhpCompactFunction caps args ret body ->
-      PhpCompactFunction caps args ret (rewriteBlock ns localToId specA cVar 0 body).stmts
+      PhpCompactFunction caps args ret (rewriteBlock mode ns localToId specA cVar 0 body).stmts
     PhpAssign name val -> PhpAssign name (go val)
     PhpAssignExpr lhs val -> PhpAssignExpr (go lhs) (go val)
     PhpReturn val -> PhpReturn (go val)
@@ -925,8 +1032,15 @@ rewriteExpr ns localToId specA cVar = go
 -- | Substitute all `instanceof LT/EQ/GT` tests on `ordVar` in `restStmts`,
 -- | tracking ordering tags already excluded by earlier unconditionally-exiting
 -- | branches in the same sequential block.
-substOrdVar :: String -> PhpExpr -> PhpExpr -> Array PhpExpr -> Array PhpExpr
-substOrdVar ordVar aRef bRef = goBlock Set.empty
+substOrdVar
+  :: OrdMode
+  -> String
+  -> PhpExpr
+  -> PhpExpr
+  -> Maybe { a0 :: PhpExpr, b0 :: PhpExpr }
+  -> Array PhpExpr
+  -> Array PhpExpr
+substOrdVar mode ordVar aRef bRef mbPair0 = goBlock Set.empty
   where
   goBlock :: Set String -> Array PhpExpr -> Array PhpExpr
   goBlock excluded stmts = case A.uncons stmts of
@@ -944,7 +1058,7 @@ substOrdVar ordVar aRef bRef = goBlock Set.empty
             t' <> goBlock (Set.insert cls excluded) rest
           else
             let
-              cond' = nativeOrdCond excluded cls aRef bRef
+              cond' = modeOrdCond mode excluded cls aRef bRef mbPair0
               excluded' = if endsWithExit t' then Set.insert cls excluded else excluded
             in
               A.cons (PhpIf cond' t' []) (goBlock excluded' rest)
@@ -978,9 +1092,9 @@ substOrdVar ordVar aRef bRef = goBlock Set.empty
     where
     go = case _ of
       PhpUnaryOp "!" (PhpInstanceOf (PhpVar v) cls) | v == ordVar && isOrdClass cls ->
-        nativeOrdCondNeg cls aRef bRef
+        modeOrdCondNeg mode cls aRef bRef
       PhpInstanceOf (PhpVar v) cls | v == ordVar && isOrdClass cls ->
-        nativeOrdCond excluded cls aRef bRef
+        modeOrdCond mode excluded cls aRef bRef mbPair0
       PhpAssign name val -> PhpAssign name (go val)
       PhpAssignExpr lhs val -> PhpAssignExpr (go lhs) (go val)
       PhpReturn val -> PhpReturn (go val)
@@ -1010,6 +1124,44 @@ substOrdVar ordVar aRef bRef = goBlock Set.empty
           (map (\c -> { matchCases: map go c.matchCases, stmts: goBlock Set.empty c.stmts }) cases)
           (map (goBlock Set.empty) def)
       other -> other
+
+modeOrdCond
+  :: OrdMode
+  -> Set String
+  -> String
+  -> PhpExpr
+  -> PhpExpr
+  -> Maybe { a0 :: PhpExpr, b0 :: PhpExpr }
+  -> PhpExpr
+modeOrdCond OrdPrim excluded cls a b _ = nativeOrdCond excluded cls a b
+modeOrdCond OrdPair excluded cls a b mbPair0 =
+  let
+    a0 = case mbPair0 of
+      Just p -> p.a0
+      Nothing -> PhpPropertyAccess a "value0"
+    b0 = case mbPair0 of
+      Just p -> p.b0
+      Nothing -> PhpPropertyAccess b "value0"
+    a1 = PhpPropertyAccess a "value1"
+    b1 = PhpPropertyAccess b "value1"
+  in
+    if cls == ordLT then
+      PhpBinOp "||" (PhpBinOp "<" a0 b0) (PhpBinOp "&&" (PhpBinOp "===" a0 b0) (PhpBinOp "<" a1 b1))
+    else if cls == ordEQ then
+      PhpBinOp "&&" (PhpBinOp "===" a0 b0) (PhpBinOp "===" a1 b1)
+    else if Set.member ordLT excluded then
+      PhpBinOp "||" (PhpBinOp "!==" a0 b0) (PhpBinOp "!==" a1 b1)
+    else
+      PhpBinOp "||"
+        (PhpBinOp "&&" (PhpBinOp "!==" a0 b0) (PhpUnaryOp "!" (PhpBinOp "<" a0 b0)))
+        ( PhpBinOp "&&" (PhpBinOp "===" a0 b0)
+            (PhpBinOp "&&" (PhpBinOp "!==" a1 b1) (PhpUnaryOp "!" (PhpBinOp "<" a1 b1)))
+        )
+
+modeOrdCondNeg :: OrdMode -> String -> PhpExpr -> PhpExpr -> PhpExpr
+modeOrdCondNeg OrdPrim cls a b = nativeOrdCondNeg cls a b
+modeOrdCondNeg OrdPair cls a b =
+  PhpUnaryOp "!" (modeOrdCond OrdPair Set.empty cls a b Nothing)
 
 -- | Exact native PHP equivalents of `($x < $y ? LT : ($x === $y ? EQ : GT))`,
 -- | preserving bit-identical behavior even on PHP numeric strings (`"01"` vs `"1"`).

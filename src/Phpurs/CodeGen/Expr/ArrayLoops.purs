@@ -16,6 +16,7 @@ import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
+import Phpurs.CodeGen.Types (extractFuncType, getRetType)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures
@@ -339,7 +340,7 @@ translateArrayLoopCall translate ctx nextId expr =
                 Just { a: f, b: g, extra: [] } ->
                   case tryFuseCompose translate ctx nextId expr f g of
                     Just fused -> Just fused
-                    Nothing -> Just (lowerCompose2 translate ctx nextId f g)
+                    Nothing -> Just (lowerCompose2 translate ctx nextId expr f g)
                 _ -> Nothing
 
           _, _ -> Nothing
@@ -1363,8 +1364,9 @@ buildFusedFoldClosure translate ctx nextId wholeExpr initArg emitLoop =
     , nextId: loopRes.nextId
     }
 
-lowerCompose2 :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
-lowerCompose2 translate ctx nextId f g =
+lowerCompose2
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
+lowerCompose2 translate ctx nextId wholeExpr f g =
   let
     resF = translateValue translate ctx nextId f
     resG = translateValue translate ctx resF.nextId g
@@ -1381,9 +1383,12 @@ lowerCompose2 translate ctx nextId f g =
     bf = bindOperand "f" resF.expr
     bg = bindOperand "g" resG.expr
     caps = Array.fromFoldable $ Set.fromFoldable $ Array.catMaybes [ bf.cap, bg.cap ]
+    retType = case getRetType 1 (extractFuncType wholeExpr) of
+      "" -> getRetType 1 (extractFuncType f)
+      r -> r
   in
     { stmts: resF.stmts <> resG.stmts <> bf.stmts <> bg.stmts
-    , expr: PhpFunction caps [ { name: xVar, type_: "" } ] ""
+    , expr: PhpFunction caps [ { name: xVar, type_: "" } ] retType
         [ PhpReturn (PhpCall bf.ref [ PhpCall bg.ref [ PhpVar xVar ] ]) ]
     , nextId: baseId + 1
     }

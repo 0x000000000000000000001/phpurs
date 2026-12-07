@@ -55,6 +55,8 @@ isEffectLoopCall expr =
           "Effect", "whileE", 2 -> true
           "Control.Monad.ST.Internal", "while", 2 -> true
           "Effect", "untilE", 1 -> true
+          "Effect.Exception", "try", 1 -> true
+          "Effect.Exception", "catchException", 2 -> true
           "Foreign.Object.ST", "poke", 3 -> true
           "Data.Foldable", "foldM", 5 ->
             case Array.index args 0, Array.index args 1 of

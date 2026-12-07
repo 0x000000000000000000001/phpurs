@@ -47,6 +47,7 @@ const samples = {
   PhpBinOp: () => new Ast.PhpBinOp('+', leaf, leaf),
   PhpUnaryOp: () => new Ast.PhpUnaryOp('!', leaf),
   PhpWhile: () => new Ast.PhpWhile(leaf, [leaf]),
+  PhpTryCatch: () => new Ast.PhpTryCatch([leaf], 'err', [leaf]),
   PhpContinue: () => Ast.PhpContinue.value,
   PhpRaw: () => new Ast.PhpRaw('raw'),
   PhpUnset: () => new Ast.PhpUnset('x'),

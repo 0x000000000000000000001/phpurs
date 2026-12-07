@@ -23,7 +23,7 @@ import Phpurs.Printer.Support
   ( allReturnsNonCallable
   , containsClosure
   , extractSwitch
-  , isScalarPhpType
+  , isNonCallablePhpType
   , printCall
   , printCaptures
   , printReturnType
@@ -72,7 +72,7 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
     nStr = show (length args)
 
     noOverApp = not compactRoot
-      && (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+      && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
       && not (containsClosure stmts)
     directStmts =
       if Array.null stmts then ""
@@ -152,7 +152,7 @@ genCurryWith ctx args retType captures stmts =
               args
           )
         nArgs = length args
-        noOverApp = (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+        noOverApp = (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
           && not (containsClosure stmts)
         smallInline2 = nArgs == 2 && isSmallNonLoopBody stmts
       in
@@ -406,6 +406,7 @@ isSmallNonLoopBody stmts = countExprs stmts <= 48 && not (hasLoop stmts)
     PhpGoto lbl -> isLoopLabel lbl
     PhpLabel lbl -> isLoopLabel lbl
     PhpWhile _ _ -> true
+    PhpTryCatch _ _ _ -> true
     PhpContinue -> true
     e -> hasLoop (children e)
   isLoopLabel lbl =
@@ -489,7 +490,7 @@ genCompactFunction ctx captures args retType stmts =
           safeName a.name
       )
       args
-    noOverApp = isScalarPhpType retType && not (containsClosure stmts)
+    noOverApp = isNonCallablePhpType retType && not (containsClosure stmts)
   in
     "new class(" <> joinWith ", " names <> ") implements Phpurs_InternalCallable {\n"
       <> joinWith "\n" declarations
@@ -584,6 +585,20 @@ printExprWith ctx expr = case expr of
   PhpWhile cond stmts -> "while (" <> printExprWith ctx cond <> ") {\n"
     <> joinWith ";\n" (map (printExprWith ctx) stmts)
     <> ";\n}"
+  PhpTryCatch tryStmts errVar catchStmts ->
+    "try {\n"
+      <>
+        ( if Array.null tryStmts then ""
+          else joinWith ";\n" (map (printExprWith ctx) tryStmts) <> ";\n"
+        )
+      <> "} catch (\\Throwable $"
+      <> safeName errVar
+      <> ") {\n"
+      <>
+        ( if Array.null catchStmts then ""
+          else joinWith ";\n" (map (printExprWith ctx) catchStmts) <> ";\n"
+        )
+      <> "}"
   PhpContinue -> "continue /*__LVL__*/"
   PhpRaw raw -> raw
   PhpUnset name -> "unset($" <> name <> ")"

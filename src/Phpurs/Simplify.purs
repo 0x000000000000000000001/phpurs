@@ -46,14 +46,68 @@ import PureScript.Backend.Optimizer.Syntax
 import PureScript.Backend.Optimizer.Syntax as Syn
 
 optimize :: BackendModule -> BackendModule
-optimize mod =
-  mod
-    { bindings = map
+optimize mod = go 3 mod
+  where
+  go remaining curMod =
+    let
+      arities = collectLocalArities curMod
+      ctx = { modName: curMod.name, localArities: arities }
+      nextBindings = map
         ( \g -> g
-            { bindings = map (\(Tuple ident expr) -> Tuple ident (simplify 64 expr)) g.bindings }
+            { bindings = map
+                (\(Tuple ident expr) -> Tuple ident (flattenTopAbs (simplify ctx 64 expr)))
+                g.bindings
+            }
         )
-        mod.bindings
-    }
+        curMod.bindings
+      nextMod = curMod { bindings = nextBindings }
+      nextArities = collectLocalArities nextMod
+    in
+      if remaining <= 1 || nextArities == arities then nextMod
+      else go (remaining - 1) nextMod
+
+type SimplifyCtx =
+  { modName :: ModuleName
+  , localArities :: Map Ident Int
+  }
+
+collectLocalArities :: BackendModule -> Map Ident Int
+collectLocalArities mod =
+  foldl
+    ( \acc g ->
+        foldl
+          ( \m (Tuple ident expr) -> case peel expr of
+              Abs params _ -> Map.insert ident (A.length (NEA.toArray params)) m
+              _ -> m
+          )
+          acc
+          g.bindings
+    )
+    Map.empty
+    mod.bindings
+
+-- | Flatten nested `Abs` only at top-level binding boundaries (e.g. after
+-- | `LetRecLift` lifts an intermediate `LetRec` out of `\x -> let rec ... in \y z -> ...`).
+-- | Avoids merging inner callbacks whose declared arity is matched by `ArrayLoops`
+-- | or `tryLowerCompose`, or whose partial-application call depth would double.
+flattenTopAbs :: NeutralExpr -> NeutralExpr
+flattenTopAbs (NeutralExpr syntax) = case syntax of
+  Typed ty inner -> NeutralExpr (Typed ty (flattenTopAbs inner))
+  Syn.TypeApp inner ty -> NeutralExpr (Syn.TypeApp (flattenTopAbs inner) ty)
+  Abs ps body -> case peel body of
+    Abs qs innerBody ->
+      let
+        psArr = NEA.toArray ps
+        qsArr = NEA.toArray qs
+        pLvls = Set.fromFoldable (map (\(Tuple _ l) -> l) psArr)
+      in
+        if A.all (\(Tuple _ l) -> not (Set.member l pLvls)) qsArr then
+          case NEA.fromArray (psArr <> qsArr) of
+            Just merged -> flattenTopAbs (NeutralExpr (Abs merged innerBody))
+            Nothing -> NeutralExpr (Abs ps body)
+        else NeutralExpr (Abs ps body)
+    _ -> NeutralExpr (Abs ps body)
+  other -> NeutralExpr other
 
 type LetFrame = { ident :: Maybe Ident, level :: Level, value :: NeutralExpr }
 
@@ -62,66 +116,66 @@ data BranchTarget
   | BranchLam (Array LetFrame) (Tuple (Maybe Ident) Level) (Array (Tuple (Maybe Ident) Level))
       NeutralExpr
 
-simplify :: Int -> NeutralExpr -> NeutralExpr
-simplify fuel (NeutralExpr syntax) =
+simplify :: SimplifyCtx -> Int -> NeutralExpr -> NeutralExpr
+simplify ctx fuel (NeutralExpr syntax) =
   let
-    descended = NeutralExpr (map (simplify fuel) syntax)
+    descended = NeutralExpr (map (simplify ctx fuel) syntax)
   in
-    if fuel <= 0 then descended else step fuel descended
+    if fuel <= 0 then descended else step ctx fuel descended
 
-step :: Int -> NeutralExpr -> NeutralExpr
-step fuel expr | fuel <= 0 = expr
-step fuel expr@(NeutralExpr syntax) = case syntax of
+step :: SimplifyCtx -> Int -> NeutralExpr -> NeutralExpr
+step _ fuel expr | fuel <= 0 = expr
+step ctx fuel expr@(NeutralExpr syntax) = case syntax of
   App fn args ->
     case tryLowerEffectRef expr of
-      Just lowered -> simplify (fuel - 1) lowered
+      Just lowered -> simplify ctx (fuel - 1) lowered
       Nothing -> case tryLowerForceDefer expr of
-        Just forced -> simplify (fuel - 1) forced
+        Just forced -> simplify ctx (fuel - 1) forced
         Nothing -> case tryLowerConst expr of
-          Just reducedConst -> simplify (fuel - 1) reducedConst
+          Just reducedConst -> simplify ctx (fuel - 1) reducedConst
           Nothing -> case tryLowerCompose expr of
-            Just composed -> simplify (fuel - 1) composed
+            Just composed -> simplify ctx (fuel - 1) composed
             Nothing -> case tryEtaExpandFoldCallback expr of
-              Just etaExpanded -> simplify (fuel - 1) etaExpanded
+              Just etaExpanded -> simplify ctx (fuel - 1) etaExpanded
               Nothing -> case betaReduceApp fn (NEA.toArray args) of
-                Just reduced -> simplify (fuel - 1) reduced
-                Nothing -> case liftLetOutOfApp fn args of
-                  Just lifted -> simplify (fuel - 1) lifted
-                  Nothing -> case commuteBranchApp fn (NEA.toArray args) of
-                    Just commuted -> simplify (fuel - 1) commuted
-                    Nothing -> expr
+                Just reduced -> simplify ctx (fuel - 1) reduced
+                Nothing -> case flattenKnownPartialApp ctx fn args of
+                  Just flattened -> simplify ctx (fuel - 1) flattened
+                  Nothing -> case liftLetOutOfApp fn args of
+                    Just lifted -> simplify ctx (fuel - 1) lifted
+                    Nothing -> case commuteBranchApp fn (NEA.toArray args) of
+                      Just commuted -> simplify ctx (fuel - 1) commuted
+                      Nothing -> expr
 
   UncurriedApp fn args ->
     case tryLowerEffectRef expr of
-      Just lowered -> simplify (fuel - 1) lowered
+      Just lowered -> simplify ctx (fuel - 1) lowered
       Nothing -> case peel fn of
         UncurriedAbs params body | A.length params == A.length args ->
-          simplify (fuel - 1) (wrapLets (A.zip params args) body)
+          simplify ctx (fuel - 1) (wrapLets (A.zip params args) body)
         _ -> expr
 
   Accessor target (GetProp prop) ->
     case tryProjectLitRecord target prop of
-      Just projected -> simplify (fuel - 1) projected
+      Just projected -> simplify ctx (fuel - 1) projected
       Nothing -> expr
 
   Accessor target (GetCtorField _ _ _ _ _ idx) ->
     case tryProjectCtorField target idx of
-      Just projected -> simplify (fuel - 1) projected
+      Just projected -> simplify ctx (fuel - 1) projected
       Nothing -> expr
 
   CtorSaturated (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) _ _ _
     [ Tuple _ f0, Tuple _ f1 ]
     | Accessor s0 (GetCtorField _ _ _ _ _ 0) <- peel f0
     , Accessor s1 (GetCtorField _ _ _ _ _ 1) <- peel f1
-    , Local _ l0 <- peel s0
-    , Local _ l1 <- peel s1
-    , l0 == l1 -> s0
+    , samePurePath s0 s1 -> s0
 
   Let ident lvl val body ->
     if isLocalLevel lvl body then
-      simplify (fuel - 1) val
+      simplify ctx (fuel - 1) val
     else if countLevel lvl body == 0 && isCheapPure val then
-      simplify (fuel - 1) body
+      simplify ctx (fuel - 1) body
     else case peel val of
       Let id2 l2 v1 v2 | l2 == lvl || not (Set.member l2 (freeLevels body)) ->
         let
@@ -133,30 +187,40 @@ step fuel expr@(NeutralExpr syntax) = case syntax of
                 Tuple fresh (renameLevel l2 fresh v2)
             else Tuple l2 v2
         in
-          simplify (fuel - 1) (NeutralExpr (Let id2 l2' v1 (NeutralExpr (Let ident lvl v2' body))))
+          simplify ctx (fuel - 1)
+            (NeutralExpr (Let id2 l2' v1 (NeutralExpr (Let ident lvl v2' body))))
       _ -> case peel body of
         EffectBind id2 l2 target innerBody
           | isLocalLevel lvl target && countLevel lvl innerBody == 0 ->
-              simplify (fuel - 1) (NeutralExpr (EffectBind id2 l2 val innerBody))
+              simplify ctx (fuel - 1) (NeutralExpr (EffectBind id2 l2 val innerBody))
         EffectDefer deferred
           | isNeutralEffectNode val
           , EffectBind id2 l2 target innerBody <- peel deferred
           , isLocalLevel lvl target && countLevel lvl innerBody == 0 ->
-              simplify (fuel - 1)
+              simplify ctx (fuel - 1)
                 (NeutralExpr (EffectDefer (NeutralExpr (EffectBind id2 l2 val innerBody))))
         _ -> case tryElimRecordLet lvl val body of
-          Just elim -> simplify (fuel - 1) elim
+          Just elim -> simplify ctx (fuel - 1) elim
           Nothing -> case tryElimCtorLet lvl val body of
-            Just elimCtor -> simplify (fuel - 1) elimCtor
+            Just elimCtor -> simplify ctx (fuel - 1) elimCtor
             Nothing -> case tryDeforestOrdLet lvl val body of
-              Just deforested -> simplify (fuel - 1) deforested
+              Just deforested -> simplify ctx (fuel - 1) deforested
               Nothing -> case tryInlineConstLet lvl val body of
-                Just inlinedConst -> simplify (fuel - 1) inlinedConst
+                Just inlinedConst -> simplify ctx (fuel - 1) inlinedConst
                 Nothing -> case tryInlinePgFailLet lvl val body of
-                  Just inlinedPg -> simplify (fuel - 1) inlinedPg
-                  Nothing -> case tryInlineSingleCallLet lvl val body of
-                    Just inlined -> simplify (fuel - 1) inlined
-                    Nothing -> NeutralExpr (Let ident lvl val body)
+                  Just inlinedPg -> simplify ctx (fuel - 1) inlinedPg
+                  Nothing -> case tryInlinePartialLocalApp ctx lvl val body of
+                    Just inlinedPartial -> simplify ctx (fuel - 1) inlinedPartial
+                    Nothing -> case tryInlineSingleCallLet lvl val body of
+                      Just inlined -> simplify ctx (fuel - 1) inlined
+                      Nothing -> case tryCommuteLetBranch ident lvl val body of
+                        Just commuted -> simplify ctx (fuel - 1) commuted
+                        Nothing -> NeutralExpr (Let ident lvl val body)
+
+  LetRec goLvl binds recBody ->
+    case tryUncurrySaturatedLetRec goLvl binds recBody of
+      Just uncurried -> simplify ctx (fuel - 1) uncurried
+      Nothing -> expr
 
   EffectBind ident lvl val body ->
     case peel val of
@@ -170,7 +234,7 @@ step fuel expr@(NeutralExpr syntax) = case syntax of
                 Tuple fresh (renameLevel l2 fresh k)
             else Tuple l2 k
         in
-          simplify (fuel - 1)
+          simplify ctx (fuel - 1)
             (NeutralExpr (EffectBind id2 l2' m (NeutralExpr (EffectBind ident lvl k' body))))
       Let id2 l2 v m
         | isNeutralEffectNode m && (l2 == lvl || not (Set.member l2 (freeLevels body))) ->
@@ -183,10 +247,10 @@ step fuel expr@(NeutralExpr syntax) = case syntax of
                     Tuple fresh (renameLevel l2 fresh m)
                 else Tuple l2 m
             in
-              simplify (fuel - 1)
+              simplify ctx (fuel - 1)
                 (NeutralExpr (Let id2 l2' v (NeutralExpr (EffectBind ident lvl m' body))))
       EffectPure v | isNeutralEffectNode body ->
-        simplify (fuel - 1) (NeutralExpr (Let ident lvl v body))
+        simplify ctx (fuel - 1) (NeutralExpr (Let ident lvl v body))
       _ -> expr
 
   Branch pairs def ->
@@ -199,7 +263,12 @@ step fuel expr@(NeutralExpr syntax) = case syntax of
         , CtorSaturated ctorMod _ _ ctorName [] <- peel thenExpr
         , ctorMod == tag || unwrap ctorName == unwrap (extractQualIdent tag) ->
             def
-      _ -> expr
+      pairsArr ->
+        case simplifyIdentityBranchRewraps pairsArr of
+          Just pairsArr' -> case NEA.fromArray pairsArr' of
+            Just nePairs -> simplify ctx (fuel - 1) (NeutralExpr (Branch nePairs def))
+            Nothing -> expr
+          Nothing -> expr
 
   PrimOp (Op1 (OpIsTag tag) arg) ->
     case ordTagOf tag, matchOrdImpl arg of
@@ -455,7 +524,52 @@ tryLowerCompose expr =
                             )
                         )
                     )
-              _ -> Nothing
+              _ ->
+                let
+                  Tuple fHead fArgs = collectFlatApps f
+                in
+                  if not (A.null fArgs) && A.length fArgs <= 4 && isPureCtorHead fHead fArgs then
+                    let
+                      base0 = max (maxLevel f) (maxLevel g) + 1
+                      bindArg acc arg =
+                        if isSimpleCallee arg || isCheapLit arg then
+                          { next: acc.next, frames: acc.frames, refs: A.snoc acc.refs arg }
+                        else
+                          let
+                            lvl = Level acc.next
+                            id = Just (Ident ("__cmp_a" <> show (A.length acc.frames)))
+                          in
+                            { next: acc.next + 1
+                            , frames: A.snoc acc.frames { ident: id, level: lvl, value: arg }
+                            , refs: A.snoc acc.refs (NeutralExpr (Local id lvl))
+                            }
+                      boundArgs = foldl bindArg { next: base0, frames: [], refs: [] } fArgs
+                      gBound =
+                        if isSimpleCallee g then
+                          { next: boundArgs.next, frames: boundArgs.frames, ref: g }
+                        else
+                          let
+                            gLvl = Level boundArgs.next
+                            gId = Just (Ident "__cmp_g")
+                          in
+                            { next: boundArgs.next + 1
+                            , frames: A.snoc boundArgs.frames { ident: gId, level: gLvl, value: g }
+                            , ref: NeutralExpr (Local gId gLvl)
+                            }
+                      xLvl = Level gBound.next
+                      xBinder = Tuple (Just (Ident "__cmp_x")) xLvl
+                      xRef = NeutralExpr (Local (Just (Ident "__cmp_x")) xLvl)
+                      innerCall = NeutralExpr (App gBound.ref (NEA.singleton xRef))
+                    in
+                      case NEA.fromArray (A.snoc boundArgs.refs innerCall) of
+                        Just fullArgs ->
+                          let
+                            lam = NeutralExpr
+                              (Abs (NEA.singleton xBinder) (NeutralExpr (App fHead fullArgs)))
+                          in
+                            Just (rewrapLetFrames gBound.frames lam)
+                        Nothing -> Nothing
+                  else Nothing
           _ -> Nothing
       _ -> Nothing
   where
@@ -470,6 +584,21 @@ tryLowerCompose expr =
     Local _ _ -> true
     Var _ -> true
     Abs params _ | A.length (NEA.toArray params) == 1 -> true
+    _ -> false
+
+  isCheapLit e = case peel e of
+    Lit (LitInt _) -> true
+    Lit (LitNumber _) -> true
+    Lit (LitString _) -> true
+    Lit (LitChar _) -> true
+    Lit (LitBoolean _) -> true
+    _ -> false
+
+  isPureCtorHead h args = case peel h of
+    CtorDef _ _ _ fields -> A.length fields > A.length args
+    Var (Qualified (Just _) (Ident name)) -> case SCU.charAt 0 name of
+      Just c -> c >= 'A' && c <= 'Z'
+      Nothing -> false
     _ -> false
 
   isImmediateValue e = case peel e of
@@ -685,6 +814,369 @@ tryInlinePgFailLet lvl val body = case peel val of
           b' <- go b
           pure (NeutralExpr (LetRec l binds' b'))
       other -> NeutralExpr <$> traverse go other
+
+-- | Uncurry a singleton `LetRec` whose RHS is `\ps -> <Let frames> \qs -> inner`
+-- | when every reference to the recursive binding is a direct saturated `App`
+-- | with at least `|ps| + |qs|` arguments. Freshens `qs` so moving them outside
+-- | the `Let` frames is capture-free while preserving exact evaluation order.
+tryUncurrySaturatedLetRec
+  :: Level
+  -> NEA.NonEmptyArray (Tuple Ident NeutralExpr)
+  -> NeutralExpr
+  -> Maybe NeutralExpr
+tryUncurrySaturatedLetRec goLvl binds recBody = case NEA.toArray binds of
+  [ Tuple goIdent goVal ] -> case peel goVal of
+    Abs ps body1 ->
+      let
+        Tuple frames inner = extractLets body1
+      in
+        case peel inner of
+          Abs qs innerBody ->
+            let
+              psArr = NEA.toArray ps
+              qsArr = NEA.toArray qs
+              totalArity = A.length psArr + A.length qsArr
+            in
+              if
+                not (A.null frames)
+                  && allUsesAreSaturatedCalls goLvl totalArity Set.empty goVal
+                  && allUsesAreSaturatedCalls goLvl totalArity Set.empty recBody then
+                let
+                  base0 = max (maxLevel goVal) (maxLevel recBody) + 1
+                  freshened = foldl
+                    ( \acc (Tuple mbId oldLvl) ->
+                        let
+                          newLvl = Level acc.next
+                        in
+                          { next: acc.next + 1
+                          , params: A.snoc acc.params (Tuple mbId newLvl)
+                          , body: renameLevel oldLvl newLvl acc.body
+                          }
+                    )
+                    { next: base0, params: [], body: innerBody }
+                    qsArr
+                in
+                  case NEA.fromArray (psArr <> freshened.params) of
+                    Just mergedParams ->
+                      let
+                        newGoVal = NeutralExpr
+                          (Abs mergedParams (rewrapLetFrames frames freshened.body))
+                      in
+                        Just
+                          ( NeutralExpr
+                              (LetRec goLvl (NEA.singleton (Tuple goIdent newGoVal)) recBody)
+                          )
+                    Nothing -> Nothing
+              else Nothing
+          _ -> Nothing
+    _ -> Nothing
+  _ -> Nothing
+  where
+  extractLets e = case peel e of
+    Let id l v b ->
+      let
+        Tuple rest inn = extractLets b
+      in
+        Tuple (A.cons { ident: id, level: l, value: v } rest) inn
+    _ -> Tuple [] e
+
+-- | Flatten `(localFn a1..ak) b1..bm` when `localFn` is a known module-local
+-- | multi-arg `Abs` with arity > k and `a1..ak` are strictly atomic and pure
+-- | (so the partial application cannot diverge, throw, or allocate).
+flattenKnownPartialApp
+  :: SimplifyCtx -> NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> Maybe NeutralExpr
+flattenKnownPartialApp ctx fn args = case peel fn of
+  App _ _ ->
+    let
+      Tuple head earlier = collectFlatApps fn
+    in
+      case peel head of
+        Var (Qualified (Just m) ident)
+          | m == ctx.modName
+          , Just arity <- Map.lookup ident ctx.localArities
+          , A.length earlier > 0
+          , A.length earlier < arity
+          , A.all isStrictAtomicPure earlier ->
+              case NEA.fromArray (earlier <> NEA.toArray args) of
+                Just flatArgs -> Just (NeutralExpr (App head flatArgs))
+                Nothing -> Nothing
+        _ -> Nothing
+  _ -> Nothing
+
+-- | Inline `let v = localFn a1..ak in body` when `localFn` is a known
+-- | module-local `Abs` with arity > k, `a1..ak` are strictly atomic & pure,
+-- | and every reference to `v` in `body` is a call supplying at least the
+-- | remaining `arity - k` arguments (so every site becomes a saturated static
+-- | call with zero closure allocation and zero duplicated work).
+tryInlinePartialLocalApp
+  :: SimplifyCtx -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryInlinePartialLocalApp ctx lvl val body =
+  let
+    Tuple head partialArgs = collectFlatApps val
+    k = A.length partialArgs
+  in
+    case peel head of
+      Var (Qualified (Just m) ident)
+        | m == ctx.modName
+        , Just arity <- Map.lookup ident ctx.localArities
+        , k >= 1
+        , k < arity
+        , A.all isStrictAtomicPure partialArgs ->
+            let
+              partialFvs = foldl (\s a -> Set.union s (freeLevels a)) Set.empty partialArgs
+              minExtra = arity - k
+            in
+              if countLevel lvl body == 0 then Just body
+              else if allUsesAreSaturatedCalls lvl minExtra partialFvs body then
+                Just (replacePartialCalls lvl head partialArgs body)
+              else Nothing
+      _ -> Nothing
+  where
+  replacePartialCalls target head partialArgs = go
+    where
+    go (NeutralExpr syntax) = case syntax of
+      App fn callArgs
+        | Local _ l <- peel fn
+        , l == target ->
+            let
+              callArgs' = map go (NEA.toArray callArgs)
+            in
+              case NEA.fromArray (partialArgs <> callArgs') of
+                Just fullArgs -> NeutralExpr (App head fullArgs)
+                Nothing -> NeutralExpr (App fn (map go callArgs))
+      Let ident l v b ->
+        NeutralExpr (Let ident l (go v) (if l == target then b else go b))
+      EffectBind ident l v b ->
+        NeutralExpr (EffectBind ident l (go v) (if l == target then b else go b))
+      Abs params b ->
+        NeutralExpr
+          ( Abs params
+              (if A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) then b else go b)
+          )
+      UncurriedAbs params b ->
+        NeutralExpr
+          (UncurriedAbs params (if A.any (\(Tuple _ l) -> l == target) params then b else go b))
+      UncurriedEffectAbs params b ->
+        NeutralExpr
+          ( UncurriedEffectAbs params
+              (if A.any (\(Tuple _ l) -> l == target) params then b else go b)
+          )
+      LetRec l binds b ->
+        if l == target then NeutralExpr (LetRec l binds b)
+        else NeutralExpr (LetRec l (map (\(Tuple id v) -> Tuple id (go v)) binds) (go b))
+      other -> NeutralExpr (map go other)
+
+-- | In a `Branch` arm guarded by `OpIsTag tag x`, replace an identity
+-- | constructor re-wrap `Ctor(x.0, x.1, ...)` of the exact same `tag` with `x`.
+simplifyIdentityBranchRewraps :: Array (Pair NeutralExpr) -> Maybe (Array (Pair NeutralExpr))
+simplifyIdentityBranchRewraps pairs =
+  let
+    stepPair acc (Pair cond thenExpr) = case peel cond, peel thenExpr of
+      PrimOp (Op1 (OpIsTag tag) subj), CtorSaturated ctorQual _ _ _ fields
+        | Local mbId l <- peel subj
+        , ctorQual == tag
+        , A.all (\(Tuple i (Tuple _ f)) -> isFieldOf l i f) (A.mapWithIndex Tuple fields) ->
+            { changed: true, out: A.snoc acc.out (Pair cond (NeutralExpr (Local mbId l))) }
+      _, _ -> { changed: acc.changed, out: A.snoc acc.out (Pair cond thenExpr) }
+    res = foldl stepPair { changed: false, out: [] } pairs
+  in
+    if res.changed then Just res.out else Nothing
+  where
+  isFieldOf target i f = case peel f of
+    Accessor s (GetCtorField _ _ _ _ _ idx) -> idx == i && isLocalLevel target s
+    _ -> false
+
+-- | Bounded, zero-duplication case-of-case on `let x = Branch ... in Branch ...`:
+-- | when `body` scrutinizes `x` solely by constructor tag (`OpIsTag`) and at
+-- | least one leaf of `val` produces a known `CtorSaturated` (or `Fail`), push
+-- | each leaf's matching arm into `val` provided no arm with `exprSize > 18` is
+-- | duplicated and at most one unknown-tag leaf retains the full `body`.
+tryCommuteLetBranch :: Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryCommuteLetBranch ident lvl val body = case peel val, peel body of
+  Branch _ _, Branch bodyPairs bodyDef | countLevel lvl body > 0 ->
+    let
+      bodyPairsArr = NEA.toArray bodyPairs
+    in
+      case extractBodyTagArms lvl bodyPairsArr of
+        Nothing -> Nothing
+        Just tagArms ->
+          let
+            defIdx = A.length tagArms
+            allArms = A.snoc (map _.arm tagArms) bodyDef
+            armSizes = map exprSize allArms
+            bodyFvs = freeLevels body
+            matchArmIdx qual =
+              case A.findIndex (\a -> a.tag == qual) tagArms of
+                Just idx -> idx
+                Nothing -> defIdx
+            mergeStats a b =
+              { knownLeaves: a.knownLeaves + b.knownLeaves
+              , unknownLeaves: a.unknownLeaves + b.unknownLeaves
+              , totalLeaves: a.totalLeaves + b.totalLeaves
+              , armCounts: Map.unionWith (+) a.armCounts b.armCounts
+              }
+            analyzeVal depth knownTags e = case peel e of
+              Branch ps d | depth > 0 ->
+                let
+                  pairStats = map
+                    ( \(Pair c b) ->
+                        let
+                          kt' = case peel c of
+                            PrimOp (Op1 (OpIsTag tag) subj)
+                              | Local _ l <- peel subj -> Map.insert l tag knownTags
+                            _ -> knownTags
+                        in
+                          analyzeVal (depth - 1) kt' b
+                    )
+                    (NEA.toArray ps)
+                  defStat = analyzeVal (depth - 1) knownTags d
+                in
+                  foldl mergeStats defStat pairStats
+              Let _ l _ b
+                | depth > 0
+                , l /= lvl
+                , not (Set.member l bodyFvs) ->
+                    analyzeVal (depth - 1) (Map.delete l knownTags) b
+              Fail _ ->
+                { knownLeaves: 0, unknownLeaves: 0, totalLeaves: 1, armCounts: Map.empty }
+              CtorSaturated qual _ _ _ _ ->
+                let
+                  idx = matchArmIdx qual
+                in
+                  { knownLeaves: 1
+                  , unknownLeaves: 0
+                  , totalLeaves: 1
+                  , armCounts: Map.insert idx 1 Map.empty
+                  }
+              Local _ l
+                | Just qual <- Map.lookup l knownTags ->
+                    let
+                      idx = matchArmIdx qual
+                    in
+                      { knownLeaves: 1
+                      , unknownLeaves: 0
+                      , totalLeaves: 1
+                      , armCounts: Map.insert idx 1 Map.empty
+                      }
+              _ ->
+                { knownLeaves: 0, unknownLeaves: 1, totalLeaves: 1, armCounts: Map.empty }
+
+            freshLvlM :: State Int Level
+            freshLvlM = do
+              n <- get
+              modify_ (_ + 1)
+              pure (Level n)
+
+            bindLeafM :: NeutralExpr -> NeutralExpr -> State Int NeutralExpr
+            bindLeafM leaf targetExpr = do
+              lvl' <- freshLvlM
+              target' <- freshenBindersM (renameLevel lvl lvl' targetExpr)
+              pure (NeutralExpr (Let ident lvl' leaf target'))
+
+            rewriteVal :: Int -> Map Level (Qualified Ident) -> NeutralExpr -> State Int NeutralExpr
+            rewriteVal depth knownTags e = case peel e of
+              Branch ps d | depth > 0 -> do
+                ps' <- traverse
+                  ( \(Pair c b) ->
+                      let
+                        kt' = case peel c of
+                          PrimOp (Op1 (OpIsTag tag) subj)
+                            | Local _ l <- peel subj -> Map.insert l tag knownTags
+                          _ -> knownTags
+                      in
+                        Pair c <$> rewriteVal (depth - 1) kt' b
+                  )
+                  ps
+                d' <- rewriteVal (depth - 1) knownTags d
+                pure (NeutralExpr (Branch ps' d'))
+              Let id2 l2 v2 b2
+                | depth > 0
+                , l2 /= lvl
+                , not (Set.member l2 bodyFvs) -> do
+                    b2' <- rewriteVal (depth - 1) (Map.delete l2 knownTags) b2
+                    pure (NeutralExpr (Let id2 l2 v2 b2'))
+              Fail _ -> pure e
+              CtorSaturated qual _ _ _ _ ->
+                let
+                  idx = matchArmIdx qual
+                  chosenArm = case A.index allArms idx of
+                    Just arm -> arm
+                    Nothing -> bodyDef
+                in
+                  bindLeafM e chosenArm
+              Local _ l
+                | Just qual <- Map.lookup l knownTags ->
+                    let
+                      idx = matchArmIdx qual
+                      chosenArm = case A.index allArms idx of
+                        Just arm -> arm
+                        Nothing -> bodyDef
+                    in
+                      bindLeafM e chosenArm
+              _ -> bindLeafM e body
+            stats = analyzeVal 3 Map.empty val
+            noBlowup = A.all
+              ( \(Tuple idx sz) ->
+                  let
+                    uses =
+                      ( case Map.lookup idx stats.armCounts of
+                          Just n -> n
+                          Nothing -> 0
+                      ) + stats.unknownLeaves
+                  in
+                    uses <= 1 || sz <= 18
+              )
+              (A.mapWithIndex Tuple armSizes)
+          in
+            if
+              stats.knownLeaves >= 1
+                && stats.unknownLeaves <= 1
+                && stats.totalLeaves <= 8
+                && noBlowup then
+              let
+                startBase = max (maxLevel val) (maxLevel body) + 1
+                Tuple rewritten _ = runState (rewriteVal 3 Map.empty val) startBase
+              in
+                Just rewritten
+            else Nothing
+  _, _ -> Nothing
+  where
+  extractBodyTagArms target pairs = go pairs []
+    where
+    go xs acc = case A.uncons xs of
+      Nothing -> Just acc
+      Just { head: Pair cond arm, tail } -> case peel cond of
+        PrimOp (Op1 (OpIsTag tag) subj) | isLocalLevel target subj ->
+          go tail (A.snoc acc { tag, arm })
+        _ -> Nothing
+
+samePurePath :: NeutralExpr -> NeutralExpr -> Boolean
+samePurePath a b = case peel a, peel b of
+  Local _ l1, Local _ l2 -> l1 == l2
+  Accessor s1 (GetCtorField _ _ _ _ _ i1), Accessor s2 (GetCtorField _ _ _ _ _ i2) ->
+    i1 == i2 && samePurePath s1 s2
+  Accessor s1 (GetProp p1), Accessor s2 (GetProp p2) ->
+    p1 == p2 && samePurePath s1 s2
+  _, _ -> false
+
+-- | Strictly zero-allocation, zero-effect, zero-exception atomic expressions
+-- | that may safely be duplicated across call sites.
+isStrictAtomicPure :: NeutralExpr -> Boolean
+isStrictAtomicPure e = case peel e of
+  Local _ _ -> true
+  Lit (LitInt _) -> true
+  Lit (LitNumber _) -> true
+  Lit (LitString _) -> true
+  Lit (LitChar _) -> true
+  Lit (LitBoolean _) -> true
+  Var (Qualified (Just (ModuleName "Data.Unit")) (Ident "unit")) -> true
+  Var (Qualified (Just (ModuleName "Data.Ordering")) (Ident n))
+    | n == "LT" || n == "EQ" || n == "GT" -> true
+  Var (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) -> true
+  Var (Qualified (Just (ModuleName "Data.List.Types")) (Ident "Nil")) -> true
+  Var (Qualified (Just (ModuleName "Data.Map.Internal")) (Ident "Leaf")) -> true
+  PrimUndefined -> true
+  _ -> false
 
 allUsesAreSaturatedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
 allUsesAreSaturatedCalls target minArity repFvs = go false
@@ -1171,6 +1663,12 @@ isCheapPure e = case peel e of
   Lit (LitArray xs) -> A.all isCheapPure xs
   Lit (LitRecord props) -> A.all (\(Prop _ v) -> isCheapPure v) props
   Local _ _ -> true
+  Var (Qualified (Just (ModuleName "Data.Unit")) (Ident "unit")) -> true
+  Var (Qualified (Just (ModuleName "Data.Ordering")) (Ident n))
+    | n == "LT" || n == "EQ" || n == "GT" -> true
+  Var (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) -> true
+  Var (Qualified (Just (ModuleName "Data.List.Types")) (Ident "Nil")) -> true
+  Var (Qualified (Just (ModuleName "Data.Map.Internal")) (Ident "Leaf")) -> true
   PrimUndefined -> true
   Abs _ _ -> true
   UncurriedAbs _ _ -> true

@@ -63,6 +63,7 @@ childrenWithScope scope = case _ of
   PhpBinOp _ a b -> [ a, b ]
   PhpUnaryOp _ e -> [ e ]
   PhpWhile condition body -> [ condition ] <> body
+  PhpTryCatch tryBody _ catchBody -> tryBody <> catchBody
   PhpContinue -> []
   PhpRaw _ -> []
   PhpUnset _ -> []
@@ -116,6 +117,7 @@ mapChildren f = case _ of
   PhpBinOp op a b -> PhpBinOp op (f a) (f b)
   PhpUnaryOp op e -> PhpUnaryOp op (f e)
   PhpWhile condition body -> PhpWhile (f condition) (map f body)
+  PhpTryCatch tryBody errVar catchBody -> PhpTryCatch (map f tryBody) errVar (map f catchBody)
   PhpContinue -> PhpContinue
   PhpRaw s -> PhpRaw s
   PhpUnset name -> PhpUnset name
@@ -133,6 +135,7 @@ mapChildren f = case _ of
 mapBranches :: (Array PhpExpr -> Array PhpExpr) -> PhpExpr -> PhpExpr
 mapBranches f = case _ of
   PhpIf condition yes no -> PhpIf condition (f yes) (f no)
+  PhpTryCatch tryBody errVar catchBody -> PhpTryCatch (f tryBody) errVar (f catchBody)
   PhpSwitch e cases fallback -> PhpSwitch e (map (\c -> c { stmts = f c.stmts }) cases)
     (map f fallback)
   e -> e

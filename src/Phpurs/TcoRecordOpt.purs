@@ -41,7 +41,8 @@ optimizeBody :: Array { name :: String, type_ :: String } -> Array PhpExpr -> Ar
 optimizeBody args body = case A.uncons body of
   Just { head: PhpLabel label, tail }
     | String.take 9 label == "tco_loop_"
-    , not (any (hasLabel label) tail) ->
+    , not (any (hasLabel label) tail)
+    , not (any hasTryCatch tail) ->
         let
           paramNames = A.mapMaybe
             (\a -> if a.type_ == "&" then Nothing else Just a.name)
@@ -62,6 +63,13 @@ hasLabel :: String -> PhpExpr -> Boolean
 hasLabel target = case _ of
   PhpLabel l -> l == target
   other -> any (hasLabel target) (children other)
+
+hasTryCatch :: PhpExpr -> Boolean
+hasTryCatch = case _ of
+  PhpTryCatch _ _ _ -> true
+  PhpFunction _ _ _ _ -> false
+  PhpCompactFunction _ _ _ _ -> false
+  other -> any hasTryCatch (children other)
 
 --------------------------------------------------------------------------------
 -- Shared helpers: exit-return variable tracking & tail-jump parsing

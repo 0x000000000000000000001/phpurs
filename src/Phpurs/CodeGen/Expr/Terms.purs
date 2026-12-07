@@ -203,6 +203,163 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
             , expr: PhpTernary inAscii justAscii fallback
             , nextId: bindArg.nextId
             }
+      "Data.Tuple", "Tuple", [ aArg, bArg ] | ctx.moduleName /= "Data_Tuple" ->
+        let
+          res = translateValues translate ctx nextId [ aArg, bArg ]
+        in
+          Just
+            { stmts: res.stmts
+            , expr: PhpNew "\\Data\\Tuple\\Data_Tuple_Tuple" res.exprs
+            , nextId: res.nextId
+            }
+      "Data.List.Types", "Cons", [ aArg, bArg ] | ctx.moduleName /= "Data_List_Types" ->
+        let
+          res = translateValues translate ctx nextId [ aArg, bArg ]
+        in
+          Just
+            { stmts: res.stmts
+            , expr: PhpNew "\\Data\\List\\Types\\Data_List_Types_Cons" res.exprs
+            , nextId: res.nextId
+            }
+      "Data.Maybe", "Just", [ aArg ] | ctx.moduleName /= "Data_Maybe" ->
+        let
+          res = translateValue translate ctx nextId aArg
+        in
+          Just
+            { stmts: res.stmts
+            , expr: PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ res.expr ]
+            , nextId: res.nextId
+            }
+      "Data.Either", "Left", [ aArg ] | ctx.moduleName /= "Data_Either" ->
+        let
+          res = translateValue translate ctx nextId aArg
+        in
+          Just
+            { stmts: res.stmts
+            , expr: PhpNew "\\Data\\Either\\Data_Either_Left" [ res.expr ]
+            , nextId: res.nextId
+            }
+      "Data.Either", "Right", [ aArg ] | ctx.moduleName /= "Data_Either" ->
+        let
+          res = translateValue translate ctx nextId aArg
+        in
+          Just
+            { stmts: res.stmts
+            , expr: PhpNew "\\Data\\Either\\Data_Either_Right" [ res.expr ]
+            , nextId: res.nextId
+            }
+      "Data.Show", "showIntImpl", [ arg ] | ctx.moduleName /= "Data_Show" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpUnaryOp "(string)" resArg.expr
+            , nextId: resArg.nextId
+            }
+      "Data.Show", "showStringImpl", [ arg ] | ctx.moduleName /= "Data_Show" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpNamedCall "\\json_encode" [ resArg.expr ]
+            , nextId: resArg.nextId
+            }
+      "Data.Show", "showCharImpl", [ arg ] | ctx.moduleName /= "Data_Show" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpBinOp "." (PhpBinOp "." (PhpString "'") resArg.expr) (PhpString "'")
+            , nextId: resArg.nextId
+            }
+      "Data.Array.NonEmpty", "head", [ arg ] | ctx.moduleName /= "Data_Array_NonEmpty" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpArrayIndex resArg.expr (PhpInt 0)
+            , nextId: resArg.nextId
+            }
+      "Data.Array.NonEmpty", "toArray", [ arg ] | ctx.moduleName /= "Data_Array_NonEmpty" ->
+        Just (translateValue translate ctx nextId arg)
+      "Data.Array.NonEmpty", "length", [ arg ] | ctx.moduleName /= "Data_Array_NonEmpty" ->
+        let
+          resArg = translateValue translate ctx nextId arg
+        in
+          Just
+            { stmts: resArg.stmts
+            , expr: PhpNamedCall "\\count" [ resArg.expr ]
+            , nextId: resArg.nextId
+            }
+      "Data.String.Regex", "match", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
+        let
+          resR = translateValue translate ctx nextId rArg
+          br = bindSimple resR.nextId "__rx_r_" resR.expr
+          resS = translateValue translate ctx br.nextId sArg
+        in
+          Just
+            { stmts: resR.stmts <> br.stmts <> resS.stmts
+            , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_match" [ br.ref, resS.expr ]
+            , nextId: resS.nextId
+            }
+      "Data.String.Regex", "replace'", [ rArg, fArg, sArg ]
+        | ctx.moduleName /= "Data_String_Regex" ->
+            let
+              resR = translateValue translate ctx nextId rArg
+              br = bindSimple resR.nextId "__rx_r_" resR.expr
+              resF = translateValue translate ctx br.nextId fArg
+              bf = bindSimple resF.nextId "__rx_f_" resF.expr
+              resS = translateValue translate ctx bf.nextId sArg
+            in
+              Just
+                { stmts: resR.stmts <> br.stmts <> resF.stmts <> bf.stmts <> resS.stmts
+                , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_replace_by"
+                    [ br.ref, bf.ref, resS.expr ]
+                , nextId: resS.nextId
+                }
+      "Data.String.Regex", "replace", [ rArg, repArg, sArg ]
+        | ctx.moduleName /= "Data_String_Regex" ->
+            let
+              resR = translateValue translate ctx nextId rArg
+              br = bindSimple resR.nextId "__rx_r_" resR.expr
+              resRep = translateValue translate ctx br.nextId repArg
+              brep = bindSimple resRep.nextId "__rx_p_" resRep.expr
+              resS = translateValue translate ctx brep.nextId sArg
+            in
+              Just
+                { stmts: resR.stmts <> br.stmts <> resRep.stmts <> brep.stmts <> resS.stmts
+                , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_replace"
+                    [ br.ref, brep.ref, resS.expr ]
+                , nextId: resS.nextId
+                }
+      "Data.String.Regex", "test", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
+        let
+          resR = translateValue translate ctx nextId rArg
+          br = bindSimple resR.nextId "__rx_r_" resR.expr
+          resS = translateValue translate ctx br.nextId sArg
+        in
+          Just
+            { stmts: resR.stmts <> br.stmts <> resS.stmts
+            , expr: PhpBinOp "==="
+                (PhpNamedCall "\\preg_match" [ PhpRecordAccess br.ref "pcre", resS.expr ])
+                (PhpInt 1)
+            , nextId: resS.nextId
+            }
+      "Data.String.Regex", "search", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
+        let
+          resR = translateValue translate ctx nextId rArg
+          br = bindSimple resR.nextId "__rx_r_" resR.expr
+          resS = translateValue translate ctx br.nextId sArg
+        in
+          Just
+            { stmts: resR.stmts <> br.stmts <> resS.stmts
+            , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_search" [ br.ref, resS.expr ]
+            , nextId: resS.nextId
+            }
       "Data.Int", "toNumber", [ arg ] ->
         let
           resArg = translateValue translate ctx nextId arg
@@ -1124,23 +1281,33 @@ translateAccessor
   -> BackendAccessor
   -> TranslationResult
 translateAccessor translate ctx nextId e acc =
-  case scalarFieldName acc, peelLocalName e of
-    Just prop, Just localName
-      | Just fields <- Map.lookup localName ctx.scalarRecordVars
+  case acc, peelAcc e of
+    GetProp prop, Accessor inner (GetCtorField _ _ _ _ "value0" 0)
+      | Just localName <- peelLocalName inner
+      , Just fields <- Map.lookup (localName <> ".value0") ctx.scalarRecordVars
       , Just scalarVar <- Map.lookup prop fields ->
           { stmts: [], expr: PhpVar scalarVar, nextId }
-    _, _ ->
-      let
-        res = translateValue translate ctx nextId e
-      in
-        case acc of
-          GetProp prop ->
-            { stmts: res.stmts, expr: PhpRecordAccess res.expr prop, nextId: res.nextId }
-          GetIndex idx ->
-            { stmts: res.stmts, expr: PhpArrayIndex res.expr (PhpInt idx), nextId: res.nextId }
-          GetCtorField _ _ _ _ prop _ ->
-            { stmts: res.stmts, expr: PhpPropertyAccess res.expr prop, nextId: res.nextId }
+    _, _ -> case scalarFieldName acc, peelLocalName e of
+      Just prop, Just localName
+        | Just fields <- Map.lookup localName ctx.scalarRecordVars
+        , Just scalarVar <- Map.lookup prop fields ->
+            { stmts: [], expr: PhpVar scalarVar, nextId }
+      _, _ ->
+        let
+          res = translateValue translate ctx nextId e
+        in
+          case acc of
+            GetProp prop ->
+              { stmts: res.stmts, expr: PhpRecordAccess res.expr prop, nextId: res.nextId }
+            GetIndex idx ->
+              { stmts: res.stmts, expr: PhpArrayIndex res.expr (PhpInt idx), nextId: res.nextId }
+            GetCtorField _ _ _ _ prop _ ->
+              { stmts: res.stmts, expr: PhpPropertyAccess res.expr prop, nextId: res.nextId }
   where
+  peelAcc (TcoExpr _ syntax) = case syntax of
+    Typed _ inner -> peelAcc inner
+    TypeApp inner _ -> peelAcc inner
+    other -> other
   scalarFieldName = case _ of
     GetProp prop -> Just prop
     GetCtorField _ _ _ _ prop _ -> Just prop

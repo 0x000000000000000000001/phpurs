@@ -31,33 +31,34 @@ optimize file =
 optimizeDecl :: String -> PhpDecl -> State Int PhpDecl
 optimizeDecl nsPrefix decl = case decl.expression of
   PhpNativeFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasTcoLoop body) body
+    body' <- hoistBody nsPrefix false (hasLoop body) body
     pure (decl { expression = PhpNativeFunction name args ret body' })
   PhpUncurriedFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasTcoLoop body) body
+    body' <- hoistBody nsPrefix false (hasLoop body) body
     pure (decl { expression = PhpUncurriedFunction name args ret body' })
   PhpPrivateFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasTcoLoop body) body
+    body' <- hoistBody nsPrefix false (hasLoop body) body
     pure (decl { expression = PhpPrivateFunction name args ret body' })
   PhpCompactLoop name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasTcoLoop body) body
+    body' <- hoistBody nsPrefix false (hasLoop body) body
     pure (decl { expression = PhpCompactLoop name args ret body' })
   PhpGlobalAssign name expr -> do
     expr' <- hoistNestedFunctions nsPrefix expr
     pure (decl { expression = PhpGlobalAssign name expr' })
   _ -> pure decl
 
-hasTcoLoop :: Array PhpExpr -> Boolean
-hasTcoLoop = any checkExpr
+hasLoop :: Array PhpExpr -> Boolean
+hasLoop = any checkExpr
   where
   checkExpr = case _ of
     PhpGoto lbl -> String.take 9 lbl == "tco_loop_"
+    PhpWhile _ _ -> true
     PhpFunction _ _ _ _ -> false
     PhpCompactFunction _ _ _ _ -> false
     other -> any checkExpr (children other)
 
 -- | Recurse into top-level values (e.g. records holding dictionary methods) to
--- | optimize value-taking closures (`length args > 0`), skipping 0-arg Effect thunks.
+-- | optimize value-taking closures (`length args > 0`) and 0-arg thunks with loops.
 hoistNestedFunctions :: String -> PhpExpr -> State Int PhpExpr
 hoistNestedFunctions nsPrefix = go
   where
@@ -70,11 +71,33 @@ hoistNestedFunctions nsPrefix = go
           -- `inClosure = true` (`$GLOBALS` slots) since PHP binds `static` per
           -- closure instance.
           let inClos = not (A.null caps)
-          body' <- hoistBody nsPrefix inClos (hasTcoLoop body) body
+          body' <- hoistBody nsPrefix inClos (hasLoop body) body
+          pure (PhpFunction caps args ret body')
+      | hasLoop body -> do
+          body' <- hoistBody nsPrefix true true body
           pure (PhpFunction caps args ret body')
       | otherwise -> do
           body' <- traverseArray go body
           pure (PhpFunction caps args ret body')
+    PhpIf cond yes no ->
+      PhpIf <$> go cond <*> traverseArray go yes <*> traverseArray go no
+    PhpSwitch subj cases mbDef -> do
+      subj' <- go subj
+      cases' <- traverseArray
+        (\c -> (\stmts' -> c { stmts = stmts' }) <$> traverseArray go c.stmts)
+        cases
+      mbDef' <- case mbDef of
+        Just def -> Just <$> traverseArray go def
+        Nothing -> pure Nothing
+      pure (PhpSwitch subj' cases' mbDef')
+    PhpWhile cond body ->
+      PhpWhile <$> go cond <*> traverseArray go body
+    PhpTryCatch tryBody errVar catchBody ->
+      PhpTryCatch <$> traverseArray go tryBody <*> pure errVar <*> traverseArray go catchBody
+    PhpAssign v e -> PhpAssign v <$> go e
+    PhpAssignExpr lhs rhs -> PhpAssignExpr <$> go lhs <*> go rhs
+    PhpReturn e -> PhpReturn <$> go e
+    PhpThrow e -> PhpThrow <$> go e
     PhpCall fn args -> do
       fn' <- go fn
       args' <- traverseArray go args
@@ -152,8 +175,14 @@ hoistStmt isLoop stmt = case stmt of
     pure (pre <> [ PhpSwitch subj' cases' mbDef' ])
 
   PhpWhile cond body -> do
+    Tuple cond' pre <- hoistExpr isLoop cond
     body' <- hoistStmts isLoop body
-    pure [ PhpWhile cond body' ]
+    pure (pre <> [ PhpWhile cond' body' ])
+
+  PhpTryCatch tryBody errVar catchBody -> do
+    tryBody' <- hoistStmts isLoop tryBody
+    catchBody' <- hoistStmts isLoop catchBody
+    pure [ PhpTryCatch tryBody' errVar catchBody' ]
 
   PhpAssign v e -> do
     Tuple e' pre <- hoistExpr isLoop e
@@ -190,12 +219,20 @@ hoistExpr isLoop expr
           useGlobalBacking = st.inClosure && isPureClosed false expr'
           gKey = "__phpurs_caf_" <> st.nsPrefix <> "_" <> show gidAfterNested
           nextGid = if useGlobalBacking then gidAfterNested + 1 else gidAfterNested
+          nonNull = case expr' of
+            PhpFunction _ _ _ _ -> true
+            PhpNew _ _ -> true
+            PhpAssocArray _ -> true
+            _ -> false
         modify_ \s ->
           s
             { nextId = idx + 1
             , nextGlobalId = nextGid
             , loopInits = s.loopInits
-                <> [ PhpAssign varName PhpNull, PhpAssign flagName (PhpBoolean false) ]
+                <>
+                  ( if nonNull then [ PhpAssign varName PhpNull ]
+                    else [ PhpAssign varName PhpNull, PhpAssign flagName (PhpBoolean false) ]
+                  )
             }
         let
           fillStmts =
@@ -204,10 +241,13 @@ hoistExpr isLoop expr
             else
               [ PhpAssign varName expr' ]
           lazyInit =
-            [ PhpIf (PhpUnaryOp "!" (PhpVar flagName))
-                (fillStmts <> [ PhpAssign flagName (PhpBoolean true) ])
-                []
-            ]
+            if nonNull then
+              [ PhpIf (PhpBinOp "===" (PhpVar varName) PhpNull) fillStmts [] ]
+            else
+              [ PhpIf (PhpUnaryOp "!" (PhpVar flagName))
+                  (fillStmts <> [ PhpAssign flagName (PhpBoolean true) ])
+                  []
+              ]
         pure (Tuple (PhpVar varName) lazyInit)
       else if st.inClosure then do
         let gKey = "__phpurs_caf_" <> st.nsPrefix <> "_" <> show gidAfterNested
@@ -236,11 +276,11 @@ hoistExpr isLoop expr
       PhpFunction caps args ret body -> do
         st <- get
         let
-          bodyIsLoop = hasTcoLoop body
+          bodyIsLoop = hasLoop body
           -- Inside a closure returned from a function, any nested closure with
           -- captures (or inside a closure) needs global-slot CAFs; for a 0-arg
-          -- Effect thunk with a TCO loop (Effect-TCO!), use `isLoop = true` so
-          -- CAFs are hoisted to local flags before the loop AND backed by globals.
+          -- Effect thunk with a loop (`tco_loop_*` or `while`), use `isLoop = true`
+          -- so CAFs are hoisted to local slots before the loop AND backed by globals.
           childInClosure = true
           childIsLoop = bodyIsLoop
           Tuple body' nextGid = runState (hoistBody st.nsPrefix childInClosure childIsLoop body)
@@ -433,6 +473,7 @@ isPureClosed isLoop = go
     PhpIf _ _ _ -> false
     PhpSwitch _ _ _ -> false
     PhpWhile _ _ -> false
+    PhpTryCatch _ _ _ -> false
     PhpGoto _ -> false
     PhpLabel _ -> false
     PhpContinue -> false

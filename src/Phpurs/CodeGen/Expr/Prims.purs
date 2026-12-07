@@ -13,6 +13,7 @@ module Phpurs.CodeGen.Expr.Prims
 import Prelude
 
 import Data.Array as Array
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
@@ -26,12 +27,16 @@ import Phpurs.CodeGen.Expr.Support
 import Phpurs.CodeGen.Operators (isLogicalShortCircuit, translateOperator1, translateOperator2)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
-import PureScript.Backend.Optimizer.CoreFn (ModuleName(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax
   ( BackendEffect(..)
   , BackendOperator(..)
+  , BackendOperator1(..)
   , BackendOperator2(..)
+  , BackendSyntax(..)
   )
+import PureScript.Backend.Optimizer.Syntax as Syn
 
 translateCtorSaturated
   :: Translate
@@ -84,6 +89,19 @@ translatePrimOp
   :: Translate -> TranslationContext -> Int -> BackendOperator TcoExpr -> TranslationResult
 translatePrimOp translate ctx nextId op =
   case op of
+    Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident tag))) e
+      | (tag == "Just" || tag == "Nothing")
+      , Just localName <- peelNullableLocalName e
+      , Just info <- Map.lookup localName ctx.nullableMaybeVars ->
+          let
+            cond =
+              if tag == "Just" then
+                if info.nonNegative then PhpBinOp ">=" (PhpVar info.varName) (PhpInt 0)
+                else PhpBinOp "!==" (PhpVar info.varName) PhpNull
+              else if info.nonNegative then PhpBinOp "<" (PhpVar info.varName) (PhpInt 0)
+              else PhpBinOp "===" (PhpVar info.varName) PhpNull
+          in
+            { stmts: [], expr: cond, nextId }
     Op1 op1 e@(TcoExpr _ _) ->
       let
         resE = translateValue translate ctx nextId e
@@ -162,3 +180,10 @@ translateFail _translate nextId msg =
   , expr: PhpNull
   , nextId
   }
+
+peelNullableLocalName :: TcoExpr -> Maybe String
+peelNullableLocalName (TcoExpr _ syntax) = case syntax of
+  Local ident level -> Just (localId ident level)
+  Typed _ inner -> peelNullableLocalName inner
+  Syn.TypeApp inner _ -> peelNullableLocalName inner
+  _ -> Nothing

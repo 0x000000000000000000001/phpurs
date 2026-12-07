@@ -48,6 +48,7 @@ data PhpExpr
   | PhpBinOp String PhpExpr PhpExpr
   | PhpUnaryOp String PhpExpr
   | PhpWhile PhpExpr (Array PhpExpr)
+  | PhpTryCatch (Array PhpExpr) String (Array PhpExpr) -- try body, catch var, catch body
   | PhpContinue
   | PhpRaw String
   | PhpUnset String

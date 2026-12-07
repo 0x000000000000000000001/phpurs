@@ -83,8 +83,6 @@ npm ci && PHPURS_JS=1 ./bin/phpurs --help
 
 Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.4 Zend JIT, Node 24 / V8). Full results in [altbak.pub](https://github.com/0x000000000000000000001/altbak.pub).
 
-> **No benchmark overfitting:** Every performance improvement driven by [altbak.pub](https://github.com/0x000000000000000000001/altbak.pub) is grounded in empirical profiling and implemented as a general, semantics-preserving pass in `phpurs`, `purescript-backend-optimizer`, or `mu`—never a narrow pattern match tailored to a single test. Benchmarks serve as diagnostic probes to uncover structural bottlenecks so gains carry over to real-world programs.
-
 ### Runtime
 
 **1.7× faster than `purs` JS** and **3× faster than hand-written imperative PHP** across the first 14 core benchmarks *(14 of 106 measured so far)*.

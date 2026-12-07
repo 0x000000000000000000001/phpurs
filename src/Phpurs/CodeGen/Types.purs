@@ -4,6 +4,7 @@ module Phpurs.CodeGen.Types
   , exprTypeToPhpType
   , extractFuncType
   , getRetType
+  , nonCallableMarker
   , remainingArity
   , zipArgsWithTypes
   ) where
@@ -35,11 +36,50 @@ zipArgsWithTypes names = case _ of
     names
   Nothing -> map (\name -> { name, type_: "" }) names
 
+-- | Internal return-type marker indicating that `ExprType` proves the return
+-- | value is never a PureScript function/callable, while omitting a PHP return
+-- | type declaration at the signature boundary.
+nonCallableMarker :: String
+nonCallableMarker = "!noncallable"
+
 getRetType :: Int -> Maybe FunctionType -> String
 getRetType arity = case _ of
   Just { fArgs, fRet } ->
-    if arity < Array.length fArgs then "" else exprTypeToPhpType fRet
+    if arity /= Array.length fArgs then ""
+    else case exprTypeToPhpType fRet of
+      "" | isProvenNonCallableType fRet -> nonCallableMarker
+      ty -> ty
   Nothing -> ""
+
+isProvenNonCallableType :: ExprType -> Boolean
+isProvenNonCallableType = case _ of
+  Int -> true
+  Number -> true
+  String -> true
+  Char -> true
+  Boolean -> true
+  Unit -> true
+  Array _ -> true
+  Record _ -> true
+  ADT name _ _ -> isKnownDataAdt name
+  _ -> false
+
+-- | Core standard-library `data` types (never `newtype`s, so never erased to a
+-- | callable closure at runtime).
+isKnownDataAdt :: String -> Boolean
+isKnownDataAdt = case _ of
+  "Data.Maybe.Maybe" -> true
+  "Data.Either.Either" -> true
+  "Data.Tuple.Tuple" -> true
+  "Data.Ordering.Ordering" -> true
+  "Data.List.Types.List" -> true
+  "Data.NonEmpty.NonEmpty" -> true
+  "Data.Map.Internal.Map" -> true
+  "Data.Map.Internal.Split" -> true
+  "Data.Map.Internal.SplitLast" -> true
+  "Data.CatList.CatList" -> true
+  "Data.CatQueue.CatQueue" -> true
+  _ -> false
 
 -- | Only scalar types currently become PHP signature checks. An empty string
 -- | omits the PHP type declaration at this boundary.

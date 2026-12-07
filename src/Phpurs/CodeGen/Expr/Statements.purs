@@ -13,7 +13,7 @@ import Prelude
 import Data.Array as Array
 import Data.Array.NonEmpty (toArray)
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldMap, foldl)
+import Data.Foldable (all, foldMap, foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
@@ -41,9 +41,17 @@ import Phpurs.CodeGen.Types (extractFuncType, getRetType, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.CoreFn (Ident)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
+import PureScript.Backend.Optimizer.Syntax
+  ( BackendAccessor(..)
+  , BackendOperator(..)
+  , BackendOperator1(..)
+  , BackendSyntax(..)
+  , Level
+  , Pair(..)
+  )
+import PureScript.Backend.Optimizer.Syntax as Syn
 
 translateLet
   :: Translate
@@ -59,30 +67,291 @@ translateLet translate ctx nextId ident level val body =
     translate ctx nextId body
   else case tryTranslateTailRecLet translate ctx nextId ident level val body of
     Just lowered -> lowered
-    Nothing ->
-      let
-        oldVarName = localId ident level
-        -- Non-tail siblings (e.g. two call arguments) keep unique names because
-        -- their statements run before either result expression is consumed.
-        -- The dedicated suffix also separates slots from parameters/captures.
-        varName = case ident of
-          Nothing
-            | isTail && Array.null loopCtx && not (Map.member oldVarName bound) &&
-                isSimpleBindingValue val ->
-                oldVarName <> "_slot"
-          _ -> oldVarName <> "_" <> show nextId
-        resVal = translateValue translate ctx nextId val
-        newBound = Map.insert oldVarName varName bound
-        resBody = translate (ctx { boundVars = newBound }) (resVal.nextId + 1) body
-      in
-        { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-        , expr: resBody.expr
-        , nextId: resBody.nextId
-        }
+    Nothing -> case tryTranslateUnconsLet translate ctx nextId ident level val body of
+      Just lowered -> lowered
+      Nothing -> case tryTranslateNullableMaybeLet translate ctx nextId ident level val body of
+        Just lowered -> lowered
+        Nothing ->
+          let
+            oldVarName = localId ident level
+            -- Non-tail siblings (e.g. two call arguments) keep unique names because
+            -- their statements run before either result expression is consumed.
+            -- The dedicated suffix also separates slots from parameters/captures.
+            varName = case ident of
+              Nothing
+                | isTail && Array.null loopCtx && not (Map.member oldVarName bound) &&
+                    isSimpleBindingValue val ->
+                    oldVarName <> "_slot"
+              _ -> oldVarName <> "_" <> show nextId
+            resVal = translateValue translate ctx nextId val
+            newBound = Map.insert oldVarName varName bound
+            nextCtx = ctx
+              { boundVars = newBound
+              , nullableMaybeVars = Map.delete oldVarName ctx.nullableMaybeVars
+              , scalarRecordVars = Map.delete oldVarName ctx.scalarRecordVars
+              }
+            resBody = translate nextCtx (resVal.nextId + 1) body
+          in
+            { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
+            , expr: resBody.expr
+            , nextId: resBody.nextId
+            }
   where
   bound = ctx.boundVars
   loopCtx = ctx.loops
   isTail = ctx.isTail
+
+-- | Deforest `let x = Data.String.CodeUnits.uncons s in case x of Nothing -> ...; Just { head, tail } -> ...`
+-- | when `x` is only consumed via `x.value0.head` / `x.value0.tail`, avoiding both
+-- | `Just` and `{ head, tail }` stdClass allocations on the ASCII fast path while
+-- | preserving full UTF-16 code-unit fallback for non-ASCII leading bytes.
+tryTranslateUnconsLet
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Maybe Ident
+  -> Level
+  -> TcoExpr
+  -> TcoExpr
+  -> Maybe TranslationResult
+tryTranslateUnconsLet translate ctx nextId ident level val body
+  | ctx.moduleName == "Data_String_CodeUnits" = Nothing
+  | otherwise =
+      do
+        sArg <- matchCodeUnitsUncons val
+        { nothingBody, justBody } <- matchUnconsBranch ident level body
+        if
+          totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf nothingBody) == 0
+            && onlyUsesUnconsHeadTail level justBody then
+          let
+            resS = translateValue translate ctx nextId sArg
+            uid = resS.nextId
+            sVar = "__uc_s_" <> show uid
+            hVar = "__uc_h_" <> show uid
+            tVar = "__uc_t_" <> show uid
+            fbVar = "__uc_fb_" <> show uid
+            resVar = "__t" <> show uid
+            oldKey = localId ident level <> ".value0"
+            fieldMap = Map.insert "head" hVar (Map.insert "tail" tVar Map.empty)
+            justCtx = ctx
+              { scalarRecordVars = Map.insert oldKey fieldMap ctx.scalarRecordVars }
+            resNothing = translate ctx (uid + 1) nothingBody
+            resJust = translate justCtx resNothing.nextId justBody
+            asciiDecode =
+              [ PhpIf
+                  ( PhpBinOp "<"
+                      (PhpNamedCall "\\ord" [ PhpArrayIndex (PhpVar sVar) (PhpInt 0) ])
+                      (PhpInt 128)
+                  )
+                  [ PhpAssign hVar (PhpArrayIndex (PhpVar sVar) (PhpInt 0))
+                  , PhpAssign tVar (PhpNamedCall "\\substr" [ PhpVar sVar, PhpInt 1 ])
+                  ]
+                  [ PhpAssign fbVar
+                      ( PhpNamedCall
+                          "\\Data\\String\\CodeUnits\\majData_majString_majCodemajUnits_uncons__phpurs_exact"
+                          [ PhpVar sVar ]
+                      )
+                  , PhpAssign hVar
+                      (PhpRecordAccess (PhpPropertyAccess (PhpVar fbVar) "value0") "head")
+                  , PhpAssign tVar
+                      (PhpRecordAccess (PhpPropertyAccess (PhpVar fbVar) "value0") "tail")
+                  ]
+              ]
+            nothingStmts = resNothing.stmts <> [ PhpAssign resVar resNothing.expr ]
+            justStmts = asciiDecode <> resJust.stmts <> [ PhpAssign resVar resJust.expr ]
+          in
+            Just
+              { stmts: resS.stmts
+                  <>
+                    [ PhpAssign sVar resS.expr
+                    , PhpAssign resVar PhpNull
+                    , PhpIf (PhpBinOp "===" (PhpVar sVar) (PhpString "")) nothingStmts justStmts
+                    ]
+              , expr: PhpVar resVar
+              , nextId: resJust.nextId
+              }
+        else Nothing
+      where
+      peelT (TcoExpr _ s) = case s of
+        Typed _ inner -> peelT inner
+        Syn.TypeApp inner _ -> peelT inner
+        other -> other
+
+      matchCodeUnitsUncons e = case peelT e of
+        App fn args
+          | Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident "uncons")) <- peelT fn
+          , [ sArg ] <- toArray args -> Just sArg
+        _ -> Nothing
+
+      isLocalTag tagName e = case peelT e of
+        PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident n))) subj)
+          | n == tagName
+          , Local _ l <- peelT subj
+          , l == level -> true
+        _ -> false
+
+      matchUnconsBranch _ _ e = case peelT e of
+        Branch pairs def -> case toArray pairs of
+          [ Pair c1 b1, Pair c2 b2 ] | Fail _ <- peelT def ->
+            if isLocalTag "Nothing" c1 && isLocalTag "Just" c2 then
+              Just { nothingBody: b1, justBody: b2 }
+            else if isLocalTag "Just" c1 && isLocalTag "Nothing" c2 then
+              Just { nothingBody: b2, justBody: b1 }
+            else Nothing
+          [ Pair c1 b1 ] ->
+            if isLocalTag "Just" c1 then Just { nothingBody: def, justBody: b1 }
+            else if isLocalTag "Nothing" c1 then Just { nothingBody: b1, justBody: def }
+            else Nothing
+          _ -> Nothing
+        _ -> Nothing
+
+      onlyUsesUnconsHeadTail :: Level -> TcoExpr -> Boolean
+      onlyUsesUnconsHeadTail target = go
+        where
+        go (TcoExpr _ syntax) = case syntax of
+          Accessor inner (GetProp prop)
+            | prop == "head" || prop == "tail"
+            , Accessor subj (GetCtorField _ _ _ _ "value0" 0) <- peelT inner
+            , Local _ l <- peelT subj
+            , l == target -> true
+          Local _ l -> l /= target
+          Let _ l v b -> go v && (l == target || go b)
+          EffectBind _ l v b -> go v && (l == target || go b)
+          Abs params b ->
+            Array.any (\(Tuple _ l) -> l == target) (toArray params)
+              || (totalUsagesOf (TcoLocal ident target) (tcoAnalysisOf b) == 0)
+          UncurriedAbs params b ->
+            Array.any (\(Tuple _ l) -> l == target) params
+              || (totalUsagesOf (TcoLocal ident target) (tcoAnalysisOf b) == 0)
+          UncurriedEffectAbs params b ->
+            Array.any (\(Tuple _ l) -> l == target) params
+              || (totalUsagesOf (TcoLocal ident target) (tcoAnalysisOf b) == 0)
+          LetRec l binds b ->
+            l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
+          other -> foldl (\acc child -> acc && go child) true other
+
+-- | Deforest `let x = Data.String.CodeUnits.{charAt, indexOf, indexOf', lastIndexOf, lastIndexOf'} ... in body`
+-- | when `x` is only inspected via `OpIsTag Data.Maybe.{Just,Nothing}` and `x.value0`
+-- | without escaping or being captured by closures. Eliminates `new Data_Maybe_Just(...)`
+-- | allocations on every character/substring lookup.
+tryTranslateNullableMaybeLet
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Maybe Ident
+  -> Level
+  -> TcoExpr
+  -> TcoExpr
+  -> Maybe TranslationResult
+tryTranslateNullableMaybeLet translate ctx nextId ident level val body
+  | ctx.moduleName == "Data_String_CodeUnits" = Nothing
+  | otherwise =
+      if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
+      else case matchNullableCall val of
+        Nothing -> Nothing
+        Just { helper, args, swapFirstTwo, prefix, nonNegative } ->
+          let
+            resArgs = translateValues translate ctx nextId args
+            callArgs =
+              if swapFirstTwo then case resArgs.exprs of
+                [ a, b ] -> [ b, a ]
+                other -> other
+              else resArgs.exprs
+            varName = prefix <> show resArgs.nextId
+            oldKey = localId ident level
+            nextCtx = ctx
+              { nullableMaybeVars = Map.insert oldKey { varName, nonNegative } ctx.nullableMaybeVars
+              , scalarRecordVars =
+                  Map.insert oldKey (Map.insert "value0" varName Map.empty) ctx.scalarRecordVars
+              }
+            resBody = translate nextCtx (resArgs.nextId + 1) body
+          in
+            Just
+              { stmts: resArgs.stmts <> [ PhpAssign varName (PhpNamedCall helper callArgs) ]
+                  <> resBody.stmts
+              , expr: resBody.expr
+              , nextId: resBody.nextId
+              }
+      where
+      peelT (TcoExpr _ s) = case s of
+        Typed _ inner -> peelT inner
+        Syn.TypeApp inner _ -> peelT inner
+        other -> other
+
+      matchNullableCall e = case peelT e of
+        App fn args -> case peelT fn, toArray args of
+          Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident name)), xs ->
+            case name, xs of
+              "charAt", [ iArg, sArg ] ->
+                Just
+                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_char_at"
+                  , args: [ iArg, sArg ]
+                  , swapFirstTwo: true
+                  , prefix: "__cu_ch_"
+                  , nonNegative: false
+                  }
+              "indexOf", [ patArg, sArg ] ->
+                Just
+                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of"
+                  , args: [ patArg, sArg ]
+                  , swapFirstTwo: false
+                  , prefix: "__cu_io_"
+                  , nonNegative: true
+                  }
+              "indexOf'", [ patArg, startArg, sArg ] ->
+                Just
+                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_index_of_at"
+                  , args: [ patArg, startArg, sArg ]
+                  , swapFirstTwo: false
+                  , prefix: "__cu_io_"
+                  , nonNegative: true
+                  }
+              "lastIndexOf", [ patArg, sArg ] ->
+                Just
+                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of"
+                  , args: [ patArg, sArg ]
+                  , swapFirstTwo: false
+                  , prefix: "__cu_lio_"
+                  , nonNegative: true
+                  }
+              "lastIndexOf'", [ patArg, startArg, sArg ] ->
+                Just
+                  { helper: "\\Data\\String\\CodeUnits\\phpurs_cu_last_index_of_at"
+                  , args: [ patArg, startArg, sArg ]
+                  , swapFirstTwo: false
+                  , prefix: "__cu_lio_"
+                  , nonNegative: true
+                  }
+              _, _ -> Nothing
+          _, _ -> Nothing
+        _ -> Nothing
+
+      onlyUsesMaybeTagAndVal :: Maybe Ident -> Level -> TcoExpr -> Boolean
+      onlyUsesMaybeTagAndVal targetIdent target = go
+        where
+        go (TcoExpr _ syntax) = case syntax of
+          PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident tag))) subj)
+            | (tag == "Just" || tag == "Nothing")
+            , Local _ l <- peelT subj
+            , l == target -> true
+          Accessor subj (GetCtorField _ _ _ _ "value0" 0)
+            | Local _ l <- peelT subj
+            , l == target -> true
+          Local _ l -> l /= target
+          Let _ l v b -> go v && (l == target || go b)
+          EffectBind _ l v b -> go v && (l == target || go b)
+          Abs params b ->
+            Array.any (\(Tuple _ l) -> l == target) (toArray params)
+              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+          UncurriedAbs params b ->
+            Array.any (\(Tuple _ l) -> l == target) params
+              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+          UncurriedEffectAbs params b ->
+            Array.any (\(Tuple _ l) -> l == target) params
+              || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
+          LetRec l binds b ->
+            l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
+          other -> foldl (\acc child -> acc && go child) true other
 
 translateLetRec
   :: Translate

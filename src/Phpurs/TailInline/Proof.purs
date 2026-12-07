@@ -35,6 +35,7 @@ returnLabels xs =
       ( case _ of
           PhpIf _ t e -> Map.union (returnLabels t) (returnLabels e)
           PhpWhile _ b -> returnLabels b
+          PhpTryCatch t _ c -> Map.union (returnLabels t) (returnLabels c)
           PhpSwitch _ cs d -> foldl Map.union (returnLabels (fromMaybe [] d))
             (map (returnLabels <<< _.stmts) cs)
           _ -> Map.empty

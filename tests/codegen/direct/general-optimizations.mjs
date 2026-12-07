@@ -428,12 +428,14 @@ namespace Data\\Enum {
 namespace {
 `;
 
-function runPhpWithStubs(php, checks) {
+function runPhpWithStubs(php, checks, extraStubs = '') {
   const body = php.replace(/^<\?php\s*/, '');
   const wrapped =
     '<?php\n' +
     stdAdtStubs +
     '\n}\n' +
+    extraStubs +
+    '\n' +
     body.replace(/^namespace Demo;/m, 'namespace Demo {') +
     '\n}\nnamespace {\n' +
     checks +
@@ -1293,4 +1295,712 @@ namespace Data\\Traversable {
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.equal(res.stdout, 'OK\n');
   assert.equal(res.stderr, '');
+});
+
+test('Wave 11A-B: ReturnUnbox (CAF leaf + escaping fallback) & OrdSpec OrdPair (numeric-string parity)', () => {
+  const mkPairCtor = (tag, args) =>
+    new S.CtorSaturated(
+      q(tag, 'Demo'),
+      T.ProductType.value,
+      tag,
+      tag,
+      args.map((e, i) => new Tuple('value' + i, e)),
+    );
+  const fldAt = (e, ctorName, i) =>
+    new S.Accessor(
+      e,
+      new S.GetCtorField(
+        q(ctorName, 'Demo'),
+        T.ProductType.value,
+        ctorName,
+        ctorName,
+        'value' + i,
+        i,
+      ),
+    );
+
+  // Recursive 3-field product worker with a constant base case (Nothing, 0, 0)
+  // that HoistCafs turns into a static CAF before ReturnUnbox runs.
+  const splitWork = new Tuple(
+    'splitWork',
+    abs(
+      [0],
+      new S.Branch(
+        [
+          new S.Pair(
+            lt(loc(0), lit(1)),
+            mkPairCtor('Trip', [ctor('Nothing', 'Data.Maybe', []), lit(0), lit(0)]),
+          ),
+        ],
+        new S.Let(
+          new Just('sub'),
+          1,
+          app(v('splitWork'), [subInt(loc(0), lit(1))]),
+          mkPairCtor('Trip', [
+            ctor('Just', 'Data.Maybe', [loc(0)]),
+            add(fldAt(loc(1, 'sub'), 'Trip', 1), loc(0)),
+            add(fldAt(loc(1, 'sub'), 'Trip', 2), lit(1)),
+          ]),
+        ),
+      ),
+    ),
+  );
+  // Non-escaping caller -> should call splitWork__phpurs_unboxed
+  const sumSplit = new Tuple(
+    'sumSplit',
+    abs(
+      [0],
+      new S.Let(
+        new Just('t'),
+        1,
+        app(v('splitWork'), [loc(0)]),
+        add(fldAt(loc(1, 't'), 'Trip', 1), fldAt(loc(1, 't'), 'Trip', 2)),
+      ),
+    ),
+  );
+  // Escaping caller -> must keep boxed original splitWork
+  const rawSplit = new Tuple('rawSplit', abs([0], app(v('splitWork'), [loc(0)])));
+
+  // Lexicographic pair Ord comparator (Int, String) -> tagged for OrdPair specialization
+  const ordPairPrim = new Tuple(
+    'ordPairPrim',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('c'),
+        2,
+        app(v('ordIntImpl', 'Data.Ord'), [
+          ctor('LT', 'Data.Ordering', []),
+          ctor('EQ', 'Data.Ordering', []),
+          ctor('GT', 'Data.Ordering', []),
+          fldAt(loc(0), 'Tuple', 0),
+          fldAt(loc(1), 'Tuple', 0),
+        ]),
+        new S.Branch(
+          [
+            new S.Pair(isTag('LT', 'Data.Ordering', loc(2, 'c')), ctor('LT', 'Data.Ordering', [])),
+            new S.Pair(isTag('GT', 'Data.Ordering', loc(2, 'c')), ctor('GT', 'Data.Ordering', [])),
+          ],
+          app(v('ordStringImpl', 'Data.Ord'), [
+            ctor('LT', 'Data.Ordering', []),
+            ctor('EQ', 'Data.Ordering', []),
+            ctor('GT', 'Data.Ordering', []),
+            fldAt(loc(0), 'Tuple', 1),
+            fldAt(loc(1), 'Tuple', 1),
+          ]),
+        ),
+      ),
+    ),
+  );
+  // Comparator-parameterized consumer -> should generate __phpurs_ord_pair clone
+  const cmpPair = new Tuple(
+    'cmpPair',
+    abs(
+      [0, 1, 2],
+      new S.Let(
+        new Just('r'),
+        3,
+        app(loc(0), [loc(1), loc(2)]),
+        new S.Branch(
+          [
+            new S.Pair(isTag('LT', 'Data.Ordering', loc(3, 'r')), lit(-1)),
+            new S.Pair(isTag('EQ', 'Data.Ordering', loc(3, 'r')), lit(0)),
+          ],
+          lit(1),
+        ),
+      ),
+    ),
+  );
+
+  const mod = {
+    ...makeModule([
+      { recursive: true, bindings: [splitWork] },
+      { recursive: false, bindings: [sumSplit, rawSplit, ordPairPrim, cmpPair] },
+    ]),
+    dataDecls: [
+      {
+        name: 'Trip',
+        vars: [],
+        constructors: [{ name: 'Trip', fields: [any, int, int] }],
+      },
+    ],
+  };
+  const file = translate([])(mod);
+  const php = printPhpFile(false)('')(file.arities)(file);
+
+  assert.match(php, /splitmajWork__phpurs_unboxed/, 'ReturnUnbox creates unboxed product sibling');
+  assert.match(php, /__phpurs_ord_pair_prim_cmp/, 'OrdSpec Phase C tags primitive pair comparator');
+  assert.match(php, /cmpmajPair__phpurs_ord_pair/, 'OrdSpec generates OrdPair specialized clone');
+
+  const orderingStub = `
+namespace Data\\Ordering {
+  if (!class_exists(__NAMESPACE__ . '\\\\Data_Ordering_LT')) {
+    final class Data_Ordering_LT { public const TAG = 'LT'; public static $instance; }
+    final class Data_Ordering_EQ { public const TAG = 'EQ'; public static $instance; }
+    final class Data_Ordering_GT { public const TAG = 'GT'; public static $instance; }
+    Data_Ordering_LT::$instance = new Data_Ordering_LT();
+    Data_Ordering_EQ::$instance = new Data_Ordering_EQ();
+    Data_Ordering_GT::$instance = new Data_Ordering_GT();
+  }
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+// Run twice to verify CAF base-case stripping never corrupts repeated calls
+if (\\Demo\\majDemo_summajSplit(0) !== 0 || \\Demo\\majDemo_summajSplit(0) !== 0) throw new \\Exception('sumSplit(0)');
+if (\\Demo\\majDemo_summajSplit(5) !== 20 || \\Demo\\majDemo_summajSplit(5) !== 20) throw new \\Exception('sumSplit(5)');
+$boxed = \\Demo\\majDemo_rawmajSplit(4);
+if (!($boxed instanceof \\Demo\\Demo_Trip) || $boxed->value1 !== 10 || $boxed->value2 !== 4) {
+  throw new \\Exception('rawSplit escaping fallback');
+}
+$pairCmp = $GLOBALS['Demo_ordPairPrim'];
+$p1a = new \\Data\\Tuple\\Data_Tuple_Tuple(1, 'a');
+$p1b = new \\Data\\Tuple\\Data_Tuple_Tuple(1, 'b');
+$p2a = new \\Data\\Tuple\\Data_Tuple_Tuple(2, 'a');
+$p01 = new \\Data\\Tuple\\Data_Tuple_Tuple(1, '01');
+$p1s = new \\Data\\Tuple\\Data_Tuple_Tuple(1, '1');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1a, $p1b) !== -1) throw new \\Exception('ordPair LT');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1a, $p1a) !== 0) throw new \\Exception('ordPair EQ');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p2a, $p1b) !== 1) throw new \\Exception('ordPair GT fst');
+// Parity with Data.Ord.ordStringImpl (< then ===): never conflate '01' and '1' as EQ (like PHP <=> would!)
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p01, $p1s) !== 1) throw new \\Exception('ordPair numeric string 01 vs 1');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1s, $p01) !== 1) throw new \\Exception('ordPair numeric string 1 vs 01');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p01, $p01) !== 0) throw new \\Exception('ordPair numeric string 01 vs 01');
+$revPair = static fn($x, $y) => $x->value0 > $y->value0 ? \\Data\\Ordering\\Data_Ordering_LT::$instance : \\Data\\Ordering\\Data_Ordering_GT::$instance;
+if (\\Demo\\majDemo_cmpmajPair($revPair, $p2a, $p1a) !== -1) throw new \\Exception('ordPair custom fallback');
+`,
+    orderingStub,
+  );
+});
+
+test('Wave 11C: GenericDeforest eliminates Generic.Rep for genericEq, genericCompare, and genericShow', () => {
+  const genCtor = (name, args) =>
+    new S.CtorSaturated(
+      q(name, 'Data.Generic.Rep'),
+      T.SumType.value,
+      name,
+      name,
+      args.map((e, i) => new Tuple('value' + i, e)),
+    );
+  const fldItem = (e, ctorName, i) =>
+    new S.Accessor(
+      e,
+      new S.GetCtorField(q(ctorName, 'Demo'), T.SumType.value, 'Item', ctorName, 'value' + i, i),
+    );
+
+  // genericItem.from maps Empty | One Int | Pair Int String into Data.Generic.Rep sum-of-products
+  const genericItem = new Tuple(
+    'genericItem',
+    rec([
+      [
+        'from',
+        abs(
+          [0],
+          new S.Branch(
+            [
+              new S.Pair(
+                isTag('Empty', 'Demo', loc(0)),
+                genCtor('Inl', [genCtor('NoArguments', [])]),
+              ),
+              new S.Pair(
+                isTag('One', 'Demo', loc(0)),
+                genCtor('Inr', [genCtor('Inl', [fldItem(loc(0), 'One', 0)])]),
+              ),
+              new S.Pair(
+                isTag('Pair', 'Demo', loc(0)),
+                genCtor('Inr', [
+                  genCtor('Inr', [
+                    genCtor('Product', [fldItem(loc(0), 'Pair', 0), fldItem(loc(0), 'Pair', 1)]),
+                  ]),
+                ]),
+              ),
+            ],
+            new S.Fail('unreachable'),
+          ),
+        ),
+      ],
+      ['to', abs([0], loc(0))],
+    ]),
+  );
+
+  // genericEq / genericCompare / genericShow dictionaries matching CoreFn shape
+  const eqRep = app(v('genericEqSum', 'Data.Eq.Generic'), [
+    app(v('genericEqConstructor', 'Data.Eq.Generic'), [
+      v('genericEqNoArguments', 'Data.Eq.Generic'),
+    ]),
+    app(v('genericEqSum', 'Data.Eq.Generic'), [
+      app(v('genericEqConstructor', 'Data.Eq.Generic'), [
+        app(v('genericEqArgument', 'Data.Eq.Generic'), [v('eqInt', 'Data.Eq')]),
+      ]),
+      app(v('genericEqConstructor', 'Data.Eq.Generic'), [
+        app(v('genericEqProduct', 'Data.Eq.Generic'), [
+          app(v('genericEqArgument', 'Data.Eq.Generic'), [v('eqInt', 'Data.Eq')]),
+          app(v('genericEqArgument', 'Data.Eq.Generic'), [v('eqString', 'Data.Eq')]),
+        ]),
+      ]),
+    ]),
+  ]);
+  const ordRep = app(v('genericOrdSum', 'Data.Ord.Generic'), [
+    app(v('genericOrdConstructor', 'Data.Ord.Generic'), [
+      v('genericOrdNoArguments', 'Data.Ord.Generic'),
+    ]),
+    app(v('genericOrdSum', 'Data.Ord.Generic'), [
+      app(v('genericOrdConstructor', 'Data.Ord.Generic'), [
+        app(v('genericOrdArgument', 'Data.Ord.Generic'), [v('ordInt', 'Data.Ord')]),
+      ]),
+      app(v('genericOrdConstructor', 'Data.Ord.Generic'), [
+        app(v('genericOrdProduct', 'Data.Ord.Generic'), [
+          app(v('genericOrdArgument', 'Data.Ord.Generic'), [v('ordInt', 'Data.Ord')]),
+          app(v('genericOrdArgument', 'Data.Ord.Generic'), [v('ordString', 'Data.Ord')]),
+        ]),
+      ]),
+    ]),
+  ]);
+  const showRep = app(v('genericShowSum', 'Data.Show.Generic'), [
+    app(v('genericShowConstructor', 'Data.Show.Generic'), [
+      v('genericShowArgsNoArguments', 'Data.Show.Generic'),
+      rec([['reflectSymbol', abs([90], litStr('Empty'))]]),
+    ]),
+    app(v('genericShowSum', 'Data.Show.Generic'), [
+      app(v('genericShowConstructor', 'Data.Show.Generic'), [
+        app(v('genericShowArgsArgument', 'Data.Show.Generic'), [v('showInt', 'Data.Show')]),
+        rec([['reflectSymbol', abs([91], litStr('One'))]]),
+      ]),
+      app(v('genericShowConstructor', 'Data.Show.Generic'), [
+        app(v('genericShowArgsProduct', 'Data.Show.Generic'), [
+          app(v('genericShowArgsArgument', 'Data.Show.Generic'), [v('showInt', 'Data.Show')]),
+          app(v('genericShowArgsArgument', 'Data.Show.Generic'), [v('showString', 'Data.Show')]),
+        ]),
+        rec([['reflectSymbol', abs([92], litStr('Pair'))]]),
+      ]),
+    ]),
+  ]);
+
+  const eqItem = new Tuple(
+    'eqItem',
+    app(v('genericEq', 'Data.Eq.Generic'), [v('genericItem'), eqRep]),
+  );
+  const cmpItem = new Tuple(
+    'cmpItem',
+    app(v('genericCompare', 'Data.Ord.Generic'), [v('genericItem'), ordRep]),
+  );
+  const showItem = new Tuple(
+    'showItem',
+    app(v('genericShow', 'Data.Show.Generic'), [v('genericItem'), showRep]),
+  );
+
+  const mod = {
+    ...makeModule([{ recursive: false, bindings: [genericItem, eqItem, cmpItem, showItem] }]),
+    dataDecls: [
+      {
+        name: 'Item',
+        vars: [],
+        constructors: [
+          { name: 'Empty', fields: [] },
+          { name: 'One', fields: [int] },
+          { name: 'Pair', fields: [int, T.String.value] },
+        ],
+      },
+    ],
+  };
+  const file = translate([])(mod);
+  const php = printPhpFile(false)('')(file.arities)(file);
+
+  const eqSec = php.slice(php.indexOf('// Demo_eqItem'));
+  assert.doesNotMatch(
+    eqSec,
+    /Data_Generic_Rep/,
+    'GenericDeforest removes all Generic.Rep wrappers',
+  );
+  assert.doesNotMatch(
+    eqSec,
+    /genericEqSum|genericOrdSum|genericShowSum/,
+    'Generic dict calls removed',
+  );
+
+  const stubs = `
+namespace Data\\Ordering {
+  if (!class_exists(__NAMESPACE__ . '\\\\Data_Ordering_LT')) {
+    final class Data_Ordering_LT { public const TAG = 'LT'; public static $instance; }
+    final class Data_Ordering_EQ { public const TAG = 'EQ'; public static $instance; }
+    final class Data_Ordering_GT { public const TAG = 'GT'; public static $instance; }
+    Data_Ordering_LT::$instance = new Data_Ordering_LT();
+    Data_Ordering_EQ::$instance = new Data_Ordering_EQ();
+    Data_Ordering_GT::$instance = new Data_Ordering_GT();
+  }
+}
+namespace Data\\Show {
+  if (!function_exists(__NAMESPACE__ . '\\\\majData_majShow_showmajStringmajImpl__phpurs_exact')) {
+    function majData_majShow_showmajStringmajImpl__phpurs_exact($s) {
+      return '"' . str_replace(['\\\\', '"'], ['\\\\\\\\', '\\"'], $s) . '"';
+    }
+  }
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+$e = \\Demo\\Demo_Empty::$instance;
+$o1 = new \\Demo\\Demo_One(42);
+$o2 = new \\Demo\\Demo_One(99);
+$p1 = new \\Demo\\Demo_Pair(7, '01');
+$p2 = new \\Demo\\Demo_Pair(7, '1');
+$p3 = new \\Demo\\Demo_Pair(7, 'hi');
+if (\\Demo\\majDemo_eqmajItem($e, $e) !== true || \\Demo\\majDemo_eqmajItem($e, $o1) !== false) throw new \\Exception('eq Empty');
+if (\\Demo\\majDemo_eqmajItem($o1, $o1) !== true || \\Demo\\majDemo_eqmajItem($o1, $o2) !== false) throw new \\Exception('eq One');
+if (\\Demo\\majDemo_eqmajItem($p1, $p2) !== false || \\Demo\\majDemo_eqmajItem($p1, $p1) !== true) throw new \\Exception('eq Pair');
+if (\\Demo\\majDemo_cmpmajItem($e, $o1) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp Empty < One');
+if (\\Demo\\majDemo_cmpmajItem($o2, $p1) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp One < Pair');
+if (\\Demo\\majDemo_cmpmajItem($p1, $p2) !== \\Data\\Ordering\\Data_Ordering_GT::$instance) throw new \\Exception('cmp Pair numeric-string 01 vs 1');
+if (\\Demo\\majDemo_cmpmajItem($p2, $p1) !== \\Data\\Ordering\\Data_Ordering_GT::$instance) throw new \\Exception('cmp Pair numeric-string 1 vs 01');
+if (\\Demo\\majDemo_cmpmajItem($p1, $p1) !== \\Data\\Ordering\\Data_Ordering_EQ::$instance) throw new \\Exception('cmp Pair EQ');
+if (\\Demo\\majDemo_cmpmajItem(new \\Demo\\Demo_Pair(7, 'a'), new \\Demo\\Demo_Pair(7, 'b')) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp Pair a < b');
+if (\\Demo\\majDemo_showmajItem($e) !== 'Empty') throw new \\Exception('show Empty: ' . \\Demo\\majDemo_showmajItem($e));
+if (\\Demo\\majDemo_showmajItem($o1) !== '(One 42)') throw new \\Exception('show One: ' . \\Demo\\majDemo_showmajItem($o1));
+if (\\Demo\\majDemo_showmajItem($p3) !== '(Pair 7 "hi")') throw new \\Exception('show Pair: ' . \\Demo\\majDemo_showmajItem($p3));
+`,
+    stubs,
+  );
+});
+
+test('Wave 11D: Effect.Exception try/catchException, CodeUnits uncons/charAt/indexOf, Show & Regex helpers', () => {
+  const fldVal0 = (e) =>
+    new S.Accessor(
+      e,
+      new S.GetCtorField(q('Just', 'Data.Maybe'), T.SumType.value, 'Maybe', 'Just', 'value0', 0),
+    );
+
+  // Effect.Exception.try lowers to native PHP try/catch
+  const tryDiv = new Tuple(
+    'tryDiv',
+    abs(
+      [0],
+      app(v('try', 'Effect.Exception'), [
+        new S.EffectDefer(
+          new S.Branch(
+            [
+              new S.Pair(
+                eqInt(loc(0), lit(0)),
+                app(v('throw', 'Effect.Exception'), [litStr('zero')]),
+              ),
+            ],
+            new S.EffectPure(add(loc(0), lit(10))),
+          ),
+        ),
+      ]),
+    ),
+  );
+  // Effect.Exception.catchException inlines 1-arg handler directly
+  const catchDef = new Tuple(
+    'catchDef',
+    abs(
+      [0],
+      app(v('catchException', 'Effect.Exception'), [
+        abs([1], new S.EffectPure(lit(-1))),
+        new S.EffectDefer(
+          new S.Branch(
+            [
+              new S.Pair(
+                eqInt(loc(0), lit(0)),
+                app(v('throw', 'Effect.Exception'), [litStr('boom')]),
+              ),
+            ],
+            new S.EffectPure(loc(0)),
+          ),
+        ),
+      ]),
+    ),
+  );
+
+  // CodeUnits.uncons immediate match deforestation
+  const unconsFirst = new Tuple(
+    'unconsFirst',
+    abs(
+      [0],
+      new S.Let(
+        new Just('u'),
+        1,
+        app(v('uncons', 'Data.String.CodeUnits'), [loc(0)]),
+        new S.Branch(
+          [
+            new S.Pair(isTag('Nothing', 'Data.Maybe', loc(1, 'u')), litStr('EMPTY')),
+            new S.Pair(
+              isTag('Just', 'Data.Maybe', loc(1, 'u')),
+              new S.PrimOp(
+                new S.Op2(
+                  S.OpStringAppend.value,
+                  prop(fldVal0(loc(1, 'u')), 'head'),
+                  new S.PrimOp(
+                    new S.Op2(
+                      S.OpStringAppend.value,
+                      litStr(':'),
+                      prop(fldVal0(loc(1, 'u')), 'tail'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          new S.Fail('unreachable'),
+        ),
+      ),
+    ),
+  );
+
+  // CodeUnits.charAt & indexOf nullable-Maybe deforestation
+  const isStarAt = new Tuple(
+    'isStarAt',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('mc'),
+        2,
+        app(v('charAt', 'Data.String.CodeUnits'), [loc(1), loc(0)]),
+        new S.Branch(
+          [
+            new S.Pair(
+              new S.PrimOp(
+                new S.Op2(
+                  S.OpBooleanAnd.value,
+                  isTag('Just', 'Data.Maybe', loc(2, 'mc')),
+                  new S.PrimOp(
+                    new S.Op2(new S.OpCharOrd(S.OpEq.value), fldVal0(loc(2, 'mc')), litStr('*')),
+                  ),
+                ),
+              ),
+              lit(1),
+            ),
+          ],
+          lit(0),
+        ),
+      ),
+    ),
+  );
+  const findIdx = new Tuple(
+    'findIdx',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('mi'),
+        2,
+        app(v('indexOf', 'Data.String.CodeUnits'), [loc(0), loc(1)]),
+        new S.Branch(
+          [new S.Pair(isTag('Just', 'Data.Maybe', loc(2, 'mi')), fldVal0(loc(2, 'mi')))],
+          lit(-1),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [tryDiv, catchDef, unconsFirst, isStarAt, findIdx] },
+  ]);
+
+  assert.match(
+    php,
+    /try \{[\s\S]*catch \(\\Throwable/,
+    'try & catchException emit native try/catch',
+  );
+  assert.doesNotMatch(
+    php,
+    /Effect_Exception_try|Effect_Exception_catchException/,
+    'no FFI try wrappers',
+  );
+  assert.doesNotMatch(
+    php.slice(php.indexOf('// Demo_isStarAt')),
+    /new \\Data\\Maybe\\Data_Maybe_Just/,
+    'charAt & indexOf Maybe boxes eliminated',
+  );
+
+  const cuAndExcStubs = `
+namespace Effect\\Exception {
+  $GLOBALS['Data_Unit_unit'] = null;
+  $GLOBALS['Effect_Exception_throw'] = static fn($msg) => static function() use ($msg) { throw new \\Exception($msg); };
+}
+namespace Data\\String\\CodeUnits {
+  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/CodeUnits.php')));
+  function majData_majString_majCodemajUnits_uncons__phpurs_exact($s) {
+    $ch = phpurs_cu_char_at($s, 0);
+    if ($ch === null) return \\Data\\Maybe\\Data_Maybe_Nothing::$instance;
+    return new \\Data\\Maybe\\Data_Maybe_Just((object)['head' => $ch, 'tail' => substr($s, strlen($ch))]);
+  }
+}
+namespace Data\\String\\Regex {
+  $rx = eval('namespace Data\\\\String\\\\Regex; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/Regex.php')));
+  $re = (($rx['regexImpl'])(static fn($e) => null, static fn($r) => $r))('[0-9]+', 'g');
+  $m = phpurs_regex_match($re, 'a12b345');
+  if (!($m instanceof \\Data\\Maybe\\Data_Maybe_Just) || count($m->value0) !== 2) throw new \\Exception('regex match');
+  if (phpurs_regex_replace($re, 'X', 'a12b345') !== 'aXbX') throw new \\Exception('regex replace');
+  $rb = phpurs_regex_replace_by($re, static fn($s, $g) => '[' . $s . ']', 'a12b345');
+  if ($rb !== 'a[12]b[345]') throw new \\Exception("regex replace_by: $rb");
+  $sr = phpurs_regex_search($re, 'ab99');
+  if (!($sr instanceof \\Data\\Maybe\\Data_Maybe_Just) || $sr->value0 !== 2) throw new \\Exception('regex search');
+  $miss = phpurs_regex_search($re, 'abc');
+  if (!($miss instanceof \\Data\\Maybe\\Data_Maybe_Nothing)) throw new \\Exception('regex search miss');
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+$ok = (\\Demo\\majDemo_trymajDiv(5))();
+$err = (\\Demo\\majDemo_trymajDiv(0))();
+if (!($ok instanceof \\Data\\Either\\Data_Either_Right) || $ok->value0 !== 15) throw new \\Exception('tryDiv Right');
+if (!($err instanceof \\Data\\Either\\Data_Either_Left)) throw new \\Exception('tryDiv Left');
+if ((\\Demo\\majDemo_catchmajDef(7))() !== 7 || (\\Demo\\majDemo_catchmajDef(0))() !== -1) throw new \\Exception('catchDef');
+if (\\Demo\\majDemo_unconsmajFirst('') !== 'EMPTY') throw new \\Exception('uncons empty');
+if (\\Demo\\majDemo_unconsmajFirst('abc') !== 'a:bc') throw new \\Exception('uncons ascii');
+if (\\Demo\\majDemo_unconsmajFirst("\\xC3\\xA9z") !== "\\xC3\\xA9:z") throw new \\Exception('uncons utf8');
+if (\\Demo\\majDemo_ismajStarmajAt('a*c', 1) !== 1 || \\Demo\\majDemo_ismajStarmajAt('a*c', 0) !== 0 || \\Demo\\majDemo_ismajStarmajAt('a*c', 9) !== 0) {
+  throw new \\Exception('isStarAt');
+}
+if (\\Demo\\majDemo_findmajIdx('bc', 'abcd') !== 1 || \\Demo\\majDemo_findmajIdx('zz', 'abcd') !== -1) {
+  throw new \\Exception('findIdx');
+}
+`,
+    cuAndExcStubs,
+  );
+});
+
+test('Wave 11D2: Simplify saturated LetRec uncurrying, partial-app inlining, case-of-case, and UncurriedAbs LetRecLift', () => {
+  const fldR = (e, ctorName, i) =>
+    new S.Accessor(
+      e,
+      new S.GetCtorField(
+        q(ctorName, 'Data.Either'),
+        T.SumType.value,
+        'Either',
+        ctorName,
+        'value' + i,
+        i,
+      ),
+    );
+
+  // Known arity-3 module-local function
+  const helper3 = new Tuple('helper3', abs([0, 1, 2], add(add(loc(0), loc(1)), loc(2))));
+
+  // Local LetRec with intermediate `let` frames between outer `\a` and inner `\b c`
+  // where every call supplies 3 args + uses partial app `helper3 10`
+  const uncurryRec = new Tuple(
+    'uncurryRec',
+    abs(
+      [0],
+      new S.LetRec(
+        1,
+        [
+          new Tuple(
+            'loop',
+            abs(
+              [2],
+              new S.Let(
+                new Just('h'),
+                3,
+                app(v('helper3'), [lit(10)]),
+                new S.Let(
+                  new Just('step'),
+                  4,
+                  abs([5, 6], app(loc(3, 'h'), [loc(5), loc(6)])),
+                  abs(
+                    [7, 8],
+                    new S.Branch(
+                      [new S.Pair(lt(loc(2), lit(1)), app(loc(4, 'step'), [loc(7), loc(8)]))],
+                      app(loc(1, 'loop'), [subInt(loc(2), lit(1)), add(loc(7), loc(2)), loc(8)]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        abs([9, 10], app(loc(1, 'loop'), [loc(0), loc(9), loc(10)])),
+      ),
+    ),
+  );
+
+  // Bounded zero-duplication case-of-case + identity rewrap
+  const caseOfCase = new Tuple(
+    'caseOfCase',
+    abs(
+      [0],
+      new S.Let(
+        new Just('e1'),
+        1,
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(0)), ctor('Left', 'Data.Either', [loc(0)]))],
+          ctor('Right', 'Data.Either', [add(loc(0), lit(1))]),
+        ),
+        new S.Branch(
+          [
+            new S.Pair(
+              isTag('Left', 'Data.Either', loc(1, 'e1')),
+              ctor('Left', 'Data.Either', [fldR(loc(1, 'e1'), 'Left', 0)]),
+            ),
+            new S.Pair(
+              isTag('Right', 'Data.Either', loc(1, 'e1')),
+              ctor('Right', 'Data.Either', [mulInt(fldR(loc(1, 'e1'), 'Right', 0), lit(2))]),
+            ),
+          ],
+          new S.Fail('unreachable'),
+        ),
+      ),
+    ),
+  );
+
+  // Local LetRec with UncurriedAbs (mkFn2/runFn2) -> lifted by LetRecLift
+  const uncurriedLift = new Tuple(
+    'uncurriedLift',
+    abs(
+      [0],
+      new S.LetRec(
+        1,
+        [
+          new Tuple(
+            'go',
+            new S.UncurriedAbs(
+              [new Tuple(new Just('n'), 2), new Tuple(new Just('acc'), 3)],
+              new S.Branch(
+                [new S.Pair(lt(loc(2, 'n'), lit(1)), loc(3, 'acc'))],
+                uapp(loc(1, 'go'), [subInt(loc(2, 'n'), lit(1)), add(loc(3, 'acc'), loc(2, 'n'))]),
+              ),
+            ),
+          ),
+        ],
+        uapp(loc(1, 'go'), [loc(0), lit(0)]),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [helper3, uncurryRec, caseOfCase, uncurriedLift] },
+  ]);
+
+  assert.match(
+    php,
+    /tco_loop_loop_/,
+    'saturated LetRec uncurried, inlined step/helper3 partial app, and lowered to flat TCO loop',
+  );
+  assert.match(php, /___phpurs_lift_.*_go/, 'UncurriedAbs LetRec lifted to top-level worker');
+  assert.match(
+    php,
+    /majDemo_uncurrymajRec__phpurs_exact\(\$x0_0, \$x9_\d+, \$x10_\d+\)/,
+    'outer wrapper flattened to arity 3',
+  );
+  assert.doesNotMatch(
+    php.slice(php.indexOf('// Demo_caseOfCase'), php.indexOf('// Demo_uncurriedLift')),
+    /instanceof \\Data\\Either\\Data_Either_Right/,
+    'case-of-case deforested intermediate Either match',
+  );
+
+  runPhpWithStubs(
+    php,
+    `
+// uncurryRec(4, 1, 2) = 10 + (1 + 4+3+2+1) + 2 = 23
+if (\\Demo\\majDemo_uncurrymajRec(4, 1, 2) !== 23) throw new \\Exception('uncurryRec');
+$cNeg = \\Demo\\majDemo_casemajOfmajCase(-3);
+$cPos = \\Demo\\majDemo_casemajOfmajCase(5);
+if (!($cNeg instanceof \\Data\\Either\\Data_Either_Left) || $cNeg->value0 !== -3) throw new \\Exception('caseOfCase Left');
+if (!($cPos instanceof \\Data\\Either\\Data_Either_Right) || $cPos->value0 !== 12) throw new \\Exception('caseOfCase Right');
+if (\\Demo\\majDemo_uncurriedmajLift(10) !== 55) throw new \\Exception('uncurriedLift');
+`,
+  );
 });

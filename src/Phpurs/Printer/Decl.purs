@@ -28,7 +28,7 @@ import Phpurs.Printer.Names (safeFuncName, safeName)
 import Phpurs.Printer.Support
   ( allReturnsNonCallable
   , containsClosure
-  , isScalarPhpType
+  , isNonCallablePhpType
   , printReturnType
   , resolveContinues
   )
@@ -53,7 +53,8 @@ exactArgStr args = joinWith ", "
 
 exactReturnType :: String -> String
 exactReturnType retType =
-  if retType == "" || retType == "mixed" || retType == "\\Closure" then ""
+  if retType == "" || retType == "mixed" || retType == "\\Closure" || retType == "!noncallable" then
+    ""
   else ": " <> retType
 
 genExactFunction
@@ -100,7 +101,7 @@ genExactWrapper name args retType stmts =
     n = length args
     nStr = show n
     callArgs = joinWith ", " (map (\a -> "$" <> safeName a.name) args)
-    noOverApp = (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+    noOverApp = (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
       && not (containsClosure stmts)
     fastPartial =
       if n >= 2 && Array.all (\a -> a.type_ /= "&") args then
@@ -232,7 +233,7 @@ exactBodies allArities file =
 printDecl :: PrinterContext -> PhpDecl -> String
 printDecl ctx decl = resolveContinues $ case decl.expression of
   PhpPrivateFunction name args retType stmts ->
-    if containsClosure stmts then
+    if containsClosure stmts && not (Array.any (\a -> a.type_ == "&") args) then
       "// " <> decl.identifier <> "\n"
         <> genNativeCurry ctx (safeFuncName name) args retType stmts
         <> "\n"
@@ -290,7 +291,7 @@ printDecl ctx decl = resolveContinues $ case decl.expression of
       isExact = Set.member (safeName decl.identifier) ctx.exacts
       directUnaryExact = isExact
         && Array.length args == 1
-        && (isScalarPhpType retType || allReturnsNonCallable (map _.name args) stmts)
+        && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
         && not (containsClosure stmts)
       globalTarget =
         if directUnaryExact then safeFuncName name <> exactSuffix

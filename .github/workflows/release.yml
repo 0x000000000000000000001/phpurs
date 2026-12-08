@@ -26,11 +26,11 @@ jobs:
       matrix:
         include:
           - target: linux-amd64
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - target: linux-arm64
             os: ubuntu-24.04-arm
           - target: darwin-arm64
-            os: macos-14
+            os: macos-15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -41,6 +41,11 @@ jobs:
       run:
         working-directory: phpurs/phpurs
     steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
       - name: Resolve version
         id: ver
         run: |
@@ -54,11 +59,6 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout phpurs
-        uses: actions/checkout@v4
-        with:
-          path: phpurs/phpurs
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

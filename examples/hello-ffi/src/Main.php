@@ -4,10 +4,13 @@ declare(strict_types=1);
 namespace Example\HelloFfi;
 
 #[\PhpursExport('empty')]
-const DEFAULT_PROFILE = [
-    'name' => 'phpurs',
-    'version' => 1,
-];
+function emptyProfile(): array
+{
+    return [
+        'name' => 'phpurs',
+        'version' => 1,
+    ];
+}
 
 function formatProfile(object $profile): string
 {

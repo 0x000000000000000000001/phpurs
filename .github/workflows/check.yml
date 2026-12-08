@@ -64,6 +64,41 @@ jobs:
           ref: 2ab830a3edfc67cf51ca978af66de93fd538288f
           path: phpurs/phpurs-arrays
 
+      - name: Checkout phpurs-strings
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/phpurs-strings
+          ref: 8e8ab4724dd77eb29586d9ee7965e6b43850ea0e
+          path: phpurs/phpurs-strings
+
+      - name: Checkout phpurs-integers
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/phpurs-integers
+          ref: 29cf631b89e8827ca9efd44a44ebf7309c81487c
+          path: phpurs/phpurs-integers
+
+      - name: Checkout phpurs-numbers
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/phpurs-numbers
+          ref: b87d17885f98698baafcdbe163ee0630c3fe0175
+          path: phpurs/phpurs-numbers
+
+      - name: Checkout phpurs-record
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/phpurs-record
+          ref: afcc465941d24489fe6a17061c1044e02c271f57
+          path: phpurs/phpurs-record
+
+      - name: Checkout phpurs-lazy
+        uses: actions/checkout@v4
+        with:
+          repository: 0x000000000000000000001/phpurs-lazy
+          ref: cf0a979eb30e945f97e96fdbd9288f02d26794d2
+          path: phpurs/phpurs-lazy
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

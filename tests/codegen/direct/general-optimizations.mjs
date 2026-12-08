@@ -2,7 +2,12 @@
 // curried native FFI arities, multi-arg closure ABI, and lambda shadowing.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const siblingRoot = fileURLToPath(new URL('../../../..', import.meta.url));
+const siblingPhp = (rel) => path.join(siblingRoot, rel).replaceAll('\\', '/');
 import * as S from '../../../output/PureScript.Backend.Optimizer.Syntax/index.js';
 import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
@@ -1209,7 +1214,7 @@ namespace Control\\Monad\\State\\Trans {
   $GLOBALS['Control_Monad_State_Trans_StateT'] = static fn($x) => $x;
 }
 namespace Data\\String\\CodeUnits {
-  $cu = eval('namespace Data\\String\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/CodeUnits.php')));
+  $cu = eval('namespace Data\\String\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-strings/src/Data/String/CodeUnits.php')}')));
   $mixed = "abc\\xC3\\xA9def";
   if (phpurs_cu_char_at($mixed, 2) !== 'c') throw new \\Exception('cu mixed ascii');
   if (phpurs_cu_char_at($mixed, 3) !== "\\xC3\\xA9") throw new \\Exception('cu mixed utf8');
@@ -1226,7 +1231,7 @@ namespace Data\\String\\CodeUnits {
   }
 }
 namespace Data\\Int {
-  $intFfi = eval('namespace Data\\Int; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-integers/src/Data/Int.php')));
+  $intFfi = eval('namespace Data\\Int; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-integers/src/Data/Int.php')}')));
   $cases = [
     ['', null], ['-', null], ['+', null], ['123a', null], [' 1', null],
     ['0', 0], ['-0', 0], ['+42', 42], ['-42', -42], ['007', 7],
@@ -1240,7 +1245,7 @@ namespace Data\\Int {
   }
 }
 namespace Data\\Number {
-  $numFfi = eval('namespace Data\\Number; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-numbers/src/Data/Number.php')));
+  $numFfi = eval('namespace Data\\Number; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-numbers/src/Data/Number.php')}')));
   $cases = [
     ['123.45', 123.45], [' 12.5 ', 12.5], ['.5', 0.5], ['5.', 5.0],
     ['123abc', 123.0], ['1e500', null], ['', null], ['NaN', null], ['Infinity', null],
@@ -1252,14 +1257,14 @@ namespace Data\\Number {
   }
 }
 namespace Record\\Unsafe\\Union {
-  $u = eval('namespace Record\\Unsafe\\Union; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-record/src/Record/Unsafe/Union.php')));
+  $u = eval('namespace Record\\Unsafe\\Union; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-record/src/Record/Unsafe/Union.php')}')));
   $res = ($u['unsafeUnionFn'])((object)['a' => null, '0' => 'left'], (object)['a' => 1, 'b' => 2, '0' => 'right']);
   if (!property_exists($res, 'a') || $res->a !== null || $res->b !== 2 || $res->{'0'} !== 'left') {
     throw new \\Exception('unsafeUnionFn null/numeric parity');
   }
 }
 namespace Data\\Lazy {
-  eval('namespace Data\\Lazy; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-lazy/src/Data/Lazy.php')));
+  eval('namespace Data\\Lazy; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-lazy/src/Data/Lazy.php')}')));
   $ofNull = Phpurs_Lazy::of(null);
   if (!$ofNull->done || $ofNull->force() !== null) throw new \\Exception('Lazy::of(null)');
   $runs = 0;
@@ -1267,7 +1272,7 @@ namespace Data\\Lazy {
   if ($lz->force() !== 99 || $lz->force() !== 99 || $runs !== 1) throw new \\Exception('Lazy memo');
 }
 namespace Data\\Traversable {
-  $t = eval('namespace Data\\Traversable; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-foldable-traversable/src/Data/Traversable.php')));
+  $t = eval('namespace Data\\Traversable; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-foldable-traversable/src/Data/Traversable.php')}')));
   $stPure = static fn($a) => static fn($s) => new \\Data\\Tuple\\Data_Tuple_Tuple($a, $s);
   $stMap = static fn($f, $m) => static fn($s) => (static function($r) use ($f) { return new \\Data\\Tuple\\Data_Tuple_Tuple($f($r->value0), $r->value1); })($m($s));
   $stApply = static fn($mf, $ma) => static fn($s) => (static function($rf) use ($ma) {
@@ -1819,7 +1824,7 @@ namespace Effect\\Exception {
   $GLOBALS['Effect_Exception_throw'] = static fn($msg) => static function() use ($msg) { throw new \\Exception($msg); };
 }
 namespace Data\\String\\CodeUnits {
-  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/CodeUnits.php')));
+  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-strings/src/Data/String/CodeUnits.php')}')));
   function majData_majString_majCodemajUnits_uncons__phpurs_exact($s) {
     $ch = phpurs_cu_char_at($s, 0);
     if ($ch === null) return \\Data\\Maybe\\Data_Maybe_Nothing::$instance;
@@ -1827,7 +1832,7 @@ namespace Data\\String\\CodeUnits {
   }
 }
 namespace Data\\String\\Regex {
-  $rx = eval('namespace Data\\\\String\\\\Regex; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/Regex.php')));
+  $rx = eval('namespace Data\\\\String\\\\Regex; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-strings/src/Data/String/Regex.php')}')));
   $re = (($rx['regexImpl'])(static fn($e) => null, static fn($r) => $r))('[0-9]+', 'g');
   $m = phpurs_regex_match($re, 'a12b345');
   if (!($m instanceof \\Data\\Maybe\\Data_Maybe_Just) || count($m->value0) !== 2) throw new \\Exception('regex match');
@@ -2190,7 +2195,7 @@ namespace Data\\Enum {
   }
 }
 namespace Data\\String\\CodeUnits {
-  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('/Users/0x1/Documents/htdocs/phpurs/phpurs-strings/src/Data/String/CodeUnits.php')));
+  eval('namespace Data\\\\String\\\\CodeUnits; ' . preg_replace('/^<\\?php/', '', file_get_contents('${siblingPhp('phpurs-strings/src/Data/String/CodeUnits.php')}')));
   function majData_majString_majCodemajUnits_uncons__phpurs_exact($s) {
     $ch = phpurs_cu_char_at($s, 0);
     if ($ch === null) return \\Data\\Maybe\\Data_Maybe_Nothing::$instance;

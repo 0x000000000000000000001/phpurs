@@ -336,7 +336,9 @@ extractDecls src toks = go 0 0 false []
         Nothing -> acc
         Just tok -> case tok.kind of
           TokAttr raw | isRootDepth depth inBracketNs ->
-            go (i + 1) depth inBracketNs (Array.snoc pendingAttrs raw) acc
+            go (i + 1) depth inBracketNs
+              (Array.snoc pendingAttrs { raw, span: { start: tok.start, end: tok.end } })
+              acc
           TokIdent kw | String.toLower kw == "declare" && depth == 0 ->
             case findSym toks (i + 1) ";" of
               Just endIdx ->
@@ -375,14 +377,19 @@ extractDecls src toks = go 0 0 false []
             in
               go nextI depth inBracketNs [] (acc { useAliases = Map.union aliases acc.useAliases })
           TokIdent kw | String.toLower kw == "function" && isRootDepth depth inBracketNs ->
-            case parseFunctionDecl src toks (i + 1) pendingAttrs of
+            case parseFunctionDecl src toks (i + 1) (map _.raw pendingAttrs) of
               Just (Tuple nextI decl) ->
                 go nextI depth inBracketNs [] (acc { functions = Array.snoc acc.functions decl })
               Nothing -> go (i + 1) depth inBracketNs [] acc
           TokIdent kw | String.toLower kw == "const" && isRootDepth depth inBracketNs ->
-            case parseConstDecl toks (i + 1) pendingAttrs of
+            case parseConstDecl toks (i + 1) (map _.raw pendingAttrs) of
               Just (Tuple nextI decl) ->
-                go nextI depth inBracketNs [] (acc { consts = Array.snoc acc.consts decl })
+                go nextI depth inBracketNs []
+                  ( acc
+                      { consts = Array.snoc acc.consts decl
+                      , stripSpans = acc.stripSpans <> map _.span pendingAttrs
+                      }
+                  )
               Nothing -> go (i + 1) depth inBracketNs [] acc
           TokSym "{" -> go (i + 1) (depth + 1) inBracketNs [] acc
           TokSym "}" ->

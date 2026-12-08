@@ -57,7 +57,7 @@ collectOptionValues flag args = go 0 []
         Nothing -> acc
 
 phpursVersion :: String
-phpursVersion = "0.1.0"
+phpursVersion = "0.1.1"
 
 usageText :: String
 usageText =

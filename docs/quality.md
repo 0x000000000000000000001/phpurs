@@ -1,6 +1,6 @@
-# Quality record (`v0.1.0`)
+# Quality record (`v0.1.1`)
 
-Verification evidence, benchmark baseline, and test coverage for `phpurs` `v0.1.0`.
+Verification evidence, benchmark baseline, and test coverage for `phpurs` `v0.1.1`.
 
 ## Compiler and codegen test suite
 

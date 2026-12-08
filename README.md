@@ -52,10 +52,10 @@ Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-ls
 
 ```bash
 # Pin a specific version (install.sh verifies SHA-256 automatically)
-curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=0.1.1 sh
 
 # Optional npm package (Node.js host, for npm/Spago workspaces)
-npm install --save-dev --save-exact phpurs@0.1.0
+npm install --save-dev --save-exact phpurs@0.1.1
 
 # Nix flake
 nix run github:0x000000000000000000001/phpurs -- --version
@@ -110,7 +110,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 - **Idiomatic PHP 8 FFI**: write normal `declare(strict_types=1);` PHP functions beside your `.purs` modules—no `$exports`, no manual currying, no `Effect` thunks, automatic `Amp\Cancellation` injection, and recursive `array → Record` adaptation.
 - **Automatic Composer integration**: collects PHP dependencies across libraries into `output/composer.json`, and emits either modular PHP files or a single self-contained `main.bundle.php`.
 - **Zero Node.js, zero `purs`**: ships as a single native binary embedding `mu`, `purescript-backend-optimizer`, and PHP codegen.
-- **Thoroughly tested (`v0.1.0`)**: 106/106 Stable benchmarks, 192+ codegen & FFI tests, 13 golden PHP snapshots, 56 `phpurs-*` library ports, and validated on a 2,711-module production application ([Quality record](docs/quality.md)).
+- **Thoroughly tested (`v0.1.1`)**: 106/106 Stable benchmarks, 193 codegen & FFI tests, 13 golden PHP snapshots, 56 `phpurs-*` library ports, and validated on a 2,711-module production application ([Quality record](docs/quality.md)).
 
 ## Idiomatic PHP FFI
 

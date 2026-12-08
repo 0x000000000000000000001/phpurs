@@ -72,7 +72,7 @@
 
           phpurs = pkgs.mkSpagoDerivation {
             pname = "phpurs";
-            version = "0.1.0";
+            version = "0.1.1";
             src = ./.;
             spagoYaml = ./spago.yaml;
             spagoLock = ./spago.lock;

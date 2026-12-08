@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-08
+
+### Changed
+
+- **Zero-dependency npm package:** moved build-only tools (`esbuild`,
+  `purs-backend-es`) to `devDependencies` and pointed `package.json` `"bin"`
+  directly at the standalone `bin/phpurs.js` executable (cross-platform, zero
+  stderr fallback noise, 0 transitive npm dependencies).
+
 ## [0.1.0] - 2026-12-08
 
 First official public release of `phpurs`, compiling PureScript to typed PHP 8.4+

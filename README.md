@@ -81,16 +81,16 @@ npm ci && PHPURS_JS=1 ./bin/phpurs --help
 
 ## Performance
 
-Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.4 Zend JIT, Node 24 / V8). Full results in [altbak.pub](https://github.com/0x000000000000000000001/altbak.pub).
+Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5 Zend JIT, Node 24 / V8). Full results in [altbak.pub](https://github.com/0x000000000000000000001/altbak.pub).
 
 ### Runtime
 
-**1.7× faster than `purs` JS** and **3× faster than hand-written imperative PHP** across the first 14 core benchmarks *(14 of 106 measured so far)*.
+**Faster than `purs` JS (`0.88×` total, `0.96×` geometric mean)** and **1.47× faster than hand-written imperative PHP** across all 106 benchmarks *(106/106 Stable)*.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-light.svg">
-  <img alt="Runtime comparison (14 core tests): phpurs vs C, JavaScript, and PHP FFI (lower is better)" src="docs/assets/bench-runtime-light.svg">
+  <img alt="Runtime comparison (106 benchmarks): phpurs vs C, JavaScript, and PHP FFI (lower is better)" src="docs/assets/bench-runtime-light.svg">
 </picture>
 
 <picture>
@@ -105,7 +105,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.4 Zend JIT, Node 2
   <img alt="Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg">
 </picture>
 
-<sub>Source table: [PHP core benchmarks (14/106)](https://github.com/0x000000000000000000001/altbak.pub#php) · [Optimization audit](audit/2026-09-08/r10-integrated/report.md)</sub>
+<sub>Source table: [PHP core benchmarks (106/106 Stable)](https://github.com/0x000000000000000000001/altbak.pub#php) · [Optimization audit](audit/2026-09-08/r10-integrated/report.md)</sub>
 
 ## Guides
 

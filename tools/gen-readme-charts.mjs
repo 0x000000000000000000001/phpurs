@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generate dark and light SVG bar charts for phpurs README.md.
-// All numbers come from the official altbak.pub benchmark baselines (14 matched core tests).
+// All numbers come from the official altbak.pub benchmark baselines (106/106 Stable tests).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,59 +53,59 @@ const THEMES = {
 const CHARTS = [
   {
     id: 'bench-runtime',
-    caption: '14/106 tests (WIP)',
+    caption: '106 tests',
     ariaLabel:
-      'Runtime comparison (14 core tests): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
+      'Runtime comparison (106 benchmarks): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'ms',
-    maxVal: 240,
-    ticks: [0, 40, 80, 120, 160, 200, 240],
+    maxVal: 400,
+    ticks: [0, 80, 160, 240, 320, 400],
     rows: [
-      { label: 'C -O3', value: 3.67, color: 'green', bold: false },
-      { label: 'JS FFI', value: 30.54, color: 'lime', bold: false },
-      { label: 'phpurs (WIP)', value: 65.78, color: 'lime', bold: true },
-      { label: 'backend-es', value: 66.89, color: 'yellow', bold: false },
-      { label: 'purs JS', value: 111.88, color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 202.55, color: 'red', bold: false },
+      { label: 'C -O3', value: 23.33, color: 'green', bold: false },
+      { label: 'JS FFI', value: 62.86, color: 'lime', bold: false },
+      { label: 'backend-es', value: 166.18, color: 'lime', bold: false },
+      { label: 'phpurs', value: 220.67, color: 'yellow', bold: true },
+      { label: 'purs JS', value: 250.63, color: 'orange', bold: false },
+      { label: 'PHP FFI (imp.)', value: 324.45, color: 'red', bold: false },
     ],
   },
   {
     id: 'bench-runtime-ratio-c',
-    caption: '14/106 tests (WIP)',
+    caption: '106 tests',
     ariaLabel:
       'Runtime comparison ratio vs C (-O3): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
     title: 'Ratio /C',
     refValue: 1,
     refLabel: '1× C',
-    maxVal: 60,
-    ticks: [0, 10, 20, 30, 40, 50, 60],
+    maxVal: 16,
+    ticks: [0, 2, 4, 6, 8, 10, 12, 14, 16],
     rows: [
       { label: 'C -O3', value: 1.0, display: '1.00x', color: 'green', bold: false },
-      { label: 'JS FFI', value: 8.31, display: '8.31x', color: 'lime', bold: false },
-      { label: 'phpurs (WIP)', value: 17.9, display: '17.90x', color: 'lime', bold: true },
-      { label: 'backend-es', value: 18.2, display: '18.20x', color: 'yellow', bold: false },
-      { label: 'purs JS', value: 30.45, display: '30.45x', color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 55.12, display: '55.12x', color: 'red', bold: false },
+      { label: 'JS FFI', value: 2.69, display: '2.69x', color: 'lime', bold: false },
+      { label: 'backend-es', value: 7.12, display: '7.12x', color: 'lime', bold: false },
+      { label: 'phpurs', value: 9.46, display: '9.46x', color: 'yellow', bold: true },
+      { label: 'purs JS', value: 10.74, display: '10.74x', color: 'orange', bold: false },
+      { label: 'PHP FFI (imp.)', value: 13.91, display: '13.91x', color: 'red', bold: false },
     ],
   },
   {
     id: 'bench-runtime-ratio-js',
-    caption: '14/106 tests (WIP)',
+    caption: '106 tests',
     ariaLabel:
       'Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
     title: 'Ratio /JS',
     refValue: 1,
     refLabel: '1× JS',
-    maxVal: 2.0,
-    ticks: [0, 0.4, 0.8, 1.2, 1.6, 2],
+    maxVal: 1.5,
+    ticks: [0, 0.3, 0.6, 0.9, 1.2, 1.5],
     rows: [
-      { label: 'C -O3', value: 0.033, display: '0.033x', color: 'green', bold: false },
-      { label: 'JS FFI', value: 0.27, display: '0.27x', color: 'lime', bold: false },
-      { label: 'phpurs (WIP)', value: 0.59, display: '0.59x', color: 'lime', bold: true },
-      { label: 'backend-es', value: 0.6, display: '0.60x', color: 'yellow', bold: false },
+      { label: 'C -O3', value: 0.093, display: '0.093x', color: 'green', bold: false },
+      { label: 'JS FFI', value: 0.25, display: '0.25x', color: 'lime', bold: false },
+      { label: 'backend-es', value: 0.66, display: '0.66x', color: 'lime', bold: false },
+      { label: 'phpurs', value: 0.88, display: '0.88x', color: 'yellow', bold: true },
       { label: 'purs JS', value: 1.0, display: '1.00x', color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 1.81, display: '1.81x', color: 'red', bold: false },
+      { label: 'PHP FFI (imp.)', value: 1.29, display: '1.29x', color: 'red', bold: false },
     ],
   },
 ];

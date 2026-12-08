@@ -77,12 +77,16 @@ type PhpDecl =
 foreignValueArity :: Int
 foreignValueArity = -1
 
+-- | Suffix appended to private exact-arity implementation functions.
+exactSuffix :: String
+exactSuffix = "__phpurs_exact"
+
 -- | Arity-table offset for direct exact functions (`PhpUncurriedFunction` and
 -- | closure-free `PhpPrivateFunction`): an entry `-(n) - directExactArityOffset`
 -- | means exact arity `n` at the bare function name (no `__phpurs_exact` suffix)
 -- | with excess-argument splitting at call sites.
 directExactArityOffset :: Int
-directExactArityOffset = 1000
+directExactArityOffset = 0x3e8
 
 type PhpFile =
   { namespace :: Array String

@@ -3,12 +3,12 @@
     "package": "backend-optimizer",
     "repository": "0x000000000000000000001/purescript-backend-optimizer",
     "path": "../../purescript-backend-optimizer",
-    "revision": "bc0038d62cb0c7c7ad287372350759fca56c1e53"
+    "revision": "82e397bb41bd4e6ee8c02c16009fc0ddeadd7471"
   },
   "mu": {
     "package": "mu",
     "repository": "0x000000000000000000001/mu",
     "path": "../../mu",
-    "revision": "7e4a1186bf9bca8355ffb62f7c7960438e5f323a"
+    "revision": "b30ef7114fafd6c39be1f984e203472560ad8952"
   }
 }

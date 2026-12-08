@@ -8,6 +8,7 @@ import Prelude
 import Data.Array as Array
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
+import Phpurs.Printer.RuntimeFfi (ffiHelpers)
 import Phpurs.RuntimeNames as Names
 
 replaceNames :: String -> String
@@ -75,8 +76,8 @@ rootHelpers =
 sharedRuntime :: String
 sharedRuntime = rootHelpers <> curryFallback <> effectHelpers <> referenceHelpers
   <> conversionHelpers
-  <>
-    promiseHelpers
+  <> promiseHelpers
+  <> ffiHelpers
 
 sharedRuntimeFile :: String
 sharedRuntimeFile = "<?php\n\n" <> sharedRuntime

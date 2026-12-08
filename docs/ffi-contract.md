@@ -49,8 +49,25 @@ arguments therefore raises instead of returning a closure.
 
 ## Aff operations
 
-`EffectFnAff` values are replayable: every `then` starts a new operation with
-fresh callbacks. Build one with `phpurs_aff_from_operation`:
+### `EffectFnAff` helpers (`Effect.Aff.Compat`)
+
+`EffectFnAff` values are replayable `($onError, $onSuccess) -> ($cancelError, $onCancelError, $onCancelSuccess)` callables. Use the runtime primitives below (or [idiomatic PHP FFI](ffi-idiomatic.md), which generates these wrappers automatically):
+
+- `\phpurs_aff(callable $operation, ?callable $map = null)` — runs `$operation` on a Revolt Fiber (`\Revolt\EventLoop::queue`, or directly when Revolt is absent), rejects on `\Throwable`, optionally maps the result, enforces one-winner semantics, and passes a `\PhpursCancelToken` if `$operation` accepts a parameter.
+- `\phpurs_aff_sync(callable $operation, ?callable $map = null)` — synchronous variant without queueing a Fiber (for CPU-only throwing code).
+- `\phpurs_aff_callback(callable $start, ?callable $map = null)` — event/callback starter receiving `($resolve, $reject)` and returning an optional cancel cleanup closure `(?$reason) -> void`.
+- `\phpurs_aff_map($aff, callable $map)` — maps the resolved payload of an `EffectFnAff` (applied automatically for `Record`/`Array`/`Any` returns).
+- `\PhpursCancelToken` — cooperative cancellation token with `isCancelled()`, `getReason()`, `throwIfCancelled()`, `onCancel(callable)`, `offCancel(string)`, `cancel($reason = null)`, and `toAmp()` (lazy `\Amp\DeferredCancellation` bridge when `amphp/amp` is installed).
+- `\phpurs_effect(callable $fn)` and `\phpurs_spawn(callable $fn)` — lazy `Effect` thunk wrapper and Revolt background task spawner.
+
+### `Maybe` and `Either` helpers
+
+- `\phpurs_just($value)`, `\phpurs_nothing()`, `\phpurs_from_nullable($value)`, `\phpurs_to_nullable($maybe)` — construct or unwrap `Data.Maybe.Maybe` values (using `\Data\Maybe\Data_Maybe_*` classes when loaded).
+- `\phpurs_left($error)`, `\phpurs_right($value)` — construct `Data.Either.Either` values.
+
+### Legacy Promise/thenable helpers
+
+`phpurs_aff_from_operation` builds a replayable `PhpursThenable` (consumed through `then`):
 
 ```php
 $aff = \phpurs_aff_from_operation(function($resolve, $reject) {
@@ -65,9 +82,12 @@ operations that cannot be interrupted. A failing operation calls `$reject`
 with the error value. Synchronous PHP work still occupies the thread: these
 helpers do not make blocking I/O asynchronous.
 
-## `$exports`
+## Idiomatic PHP files and `$exports`
 
-An inline FFI fragment returns an array from `$exports`. Each `foreign import`
+Two FFI file styles are supported:
+
+1. **Idiomatic PHP files** (ordinary top-level `function`/`const` declarations without `$exports[...]` or top-level `return`, with optional `declare(strict_types=1);`, `namespace`, `use` imports, and `#[PhpursExport('name')]`) — see [Writing Idiomatic PHP FFI](ffi-idiomatic.md).
+2. **Legacy `$exports` fragments** — an inline FFI fragment returns an array from `$exports`. Each `foreign import`
 must have a key with the same name; values are callables or constants allowed
 by the foreign type. The compiler validates the fragment before emission: a callable literal with
 more parameters than the flattened foreign signature and

@@ -45,10 +45,9 @@ import Phpurs.NativeCallbacks (Callbacks)
 import Phpurs.NullableConstructors as Nullable
 import Phpurs.OrdSpec as OrdSpec
 import Phpurs.PartialBindings as PartialBindings
-import Phpurs.PhpAst (PhpExpr(..), PhpFile, directExactArityOffset)
-import Phpurs.Printer.Context (exactSuffix)
-import Phpurs.Printer.Names (safeFuncName, safeName)
-import Phpurs.Printer.Support (containsClosure)
+import Phpurs.PhpAst (PhpExpr(..), PhpFile, directExactArityOffset, exactSuffix)
+import Phpurs.PhpAst.Names (safeFuncName, safeName)
+import Phpurs.PhpAst.Traversal (containsClosure)
 import Phpurs.ReturnUnbox as ReturnUnbox
 import Phpurs.Simplify as Simplify
 import Phpurs.StateFusion as StateFusion

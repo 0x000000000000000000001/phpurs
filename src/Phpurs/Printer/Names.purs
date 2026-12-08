@@ -3,8 +3,7 @@ module Phpurs.Printer.Names
   ( globalIdentifier
   , nativeName
   , printGlobal
-  , safeFuncName
-  , safeName
+  , module AstNames
   ) where
 
 import Prelude
@@ -12,19 +11,10 @@ import Prelude
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.String (joinWith, replaceAll, Pattern(..), Replacement(..))
+import Data.String (joinWith)
 import Phpurs.PhpAst (foreignValueArity)
-
-foreign import safeNameImpl :: String -> String
-foreign import safeFuncNameImpl :: String -> String
-
-safeName :: String -> String
-safeName = safeNameImpl
-  <<< replaceAll (Pattern "'") (Replacement "__prime__")
-
-safeFuncName :: String -> String
-safeFuncName = safeFuncNameImpl
-  <<< replaceAll (Pattern "'") (Replacement "__prime__")
+import Phpurs.PhpAst.Names (safeFuncName, safeName)
+import Phpurs.PhpAst.Names (safeFuncName, safeName) as AstNames
 
 globalIdentifier :: Maybe (Array String) -> String -> String
 globalIdentifier moduleName ident = case moduleName of

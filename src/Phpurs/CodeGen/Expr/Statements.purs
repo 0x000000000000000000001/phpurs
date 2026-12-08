@@ -18,6 +18,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Bindings (extractUncurriedAbs)
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
@@ -141,7 +142,7 @@ tryTranslateUnconsLet translate ctx nextId ident level val body
               [ PhpIf
                   ( PhpBinOp "<"
                       (PhpNamedCall "\\ord" [ PhpArrayIndex (PhpVar sVar) (PhpInt 0) ])
-                      (PhpInt 128)
+                      (PhpInt Budget.asciiLimit)
                   )
                   [ PhpAssign hVar (PhpArrayIndex (PhpVar sVar) (PhpInt 0))
                   , PhpAssign tVar (PhpNamedCall "\\substr" [ PhpVar sVar, PhpInt 1 ])
@@ -262,7 +263,7 @@ tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
           }
         resBody = translate nextCtx (uid + 1) body
         inAscii = PhpBinOp "&&" (PhpBinOp ">=" (PhpVar cVar) (PhpInt 0))
-          (PhpBinOp "<" (PhpVar cVar) (PhpInt 128))
+          (PhpBinOp "<" (PhpVar cVar) (PhpInt Budget.asciiLimit))
         decodeStmt = PhpIf inAscii
           [ PhpAssign chVar (PhpNamedCall "\\chr" [ PhpVar cVar ]) ]
           [ PhpAssign fbVar

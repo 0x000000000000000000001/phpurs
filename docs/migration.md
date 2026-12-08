@@ -1,0 +1,66 @@
+# Migration guide
+
+This guide covers moving an existing PureScript JavaScript project (or legacy `$exports[...]` PHP FFI modules) to `phpurs`.
+
+## From a PureScript JavaScript project
+
+### 1. Keep your PureScript modules intact
+
+Pure PureScript modules (`Data.*`, domain types, `Run`, `Halogen` server-side logic, typeclasses, records, variants) compile directly with `phpurs`. You do not need to fork your `.purs` code unless a module imports Node.js-specific APIs.
+
+### 2. Map JavaScript-FFI dependencies to `phpurs-*` ports
+
+Packages in the PureScript registry that ship `.js` foreign files (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `refs`, `exceptions`, `datetime`, `numbers`, `integers`, `foldable-traversable`, `simple-json`, …) require their corresponding `phpurs-*` port in `workspace.extraPackages` of your `spago.yaml`:
+
+```yaml
+workspace:
+  packageSet:
+    registry: 77.10.1
+  extraPackages:
+    prelude:
+      git: https://github.com/0x000000000000000000001/phpurs-prelude.git
+      ref: main
+    effect:
+      git: https://github.com/0x000000000000000000001/phpurs-effect.git
+      ref: main
+    aff:
+      git: https://github.com/0x000000000000000000001/phpurs-aff.git
+      ref: main
+```
+
+If you maintain both JS and PHP targets in the same repository, keep a dedicated `spago.php.yaml` alongside `spago.js.yaml` (or swap symlinks) so both targets share the exact same `src/` tree.
+
+### 3. Add `.php` companions next to your own `.js` FFI files
+
+Place `<Module>.php` right beside `<Module>.purs` and `<Module>.js`. Both targets coexist cleanly in the same folder:
+
+- `src/Util/Crypto/Hash.purs` — shared PureScript signatures
+- `src/Util/Crypto/Hash.js` — Node.js / browser implementation
+- `src/Util/Crypto/Hash.php` — idiomatic PHP 8 implementation
+
+Use the same `foreign import` signatures on both targets. For async operations, `Effect.Aff.Compat.EffectFnAff` maps to JavaScript callbacks on JS and to native Revolt Fibers (`\phpurs_aff`) on PHP — see [Writing Idiomatic PHP FFI](ffi-idiomatic.md).
+
+### 4. Wire Composer dependencies
+
+Add any PHP SDKs (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`, `aws/aws-sdk-php`, `symfony/uid`, …) to your project's `composer.json` alongside `"phpurs/lib-deps": "@dev"` pointing at the generated `output/` path repository:
+
+```bash
+phpurs --main Main --autoload-path vendor/autoload.php
+composer install
+php output/Main/main.mod.php
+```
+
+## From legacy `$exports[...]` PHP FFI to idiomatic PHP
+
+Legacy `$exports[...]` fragments remain **100% supported**, so you can migrate incrementally one file at a time:
+
+| Before (legacy `$exports`) | After (idiomatic PHP 8) |
+| --- | --- |
+| `$exports['add'] = static fn($a) => static fn($b) => $a + $b;` | `function add(int $a, int $b): int { return $a + $b; }` |
+| `$exports['log'] = static fn($s) => static function () use ($s) { echo $s; };` | `function log(string $s): void { echo $s; }` |
+| Manual `$runAsync` / `$onError` / `$onSuccess` / canceler closures | Ordinary PHP function returning a value or throwing `\Throwable` (optional `Amp\Cancellation $cancel` as 1st param) |
+| Manual `(object) ['a' => 1, 'b' => (object) [...]]` casts | Plain PHP associative arrays `['a' => 1, 'b' => [...]]` (converted recursively by `phpurs_record`) |
+| `$exports['empty'] = [];` | `#[\PhpursExport('empty')] const EMPTY_MAP = [];` |
+| Inline helper closures `use ($helper)` | Ordinary PHP helper functions and `use` imports in a valid `namespace` with `declare(strict_types=1);` |
+
+Once converted, every `.php` FFI file is valid standalone PHP 8 that can be linted with `php -l`, analyzed with PHPStan/Psalm, and unit-tested directly without any `$exports` test harness.

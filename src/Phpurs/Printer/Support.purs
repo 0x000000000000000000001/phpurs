@@ -2,7 +2,7 @@
 -- | switch recognition. Nothing here prints a child expression.
 module Phpurs.Printer.Support
   ( allReturnsNonCallable
-  , containsClosure
+  , module AstClosure
   , extractSwitch
   , flattenCalls
   , flattenUnaryCalls
@@ -28,7 +28,8 @@ import Data.String (joinWith, replaceAll, Pattern(..), Replacement(..), take, dr
 import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..), directExactArityOffset, foreignValueArity)
-import Phpurs.PhpAst.Traversal (children, mapBlocks)
+import Phpurs.PhpAst.Traversal (mapBlocks)
+import Phpurs.PhpAst.Traversal (containsClosure) as AstClosure
 import Phpurs.Printer.Names (globalIdentifier, nativeName, printGlobal, safeName)
 
 isScalarPhpType :: String -> Boolean
@@ -36,14 +37,6 @@ isScalarPhpType ty = ty == "int" || ty == "float" || ty == "string" || ty == "bo
 
 isNonCallablePhpType :: String -> Boolean
 isNonCallablePhpType ty = isScalarPhpType ty || ty == "!noncallable"
-
-containsClosure :: Array PhpExpr -> Boolean
-containsClosure = Array.any go
-  where
-  go expr = case expr of
-    PhpFunction _ _ _ _ -> true
-    PhpCompactFunction _ _ _ _ -> true
-    _ -> Array.any go (children expr)
 
 -- | True when every `return` statement in `stmts` provably yields a PHP value
 -- | that is not callable (scalar, ADT instance, record, array, null). Used to

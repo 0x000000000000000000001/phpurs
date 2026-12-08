@@ -2,6 +2,7 @@
 -- | belong to the passes; choose explicitly whether to enter nested functions.
 module Phpurs.PhpAst.Traversal
   ( children
+  , containsClosure
   , localChildren
   , mapChildren
   , mapBranches
@@ -26,6 +27,15 @@ children = childrenWithScope AllScopes
 -- | closures and module-level assignments are opaque to this traversal.
 localChildren :: PhpExpr -> Array PhpExpr
 localChildren = childrenWithScope LocalScope
+
+-- | True when any statement/expression subtree contains a PHP closure.
+containsClosure :: Array PhpExpr -> Boolean
+containsClosure = Array.any go
+  where
+  go expr = case expr of
+    PhpFunction _ _ _ _ -> true
+    PhpCompactFunction _ _ _ _ -> true
+    _ -> Array.any go (children expr)
 
 -- Keep this match exhaustive so new AST forms require a traversal decision.
 childrenWithScope :: ChildScope -> PhpExpr -> Array PhpExpr

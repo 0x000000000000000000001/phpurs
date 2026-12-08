@@ -11,6 +11,7 @@ import Data.Map as Map
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String (joinWith, Pattern(..), indexOf)
+import Data.String.CodeUnits as CU
 import Data.Maybe (Maybe(..), fromMaybe, isNothing)
 import Data.Array (filter, length, mapWithIndex)
 import Data.Array as Array
@@ -358,6 +359,39 @@ stripObjectOnlyByRef decls =
         }
     _ -> d
 
+splitForeignPreamble :: String -> { preamble :: Maybe String, body :: String }
+splitForeignPreamble ffiString =
+  let
+    pLen = CU.length RuntimeNames.ffiPreambleMarker
+  in
+    if CU.take pLen ffiString /= RuntimeNames.ffiPreambleMarker then
+      { preamble: Nothing, body: ffiString }
+    else
+      let
+        rest = CU.drop pLen ffiString
+      in
+        case indexOf (Pattern RuntimeNames.ffiBodyMarker) rest of
+          Nothing -> { preamble: Nothing, body: ffiString }
+          Just idx ->
+            { preamble: Just (CU.take idx rest)
+            , body: CU.drop (idx + CU.length RuntimeNames.ffiBodyMarker) rest
+            }
+
+usesRuntimeHelpers :: String -> Boolean
+usesRuntimeHelpers text =
+  let
+    mentions token = not (isNothing (indexOf (Pattern token) text))
+  in
+    mentions "phpurs_"
+      || mentions RuntimeNames.cancelTokenClass
+      || mentions "PhpursThenable"
+      || mentions "PhpursExport"
+
+isCompactLoop :: PhpDecl -> Boolean
+isCompactLoop d = case d.expression of
+  PhpCompactLoop _ _ _ _ -> true
+  _ -> false
+
 -- | Assemble a complete PHP module: namespace/imports, runtime, FFI, data
 -- | declarations and bindings. Bundle mode uses a bracketed namespace.
 printPhpFile :: Boolean -> String -> Map String Int -> PhpFile -> String
@@ -365,49 +399,26 @@ printPhpFile isBundle ffiString allArities file =
   let
     ns = joinWith "\\" file.namespace
     importsToRequire = filter
-      ( \i ->
-          let
-            m = joinWith "." i
-          in
-            m /= "Prim" && isNothing (indexOf (Pattern "Prim.") m)
-      )
+      (\i -> let m = joinWith "." i in m /= "Prim" && isNothing (indexOf (Pattern "Prim.") m))
       file.imports
     imps =
       if isBundle then ""
       else joinWith "\n" $ map
         (\i -> "require_once __DIR__ . '/../" <> joinWith "." i <> "/index.php';")
         importsToRequire
-    debugImps = "// ALL IMPORTS: " <> joinWith ", " (map (\i -> joinWith "." i) file.imports)
-      <> "\n"
-      <> "// TO REQUIRE: "
-      <> joinWith ", " (map (\i -> joinWith "." i) importsToRequire)
+    debugImps = "// ALL IMPORTS: " <> joinWith ", " (map (joinWith ".") file.imports)
+      <> "\n// TO REQUIRE: "
+      <> joinWith ", " (map (joinWith ".") importsToRequire)
       <> "\n"
     compactRuntime =
-      if
-        Array.any
-          ( \d -> case d.expression of
-              PhpCompactLoop _ _ _ _ -> true
-              _ -> false
-          )
-          file.decls then "interface Phpurs_InternalCallable {}\n"
+      if Array.any isCompactLoop file.decls then "interface Phpurs_InternalCallable {}\n"
       else ""
     rawDeclsStr = compactRuntime <> joinWith "\n" file.rawDecls
     ctx = { arities: allArities, exacts: exactBodies allArities file }
     decls = joinWith "\n" $ map (printDecl ctx) (stripObjectOnlyByRef file.decls)
-    body = ffiString <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls
-    mentions token = not (isNothing (indexOf (Pattern token) body))
-    usesHelpers =
-      mentions RuntimeNames.curryFallback
-        || mentions RuntimeNames.executeEffect
-        || mentions RuntimeNames.refNew
-        || mentions RuntimeNames.refRead
-        || mentions RuntimeNames.refWrite
-        || mentions RuntimeNames.value
-        || mentions RuntimeNames.record
-        || mentions RuntimeNames.promise
-        || mentions RuntimeNames.promiseMap
-        ||
-          mentions RuntimeNames.effectMap
+    split = splitForeignPreamble ffiString
+    body = split.body <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls
+    usesHelpers = usesRuntimeHelpers (ffiString <> "\n" <> body)
     runtimeRequire =
       if isBundle || not usesHelpers then ""
       else "if (!\\function_exists('" <> RuntimeNames.curryFallback <> "') || !\\function_exists('"
@@ -421,13 +432,35 @@ printPhpFile isBundle ffiString allArities file =
         <> "') || !\\function_exists('"
         <> RuntimeNames.promise
         <> "')) require_once __DIR__ . '/../runtime.php';\n"
-    dataPreamble = if mentions "Phpurs_Data" then Runtime.dataClasses else ""
-    prefix =
-      if isBundle then "namespace " <> ns <> " {\n" else "<?php\n\nnamespace " <> ns <> ";\n\n"
-    suffix = if isBundle then "\n}\n" else "\n"
-  in
-    prefix <> debugImps <> runtimeRequire <> imps <> "\n\n" <> dataPreamble <> "\n$GLOBALS['"
-      <> safeName "Prim_undefined"
+    dataPreamble =
+      if not (isNothing (indexOf (Pattern "Phpurs_Data") body)) then Runtime.dataClasses else ""
+    primUndef = "\n$GLOBALS['" <> safeName "Prim_undefined"
       <> "'] = function() { throw new \\Exception(\"undefined\"); };\n"
-      <> body
-      <> suffix
+  in
+    case split.preamble of
+      Just ffiPreamble ->
+        let
+          lead =
+            if isBundle then ""
+            else
+              let
+                reqBlock = runtimeRequire <> imps
+              in
+                "<?php\n\n" <>
+                  if reqBlock == "" then "" else "namespace {\n" <> reqBlock <> "\n}\n\n"
+        in
+          lead <> ffiPreamble <> "\n\nnamespace " <> ns <> " {\n" <> debugImps <> "\n"
+            <> dataPreamble
+            <> primUndef
+            <> body
+            <> "\n}\n"
+      Nothing ->
+        let
+          prefix =
+            if isBundle then "namespace " <> ns <> " {\n"
+            else "<?php\n\nnamespace " <> ns <> ";\n\n"
+          suffix = if isBundle then "\n}\n" else "\n"
+        in
+          prefix <> debugImps <> runtimeRequire <> imps <> "\n\n" <> dataPreamble <> primUndef
+            <> body
+            <> suffix

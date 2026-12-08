@@ -12,6 +12,7 @@ import Prelude
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -113,23 +114,24 @@ isExactFloat64Factor e = case intAbsBound e of
 intAbsBound :: PhpExpr -> Maybe Int
 intAbsBound = case _ of
   PhpInt k
-    | k >= -4194304 && k <= 4194304 -> Just (if k < 0 then -k else k)
+    | k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
+        Just (if k < 0 then -k else k)
   PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> intAbsBound inner
   PhpBinOp "%" _ (PhpInt k)
-    | k /= 0 && k >= -4194304 && k <= 4194304 ->
+    | k /= 0 && k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
         Just ((if k < 0 then -k else k) - 1)
   PhpBinOp "&" _ (PhpInt m)
-    | m >= 0 && m <= 4194304 -> Just m
+    | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
   PhpBinOp "&" (PhpInt m) _
-    | m >= 0 && m <= 4194304 -> Just m
+    | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
   PhpBinOp "+" a b -> do
     ba <- intAbsBound a
     bb <- intAbsBound b
-    if ba + bb <= 4194304 then Just (ba + bb) else Nothing
+    if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
   PhpBinOp "-" a b -> do
     ba <- intAbsBound a
     bb <- intAbsBound b
-    if ba + bb <= 4194304 then Just (ba + bb) else Nothing
+    if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
   PhpUnaryOp "-" a -> intAbsBound a
   _ -> Nothing
 

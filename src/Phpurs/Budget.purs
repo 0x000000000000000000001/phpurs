@@ -2,7 +2,8 @@
 -- | not performance tuning knobs; change them with a boundary test and a decision
 -- | in `docs/decisions/`. Initial capacities do not limit admitted source programs.
 module Phpurs.Budget
-  ( attempts
+  ( asciiLimit
+  , attempts
   , boundedDepth
   , compactBodyNodes
   , compactCaptures
@@ -21,12 +22,14 @@ module Phpurs.Budget
   , inlineBody
   , inlineCaller
   , inputNodes
+  , int32SafeMulBound
   , levelBound
   , moduleBindings
   , proofNodes
   , regionDataDecls
   , regionNodes
   , scanNodes
+  , simplifyDepth
   , sizeDepth
   , sizeWidth
   , stateFuel
@@ -151,3 +154,15 @@ levelBound = 8192
 -- | Initial capacity of the per-module Mu type memo; it grows as needed.
 typeMemoCapacity :: Int
 typeMemoCapacity = 256
+
+-- | Exclusive upper bound of 7-bit ASCII byte values for UTF-8 fast paths.
+asciiLimit :: Int
+asciiLimit = 128
+
+-- | Safe absolute factor bound (`2^22`) whose product stays exact in IEEE-754 float64.
+int32SafeMulBound :: Int
+int32SafeMulBound = 4194304
+
+-- | Maximum simplification recursion depth per binding in `Phpurs.Simplify`.
+simplifyDepth :: Int
+simplifyDepth = 64

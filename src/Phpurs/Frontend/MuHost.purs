@@ -8,6 +8,7 @@ module Phpurs.Frontend.MuHost
   , readTextFile
   , readTextFilesPar
   , writeTextFile
+  , mkdirAll
   , readPackEntries
   , writePackEntries
   , parMap

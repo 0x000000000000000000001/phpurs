@@ -21,6 +21,7 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Traversal (children, mapChildren)
 import Phpurs.Printer.Context (exactSuffix)
@@ -136,7 +137,7 @@ matchUnconsLoop param stmts = case A.uncons stmts of
                 { head: PhpIf
                     ( PhpBinOp "<"
                         (PhpNamedCall "\\ord" [ PhpArrayIndex (PhpVar sOrd) (PhpInt 0) ])
-                        (PhpInt 128)
+                        (PhpInt asciiBound)
                     )
                     [ PhpAssign hVar (PhpArrayIndex (PhpVar sH) (PhpInt 0))
                     , PhpAssign tVar (PhpNamedCall "\\substr" [ PhpVar sT, PhpInt 1 ])
@@ -144,7 +145,7 @@ matchUnconsLoop param stmts = case A.uncons stmts of
                     _fallbackStmts
                 , tail: bodyStmts
                 }
-                | sOrd == sVar && sH == sVar && sT == sVar ->
+                | asciiBound == Budget.asciiLimit && sOrd == sVar && sH == sVar && sT == sVar ->
                     Just { sVar, resVar, hVar, tVar, nothingStmts, bodyStmts, afterIf }
               _ -> Nothing
           _ -> Nothing

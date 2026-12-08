@@ -14,6 +14,15 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Types (exprTypeToPhpType)
+import Phpurs.GenNativeForeign.Idiomatic
+  ( ForeignSignature
+  , adaptReturn
+  , applyConversion
+  , conversionFor
+  , flattenFuncType
+  , genIdiomaticForeign
+  )
+import Phpurs.GenNativeForeign.PhpScan (isIdiomaticPhp, parseIdiomaticPhp)
 import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
@@ -21,8 +30,6 @@ import Phpurs.Printer (printExpr, safeFuncName, safeName)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName(..))
 
 type ForeignModule = { arities :: Map String Int, code :: String, errors :: Array String }
-
-type ForeignSignature = { args :: Array ExprType, ret :: ExprType }
 
 -- | The export key and native function name have different PHP escaping rules.
 -- | A missing FFI base means the wrapper has no export table to capture.
@@ -41,7 +48,13 @@ type ForeignBinding =
 genForeignModule
   :: { moduleName :: ModuleName, bindings :: Map Ident (Maybe ExprType), source :: String }
   -> ForeignModule
-genForeignModule { moduleName: ModuleName name, bindings, source } =
+genForeignModule args@{ moduleName: ModuleName name, bindings, source } =
+  if String.trim source /= "" && isIdiomaticPhp source then
+    genIdiomaticForeign { moduleName: args.moduleName, bindings, parsed: parseIdiomaticPhp source }
+  else genLegacyForeignModule name bindings source
+
+genLegacyForeignModule :: String -> Map Ident (Maybe ExprType) -> String -> ForeignModule
+genLegacyForeignModule name bindings source =
   let
     phpModName = String.replaceAll (Pattern ".") (Replacement "_") name
     ffiBase = "$ffi_" <> phpModName
@@ -112,60 +125,6 @@ genForeignModule { moduleName: ModuleName name, bindings, source } =
         )
     , code
     }
-
--- | Boundary adaptation derived from the foreign import type. `Any` and
--- | records need a structural conversion because PureScript records are
--- | stdClass values; `Foreign` and `Object` are accepted as plain arrays by
--- | the runtime, so they stay untouched.
-data Conversion
-  = ConvertDirect String
-  | ConvertEffect Conversion
-  | ConvertPromise Conversion
-
-conversionFor :: ExprType -> Maybe Conversion
-conversionFor ty = case stripForAll ty of
-  Any -> Just (ConvertDirect RuntimeNames.value)
-  Record _ -> Just (ConvertDirect RuntimeNames.record)
-  Array inner -> case conversionFor inner of
-    Just (ConvertDirect _) -> Just (ConvertDirect RuntimeNames.value)
-    _ -> Nothing
-  ADT _ fqn [ inner ]
-    | fqn == [ "Effect", "Effect" ] -> ConvertEffect <$> conversionFor inner
-    | fqn == [ "Promise", "Internal", "Promise" ] -> ConvertPromise <$> conversionFor inner
-  _ -> Nothing
-
-applyConversion :: Conversion -> String -> String
-applyConversion conversion expr = case conversion of
-  ConvertDirect helper -> "\\" <> helper <> "(" <> expr <> ")"
-  ConvertEffect inner -> "\\" <> RuntimeNames.effectMap <> "(" <> expr <> ", "
-    <> conversionCallable inner
-    <> ")"
-  ConvertPromise inner -> "\\" <> RuntimeNames.promiseMap <> "(" <> expr <> ", "
-    <> conversionCallable inner
-    <> ")"
-
-conversionCallable :: Conversion -> String
-conversionCallable conversion = case conversion of
-  ConvertDirect helper -> "'" <> helper <> "'"
-  _ -> "function($__value) { return " <> applyConversion conversion "$__value" <> "; }"
-
-adaptReturn :: ExprType -> String -> String
-adaptReturn ty expr = case conversionFor ty of
-  Just conversion -> applyConversion conversion expr
-  Nothing -> expr
-
-stripForAll :: ExprType -> ExprType
-stripForAll (ForAll _ t) = stripForAll t
-stripForAll t = t
-
-flattenFuncType :: ExprType -> ForeignSignature
-flattenFuncType ty = case stripForAll ty of
-  Func args ret ->
-    let
-      inner = flattenFuncType ret
-    in
-      { args: args <> inner.args, ret: inner.ret }
-  other -> { args: [], ret: other }
 
 -- | Check fragment syntax and statically known arities before emission.
 -- | Missing keys are diagnosed only when their generated wrappers are used. Conditional

@@ -1,4 +1,4 @@
-package Phpurs_Printer_Names
+package Phpurs_PhpAst_Names
 
 import "strings"
 

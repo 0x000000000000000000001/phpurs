@@ -24,6 +24,7 @@ import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.ArrayLoops (translateArrayLoopCall)
@@ -168,7 +169,9 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
                 <>
                   [ PhpAssign b0Var (PhpNamedCall "\\ord" [ PhpArrayIndex bindArg.ref (PhpInt 0) ])
                   ]
-            , expr: PhpTernary (PhpBinOp "<" (PhpVar b0Var) (PhpInt 128)) (PhpVar b0Var) fallback
+            , expr: PhpTernary (PhpBinOp "<" (PhpVar b0Var) (PhpInt Budget.asciiLimit))
+                (PhpVar b0Var)
+                fallback
             , nextId: bindArg.nextId + 1
             }
       "Data.Enum", "fromCharCode", [ arg ] ->
@@ -177,7 +180,7 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
           bindArg = bindSimple resArg.nextId "__cc_" resArg.expr
           inAscii = PhpBinOp "&&"
             (PhpBinOp ">=" bindArg.ref (PhpInt 0))
-            (PhpBinOp "<" bindArg.ref (PhpInt 128))
+            (PhpBinOp "<" bindArg.ref (PhpInt Budget.asciiLimit))
           fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_frommajCharmajCode__phpurs_exact"
             [ bindArg.ref ]
         in
@@ -192,7 +195,7 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
           bindArg = bindSimple resArg.nextId "__cc_" resArg.expr
           inAscii = PhpBinOp "&&"
             (PhpBinOp ">=" bindArg.ref (PhpInt 0))
-            (PhpBinOp "<" bindArg.ref (PhpInt 128))
+            (PhpBinOp "<" bindArg.ref (PhpInt Budget.asciiLimit))
           justAscii = PhpNew "\\Data\\Maybe\\Data_Maybe_Just"
             [ PhpNamedCall "\\chr" [ bindArg.ref ] ]
           fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_charmajTomajEnum__phpurs_exact"
@@ -556,7 +559,7 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
                     ( PhpTernary
                         ( PhpBinOp "<"
                             (PhpNamedCall "\\ord" [ PhpArrayIndex bs.ref (PhpInt 0) ])
-                            (PhpInt 128)
+                            (PhpInt Budget.asciiLimit)
                         )
                         asciiJust
                         fallback

@@ -23,6 +23,7 @@ import Data.Set as Set
 import Data.String.CodeUnits as SCU
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
@@ -55,7 +56,9 @@ optimize mod = go 3 mod
       nextBindings = map
         ( \g -> g
             { bindings = map
-                (\(Tuple ident expr) -> Tuple ident (flattenTopAbs (simplify ctx 64 expr)))
+                ( \(Tuple ident expr) -> Tuple ident
+                    (flattenTopAbs (simplify ctx Budget.simplifyDepth expr))
+                )
                 g.bindings
             }
         )

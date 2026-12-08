@@ -1,0 +1,177 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version to build and smoke-test (for example 0.1.0)
+        type: string
+        required: true
+      publish_github_release:
+        description: Create a draft GitHub Release for tag v<version>
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            os: ubuntu-latest
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+          - target: darwin-arm64
+            os: macos-14
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: phpurs/phpurs
+    steps:
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          else
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phpurs/phpurs/package-lock.json
+
+      - name: Verify version matches package.json
+        run: |
+          pkg_ver="$(node -p "require('./package.json').version")"
+          test "$pkg_ver" = "${{ steps.ver.outputs.version }}"
+
+      - name: Checkout pinned PBO and mu from toolchain.json
+        run: |
+          pbo_rev="$(node -p "require('./tools/toolchain.json').pbo.revision")"
+          mu_rev="$(node -p "require('./tools/toolchain.json').mu.revision")"
+          git clone --depth 1 https://github.com/0x000000000000000000001/purescript-backend-optimizer.git ../../purescript-backend-optimizer
+          git -C ../../purescript-backend-optimizer fetch --depth 1 origin "$pbo_rev"
+          git -C ../../purescript-backend-optimizer checkout -q FETCH_HEAD
+          git clone --depth 1 https://github.com/0x000000000000000000001/mu.git ../../mu
+          git -C ../../mu fetch --depth 1 origin "$mu_rev"
+          git -C ../../mu checkout -q FETCH_HEAD
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '^1.24.0'
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+
+      - name: Install gopurs native binary and support libraries
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/gopurs/main/install.sh | GOPURS_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          git clone --depth 1 https://github.com/0x000000000000000000001/gopurs.git "$RUNNER_TEMP/gopurs-src"
+          node tools/fetch-native-deps.mjs \
+            --manifest "$RUNNER_TEMP/gopurs-src/bootstrap-sources.json" \
+            --dest "$RUNNER_TEMP/gopurs-libs"
+
+      - name: Populate Spago dependencies
+        run: |
+          npm ci
+          npx spago fetch
+
+      - name: Build native binary (${{ matrix.target }})
+        env:
+          GOPURS_BIN: ${{ runner.temp }}/bin/gopurs
+          GOPURS_LIBRARY_ROOT: ${{ runner.temp }}/gopurs-libs
+          PHPURS_GOPROXY: https://proxy.golang.org,direct
+        run: |
+          mkdir -p dist
+          asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          bash tools/build-native.sh --target "${{ matrix.target }}" --output "dist/${asset}"
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${asset}" > "${asset}-SHA256SUMS"
+            else
+              shasum -a 256 "${asset}" > "${asset}-SHA256SUMS"
+            fi
+          )
+
+      - name: Smoke test native binary on PHP 8.5 (${{ matrix.target }})
+        run: |
+          asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          node tools/release-smoke.mjs --bin "dist/${asset}"
+
+      - name: Attest build provenance
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}
+            phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}-SHA256SUMS
+
+      - name: Upload release asset (${{ matrix.target }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: phpurs/phpurs/dist/*
+
+  publish-draft:
+    needs: build-native
+    if: github.event_name == 'push' || inputs.publish_github_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="${{ inputs.version }}"
+            TAG="v${VER#v}"
+          fi
+          gh release create "$TAG" dist/* \
+            --draft \
+            --title "phpurs ${TAG}" \
+            --generate-notes

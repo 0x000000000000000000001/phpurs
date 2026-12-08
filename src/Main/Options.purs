@@ -2,6 +2,7 @@
 module Main.Options
   ( Options
   , parseOptions
+  , phpursVersion
   , usageText
   ) where
 
@@ -55,37 +56,51 @@ collectOptionValues flag args = go 0 []
           Nothing -> go (i + 1) acc
         Nothing -> acc
 
+phpursVersion :: String
+phpursVersion = "0.1.0"
+
 usageText :: String
 usageText =
-  """phpurs — Autonomous PureScript-to-PHP compiler (embedded mu + PBO)
-
-Usage:
-  phpurs [options]
-
-Options:
-  --main <Module>           Entry module name (default: Main)
-  --output <dir>            Output / cache directory (default: output)
-  --ffi <dir>               Additional PHP FFI search directory
-  --bundle                  Also emit a single-file bundle.php
-  --bundle-only             Emit only bundle.php without modular PHP files
-  --autoload-path <path>    Composer autoload.php path for generated entrypoints
-  --rewrite-limit <int>     Optimizer rewrite limit (default: 10000)
-  --purmeta-cache-mib <int> PBO purmeta cache budget in MiB
-  --no-cache                Disable optional PHP module cache
-  --profile-build           Write structured build profile JSON
-  --profile-purmeta         Report PBO purmeta cache statistics
-  --spago                   Compile Spago project directly via embedded mu
-  --spago-test              Include test/**/*.purs when compiling a Spago project
-  --spago-package <name>    Select a workspace package from spago.lock
-  --sources <glob>          Compile explicit .purs file(s)/glob via mu (repeatable)
-  --from-corefn             Read pre-generated TAST corefn.json files from --output
-  --emit-tcorefn            Also emit corefn.json files when compiling via mu
-  --force                   Bypass .mu-cache and recompile all modules
-  --strict                  Fail on compiler warnings
-  --censor-codes <csv>      Comma-separated warning codes to silence
-  --json-errors             Emit diagnostics as JSON
-  --verbose                 Print per-module codegen diagnostics
-  -h, --help                Show this help message"""
+  String.joinWith "\n"
+    [ "phpurs " <> phpursVersion <> " — Autonomous PureScript-to-PHP compiler (embedded mu + PBO)"
+    , ""
+    , "Usage:"
+    , "  phpurs [options]              Compile PureScript to PHP 8.4+"
+    , "  phpurs init [dir] [--force]   Create a ready-to-run starter project"
+    , ""
+    , "Quick examples:"
+    , "  phpurs init hello && cd hello && phpurs --main Main && php output/Main/main.mod.php"
+    , "  phpurs --main Main --bundle-only && php output/Main/main.bundle.php"
+    , "  phpurs --main Main --autoload-path vendor/autoload.php"
+    , ""
+    , "Options:"
+    , "  --main <Module>           Entry module name (default: Main)"
+    , "  --output <dir>            Output / cache directory (default: output)"
+    , "  --ffi <dir>               Additional PHP FFI search directory"
+    , "  --bundle                  Also emit a single-file main.bundle.php"
+    , "  --bundle-only             Emit only main.bundle.php without modular PHP files"
+    , "  --autoload-path <path>    Composer autoload.php path for generated entrypoints"
+    , "  --rewrite-limit <int>     Optimizer rewrite limit (default: 10000)"
+    , "  --purmeta-cache-mib <int> PBO purmeta cache budget in MiB"
+    , "  --no-cache                Disable optional PHP module cache"
+    , "  --profile-build           Write structured build profile JSON"
+    , "  --profile-purmeta         Report PBO purmeta cache statistics"
+    , "  --spago                   Compile Spago project directly via embedded mu (auto-enabled)"
+    , "  --spago-test              Include test/**/*.purs when compiling a Spago project"
+    , "  --spago-package <name>    Select a workspace package from spago.lock"
+    , "  --sources <glob>          Compile explicit .purs file(s)/glob via mu (repeatable)"
+    , "  --from-corefn             Read pre-generated TAST corefn.json files from --output"
+    , "  --emit-tcorefn            Also emit corefn.json files when compiling via mu"
+    , "  --force                   Bypass .mu-cache and recompile all modules"
+    , "  --strict                  Fail on compiler warnings"
+    , "  --censor-codes <csv>      Comma-separated warning codes to silence"
+    , "  --json-errors             Emit diagnostics as JSON"
+    , "  --verbose                 Print per-module codegen diagnostics"
+    , "  -v, -V, --version         Print version and exit"
+    , "  -h, --help                Show this help message"
+    , ""
+    , "Docs: https://github.com/0x000000000000000000001/phpurs/blob/main/docs/cli.md"
+    ]
 
 parseOptions :: Array String -> Either String Options
 parseOptions cliArgs = do

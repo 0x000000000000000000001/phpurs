@@ -13,6 +13,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
     env:
       SHELLCHECK_REQUIRED: '1'
     defaults:
@@ -29,35 +33,35 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/purescript-backend-optimizer
-          ref: bc0038d62cb0c7c7ad287372350759fca56c1e53
+          ref: 82e397bb41bd4e6ee8c02c16009fc0ddeadd7471
           path: purescript-backend-optimizer
 
       - name: Checkout pinned mu compiler
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/mu
-          ref: 7e4a1186bf9bca8355ffb62f7c7960438e5f323a
+          ref: b30ef7114fafd6c39be1f984e203472560ad8952
           path: mu
 
       - name: Checkout phpurs-prelude
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-prelude
-          ref: 57f5292e8f108bba68c8e608576d55b59bbc1e0f
+          ref: 6e035c05134ed83232c85fc558f75abbe0517991
           path: phpurs/phpurs-prelude
 
       - name: Checkout phpurs-foldable-traversable
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-foldable-traversable
-          ref: a9a7dc535a9f4a07d7293e8741520dbbd9dc46b6
+          ref: def45f5fae9f906e4acafefb19fd81229d474881
           path: phpurs/phpurs-foldable-traversable
 
       - name: Checkout phpurs-arrays
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-arrays
-          ref: 6f7f72e54c42163b596eecdb6f43e38154e929a9
+          ref: 2ab830a3edfc67cf51ca978af66de93fd538288f
           path: phpurs/phpurs-arrays
 
       - name: Set up Node.js
@@ -67,19 +71,20 @@ jobs:
           cache: npm
           cache-dependency-path: phpurs/phpurs/package-lock.json
 
-      - name: Set up PHP
+      - name: Set up PHP ${{ matrix.php }}
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: ${{ matrix.php }}
           coverage: none
 
       - name: Check pull request title
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.php == '8.4'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node tools/check-commit-msg.mjs "$PR_TITLE"
 
       - name: Install shellcheck
+        if: matrix.php == '8.4'
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
       - name: Cache Spago global state
@@ -94,21 +99,27 @@ jobs:
         run: npm ci
 
       - name: Check toolchain
+        if: matrix.php == '8.4'
         run: npm run check:toolchain
 
       - name: Check formatting
+        if: matrix.php == '8.4'
         run: npm run format:check
 
       - name: Check conventions
+        if: matrix.php == '8.4'
         run: npm run check:conventions
 
       - name: Check source map
+        if: matrix.php == '8.4'
         run: npm run check:source-map
 
       - name: Check docs
+        if: matrix.php == '8.4'
         run: npm run check:docs
 
       - name: Check shell
+        if: matrix.php == '8.4'
         run: npm run check:shell
 
       - name: Build
@@ -117,24 +128,29 @@ jobs:
       - name: Golden
         run: npm run test:golden
 
-      - name: Codegen tests
+      - name: Codegen tests (PHP ${{ matrix.php }})
         run: |
           set -o pipefail
           npm run test:codegen 2>&1 | tee codegen-tests.log
+
+      - name: Smoke test CLI, install.sh, init, idiomatic FFI and examples (PHP ${{ matrix.php }})
+        run: npm run test:smoke -- --bin bin/phpurs.js
 
       - name: Upload codegen failure log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: codegen-tests
+          name: codegen-tests-php-${{ matrix.php }}
           path: phpurs/phpurs/codegen-tests.log
           if-no-files-found: ignore
 
       - name: Coverage report (non-blocking)
+        if: matrix.php == '8.4'
         continue-on-error: true
         run: npm run test:coverage
 
       - name: TAST smoke (non-blocking, skipped without the fork)
+        if: matrix.php == '8.4'
         continue-on-error: true
         run: npm run test:tast-smoke
 

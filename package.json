@@ -1,11 +1,43 @@
 {
   "name": "phpurs",
   "version": "0.1.0",
-  "description": "PureScript-to-PHP backend",
+  "description": "Autonomous PureScript-to-PHP 8.4+ compiler backend",
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0x000000000000000000001/phpurs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/0x000000000000000000001/phpurs/issues"
+  },
+  "homepage": "https://github.com/0x000000000000000000001/phpurs#readme",
+  "keywords": [
+    "purescript",
+    "php",
+    "compiler",
+    "backend",
+    "revolt",
+    "fibers",
+    "composer"
+  ],
   "bin": {
     "phpurs": "bin/phpurs"
   },
+  "files": [
+    "bin/phpurs",
+    "bin/phpurs.js",
+    "install.sh",
+    "docs/",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "engines": {
     "node": ">=20",
     "npm": ">=10"
@@ -33,6 +65,7 @@
     "prepare": "npm run build",
     "prepublishOnly": "npm run check",
     "test:coverage": "c8 --include 'output/Phpurs.*/**/*.js' --reporter=text-summary --reporter=json-summary node --test --test-concurrency=1 tests/codegen/direct/*.mjs tests/codegen/cli/*.mjs tests/codegen/ffi/*.mjs",
+    "test:smoke": "node tools/release-smoke.mjs",
     "test:tast-smoke": "node tests/tast/smoke.mjs"
   },
   "dependencies": {

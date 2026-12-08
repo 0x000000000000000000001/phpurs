@@ -14,6 +14,7 @@ import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (error, message)
 import Main.Generate as Generate
+import Main.Init as Init
 import Main.Inputs as Inputs
 import Main.Options as Options
 import Main.Outputs as Outputs
@@ -45,10 +46,17 @@ run toolchain override = do
   let expandedArgs = Array.concatMap (String.split (Pattern " ")) argsRaw
   if Array.elem "--help" expandedArgs || Array.elem "-h" expandedArgs then
     Console.log Options.usageText
-  else
-    runAff_ onComplete $ Metrics.measure "backend total" \_ ->
-      Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
-        compile toolchain override expandedArgs profile
+  else if
+    Array.elem "--version" expandedArgs || Array.elem "-V" expandedArgs || Array.elem "-v"
+      expandedArgs then
+    Console.log ("phpurs " <> Options.phpursVersion)
+  else case Array.uncons argsRaw of
+    Just { head: "init", tail } ->
+      Init.runInit exitFailure tail
+    _ ->
+      runAff_ onComplete $ Metrics.measure "backend total" \_ ->
+        Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
+          compile toolchain override expandedArgs profile
   where
   onComplete = case _ of
     Right _ -> pure unit

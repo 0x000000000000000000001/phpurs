@@ -28,12 +28,12 @@
     # Keep these source dependencies aligned with tools/toolchain.json.
     # Their local Spago paths are replaced with store paths in the sandbox.
     pbo = {
-      url = "github:0x000000000000000000001/purescript-backend-optimizer/bc0038d62cb0c7c7ad287372350759fca56c1e53";
+      url = "github:0x000000000000000000001/purescript-backend-optimizer/82e397bb41bd4e6ee8c02c16009fc0ddeadd7471";
       flake = false;
     };
 
     mu = {
-      url = "github:0x000000000000000000001/mu/7e4a1186bf9bca8355ffb62f7c7960438e5f323a";
+      url = "github:0x000000000000000000001/mu/b30ef7114fafd6c39be1f984e203472560ad8952";
       flake = false;
     };
 

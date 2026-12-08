@@ -1,9 +1,19 @@
 -- | Canonical names of the generated PHP runtime helpers.
 module Phpurs.RuntimeNames
-  ( curryFallback
+  ( aff
+  , affCallback
+  , affMap
+  , cancelTokenClass
+  , curryFallback
+  , effect
   , effectMap
   , executeEffect
-  , promise
+  , ffiBodyMarker
+  , ffiPreambleMarker
+  , fromNullable
+  , just
+  , left
+  , nothing
   , phpursAbiVersion
   , phpursAffFromOperation
   , phpursApply
@@ -12,12 +22,16 @@ module Phpurs.RuntimeNames
   , phpursRoot
   , phpursVariantTag
   , phpursVariantValue
+  , promise
   , promiseMap
   , qualified
   , record
   , refNew
   , refRead
   , refWrite
+  , right
+  , spawn
+  , toNullable
   , value
   ) where
 
@@ -75,6 +89,49 @@ promiseMap = "phpurs_promise_map"
 effectMap :: String
 effectMap = "phpurs_effect_map"
 
+-- | Cooperative cancellation token shared by EffectFnAff helpers and idiomatic FFI.
+cancelTokenClass :: String
+cancelTokenClass = "PhpursCancelToken"
+
+-- | Run a throwing/suspending PHP callable on a Revolt Fiber as an EffectFnAff.
+aff :: String
+aff = "phpurs_aff"
+
+-- | Build a one-winner, cancellable EffectFnAff from a callback starter `($resolve, $reject) -> ?canceler`.
+affCallback :: String
+affCallback = "phpurs_aff_callback"
+
+-- | Map the resolved value of an EffectFnAff.
+affMap :: String
+affMap = "phpurs_aff_map"
+
+-- | Wrap a PHP callable as a lazy Effect thunk.
+effect :: String
+effect = "phpurs_effect"
+
+-- | Queue a background task on Revolt (or run immediately when Revolt is absent).
+spawn :: String
+spawn = "phpurs_spawn"
+
+-- | Construct or convert Data.Maybe and Data.Either values from PHP FFI.
+just :: String
+just = "phpurs_just"
+
+nothing :: String
+nothing = "phpurs_nothing"
+
+fromNullable :: String
+fromNullable = "phpurs_from_nullable"
+
+toNullable :: String
+toNullable = "phpurs_to_nullable"
+
+left :: String
+left = "phpurs_left"
+
+right :: String
+right = "phpurs_right"
+
 refNew :: String
 refNew = "phpurs_ref_new"
 
@@ -83,6 +140,14 @@ refRead = "phpurs_ref_read"
 
 refWrite :: String
 refWrite = "phpurs_ref_write"
+
+-- | Internal delimiters separating an idiomatic FFI namespace preamble from
+-- | module-scoped wrappers when passing foreign output to the printer.
+ffiPreambleMarker :: String
+ffiPreambleMarker = "/*__PHPURS_FFI_PREAMBLE__*/\n"
+
+ffiBodyMarker :: String
+ffiBodyMarker = "\n/*__PHPURS_FFI_BODY__*/\n"
 
 -- | Fully qualify a helper call from inside a generated PHP namespace.
 qualified :: String -> String

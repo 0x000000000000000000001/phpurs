@@ -1,0 +1,32 @@
+phpurs
+======
+
+phpurs is licensed under the MIT License. See LICENSE.
+
+This distribution contains or is derived from the following third-party
+components:
+
+- purescript-backend-optimizer, MIT.
+  Copyright (c) 2022 Arista Networks, Inc.
+
+- mu (PureScript typed CoreFn micro-compiler), MIT.
+  Copyright (c) 2026 phpurs / gopurs contributors.
+
+- The PureScript compiler fork (used by optional Nix/TAST builds), BSD-3-Clause.
+  Copyright (c) 2013-17 Phil Freeman, (c) 2014-2017 Gary Burgess, and other
+  contributors.
+
+- The Go standard library runtime embedded in prebuilt native phpurs binaries,
+  BSD-3-Clause.
+  Copyright 2009 The Go Authors. All rights reserved.
+
+- github.com/dlclark/regexp2 embedded in prebuilt native phpurs binaries, MIT.
+  Copyright (c) 2015 Doug Clark.
+
+- PureScript packages bundled into bin/phpurs.js and the native compiler,
+  under MIT, BSD-3-Clause, and Apache-2.0 licenses.
+
+The inventory and applicable license summaries are in THIRD_PARTY_NOTICES.md.
+
+The sibling phpurs-* PHP library ports are separate source repositories; their
+licenses accompany their respective sources.

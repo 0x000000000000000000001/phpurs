@@ -13,6 +13,7 @@ LIB_ROOT="${GOPURS_LIBRARY_ROOT:-$HTDOCS/gopurs}"
 SPAGO_CACHE="${PHPURS_SPAGO_CACHE:-$ROOT/.spago}"
 WORK="${PHPURS_NATIVE_WORK:-/tmp/phpurs-native-build}"
 OUT_BIN="${PHPURS_NATIVE_OUTPUT:-$ROOT/bin/phpurs-native}"
+TARGET="${PHPURS_NATIVE_TARGET:-}"
 PROFILE_FLAG=""
 KEEP_WORKSPACE=0
 
@@ -20,8 +21,14 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dev) PROFILE_FLAG="--dev"; shift ;;
     --keep-workspace) KEEP_WORKSPACE=1; shift ;;
+    --target)
+      [[ $# -ge 2 ]] || { echo "Error: --target requires a value (e.g. linux-amd64)" >&2; exit 1; }
+      TARGET="$2"; shift 2 ;;
+    --output)
+      [[ $# -ge 2 ]] || { echo "Error: --output requires a path" >&2; exit 1; }
+      OUT_BIN="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: build-native.sh [--dev] [--keep-workspace]"
+      echo "Usage: build-native.sh [--dev] [--keep-workspace] [--target <os>-<arch>] [--output <path>]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -106,9 +113,24 @@ fi
 
 mkdir -p "$(dirname "$OUT_BIN")"
 tmp_bin="$(mktemp "$(dirname "$OUT_BIN")/.phpurs-native.XXXXXX")"
+build_env=(CGO_ENABLED=0 GOWORK=off GOPROXY="${PHPURS_GOPROXY:-off}" GOTOOLCHAIN=local)
+if [[ -n "$TARGET" ]]; then
+  target_os="${TARGET%-*}"
+  target_arch="${TARGET#*-}"
+  case "$TARGET" in
+    linux-amd64|linux-arm64|darwin-arm64|darwin-amd64)
+      build_env+=(GOOS="$target_os" GOARCH="$target_arch")
+      ;;
+    *)
+      echo "Error: unsupported --target '$TARGET' (expected linux-amd64, linux-arm64, darwin-arm64)" >&2
+      rm -f "$tmp_bin"
+      exit 1
+      ;;
+  esac
+fi
 (
   cd "$WORK/output"
-  GOWORK=off GOPROXY=off GOTOOLCHAIN=local go build -trimpath -ldflags="-s -w" -o "$tmp_bin" ./main
+  env "${build_env[@]}" go build -trimpath -ldflags="-s -w" -o "$tmp_bin" ./main
 )
 chmod 0755 "$tmp_bin"
 mv -f "$tmp_bin" "$OUT_BIN"

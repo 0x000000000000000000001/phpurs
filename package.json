@@ -22,7 +22,7 @@
     "composer"
   ],
   "bin": {
-    "phpurs": "bin/phpurs"
+    "phpurs": "bin/phpurs.js"
   },
   "files": [
     "bin/phpurs",
@@ -68,16 +68,14 @@
     "test:smoke": "node tools/release-smoke.mjs",
     "test:tast-smoke": "node tests/tast/smoke.mjs"
   },
-  "dependencies": {
-    "esbuild": "^0.28.1",
-    "purs-backend-es": "^1.4.3"
-  },
   "devDependencies": {
     "@prettier/plugin-php": "0.25.0",
     "c8": "^10.1.3",
+    "esbuild": "^0.28.1",
     "fast-check": "^3.23.2",
     "prettier": "3.9.4",
     "purescript": "0.15.16",
+    "purs-backend-es": "^1.4.3",
     "purs-tidy": "0.11.1",
     "spago": "1.0.4"
   }

@@ -62,13 +62,13 @@ workspace:
   extraPackages:
     prelude:
       git: https://github.com/0x000000000000000000001/phpurs-prelude.git
-      ref: main
+      ref: master
     effect:
       git: https://github.com/0x000000000000000000001/phpurs-effect.git
-      ref: main
+      ref: master
     console:
       git: https://github.com/0x000000000000000000001/phpurs-console.git
-      ref: main
+      ref: master
 ```
 
 Populate `.spago/` and `spago.lock` with `spago fetch` (or point `path:` overrides to local checkouts), then build:

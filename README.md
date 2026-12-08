@@ -38,7 +38,7 @@ phpurs init hello && cd hello
 phpurs --main Main && php output/Main/main.mod.php
 ```
 
-Or in an existing [Spago](https://github.com/purescript/spago) project (using `phpurs-*` ports in `workspace.extraPackages`; see [Migration guide](docs/migration.md)):
+Or in an existing [Spago](https://github.com/purescript/spago) project (after `spago fetch` populates `.spago/` and `spago.lock`, or using local `path:` overrides; libraries with JS FFI such as `prelude`, `effect`, or `console` use their `phpurs-*` port in `workspace.extraPackages`—see the [Migration guide](docs/migration.md)):
 
 ```bash
 phpurs --main Main && php output/Main/main.mod.php                   # Modular PHP (default)
@@ -54,22 +54,23 @@ Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-ls
 # Pin a specific version (install.sh verifies SHA-256 automatically)
 curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=0.1.1 sh
 
-# Optional npm package (Node.js host, for npm/Spago workspaces)
-npm install --save-dev --save-exact phpurs@0.1.1
+# Optional npm package (JS host on Node.js, for npm/Spago workspaces)
+npm install --save-dev --save-exact --ignore-scripts phpurs@0.1.1
 
-# Nix flake
+# Nix flake (see docs/nix.md)
 nix run github:0x000000000000000000001/phpurs -- --version
 
 # Wire Composer autoloader into generated entrypoints
 phpurs --main Main --autoload-path vendor/autoload.php
 
-# Build from source (native binary via gopurs + Go, or optional Node.js host)
-git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs
-./bin/setup && npm ci && npm run build:native
+# Source checkout
+git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && git checkout v0.1.1
 ```
 
+- **Manual binary:** download `phpurs-0.1.1-<target>` and `SHA256SUMS` from [release `v0.1.1`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v0.1.1) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
 - **Composer dependencies:** `phpurs` merges discovered library requirements into `output/composer.json` (`phpurs/lib-deps`); reference `output` as a Composer path repository and pass `--autoload-path vendor/autoload.php`.
-- **Full setup & options:** see [Quickstart](docs/quickstart.md), [CLI reference](docs/cli.md), and [Development](docs/development.md).
+- **Adding PureScript libraries (`prelude`, `effect`, `console`, …):** see [Quickstart](docs/quickstart.md).
+- **Nix guide:** see [docs/nix.md](docs/nix.md) for development shells and `nix build`.
 
 </details>
 
@@ -81,7 +82,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Runtime
 
-**Faster than `purs` JS (`0.77×` total, `0.91×` geometric mean)** and **1.68× faster than hand-written imperative PHP** across all 106 benchmarks *(106/106 Stable, 0 WIP)*.
+**Faster than `purs` JS (`0.77×` total, `0.91×` geometric mean)** and **1.68× faster than hand-written imperative PHP** across all 106 measured core & library benchmarks *(106/106 Stable; 40 newly added macro benchmarks WIP)*.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg">
@@ -101,16 +102,16 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
   <img alt="Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg">
 </picture>
 
-<sub>Source table: [PHP core benchmarks (106/106 Stable)](https://github.com/0x000000000000000000001/altbak.pub#php) · [Quality record](docs/quality.md) · [Optimization audit](audit/2026-09-08/r10-integrated/report.md)</sub>
+<sub>Source table: [PHP core benchmarks (106 Stable / 146)](https://github.com/0x000000000000000000001/altbak.pub#php) · [Quality record](docs/quality.md) · [Optimization audit](audit/2026-09-08/r10-integrated/report.md)</sub>
 
 ## Why phpurs?
 
-- **Beats `purs` JS on PHP 8.5 JIT**: `192.99 ms` vs `250.63 ms` (`0.77×` total, `0.91×` geometric mean) and `1.68×` faster than hand-written imperative PHP (`324.45 ms`) across 106 benchmarks.
+- **Beats `purs` JS on PHP 8.5 JIT**: `192.99 ms` vs `250.63 ms` (`0.77×` total, `0.91×` geometric mean) and `1.68×` faster than hand-written imperative PHP (`324.45 ms`) across all 106 measured benchmarks.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` runs cooperatively on `Revolt\EventLoop`, working seamlessly with Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`).
 - **Idiomatic PHP 8 FFI**: write normal `declare(strict_types=1);` PHP functions beside your `.purs` modules—no `$exports`, no manual currying, no `Effect` thunks, automatic `Amp\Cancellation` injection, and recursive `array → Record` adaptation.
 - **Automatic Composer integration**: collects PHP dependencies across libraries into `output/composer.json`, and emits either modular PHP files or a single self-contained `main.bundle.php`.
 - **Zero Node.js, zero `purs`**: ships as a single native binary embedding `mu`, `purescript-backend-optimizer`, and PHP codegen.
-- **Thoroughly tested (`v0.1.1`)**: 106/106 Stable benchmarks, 193 codegen & FFI tests, 13 golden PHP snapshots, 56 `phpurs-*` library ports, and validated on a 2,711-module production application ([Quality record](docs/quality.md)).
+- **Thoroughly tested (`v0.1.1`)**: 106 Stable benchmarks, 193 codegen & FFI tests across PHP 8.4 and 8.5, 13 golden PHP snapshots, 56 `phpurs-*` library ports, and validated on a 2,711-module production application ([Quality record](docs/quality.md)).
 
 ## Idiomatic PHP FFI
 
@@ -118,7 +119,12 @@ Implement a PureScript `foreign import` with ordinary PHP 8 functions in a `.php
 
 ```purescript
 -- src/Greet.purs
+import Effect (Effect)
+import Effect.Aff (Aff)
+import Effect.Aff.Compat (EffectFnAff, fromEffectFnAff)
+
 foreign import greet :: String -> String
+foreign import firstOr :: forall a. a -> Array a -> a
 foreign import logLine :: String -> Effect Unit
 foreign import fetchBodyImpl :: String -> EffectFnAff { body :: String, status :: Int }
 
@@ -136,36 +142,91 @@ use Amp\Http\Client\HttpClientBuilder;
 use Amp\Http\Client\Request;
 
 function greet(string $name): string { return "Hello from {$name}"; }
-function logLine(string $msg): void { echo $msg . PHP_EOL; } // auto-wrapped as lazy Effect
+
+function firstOr(mixed $fallback, array $xs): mixed {
+    return $xs === [] ? $fallback : $xs[0];
+}
+
+function logLine(string $msg): void { echo $msg . PHP_EOL; } // auto-wrapped as a lazy Effect
 
 function fetchBodyImpl(Cancellation $cancel, string $url): array {
-    // Runs on a Revolt Fiber; \Throwable rejects Aff; Cancellation wires into Aff cancel;
-    // associative arrays adapt to PureScript records automatically.
+    // Runs on a Revolt Fiber; \Throwable rejects Aff; $cancel wires into Aff cancellation;
+    // associative arrays adapt recursively to PureScript records automatically.
     $response = HttpClientBuilder::buildDefault()->request(new Request($url), $cancel);
     return ['body' => $response->getBody()->buffer($cancel), 'status' => $response->getStatus()];
 }
 ```
 
-See [Writing Idiomatic PHP FFI](docs/ffi-idiomatic.md) for `#[\PhpursExport]`, `\PhpursCancelToken`, typed callbacks, and `\phpurs_aff*` / `\phpurs_just*` helpers (legacy `$exports[...]` fragments remain 100% supported).
+Compare with the JavaScript FFI equivalent for the **exact same `src/Greet.purs`**:
+
+```js
+// src/Greet.js
+export const greet = name => "Hello from " + name;
+
+export const firstOr = fallback => xs => xs.length === 0 ? fallback : xs[0];
+
+export const logLine = msg => () => { console.log(msg); };
+
+export const fetchBodyImpl = url => (onError, onSuccess) => {
+    const ac = new AbortController();
+    fetch(url, { signal: ac.signal })
+        .then(async res => ({ body: await res.text(), status: res.status }))
+        .then(onSuccess, onError);
+    return (_err, _onCancelErr, onCancelOk) => { ac.abort(); onCancelOk(); };
+};
+```
+
+**How `phpurs` bridges the types automatically:**
+
+- **Pure functions** stay unboxed and direct, with no manual currying closures.
+- **`Effect`** runs lazily with no `static fn () => ...` thunk boilerplate.
+- **`EffectFnAff`** (lifted into `Aff` via `fromEffectFnAff`) runs on a **Revolt Fiber**, maps `\Throwable` to `Aff` errors, adapts associative arrays to PureScript records recursively, and wires an optional leading **`Amp\Cancellation`** (or `\PhpursCancelToken`) directly into `Aff` cancellation.
+- **Reserved PHP keywords** can be exported cleanly with `#[\PhpursExport('...')]`, and legacy `$exports[...]` fragments remain 100% supported.
+
+**Built for multi-backend PureScript.** Because `Effect` and `EffectFnAff` are standard PureScript contracts, each backend maps them to its own native async and cancellation model: `() =>` thunks, callbacks, and a manual `AbortController` canceler in JS, versus Revolt Fibers and `Amp\Cancellation` in PHP.
+
+Your `.php` and `.js` files can live side by side next to the exact same `.purs` module, and your `.php` file remains standard PHP 8 you can lint (`php -l`), analyze with PHPStan/Psalm, and unit-test directly with PHPUnit or Pest. See [Writing Idiomatic PHP FFI](docs/ffi-idiomatic.md) and [Hello FFI](examples/hello-ffi/README.md).
 
 ## Guides
 
 | I want to… | Read |
 | --- | --- |
-| Get started from scratch (`install.sh`, `phpurs init`, Composer) | [Quickstart](docs/quickstart.md) · [Examples](examples/README.md) · [phpurs-starter](https://github.com/0x000000000000000000001/phpurs-starter) |
+| Build my first app (zero-dep, libraries, Composer) | [Quickstart](docs/quickstart.md) · [phpurs-starter](https://github.com/0x000000000000000000001/phpurs-starter) |
+| Migrate an existing JS PureScript app or legacy `$exports` FFI | [Migration guide](docs/migration.md) |
 | Call PHP libraries & write FFI (idiomatic PHP 8, `EffectFnAff`, Fibers) | [Writing Idiomatic PHP FFI](docs/ffi-idiomatic.md) · [PHP runtime ABI](docs/ffi-contract.md) · [PHP libraries guide](docs/libraries.md) |
-| Look up CLI commands & flags (`init`, `--bundle`, `--autoload-path`, …) | [CLI reference](docs/cli.md) |
-| Migrate an existing PureScript JS app or legacy `$exports` FFI | [Migration guide](docs/migration.md) |
-| Check PHP runtime notes, limits, or fix an error | [Limitations](docs/limitations.md) · [Troubleshooting](docs/troubleshooting.md) |
-| Inspect test coverage & `106/106 Stable` benchmarks | [Quality record](docs/quality.md) |
-| Understand caching, build profiling & `.purmeta` | [Module cache](docs/cache.md) · [Build profile](docs/build-profile.md) · [Purmeta profile](docs/purmeta-profile.md) |
-| Understand the compiler internals & contribute | [Architecture](docs/architecture.md) · [Compiler guide](docs/compiler.md) · [Contributing](CONTRIBUTING.md) · [All docs](docs/index.md) |
+| Browse runnable examples | [Hello World](examples/hello-world/README.md) · [Hello FFI](examples/hello-ffi/README.md) ([all](examples/README.md)) |
+| Look up CLI commands & flags (`init`, `--bundle`, `--autoload-path`, …) | [CLI reference](docs/cli.md) · [Nix guide](docs/nix.md) |
+| Check PHP runtime notes, limits, or diagnose an error | [Limitations](docs/limitations.md) · [Troubleshooting](docs/troubleshooting.md) |
+| Inspect test coverage & benchmark baseline | [Quality record](docs/quality.md) · [Module cache](docs/cache.md) · [Build profile](docs/build-profile.md) |
+| Understand the compiler internals & contribute | [Architecture](docs/architecture.md) · [Compiler guide](docs/compiler.md) · [All docs](docs/index.md) |
 
 ## Editor and LSP
 
 `phpurs` does not replace your editor's LSP. Keep using [`purescript-language-server`](https://github.com/nwolverson/purescript-language-server) (`purs ide`) or `purescript-analyzer` (`iris`) in VS Code, Cursor, Neovim, Emacs, Helix, or Zed.
 
-## License
+- **PHP-only FFI projects (no `.js` files):** set `"purescript.codegenTargets": ["corefn"]` in your editor's LSP settings (for example `.vscode/settings.json`). This stops `purs ide` from requiring `.js` FFI modules; `phpurs` ignores upstream non-TAST `corefn.json` files automatically so both tools coexist cleanly in `output/` (or pass `--output <dir>` to isolate generated PHP and caches).
+- **LSP build diagnostics:** wire `phpurs` directly as your LSP build command (`phpurs` emits `purs`-compatible `--json-errors` diagnostics):
 
-MIT — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-Security reports: [SECURITY.md](SECURITY.md) · Community standards: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+```json
+{
+  "purescript.codegenTargets": ["corefn"],
+  "purescript.buildCommand": "phpurs --json-errors --main Main"
+}
+```
+
+## Development
+
+```bash
+git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs
+./bin/setup && npm ci          # JS compiler host (bin/phpurs.js) + sibling pins
+npm run build:native           # Autonomous native binary (via gopurs + Go)
+npm run check                  # Format, conventions, docs, shell, goldens, 193 codegen tests
+```
+
+Contributions are very welcome (**AI-assisted contributions accepted**). See [development](docs/development.md), [contributing](CONTRIBUTING.md), [Nix guide](docs/nix.md), and [libraries](docs/libraries.md).
+
+## Credits and license
+
+Built on [mu](https://github.com/0x000000000000000000001/mu) and [Arista's purescript-backend-optimizer](https://github.com/aristanetworks/purescript-backend-optimizer), inspired by [purescript-native](https://github.com/andyarvanitis/purescript-native) and [gopurs](https://github.com/0x000000000000000000001/gopurs).
+
+[MIT license](LICENSE) · [NOTICE](NOTICE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · [SECURITY.md](SECURITY.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

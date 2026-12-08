@@ -19,10 +19,10 @@ workspace:
   extraPackages:
     prelude:
       git: https://github.com/0x000000000000000000001/phpurs-prelude.git
-      ref: main
+      ref: master
     effect:
       git: https://github.com/0x000000000000000000001/phpurs-effect.git
-      ref: main
+      ref: master
     aff:
       git: https://github.com/0x000000000000000000001/phpurs-aff.git
       ref: main

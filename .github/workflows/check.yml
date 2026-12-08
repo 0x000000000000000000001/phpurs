@@ -191,7 +191,6 @@ jobs:
 
   nix:
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 45
     defaults:
       run:
@@ -207,6 +206,69 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      # Cache only the runtime closure of the pinned TAST frontend (modeled on gopurs).
+      - name: Identify purs-tast derivation
+        id: frontend-identity
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          identity=$(nix eval --json --no-update-lock-file --apply 'p: [ p.drvPath p.outPath ]' .#purs-tast)
+          derivation=$(jq -er '.[0]' <<< "$identity")
+          frontend=$(jq -er '.[1]' <<< "$identity")
+          echo "key=nix-purs-v1-$RUNNER_OS-$RUNNER_ARCH-${derivation##*/}" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+
+      - name: Restore purs-tast cache
+        id: frontend-cache
+        if: steps.frontend-identity.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/nix-purs-cache
+          key: ${{ steps.frontend-identity.outputs.key }}
+
+      - name: Import purs-tast cache
+        if: steps.frontend-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        env:
+          EXPECTED_FRONTEND: ${{ steps.frontend-identity.outputs.frontend }}
+        run: |
+          shopt -s nullglob
+          narinfos=("$RUNNER_TEMP"/nix-purs-cache/*.narinfo)
+          [[ ${#narinfos[@]} -gt 0 ]]
+          store_paths=()
+          for narinfo in "${narinfos[@]}"; do
+            store_path=$(sed -n 's/^StorePath: //p' "$narinfo")
+            store_paths+=("$store_path")
+          done
+          nix copy --from "file://$RUNNER_TEMP/nix-purs-cache" --no-check-sigs "${store_paths[@]}"
+          nix path-info "$EXPECTED_FRONTEND"
+
+      - name: Export purs-tast for future runs
+        id: frontend-export
+        if: >-
+          steps.frontend-identity.outputs.key != '' &&
+          github.ref == 'refs/heads/main' &&
+          steps.frontend-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          EXPECTED_FRONTEND: ${{ steps.frontend-identity.outputs.frontend }}
+        run: |
+          frontend=$(nix build .#purs-tast --no-update-lock-file --no-link --print-out-paths)
+          test "$frontend" = "$EXPECTED_FRONTEND"
+          rm -rf "${RUNNER_TEMP:?}/nix-purs-cache"
+          mkdir "$RUNNER_TEMP/nix-purs-cache"
+          nix copy --to "file://$RUNNER_TEMP/nix-purs-cache?compression=zstd" "$frontend"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save purs-tast cache
+        if: steps.frontend-export.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/nix-purs-cache
+          key: ${{ steps.frontend-identity.outputs.key }}
 
       - name: Nix flake check
         run: nix flake check --print-build-logs

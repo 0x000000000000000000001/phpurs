@@ -118,6 +118,7 @@
         in
         {
           inherit phpurs;
+          purs-tast = purs;
           default = phpurs;
         });
 
@@ -141,8 +142,10 @@
         {
           build = self.packages.${system}.default;
 
-          # Exercise both CLI parsing and a missing typed CoreFn input.
+          # Exercise CLI flags (--version, --help) and a missing typed CoreFn input.
           smoke = pkgs.runCommand "phpurs-smoke" { } ''
+            ${self.packages.${system}.default}/bin/phpurs --version > version.log
+            grep -q 'phpurs 0.1.1' version.log
             ${self.packages.${system}.default}/bin/phpurs --help > help.log
             grep -q 'Usage:' help.log
             if ${self.packages.${system}.default}/bin/phpurs --from-corefn --output missing-corefn 2> err.log; then

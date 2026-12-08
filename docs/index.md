@@ -8,11 +8,12 @@ is the project overview; `todo.md` is the maintainer's working backlog (French).
 - [README](../README.md) — overview, installation, performance, and idiomatic FFI.
 - [Quickstart](quickstart.md) — install `phpurs`, run `phpurs init`, add libraries and Composer.
 - [CLI reference](cli.md) — commands, flags, environment variables, and exit codes.
+- [Nix guide](nix.md) — reproducible flake build, development shell, and `purs-tast` notes.
 - [Examples](../examples/README.md) — runnable `hello-world` and `hello-ffi` projects.
 - [Migration guide](migration.md) — port a JavaScript PureScript app or legacy `$exports` FFI.
 - [Limitations](limitations.md) — PHP runtime requirements, JIT, memory limits, and FFI boundaries.
 - [Troubleshooting](troubleshooting.md) — common errors and fixes.
-- [Quality record](quality.md) — verification gates, `106/106 Stable` baseline, and real-world validation.
+- [Quality record](quality.md) — verification gates, `106` Stable benchmark baseline, and real-world validation.
 
 ## Maintainer guides
 

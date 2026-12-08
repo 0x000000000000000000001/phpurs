@@ -112,6 +112,7 @@ if [[ "$cf_count" -ne 0 ]]; then
 fi
 
 mkdir -p "$(dirname "$OUT_BIN")"
+OUT_BIN="$(cd "$(dirname "$OUT_BIN")" && pwd)/$(basename "$OUT_BIN")"
 tmp_bin="$(mktemp "$(dirname "$OUT_BIN")/.phpurs-native.XXXXXX")"
 build_env=(CGO_ENABLED=0 GOWORK=off GOPROXY="${PHPURS_GOPROXY:-off}" GOTOOLCHAIN=local)
 if [[ -n "$TARGET" ]]; then

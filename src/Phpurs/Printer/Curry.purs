@@ -60,8 +60,8 @@ genCurryWith render args retType captures stmts =
       let
         argStr = joinWith ", " (mapWithIndex (formatCurryParam false true) args)
         hasNested = containsClosure stmts
-        noOverApp = not hasNested
-          && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
+        noOverApp = isNonCallablePhpType retType
+          || allReturnsNonCallable (map _.name args) stmts
       in
         if nArgs == 1 then
           "function(" <> argStr <> ")" <> useClause <> " {\n"

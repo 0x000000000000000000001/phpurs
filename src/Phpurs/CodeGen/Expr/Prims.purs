@@ -112,33 +112,56 @@ translatePrimOp translate ctx nextId op =
       in
         { stmts: resE.stmts, expr: translateOperator1 op1 resE.expr, nextId: resE.nextId }
     Op2 op2 e1@(TcoExpr _ _) e2@(TcoExpr _ _) ->
+      translateOp2 translate ctx nextId op2 e1 e2
+
+translateOp2
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> BackendOperator2
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+translateOp2 translate ctx nextId op2 e1 e2 =
+  let
+    res1 = translateValue translate ctx nextId e1
+    -- `&&` and `||` short-circuit: preserve tail position on the RHS so
+    -- boolean-guarded self-recursion (`cond && go next`, `a || go b`)
+    -- compiles into a TCO loop without growing the PHP call stack.
+    rhsTail = isLogicalShortCircuit op2
+      && ctx.isTail
+      && not ctx.inEffectBlock
+      && not (Array.null ctx.loops)
+    res2 =
+      if rhsTail then translate ctx res1.nextId e2
+      else translateValue translate ctx res1.nextId e2
+    lazyRight = isLogicalShortCircuit op2 && not (Array.null res2.stmts)
+  in
+    if lazyRight then
       let
-        res1 = translateValue translate ctx nextId e1
-        res2 = translateValue translate ctx res1.nextId e2
-        -- `&&` and `||` short-circuit: the right operand's statements must only
-        -- run when it is evaluated. A nested branch in the right operand would
-        -- otherwise read fields of a constructor the left operand ruled out.
-        lazyRight = isLogicalShortCircuit op2 && not (Array.null res2.stmts)
+        tmpName = "__sc_" <> show res2.nextId
+        cond = case op2 of
+          OpBooleanOr -> PhpUnaryOp "!" (PhpVar tmpName)
+          _ -> PhpVar tmpName
+        rhsEndsWithGoto = case Array.last res2.stmts of
+          Just (PhpGoto _) -> true
+          _ -> false
+        rhsBody =
+          if rhsEndsWithGoto then res2.stmts
+          else res2.stmts <> [ PhpAssign tmpName res2.expr ]
+        scStmts =
+          res1.stmts
+            <>
+              [ PhpAssign tmpName res1.expr
+              , PhpIf cond rhsBody []
+              ]
       in
-        if lazyRight then
-          let
-            tmpName = "__sc_" <> show res2.nextId
-            cond = case op2 of
-              OpBooleanOr -> PhpUnaryOp "!" (PhpVar tmpName)
-              _ -> PhpVar tmpName
-            scStmts =
-              res1.stmts
-                <>
-                  [ PhpAssign tmpName res1.expr
-                  , PhpIf cond (res2.stmts <> [ PhpAssign tmpName res2.expr ]) []
-                  ]
-          in
-            { stmts: scStmts, expr: PhpVar tmpName, nextId: res2.nextId + 1 }
-        else
-          { stmts: res1.stmts <> res2.stmts
-          , expr: translateOperator2 op2 res1.expr res2.expr
-          , nextId: res2.nextId
-          }
+        { stmts: scStmts, expr: PhpVar tmpName, nextId: res2.nextId + 1 }
+    else
+      { stmts: res1.stmts <> res2.stmts
+      , expr: translateOperator2 op2 res1.expr res2.expr
+      , nextId: res2.nextId
+      }
 
 unboxedMaybeTagCond :: Boolean -> UnboxedMaybe -> PhpExpr
 unboxedMaybeTagCond isJust = case _ of

@@ -238,11 +238,48 @@ translateBranch translate ctx nextId pairs def =
   in
     case extractMatch tmpVar accPairs.stmts finalDef of
       Just matchExpr -> { stmts: [], expr: matchExpr, nextId: accPairs.nextId }
-      Nothing ->
-        { stmts: [ PhpAssign tmpVar PhpNull ] <> accPairs.stmts <> finalDef
-        , expr: PhpVar tmpVar
-        , nextId: accPairs.nextId
-        }
+      Nothing -> case extractComplementaryTernary tmpVar accPairs.stmts finalDef of
+        Just ternExpr -> { stmts: [], expr: ternExpr, nextId: accPairs.nextId }
+        Nothing ->
+          { stmts: [ PhpAssign tmpVar PhpNull ] <> accPairs.stmts <> finalDef
+          , expr: PhpVar tmpVar
+          , nextId: accPairs.nextId
+          }
+
+-- | Collapse exhaustive two-arm complementary boolean branches (e.g. deforested
+-- | `Maybe` matches `if (!$ok) { $t = a; goto L; } if ($ok) { $t = b; goto L; } throw ...`)
+-- | into a single `PhpTernary`, removing branches, gotos, and unreachable throws.
+extractComplementaryTernary :: String -> Array PhpExpr -> Array PhpExpr -> Maybe PhpExpr
+extractComplementaryTernary tmpVar ifNodes defStmts = case ifNodes, defStmts of
+  [ PhpIf c1 [ PhpAssign t1 e1, PhpGoto _ ] []
+  , PhpIf c2 [ PhpAssign t2 e2, PhpGoto _ ] []
+  ],
+  [ PhpThrow _, PhpAssign _ _, PhpLabel _ ]
+    | t1 == tmpVar && t2 == tmpVar && isSimpleComplementary c1 c2 ->
+        Just (PhpTernary c1 e1 e2)
+  _, _ -> Nothing
+
+isSimpleComplementary :: PhpExpr -> PhpExpr -> Boolean
+isSimpleComplementary a b = case a, b of
+  PhpUnaryOp "!" (PhpVar v1), PhpVar v2 -> v1 == v2
+  PhpVar v1, PhpUnaryOp "!" (PhpVar v2) -> v1 == v2
+  PhpBinOp "===" (PhpVar v1) r1, PhpBinOp "!==" (PhpVar v2) r2 ->
+    v1 == v2 && r1 == r2 && isTrivialCmpRhs r1
+  PhpBinOp "!==" (PhpVar v1) r1, PhpBinOp "===" (PhpVar v2) r2 ->
+    v1 == v2 && r1 == r2 && isTrivialCmpRhs r1
+  PhpBinOp "<" (PhpVar v1) (PhpInt n1), PhpBinOp ">=" (PhpVar v2) (PhpInt n2) ->
+    v1 == v2 && n1 == n2
+  PhpBinOp ">=" (PhpVar v1) (PhpInt n1), PhpBinOp "<" (PhpVar v2) (PhpInt n2) ->
+    v1 == v2 && n1 == n2
+  _, _ -> false
+
+isTrivialCmpRhs :: PhpExpr -> Boolean
+isTrivialCmpRhs = case _ of
+  PhpNull -> true
+  PhpInt _ -> true
+  PhpString _ -> true
+  PhpBoolean _ -> true
+  _ -> false
 
 extractMatch :: String -> Array PhpExpr -> Array PhpExpr -> Maybe PhpExpr
 extractMatch tmpVar ifNodes defStmts = case Array.uncons ifNodes of

@@ -166,12 +166,13 @@ checkTrackedStmt tracked target checkStmts xs i = case _ of
     -- Allowed either before a branching statement (branch init)
     -- or immediately after `PhpThrow` (unreachable dead code).
     let
-      prevIsThrow = case A.index xs (i - 1) of
+      prevIsUnreachable = case A.index xs (i - 1) of
         Just (PhpThrow _) -> true
+        Just (PhpGoto _) -> true
         _ -> false
       nextIsBranch = hasLaterBranchBeforeRead target (A.drop (i + 1) xs)
     in
-      prevIsThrow || nextIsBranch
+      prevIsUnreachable || nextIsBranch
   PhpAssign v rhs | v == target -> not (mentionsVarInExpr target rhs)
   PhpAssign lhs (PhpVar rhs) | rhs == target -> Set.member lhs tracked
   PhpAssign _ rhs -> not (mentionsVarInExpr target rhs)

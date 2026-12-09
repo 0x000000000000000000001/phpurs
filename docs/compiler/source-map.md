@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (195 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (196 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -13,7 +13,7 @@ Generated from module headers by `npm run docs:source-map` (195 modules across 1
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 41 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 45 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 46 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -237,6 +237,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.TailInline.Proof`](../../src/Phpurs/PhpPass/TailInline/Proof.purs) | Pure predicates and name scans used by tail inlining. |
 | [`Phpurs.PhpPass.TailInline.Rewrite`](../../src/Phpurs/PhpPass/TailInline/Rewrite.purs) | Return simplification and local renaming for tail inlining. |
 | [`Phpurs.PhpPass.TcoRecordOpt`](../../src/Phpurs/PhpPass/TcoRecordOpt.purs) | General PHP-AST TCO record optimizations: 1. |
+| [`Phpurs.PhpPass.TcoRecordOpt.EffectLoop`](../../src/Phpurs/PhpPass/TcoRecordOpt/EffectLoop.purs) | General flat-record state scalarization for `Effect`/`ST` `tailRecM` loops (`tco_eff_loop_*`). |
 | [`Phpurs.PhpPass.TcoRecordOpt.InPlace`](../../src/Phpurs/PhpPass/TcoRecordOpt/InPlace.purs) | Sub-pass B of `TcoRecordOpt`: unique-ownership single-clone for non-escaping TCO record updates. |
 | [`Phpurs.PhpPass.TcoRecordOpt.Scalarize`](../../src/Phpurs/PhpPass/TcoRecordOpt/Scalarize.purs) | Sub-pass A of `TcoRecordOpt`: nested/flat record literal scalarization for non-escaping TCO loop accumulators. |
 | [`Phpurs.PhpPass.TcoRecordOpt.Support`](../../src/Phpurs/PhpPass/TcoRecordOpt/Support.purs) | Shared AST predicates, exit-return variable analysis, and tail-jump slice parsing for `Phpurs.PhpPass.TcoRecordOpt`. |

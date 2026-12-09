@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  T,
   Just,
   Tuple,
   int,
@@ -19,6 +20,8 @@ import {
   add,
   subInt,
   lt,
+  lte,
+  eqInt,
   render,
   runPhpWithStubs,
 } from '../fixtures/tast-builders.mjs';
@@ -94,6 +97,91 @@ $boxed = \\Demo\\majDemo_rawmajSplit(4);
 if (!($boxed instanceof \\Demo\\Demo_Trip) || $boxed->value1 !== 10 || $boxed->value2 !== 4) {
   throw new \\Exception('rawSplit escaping fallback');
 }
+`,
+  );
+});
+
+test('ReturnUnbox & short-circuit TCO: TCO product loop unboxes and &&/|| self-recursion stays flat', () => {
+  // TCO loop returning a 2-field Pair on exit (previously blocked by dead null assign after goto).
+  const countPair = new Tuple(
+    'countPair',
+    abs(
+      [0, 1],
+      new S.Branch(
+        [new S.Pair(lte(loc(0), lit(0)), productCtor('Pair', 'Demo', [loc(1), lit(42)]))],
+        app(v('countPair'), [subInt(loc(0), lit(1)), add(loc(1), loc(0))]),
+      ),
+    ),
+  );
+  const useCountPair = new Tuple(
+    'useCountPair',
+    abs(
+      [0],
+      new S.Let(
+        new Just('p'),
+        1,
+        app(v('countPair'), [loc(0), lit(0)]),
+        add(productField(loc(1, 'p'), 'Pair', 0), productField(loc(1, 'p'), 'Pair', 1)),
+      ),
+    ),
+  );
+
+  // Short-circuit && self-recursion: `n > 0 && allNonSeven (n - 1)` -> flat TCO loop.
+  const allNonSeven = new Tuple(
+    'allNonSeven',
+    abs(
+      [0],
+      new S.Branch(
+        [new S.Pair(lte(loc(0), lit(0)), new S.Lit(new T.LitBoolean(true)))],
+        new S.PrimOp(
+          new S.Op2(
+            S.OpBooleanAnd.value,
+            new S.PrimOp(new S.Op1(S.OpBooleanNot.value, eqInt(loc(0), lit(7)))),
+            app(v('allNonSeven'), [subInt(loc(0), lit(1))]),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  const php = render(
+    [
+      { recursive: true, bindings: [countPair] },
+      { recursive: false, bindings: [useCountPair] },
+      { recursive: true, bindings: [allNonSeven] },
+    ],
+    {
+      dataDecls: [
+        {
+          name: 'Pair',
+          vars: [],
+          constructors: [{ name: 'Pair', fields: [int, int] }],
+        },
+      ],
+    },
+  );
+
+  assert.match(php, /countmajPair__phpurs_unboxed/, 'TCO product loop unboxed cleanly');
+  const scStart = php.indexOf('function majDemo_allmajNonmajSeven__phpurs_exact');
+  const scEnd = php.indexOf('\n}\n', scStart);
+  const scSec = php.slice(scStart, scEnd + 2);
+  assert.match(
+    scSec,
+    /goto tco_loop_Demo_allNonSeven/,
+    'short-circuit && lowers tail call to goto',
+  );
+  assert.doesNotMatch(
+    scSec.slice(scSec.indexOf('tco_loop_Demo_allNonSeven')),
+    /majDemo_allmajNonmajSeven__phpurs_exact/,
+    'no recursive PHP call remains inside short-circuit TCO loop',
+  );
+
+  runPhpWithStubs(
+    php,
+    `
+if (\\Demo\\majDemo_usemajCountmajPair(5) !== 57) throw new \\Exception('useCountPair');
+if (\\Demo\\majDemo_allmajNonmajSeven(5) !== true) throw new \\Exception('allNonSeven(5)');
+if (\\Demo\\majDemo_allmajNonmajSeven(10) !== false) throw new \\Exception('allNonSeven(10)');
 `,
   );
 });

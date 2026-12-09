@@ -17,6 +17,7 @@ import Data.Foldable (any, foldl)
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpPass.TcoRecordOpt.EffectLoop (optimizeEffectLoops)
 import Phpurs.PhpPass.TcoRecordOpt.InPlace (trySingleCloneParam)
 import Phpurs.PhpPass.TcoRecordOpt.Scalarize (tryScalarizeParam)
 import Phpurs.PhpPass.TcoRecordOpt.Support (hasLabel, hasTryCatch)
@@ -32,25 +33,32 @@ optimizeDecl decl = case decl.expression of
     decl { expression = PhpPrivateFunction name args ret (optimizeBody args body) }
   PhpUncurriedFunction name args ret body ->
     decl { expression = PhpUncurriedFunction name args ret (optimizeBody args body) }
+  PhpGlobalAssign name (PhpFunction caps args ret body) ->
+    decl
+      { expression = PhpGlobalAssign name (PhpFunction caps args ret (optimizeEffectLoops body)) }
   _ -> decl
 
 optimizeBody :: Array { name :: String, type_ :: String } -> Array PhpExpr -> Array PhpExpr
-optimizeBody args body = case A.uncons body of
-  Just { head: PhpLabel label, tail }
-    | String.take 9 label == "tco_loop_"
-    , not (any (hasLabel label) tail)
-    , not (any hasTryCatch tail) ->
-        let
-          paramNames = A.mapMaybe
-            (\a -> if a.type_ == "&" then Nothing else Just a.name)
-            args
-          -- Try Sub-pass A (literal scalarization), then Sub-pass B (single-clone)
-          -- on each eligible parameter.
-          step acc p = case tryScalarizeParam label p acc of
-            Just next -> next
-            Nothing -> case trySingleCloneParam label p acc of
-              Just next -> next
-              Nothing -> acc
-        in
-          foldl step body paramNames
-  _ -> body
+optimizeBody args body =
+  let
+    effOpt = optimizeEffectLoops body
+  in
+    case A.uncons effOpt of
+      Just { head: PhpLabel label, tail }
+        | String.take 9 label == "tco_loop_"
+        , not (any (hasLabel label) tail)
+        , not (any hasTryCatch tail) ->
+            let
+              paramNames = A.mapMaybe
+                (\a -> if a.type_ == "&" then Nothing else Just a.name)
+                args
+              -- Try Sub-pass A (literal scalarization), then Sub-pass B (single-clone)
+              -- on each eligible parameter.
+              step acc p = case tryScalarizeParam label p acc of
+                Just next -> next
+                Nothing -> case trySingleCloneParam label p acc of
+                  Just next -> next
+                  Nothing -> acc
+            in
+              foldl step effOpt paramNames
+      _ -> effOpt

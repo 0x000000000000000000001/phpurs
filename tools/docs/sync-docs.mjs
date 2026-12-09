@@ -53,8 +53,10 @@ const rules = [
     file: 'README.md',
     update: (s) =>
       s
+        .replace(new RegExp(`(Pin a specific version \\(\`)${VER_RE}(\`)`, 'g'), `$1${ver}$2`)
         .replace(new RegExp(`(PHPURS_VERSION=)${VER_RE}`, 'g'), `$1${ver}`)
         .replace(new RegExp(`(phpurs@)${VER_RE}`, 'g'), `$1${ver}`)
+        .replace(new RegExp(`(github:0x000000000000000000001/phpurs/v)${VER_RE}`, 'g'), `$1${ver}`)
         .replace(new RegExp(`(git checkout v)${VER_RE}`, 'g'), `$1${ver}`)
         .replace(new RegExp(`(phpurs-)${VER_RE}(-<target>)`, 'g'), `$1${ver}$2`)
         .replace(

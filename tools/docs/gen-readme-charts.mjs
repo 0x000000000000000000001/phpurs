@@ -53,9 +53,7 @@ const THEMES = {
 const CHARTS = [
   {
     id: 'bench-runtime',
-    caption: '106 stable tests',
-    ariaLabel:
-      'Runtime comparison (106 stable benchmarks): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
+    ariaLabel: 'Runtime comparison: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'ms',
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
@@ -70,7 +68,6 @@ const CHARTS = [
   },
   {
     id: 'bench-runtime-ratio-c',
-    caption: '106 stable tests',
     ariaLabel:
       'Runtime comparison ratio vs C (-O3): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
@@ -90,7 +87,6 @@ const CHARTS = [
   },
   {
     id: 'bench-runtime-ratio-js',
-    caption: '106 stable tests',
     ariaLabel:
       'Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
@@ -110,33 +106,31 @@ const CHARTS = [
   },
   {
     id: 'bench-compile',
-    caption: '21 projects (cold)',
     ariaLabel:
-      'Cold end-to-end compilation time across 21 projects: phpurs native --dev vs native Release vs JS host (lower is better)',
+      'Cold end-to-end compilation: phpurs Go native (--dev and release) vs JS host (lower is better)',
     unit: 's',
     maxVal: 60,
-    ticks: [0, 12, 24, 36, 48, 60],
+    ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
       { label: 'phpurs Go --dev', value: 6.35, color: 'green', bold: true },
-      { label: 'phpurs Go Release', value: 9.74, color: 'lime', bold: true },
-      { label: 'phpurs JS host', value: 51.23, color: 'orange', bold: false },
+      { label: 'phpurs Go host', value: 9.74, color: 'lime', bold: false },
+      { label: 'phpurs JS host', value: 51.23, color: 'red', bold: false },
     ],
   },
   {
     id: 'bench-compile-ratio-js',
-    caption: '21 projects (median Q₂)',
     ariaLabel:
-      'Cold end-to-end compilation median ratio vs JS host across 21 projects (lower is better)',
+      'Cold end-to-end compilation ratio vs JS host: phpurs Go native (--dev and release) vs JS host (lower is better)',
     unit: 'x',
-    title: 'Median /JS',
+    title: 'Ratio /JS',
     refValue: 1,
     refLabel: '1× JS',
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs Go --dev', value: 0.15, display: '0.15x', color: 'green', bold: true },
-      { label: 'phpurs Go Release', value: 0.19, display: '0.19x', color: 'lime', bold: true },
-      { label: 'phpurs JS host', value: 1.0, display: '1.00x', color: 'orange', bold: false },
+      { label: 'phpurs Go --dev', value: 0.12, display: '0.12x', color: 'green', bold: true },
+      { label: 'phpurs Go host', value: 0.19, display: '0.19x', color: 'lime', bold: false },
+      { label: 'phpurs JS host', value: 1.0, display: '1.00x', color: 'red', bold: false },
     ],
   },
 ];

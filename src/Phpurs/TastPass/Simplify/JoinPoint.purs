@@ -9,6 +9,7 @@ import Prelude
 import Control.Monad.State (State, runState)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
+import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
@@ -59,9 +60,32 @@ inlineJoin lvl val isUncurried arity rhs body =
   in
     if uses < 2 || uses > Budget.joinPointMaxUses then Nothing
     else if exprSize rhs > Budget.joinPointMaxNodes then Nothing
+    else if hasUseInsideDeferredOrRec lvl body then Nothing
     else if not allSaturated then Nothing
     else Just
       (replaceJoinCalls lvl val isUncurried arity (max (maxLevel val) (maxLevel body) + 1) body)
+
+-- | Preserve local lambdas invoked inside deferred effect loops (`EffectDefer`,
+-- | `UncurriedEffectAbs`, `LetRec`), such as PBO-inlined `tailRecM` step
+-- | functions consumed by `EffectLoops.TailRec.tryTranslateTailRecLet`.
+hasUseInsideDeferredOrRec :: Level -> NeutralExpr -> Boolean
+hasUseInsideDeferredOrRec target = go
+  where
+  go (NeutralExpr syntax) = case syntax of
+    EffectDefer inner -> countLevel target inner > 0
+    UncurriedEffectAbs params inner ->
+      not (A.any (\(Tuple _ l) -> l == target) params) && countLevel target inner > 0
+    LetRec l binds inner ->
+      l /= target
+        &&
+          ( A.any (\(Tuple _ v) -> countLevel target v > 0) (NEA.toArray binds) ||
+              countLevel target inner > 0
+          )
+    Let _ l v b -> go v || (l /= target && go b)
+    EffectBind _ l v b -> go v || (l /= target && go b)
+    Abs params b -> not (A.any (\(Tuple _ l) -> l == target) (NEA.toArray params)) && go b
+    UncurriedAbs params b -> not (A.any (\(Tuple _ l) -> l == target) params) && go b
+    other -> foldl (\acc child -> acc || go child) false other
 
 replaceJoinCalls :: Level -> NeutralExpr -> Boolean -> Int -> Int -> NeutralExpr -> NeutralExpr
 replaceJoinCalls target replacement isUncurried arity startBase expr =

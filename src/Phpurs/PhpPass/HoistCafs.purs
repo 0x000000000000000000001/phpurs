@@ -13,6 +13,7 @@ import Prelude
 
 import Control.Monad.State (State, runState)
 import Data.Array as A
+import Data.Set as Set
 import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
@@ -31,18 +32,20 @@ optimize file =
 optimizeDecl :: String -> PhpDecl -> State Int PhpDecl
 optimizeDecl nsPrefix decl = case decl.expression of
   PhpNativeFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasLoop body) body
+    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
     pure (decl { expression = PhpNativeFunction name args ret body' })
   PhpUncurriedFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasLoop body) body
+    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
     pure (decl { expression = PhpUncurriedFunction name args ret body' })
   PhpPrivateFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasLoop body) body
+    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
     pure (decl { expression = PhpPrivateFunction name args ret body' })
   PhpCompactLoop name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix false (hasLoop body) body
+    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
     pure (decl { expression = PhpCompactLoop name args ret body' })
   PhpGlobalAssign name expr -> do
     expr' <- hoistNestedFunctions nsPrefix expr
     pure (decl { expression = PhpGlobalAssign name expr' })
   _ -> pure decl
+  where
+  argSet args = Set.fromFoldable (map _.name args)

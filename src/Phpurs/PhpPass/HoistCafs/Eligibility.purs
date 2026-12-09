@@ -1,7 +1,8 @@
 -- | Purity, closedness, and loop-presence predicates deciding which
 -- | subexpressions `HoistCafs` may float into lazy CAF or LICM slots.
 module Phpurs.PhpPass.HoistCafs.Eligibility
-  ( hasLoop
+  ( collectImmutableLocals
+  , hasLoop
   , isHoistable
   , isNonNullResult
   , isPureClosed
@@ -11,10 +12,59 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (all, any, foldl)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Set (Set)
+import Data.Set as Set
 import Data.String as String
+import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (children)
+
+-- | Locals assigned strictly once by `PhpAssign` in `stmts` (outside nested
+-- | closures) and never mutated via `PhpAssignExpr`, `PhpUnset`, `PhpTryCatch`,
+-- | or parameter/capture bindings.
+collectImmutableLocals :: Set String -> Array PhpExpr -> Set String
+collectImmutableLocals excluded stmts =
+  let
+    st = foldl scan { counts: Map.empty, mutated: excluded } stmts
+  in
+    Set.fromFoldable
+      ( A.mapMaybe
+          ( \(Tuple v n) ->
+              if n == 1 && not (Set.member v st.mutated) then Just v else Nothing
+          )
+          (Map.toUnfoldable st.counts :: Array (Tuple String Int))
+      )
+  where
+  bump v m = Map.alter
+    ( \mb -> Just
+        ( case mb of
+            Nothing -> 1
+            Just n -> n + 1
+        )
+    )
+    v
+    m
+
+  collectVars acc = case _ of
+    PhpVar v -> Set.insert v acc
+    other -> foldl collectVars acc (children other)
+
+  scan acc = case _ of
+    PhpFunction _ _ _ _ -> acc
+    PhpCompactFunction _ _ _ _ -> acc
+    PhpAssign v rhs ->
+      scan (acc { counts = bump v acc.counts }) rhs
+    PhpAssignExpr lhs rhs ->
+      scan (acc { mutated = collectVars acc.mutated lhs }) rhs
+    PhpUnset v -> acc { mutated = Set.insert v acc.mutated }
+    PhpTryCatch tryBody errVar catchBody ->
+      let
+        acc1 = foldl scan (acc { mutated = Set.insert errVar acc.mutated }) tryBody
+      in
+        foldl scan acc1 catchBody
+    other -> foldl scan acc (children other)
 
 hasLoop :: Array PhpExpr -> Boolean
 hasLoop = any checkExpr
@@ -36,14 +86,14 @@ isNonNullResult = case _ of
 -- | Eligibility predicate for hoisting a closed pure expression.
 -- | Requires at least one allocating/computing form (`PhpCall`, non-nullary `PhpNew`,
 -- | or `PhpAssocArray`) and a minimum size so trivial reads are untouched.
-isHoistable :: Boolean -> PhpExpr -> Boolean
-isHoistable isLoop expr = case expr of
+isHoistable :: Boolean -> Set String -> PhpExpr -> Boolean
+isHoistable isLoop cafLocals expr = case expr of
   PhpFunction caps args _ _ ->
-    A.null caps && A.length args > 0
+    all (\c -> Set.member c cafLocals) caps && A.length args > 0
   _ ->
     hasWorthwhileWork expr
       && exprNodes expr >= 4
-      && isPureClosed isLoop expr
+      && isPureClosed isLoop cafLocals expr
 
 hasWorthwhileWork :: PhpExpr -> Boolean
 hasWorthwhileWork = case _ of
@@ -55,11 +105,13 @@ hasWorthwhileWork = case _ of
 exprNodes :: PhpExpr -> Int
 exprNodes e = 1 + foldl (\acc c -> acc + exprNodes c) 0 (children e)
 
-isPureClosed :: Boolean -> PhpExpr -> Boolean
-isPureClosed isLoop = go
+isPureClosed :: Boolean -> Set String -> PhpExpr -> Boolean
+isPureClosed isLoop cafLocals = go
   where
   go = case _ of
-    PhpFunction caps args _ _ -> A.null caps && A.length args > 0
+    PhpVar v -> Set.member v cafLocals
+    PhpFunction caps args _ _ ->
+      all (\c -> Set.member c cafLocals) caps && A.length args > 0
     PhpGlobalVar mbMod ident -> isPureModuleRef mbMod ident
     PhpCall fn args -> calleeAllowed isLoop fn && go fn && all go args
     PhpNew _ args -> all go args

@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   S,
   Tuple,
+  Just,
   v,
   loc,
   lit,
@@ -13,6 +14,7 @@ import {
   abs,
   prop,
   add,
+  lt,
   render,
   runPhp,
 } from '../fixtures/tast-builders.mjs';
@@ -95,6 +97,61 @@ test('HoistCafs: capturing closure with closed inner closure uses global CAF slo
     php,
     `
 if (\\Demo\\majDemo_makemajAdder(10, 5) !== 16) throw new \\Exception('makeAdder');
+`,
+  );
+});
+
+test('HoistCafs: propagates immutable CAF locals across chained pure combinators', () => {
+  // let d1 = Data.Demo.mkBase(dictA, dictB)  (used twice so Simplify keeps the Let)
+  // let d2 = Data.Demo.mkWrap(d1, \y -> Data.Demo.useBase(d1, y))
+  // in Data.Demo.run(d2, x)
+  const chained = new Tuple(
+    'chained',
+    abs(
+      [0],
+      new S.Let(
+        new Just('d1'),
+        1,
+        app(v('mkBase', 'Data.Demo'), [v('dictA', 'Data.Demo'), v('dictB', 'Data.Demo')]),
+        new S.Let(
+          new Just('d2'),
+          2,
+          app(v('mkWrap', 'Data.Demo'), [
+            loc(1, 'd1'),
+            abs([3], app(v('useBase', 'Data.Demo'), [loc(1, 'd1'), loc(3)])),
+          ]),
+          new S.Branch(
+            [new S.Pair(lt(loc(0), lit(0)), app(v('runNeg', 'Data.Demo'), [loc(2, 'd2'), loc(0)]))],
+            app(v('runPos', 'Data.Demo'), [loc(2, 'd2'), loc(0)]),
+          ),
+        ),
+      ),
+    ),
+  );
+  const php = render([{ recursive: false, bindings: [chained] }]);
+  const sec = php.slice(
+    php.indexOf('function majDemo_chained__phpurs_exact'),
+    php.indexOf('function majDemo_chained('),
+  );
+  assert.match(sec, /static \$__phpurs_caf_0 = null;/, 'hoists first CAF in chain');
+  assert.match(sec, /static \$__phpurs_caf_1 = null;/, 'hoists dependent CAF via immutable local');
+
+  runPhp(
+    php,
+    `
+$baseCalls = 0;
+$wrapCalls = 0;
+$GLOBALS['Data_Demo_dictA'] = 10;
+$GLOBALS['Data_Demo_dictB'] = 5;
+$GLOBALS['Data_Demo_mkBase'] = function($a, $b) use (&$baseCalls) { ++$baseCalls; return $a + $b; };
+$GLOBALS['Data_Demo_useBase'] = fn($b, $y) => $b + $y;
+$GLOBALS['Data_Demo_mkWrap'] = function($b, $fn) use (&$wrapCalls) { ++$wrapCalls; return (object)['base' => $b, 'fn' => $fn]; };
+$GLOBALS['Data_Demo_runNeg'] = fn($w, $x) => ($w->fn)($x) - $w->base;
+$GLOBALS['Data_Demo_runPos'] = fn($w, $x) => ($w->fn)($x) + $w->base;
+if (\\Demo\\majDemo_chained(7) !== 37) throw new \\Exception('chained pos 1');
+if (\\Demo\\majDemo_chained(3) !== 33) throw new \\Exception('chained pos 2');
+if (\\Demo\\majDemo_chained(-4) !== -4) throw new \\Exception('chained neg');
+if ($baseCalls !== 1 || $wrapCalls !== 1) throw new \\Exception("base=$baseCalls wrap=$wrapCalls");
 `,
   );
 });

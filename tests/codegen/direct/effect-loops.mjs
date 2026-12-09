@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  T,
   Just,
   Nothing,
   Tuple,
@@ -17,7 +18,10 @@ import {
   abs,
   prop,
   ctor,
+  isTag,
+  sumField,
   add,
+  subInt,
   lt,
   gte,
   eqInt,
@@ -230,5 +234,148 @@ if (!($err instanceof \\Data\\Either\\Data_Either_Left)) throw new \\Exception('
 if ((\\Demo\\majDemo_catchmajDef(7))() !== 7 || (\\Demo\\majDemo_catchmajDef(0))() !== -1) throw new \\Exception('catchDef');
 `,
     excStub,
+  );
+});
+
+test('EffectLoops: PBO-inlined tailRecM step bodies lower to allocation-free goto loops', () => {
+  // PBO beta-reduces small non-recursive tailRecM step lambdas directly into
+  // the initial EffectBind and the Loop arm of Effect.untilE / ST.while.
+  const stepBody = (name, lvl, accRefLvl) =>
+    new S.Branch(
+      [
+        new S.Pair(
+          lt(loc(lvl, name), lit(1)),
+          new S.EffectBind(
+            new Just('res'),
+            20,
+            new S.PrimEffect(new S.EffectRefRead(loc(accRefLvl, 'acc'))),
+            new S.EffectPure(ctor('Done', 'Control.Monad.Rec.Class', [loc(20, 'res')])),
+          ),
+        ),
+      ],
+      new S.EffectBind(
+        new Just('prev'),
+        21,
+        new S.PrimEffect(new S.EffectRefRead(loc(accRefLvl, 'acc'))),
+        new S.EffectBind(
+          Nothing.value,
+          22,
+          new S.PrimEffect(
+            new S.EffectRefWrite(loc(accRefLvl, 'acc'), add(loc(21, 'prev'), loc(lvl, name))),
+          ),
+          new S.EffectPure(
+            ctor('Loop', 'Control.Monad.Rec.Class', [subInt(loc(lvl, name), lit(1))]),
+          ),
+        ),
+      ),
+    );
+
+  const inlinedUntil = new Tuple(
+    'inlinedUntil',
+    abs(
+      [0],
+      new S.EffectDefer(
+        new S.EffectBind(
+          new Just('acc'),
+          1,
+          new S.PrimEffect(new S.EffectRefNew(lit(0))),
+          new S.EffectBind(
+            new Just('v0'),
+            2,
+            new S.Let(new Just('i0'), 10, loc(0), stepBody('i0', 10, 1)),
+            new S.EffectBind(
+              new Just('r'),
+              3,
+              new S.PrimEffect(new S.EffectRefNew(loc(2, 'v0'))),
+              new S.EffectBind(
+                Nothing.value,
+                4,
+                app(v('untilE', 'Effect'), [
+                  new S.EffectDefer(
+                    new S.EffectBind(
+                      new Just('cur'),
+                      5,
+                      new S.PrimEffect(new S.EffectRefRead(loc(3, 'r'))),
+                      new S.Branch(
+                        [
+                          new S.Pair(
+                            isTag('Loop', 'Control.Monad.Rec.Class', loc(5, 'cur')),
+                            new S.EffectBind(
+                              new Just('nxt'),
+                              6,
+                              new S.Let(
+                                new Just('i1'),
+                                11,
+                                sumField(
+                                  loc(5, 'cur'),
+                                  'Loop',
+                                  'Step',
+                                  0,
+                                  'Control.Monad.Rec.Class',
+                                ),
+                                stepBody('i1', 11, 1),
+                              ),
+                              new S.EffectBind(
+                                Nothing.value,
+                                7,
+                                new S.PrimEffect(new S.EffectRefWrite(loc(3, 'r'), loc(6, 'nxt'))),
+                                new S.EffectPure(new S.Lit(new T.LitBoolean(false))),
+                              ),
+                            ),
+                          ),
+                          new S.Pair(
+                            isTag('Done', 'Control.Monad.Rec.Class', loc(5, 'cur')),
+                            new S.EffectPure(new S.Lit(new T.LitBoolean(true))),
+                          ),
+                        ],
+                        new S.Fail('unreachable'),
+                      ),
+                    ),
+                  ),
+                ]),
+                new S.EffectBind(
+                  new Just('fin'),
+                  8,
+                  new S.PrimEffect(new S.EffectRefRead(loc(3, 'r'))),
+                  new S.EffectPure(
+                    new S.Branch(
+                      [
+                        new S.Pair(
+                          isTag('Done', 'Control.Monad.Rec.Class', loc(8, 'fin')),
+                          sumField(loc(8, 'fin'), 'Done', 'Step', 0, 'Control.Monad.Rec.Class'),
+                        ),
+                      ],
+                      new S.Fail('unreachable'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([{ recursive: false, bindings: [inlinedUntil] }]);
+  const sec = php.slice(
+    php.indexOf('function majDemo_inlinedmajUntil__phpurs_exact'),
+    php.indexOf('function majDemo_inlinedmajUntil('),
+  );
+  assert.match(sec, /tco_eff_loop_/, 'PBO-inlined tailRecM lowers to flat goto loop');
+  assert.doesNotMatch(
+    sec,
+    /Control_Monad_Rec_Class_(Loop|Done)/,
+    'zero Loop/Done allocations in PBO-inlined tailRecM loop',
+  );
+  assert.doesNotMatch(sec, /while \(/, 'no Ref/while fallback emitted');
+
+  runPhpWithStubs(
+    php,
+    `
+$GLOBALS['Data_Unit_unit'] = null;
+if ((\\Demo\\majDemo_inlinedmajUntil(0))() !== 0) throw new \\Exception('inlinedUntil(0)');
+if ((\\Demo\\majDemo_inlinedmajUntil(10))() !== 55) throw new \\Exception('inlinedUntil(10)');
+`,
   );
 });

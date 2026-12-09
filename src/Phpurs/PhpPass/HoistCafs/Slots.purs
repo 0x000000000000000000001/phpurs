@@ -13,6 +13,8 @@ import Prelude
 import Control.Monad.State (State, modify_)
 import Data.Array as A
 import Data.Maybe (Maybe(..))
+import Data.Set (Set)
+import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpPass.HoistCafs.Eligibility (isNonNullResult, isPureClosed)
@@ -23,6 +25,8 @@ type HoistState =
   , nextId :: Int
   , nextGlobalId :: Int
   , loopInits :: Array PhpExpr
+  , immutableLocals :: Set String
+  , cafLocals :: Set String
   }
 
 traverseArray :: forall a b s. (a -> State s b) -> Array a -> State s (Array b)
@@ -44,7 +48,7 @@ emitLoopHoist
   -> State HoistState (Tuple PhpExpr (Array PhpExpr))
 emitLoopHoist st idx varName flagName expr' gidAfterNested = do
   let
-    useGlobalBacking = st.inClosure && isPureClosed false expr'
+    useGlobalBacking = st.inClosure && isPureClosed false Set.empty expr'
     gKey = "__phpurs_caf_" <> st.nsPrefix <> "_" <> show gidAfterNested
     nextGid = if useGlobalBacking then gidAfterNested + 1 else gidAfterNested
     nonNull = isNonNullResult expr'

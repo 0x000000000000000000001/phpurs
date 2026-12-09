@@ -20,7 +20,12 @@ import Phpurs.CodeGen.Loops.Common
   , loopClass
   , matchOneArgAbs
   )
-import Phpurs.CodeGen.Loops.EffectLoops.TailRecMatch (DoneCont(..), matchTailRecCore)
+import Phpurs.CodeGen.Loops.EffectLoops.TailRecMatch
+  ( DoneCont(..)
+  , InlinedTailRecMatch
+  , matchInlinedTailRecCore
+  , matchTailRecCore
+  )
 import Phpurs.CodeGen.Loops.EffectLoops.TailRecStep (translateTailRecStep)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.RuntimeNames as RuntimeNames
@@ -75,10 +80,52 @@ tryTranslateTailRecBind
   -> Maybe TranslationResult
 tryTranslateTailRecBind translate ctx nextId expr
   | not ctx.inEffectBlock = Nothing
-  | otherwise = do
-      matched <- matchTailRecCore Nothing expr
-      let res = lowerDynamicTailRecBlock translate ctx nextId matched.stepFn matched.initArg
-      pure (finishDoneCont translate ctx res.nextId res.resVar res.stmts matched.doneCont)
+  | otherwise = case matchTailRecCore Nothing expr of
+      Just matched ->
+        let
+          res = lowerDynamicTailRecBlock translate ctx nextId matched.stepFn matched.initArg
+        in
+          Just (finishDoneCont translate ctx res.nextId res.resVar res.stmts matched.doneCont)
+      Nothing -> case matchInlinedTailRecCore expr of
+        Just inl ->
+          let
+            res = lowerInlinedStepTailRecBlock translate ctx nextId inl
+          in
+            Just (finishDoneCont translate ctx res.nextId res.resVar res.stmts inl.doneCont)
+        Nothing -> Nothing
+
+lowerInlinedStepTailRecBlock
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> InlinedTailRecMatch
+  -> { stmts :: Array PhpExpr, resVar :: String, nextId :: Int }
+lowerInlinedStepTailRecBlock translate ctx nextId inl =
+  let
+    loopLabel = "tco_eff_loop_" <> show nextId
+    doneLabel = "tco_eff_done_" <> show nextId
+    resVar = "__trec_res_" <> show nextId
+    paramVar = case inl.param of
+      Just p -> localId p.id p.lvl <> "_" <> show (nextId + 1)
+      Nothing -> "__trec_arg_" <> show (nextId + 1)
+    target = { paramVar, loopLabel, resVar, doneLabel }
+    initCtx = (valueContext ctx) { inEffectBlock = true }
+    resInit = translateTailRecStep translate initCtx target (nextId + 2) inl.initStep
+    loopBound = case inl.param of
+      Just p -> Map.insert (localId p.id p.lvl) paramVar ctx.boundVars
+      Nothing -> ctx.boundVars
+    loopCtx = (valueContext ctx) { boundVars = loopBound, inEffectBlock = true }
+    resLoop = translateTailRecStep translate loopCtx target resInit.nextId inl.loopStep
+  in
+    { stmts:
+        [ PhpAssign paramVar PhpNull, PhpAssign resVar PhpNull ]
+          <> resInit.stmts
+          <> [ PhpLabel loopLabel ]
+          <> resLoop.stmts
+          <> [ PhpLabel doneLabel ]
+    , resVar
+    , nextId: resLoop.nextId
+    }
 
 lowerInlineTailRecBlock
   :: Translate

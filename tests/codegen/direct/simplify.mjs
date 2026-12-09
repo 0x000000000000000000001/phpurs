@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  T,
   Just,
   Tuple,
   v,
@@ -413,8 +414,110 @@ test('Simplify: join-point lambda inlining, shadowing guard, and use-count budge
     ),
   );
 
+  // Deferred-loop guard: a 2-use lambda invoked inside a nested EffectDefer (as in
+  // PBO-inlined tailRecM) must NOT be inlined so EffectLoops.TailRec can lower it.
+  const joinDeferredLoop = new Tuple(
+    'joinDeferredLoop',
+    abs(
+      [0],
+      new S.EffectDefer(
+        new S.Let(
+          new Just('step'),
+          1,
+          abs(
+            [2],
+            new S.EffectDefer(
+              new S.Branch(
+                [
+                  new S.Pair(
+                    lt(loc(2), lit(1)),
+                    new S.EffectPure(ctor('Done', 'Control.Monad.Rec.Class', [loc(2)])),
+                  ),
+                ],
+                new S.EffectPure(ctor('Loop', 'Control.Monad.Rec.Class', [subInt(loc(2), lit(1))])),
+              ),
+            ),
+          ),
+          new S.EffectBind(
+            new Just('v0'),
+            3,
+            app(loc(1, 'step'), [loc(0)]),
+            new S.EffectBind(
+              new Just('r'),
+              4,
+              new S.PrimEffect(new S.EffectRefNew(loc(3, 'v0'))),
+              new S.EffectBind(
+                new Just('u'),
+                5,
+                app(v('untilE', 'Effect'), [
+                  new S.EffectDefer(
+                    new S.EffectBind(
+                      new Just('cur'),
+                      6,
+                      new S.PrimEffect(new S.EffectRefRead(loc(4, 'r'))),
+                      new S.Branch(
+                        [
+                          new S.Pair(
+                            isTag('Loop', 'Control.Monad.Rec.Class', loc(6, 'cur')),
+                            new S.EffectBind(
+                              new Just('nxt'),
+                              7,
+                              app(loc(1, 'step'), [
+                                sumField(
+                                  loc(6, 'cur'),
+                                  'Loop',
+                                  'Step',
+                                  0,
+                                  'Control.Monad.Rec.Class',
+                                ),
+                              ]),
+                              new S.EffectBind(
+                                new Just('w'),
+                                8,
+                                new S.PrimEffect(new S.EffectRefWrite(loc(4, 'r'), loc(7, 'nxt'))),
+                                new S.EffectPure(new S.Lit(new T.LitBoolean(false))),
+                              ),
+                            ),
+                          ),
+                          new S.Pair(
+                            isTag('Done', 'Control.Monad.Rec.Class', loc(6, 'cur')),
+                            new S.EffectPure(new S.Lit(new T.LitBoolean(true))),
+                          ),
+                        ],
+                        new S.Fail('unreachable'),
+                      ),
+                    ),
+                  ),
+                ]),
+                new S.EffectBind(
+                  new Just('fin'),
+                  9,
+                  new S.PrimEffect(new S.EffectRefRead(loc(4, 'r'))),
+                  new S.EffectPure(
+                    new S.Branch(
+                      [
+                        new S.Pair(
+                          isTag('Done', 'Control.Monad.Rec.Class', loc(9, 'fin')),
+                          sumField(loc(9, 'fin'), 'Done', 'Step', 0, 'Control.Monad.Rec.Class'),
+                        ),
+                      ],
+                      new S.Fail('unreachable'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   const php = render([
-    { recursive: false, bindings: [joinInline, joinUncurried, joinMany, joinShadow] },
+    {
+      recursive: false,
+      bindings: [joinInline, joinUncurried, joinMany, joinShadow, joinDeferredLoop],
+    },
   ]);
   const inlineSec = php.slice(
     php.indexOf('function majDemo_joinmajInline__phpurs_exact'),
@@ -432,6 +535,10 @@ test('Simplify: join-point lambda inlining, shadowing guard, and use-count budge
     php.indexOf('function majDemo_joinmajShadow__phpurs_exact'),
     php.indexOf('function majDemo_joinmajShadow('),
   );
+  const deferredSec = php.slice(
+    php.indexOf('function majDemo_joinmajDeferredmajLoop__phpurs_exact'),
+    php.indexOf('function majDemo_joinmajDeferredmajLoop('),
+  );
 
   assert.doesNotMatch(inlineSec, /function\(/, '2-use join lambda inlined without closure');
   assert.doesNotMatch(
@@ -441,8 +548,18 @@ test('Simplify: join-point lambda inlining, shadowing guard, and use-count budge
   );
   assert.match(manySec, /function\(/, '4-use join lambda exceeds budget and stays a closure');
   assert.match(shadowSec, /function\(/, 'shadowed free var prevents unsound join inlining');
+  assert.match(
+    deferredSec,
+    /tco_eff_loop_/,
+    '2-use tailRecM step lambda inside EffectDefer is preserved for TailRec lowering',
+  );
+  assert.doesNotMatch(
+    deferredSec,
+    /Control_Monad_Rec_Class_(Loop|Done)/,
+    'deforested tailRecM loop allocates zero Loop/Done objects',
+  );
 
-  runPhp(
+  runPhpWithStubs(
     php,
     `
 if (\\Demo\\majDemo_joinmajInline(-3, 5) !== 16) throw new \\Exception('joinInline neg');
@@ -451,6 +568,8 @@ if (\\Demo\\majDemo_joinmajInline(4, 5) !== 22) throw new \\Exception('joinInlin
 if (\\Demo\\majDemo_joinmajUncurried(-3, 5) !== 18 || \\Demo\\majDemo_joinmajUncurried(4, 5) !== 24) throw new \\Exception('joinUncurried');
 if (\\Demo\\majDemo_joinmajMany(0, 10) !== 11 || \\Demo\\majDemo_joinmajMany(5, 10) !== 54) throw new \\Exception('joinMany');
 if (\\Demo\\majDemo_joinmajShadow(-2, 10) !== 110 || \\Demo\\majDemo_joinmajShadow(3, 10) !== 13) throw new \\Exception('joinShadow');
+$GLOBALS['Data_Unit_unit'] = null;
+if (\\phpurs_execute_effect(\\Demo\\majDemo_joinmajDeferredmajLoop(5)) !== 0) throw new \\Exception('joinDeferredLoop');
 `,
   );
 });

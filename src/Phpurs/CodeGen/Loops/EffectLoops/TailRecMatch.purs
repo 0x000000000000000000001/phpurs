@@ -2,7 +2,9 @@
 -- | (`untilE` / `ST.while` with a `Ref` holding `Step`).
 module Phpurs.CodeGen.Loops.EffectLoops.TailRecMatch
   ( DoneCont(..)
+  , InlinedTailRecMatch
   , TailRecMatch
+  , matchInlinedTailRecCore
   , matchTailRecCore
   ) where
 
@@ -34,6 +36,13 @@ data DoneCont
 type TailRecMatch =
   { stepFn :: TcoExpr
   , initArg :: TcoExpr
+  , doneCont :: DoneCont
+  }
+
+type InlinedTailRecMatch =
+  { initStep :: TcoExpr
+  , param :: Maybe { id :: Maybe Ident, lvl :: Level }
+  , loopStep :: TcoExpr
   , doneCont :: DoneCont
   }
 
@@ -185,3 +194,129 @@ isExtractDone finalLvl expr =
           isStepTagCheck "Done" targetLvl cond && isStepValue0 "Done" targetLvl body
         _ -> false
       _ -> false
+
+-- | Recognize an `Effect`/`ST` `tailRecM` core whose `step` lambda has already
+-- | been beta-reduced by PBO into both the initial binding and the `Loop` arm.
+matchInlinedTailRecCore :: TcoExpr -> Maybe InlinedTailRecMatch
+matchInlinedTailRecCore expr = case peelTco expr of
+  EffectBind _ v0Lvl initStep afterInit -> case peelTco afterInit of
+    EffectBind _ rLvl refNewExpr afterNew -> do
+      case peelTco refNewExpr of
+        PrimEffect (EffectRefNew v0Ref) | isLocalTco v0Lvl v0Ref -> pure unit
+        _ -> Nothing
+      if countTcoLevel v0Lvl afterNew /= 0 then Nothing else pure unit
+      matchInlinedAfterRef rLvl initStep afterNew
+    _ -> Nothing
+  _ -> Nothing
+
+matchInlinedAfterRef :: Level -> TcoExpr -> TcoExpr -> Maybe InlinedTailRecMatch
+matchInlinedAfterRef rLvl initStep afterNew = case peelTco afterNew of
+  EffectBind _ _ loopCall afterLoop -> case peelTco afterLoop of
+    EffectBind finalId finalLvl refReadExpr cont -> do
+      case peelTco refReadExpr of
+        PrimEffect (EffectRefRead rRef) | isLocalTco rLvl rRef -> pure unit
+        _ -> Nothing
+      if countTcoLevel rLvl cont /= 0 then Nothing else pure unit
+      { param, loopStep } <- matchInlinedLoop rLvl loopCall
+      Just
+        { initStep
+        , param
+        , loopStep
+        , doneCont: classifyDoneCont finalId finalLvl cont
+        }
+    _ -> Nothing
+  _ -> Nothing
+
+matchInlinedLoop
+  :: Level
+  -> TcoExpr
+  -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
+matchInlinedLoop rLvl loopCall =
+  let
+    Tuple head args = flattenAnyCall loopCall
+  in
+    case peelTco head, args of
+      Var (Qualified (Just (ModuleName "Effect")) (Ident "untilE")), [ body ] ->
+        matchInlinedBody rLvl true (sndDefer body)
+      Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "while")),
+      [ condBody, loopBody ] ->
+        if matchStWhileCond rLvl (sndDefer condBody) then
+          matchInlinedBody rLvl false (sndDefer loopBody)
+        else Nothing
+      _, _ -> Nothing
+  where
+  sndDefer e = case unwrapDefer e of
+    Tuple _ inner -> inner
+
+matchInlinedBody
+  :: Level
+  -> Boolean
+  -> TcoExpr
+  -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
+matchInlinedBody rLvl isUntil body = case peelTco body of
+  EffectBind _ curLvl refReadExpr branchExpr ->
+    case peelTco refReadExpr of
+      PrimEffect (EffectRefRead rRef) | isLocalTco rLvl rRef ->
+        matchInlinedStepBranch rLvl curLvl isUntil branchExpr
+      _ -> Nothing
+  _ -> Nothing
+
+matchInlinedStepBranch
+  :: Level
+  -> Level
+  -> Boolean
+  -> TcoExpr
+  -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
+matchInlinedStepBranch rLvl curLvl isUntil branchExpr =
+  let
+    Tuple targetLvl inner = peelLocalAlias curLvl branchExpr
+  in
+    case peelTco inner of
+      Branch pairs def | isFailTco def -> case NEA.toArray pairs of
+        [ Pair c1 b1, Pair c2 b2 ]
+          | isStepTagCheck "Loop" targetLvl c1
+          , isStepTagCheck "Done" targetLvl c2
+          , matchDoneArm isUntil b2 ->
+              matchInlinedLoopArm rLvl targetLvl isUntil b1
+        _ -> Nothing
+      _ -> Nothing
+
+matchInlinedLoopArm
+  :: Level
+  -> Level
+  -> Boolean
+  -> TcoExpr
+  -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
+matchInlinedLoopArm rLvl curLvl isUntil arm = case peelTco arm of
+  EffectBind _ eLvl rawStep afterCall -> case peelTco afterCall of
+    EffectBind _ _ writeExpr retExpr -> case peelTco writeExpr of
+      PrimEffect (EffectRefWrite rRef eRef)
+        | isLocalTco rLvl rRef && isLocalTco eLvl eRef ->
+            case peelTco retExpr of
+              EffectPure retVal | not isUntil || isBoolLit false retVal ->
+                extractInlinedStep rLvl curLvl rawStep
+              _ -> Nothing
+      _ -> Nothing
+    _ -> Nothing
+  _ -> Nothing
+
+extractInlinedStep
+  :: Level
+  -> Level
+  -> TcoExpr
+  -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
+extractInlinedStep rLvl curLvl rawStep =
+  let
+    Tuple _ unwrapped = unwrapDefer rawStep
+  in
+    case peelTco unwrapped of
+      Let pId pLvl val body
+        | isStepValue0 "Loop" curLvl val
+        , countTcoLevel curLvl body == 0
+        , countTcoLevel rLvl body == 0 ->
+            Just { param: Just { id: pId, lvl: pLvl }, loopStep: body }
+      _
+        | countTcoLevel curLvl unwrapped == 0
+        , countTcoLevel rLvl unwrapped == 0 ->
+            Just { param: Nothing, loopStep: unwrapped }
+      _ -> Nothing

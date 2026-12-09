@@ -11,9 +11,12 @@ import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
 import Data.Foldable (all)
 import Data.Maybe (Maybe(..))
+import Data.Set (Set)
+import Data.Set as Set
+import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpPass.HoistCafs.Eligibility (hasLoop, isHoistable)
+import Phpurs.PhpPass.HoistCafs.Eligibility (collectImmutableLocals, hasLoop, isHoistable)
 import Phpurs.PhpPass.HoistCafs.Slots
   ( HoistState
   , emitClosureHoist
@@ -70,11 +73,14 @@ hoistNestedFn nsPrefix caps args ret body
       -- per-process; closures with captures or inside functions use
       -- `inClosure = true` (`$GLOBALS` slots) since PHP binds `static` per
       -- closure instance.
-      let inClos = not (A.null caps)
-      body' <- hoistBody nsPrefix inClos (hasLoop body) body
+      let
+        inClos = not (A.null caps)
+        excluded = Set.fromFoldable (caps <> map _.name args)
+      body' <- hoistBody nsPrefix excluded inClos (hasLoop body) body
       pure (PhpFunction caps args ret body')
   | hasLoop body = do
-      body' <- hoistBody nsPrefix true true body
+      let excluded = Set.fromFoldable (caps <> map _.name args)
+      body' <- hoistBody nsPrefix excluded true true body
       pure (PhpFunction caps args ret body')
   | otherwise = do
       body' <- traverseArray (hoistNestedFunctions nsPrefix) body
@@ -105,36 +111,64 @@ hoistNestedSwitch go subj cases mbDef = do
 -- |   - inside an anonymous closure (`inClosure == true`), use module-unique
 -- |     `$GLOBALS['__phpurs_caf_<ns>_<id>']` slots, because PHP 8 allocates
 -- |     separate `static` variable tables for each closure instance with `use`.
-hoistBody :: String -> Boolean -> Boolean -> Array PhpExpr -> State Int (Array PhpExpr)
-hoistBody nsPrefix inClosure isLoop stmts = do
+hoistBody
+  :: String -> Set String -> Boolean -> Boolean -> Array PhpExpr -> State Int (Array PhpExpr)
+hoistBody nsPrefix excluded inClosure isLoop stmts = do
   gid <- get
   let
+    imm = if isLoop then Set.empty else collectImmutableLocals excluded stmts
     Tuple rewritten st = runState (hoistStmts isLoop stmts)
-      { nsPrefix, inClosure, nextId: 0, nextGlobalId: gid, loopInits: [] }
+      { nsPrefix
+      , inClosure
+      , nextId: 0
+      , nextGlobalId: gid
+      , loopInits: []
+      , immutableLocals: imm
+      , cafLocals: Set.empty
+      }
   modify_ (\_ -> st.nextGlobalId)
   pure (if A.null st.loopInits then rewritten else st.loopInits <> rewritten)
+
+scopedStmts :: Boolean -> Array PhpExpr -> State HoistState (Array PhpExpr)
+scopedStmts isLoop xs = do
+  saved <- _.cafLocals <$> get
+  res <- hoistStmts isLoop xs
+  modify_ \s -> s { cafLocals = saved }
+  pure res
+
+isCafRef :: Set String -> PhpExpr -> Boolean
+isCafRef cafLocals = case _ of
+  PhpVar w -> String.take 13 w == "__phpurs_caf_" || Set.member w cafLocals
+  _ -> false
 
 hoistStmts :: Boolean -> Array PhpExpr -> State HoistState (Array PhpExpr)
 hoistStmts isLoop stmts = A.concat <$> traverseArray (hoistStmt isLoop) stmts
 
 hoistStmt :: Boolean -> PhpExpr -> State HoistState (Array PhpExpr)
 hoistStmt isLoop stmt = case stmt of
+  PhpLabel _ -> do
+    modify_ \s -> s { cafLocals = Set.empty }
+    pure [ stmt ]
   PhpIf cond yes no -> do
     Tuple cond' pre <- hoistExpr isLoop cond
-    yes' <- hoistStmts isLoop yes
-    no' <- hoistStmts isLoop no
+    yes' <- scopedStmts isLoop yes
+    no' <- scopedStmts isLoop no
     pure (pre <> [ PhpIf cond' yes' no' ])
   PhpSwitch subj cases mbDef -> hoistSwitchStmt isLoop subj cases mbDef
   PhpWhile cond body -> do
     Tuple cond' pre <- hoistExpr isLoop cond
-    body' <- hoistStmts isLoop body
+    body' <- scopedStmts isLoop body
     pure (pre <> [ PhpWhile cond' body' ])
   PhpTryCatch tryBody errVar catchBody -> do
-    tryBody' <- hoistStmts isLoop tryBody
-    catchBody' <- hoistStmts isLoop catchBody
+    tryBody' <- scopedStmts isLoop tryBody
+    catchBody' <- scopedStmts isLoop catchBody
     pure [ PhpTryCatch tryBody' errVar catchBody' ]
   PhpAssign v e -> do
     Tuple e' pre <- hoistExpr isLoop e
+    when (not isLoop) do
+      st <- get
+      when (Set.member v st.immutableLocals && isCafRef st.cafLocals e') do
+        modify_ \s -> s { cafLocals = Set.insert v s.cafLocals }
     pure (pre <> [ PhpAssign v e' ])
   PhpAssignExpr lhs rhs -> do
     Tuple rhs' pre <- hoistExpr isLoop rhs
@@ -158,17 +192,18 @@ hoistSwitchStmt
 hoistSwitchStmt isLoop subj cases mbDef = do
   Tuple subj' pre <- hoistExpr isLoop subj
   cases' <- traverseArray
-    (\c -> (\stmts' -> c { stmts = stmts' }) <$> hoistStmts isLoop c.stmts)
+    (\c -> (\stmts' -> c { stmts = stmts' }) <$> scopedStmts isLoop c.stmts)
     cases
   mbDef' <- case mbDef of
-    Just def -> Just <$> hoistStmts isLoop def
+    Just def -> Just <$> scopedStmts isLoop def
     Nothing -> pure Nothing
   pure (pre <> [ PhpSwitch subj' cases' mbDef' ])
 
 hoistExpr :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
-hoistExpr isLoop expr
-  | isHoistable isLoop expr = hoistCandidate isLoop expr
-  | otherwise = hoistSubExpr isLoop expr
+hoistExpr isLoop expr = do
+  st <- get
+  if isHoistable isLoop st.cafLocals expr then hoistCandidate isLoop expr
+  else hoistSubExpr isLoop expr
 
 hoistCandidate :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
 hoistCandidate isLoop expr = do
@@ -234,30 +269,33 @@ hoistClosureExpr caps args ret body = do
     -- captures (or inside a closure) needs global-slot CAFs; for a 0-arg
     -- Effect thunk with a loop (`tco_loop_*` or `while`), use `isLoop = true`
     -- so CAFs are hoisted to local slots before the loop AND backed by globals.
-    Tuple body' nextGid = runState (hoistBody st.nsPrefix true (hasLoop body) body) st.nextGlobalId
+    excluded = Set.fromFoldable (caps <> map _.name args)
+    Tuple body' nextGid = runState
+      (hoistBody st.nsPrefix excluded true (hasLoop body) body)
+      st.nextGlobalId
   modify_ \s -> s { nextGlobalId = nextGid }
   pure (Tuple (PhpFunction caps args ret body') [])
 
 hoistCallChain :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
-hoistCallChain isLoop expr =
+hoistCallChain isLoop expr = do
+  st <- get
   let
     Tuple root stages = peelStages expr
-  in
-    case root of
-      PhpGlobalVar _ _ -> rebuildStages root stages []
-      PhpRecordAccess _ _ -> case A.uncons stages of
-        Just { head: stage0, tail }
-          | not (A.null tail)
-          , all isDictOrFnArg stage0
-          , isHoistable isLoop (PhpCall root stage0) -> do
-              Tuple hoisted preFirst <- hoistExpr isLoop (PhpCall root stage0)
-              rebuildStages hoisted tail preFirst
-        _ -> do
-          Tuple root' preRoot <- hoistExpr isLoop root
-          rebuildStages root' stages preRoot
+  case root of
+    PhpGlobalVar _ _ -> rebuildStages root stages []
+    PhpRecordAccess _ _ -> case A.uncons stages of
+      Just { head: stage0, tail }
+        | not (A.null tail)
+        , all isDictOrFnArg stage0
+        , isHoistable isLoop st.cafLocals (PhpCall root stage0) -> do
+            Tuple hoisted preFirst <- hoistExpr isLoop (PhpCall root stage0)
+            rebuildStages hoisted tail preFirst
       _ -> do
         Tuple root' preRoot <- hoistExpr isLoop root
         rebuildStages root' stages preRoot
+    _ -> do
+      Tuple root' preRoot <- hoistExpr isLoop root
+      rebuildStages root' stages preRoot
   where
   isDictOrFnArg = case _ of
     PhpGlobalVar _ _ -> true

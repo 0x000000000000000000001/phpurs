@@ -27,7 +27,11 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
-import Phpurs.TastPass.LetRecLift.EtaExpand (tryEtaExpandTopLetRec, tryUnwrapTopLetRec)
+import Phpurs.TastPass.LetRecLift.EtaExpand
+  ( floatBranchEffectDefer
+  , tryEtaExpandTopLetRec
+  , tryUnwrapTopLetRec
+  )
 import Phpurs.TastPass.LetRecLift.MutualLift (tryLiftMutual)
 import Phpurs.TastPass.LetRecLift.SingleLift (tryLiftSingleton)
 import Phpurs.TastPass.LetRecLift.Support (LiftState, descendLetRec)
@@ -71,7 +75,7 @@ processGroup group = do
     pure (A.concat pieces)
   else do
     rewritten <- traverse
-      (\(Tuple ident expr) -> Tuple ident <$> liftExpr expr)
+      (\(Tuple ident expr) -> Tuple ident <<< floatBranchEffectDefer <$> liftExpr expr)
       group.bindings
     lifted <- takeLiftedGroups
     pure (lifted <> [ group { bindings = rewritten } ])
@@ -96,7 +100,13 @@ takeLiftedGroups = do
   if A.null st.liftedGroups then pure []
   else do
     modify_ (_ { liftedGroups = [] })
-    pure st.liftedGroups
+    pure
+      ( map
+          ( \g -> g
+              { bindings = map (\(Tuple i e) -> Tuple i (floatBranchEffectDefer e)) g.bindings }
+          )
+          st.liftedGroups
+      )
 
 -- | Top-down `LetRec` lifting so outer workers become top-level `Var`s before
 -- | inner nested `LetRec`s are analyzed (e.g. `merge` lifts before `mergePairs`,

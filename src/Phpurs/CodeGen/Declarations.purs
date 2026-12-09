@@ -80,6 +80,10 @@ translateBindingGroup :: String -> Boolean -> AnalyzedBindingGroup -> Array PhpD
 translateBindingGroup moduleName allowDirect group = case group.bindings of
   [ Tuple (Ident name) expr ] | group.recursive ->
     translateRecursiveBinding moduleName allowDirect name expr
+  _ | group.recursive ->
+    Array.concatMap
+      (\(Tuple (Ident name) expr) -> translateMutualMember moduleName allowDirect name expr)
+      group.bindings
   _ -> Array.concatMap
     ( \(Tuple (Ident name) expr) -> translateBinding
         ((initialContext moduleName) { allowDirect = allowDirect })
@@ -87,6 +91,21 @@ translateBindingGroup moduleName allowDirect group = case group.bindings of
         expr
     )
     group.bindings
+
+translateMutualMember :: String -> Boolean -> String -> TcoExpr -> Array PhpDecl
+translateMutualMember moduleName allowDirect name expr =
+  let
+    identifier = moduleName <> "_" <> name
+    ctx = (initialContext moduleName) { allowDirect = allowDirect }
+  in
+    case extractUncurriedAbs expr of
+      Just fn
+        | Just effBody <- matchEffectDeferBody fn.body
+        , not (isDirectUncurriedAbs expr)
+        , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
+            translateEffectLoopBinding (ctx { recursiveVars = [ identifier ] }) identifier expr fn
+              effBody
+      _ -> translateBinding ctx identifier expr
 
 translateRecursiveBinding :: String -> Boolean -> String -> TcoExpr -> Array PhpDecl
 translateRecursiveBinding moduleName allowDirect name expr =

@@ -1,7 +1,8 @@
 -- | Top-level `LetRec` unwrapping and eta-expansion across cheap pure bindings,
 -- | pure `Abs`-only `LetRec` workers, and pure-condition branches.
 module Phpurs.TastPass.LetRecLift.EtaExpand
-  ( tryEtaExpandTopLetRec
+  ( floatBranchEffectDefer
+  , tryEtaExpandTopLetRec
   , tryUnwrapTopLetRec
   ) where
 
@@ -166,10 +167,28 @@ rebuildLiftedBranch expr ps outerTys outerFrames pairDecs defDec =
               Just (rewrapOuterTyped outerTys (NeutralExpr (Abs allPs finalBody)))
           _, _ -> Nothing
 
+floatBranchEffectDefer :: NeutralExpr -> NeutralExpr
+floatBranchEffectDefer expr =
+  let
+    Tuple outerTys core = peelOuterTyped expr
+  in
+    case peel core of
+      UncurriedAbs ps body | not (A.null ps) ->
+        case tryFloatBranchEffectDefer body of
+          Just floated -> rewrapOuterTyped outerTys (NeutralExpr (UncurriedAbs ps floated))
+          Nothing -> expr
+      _ -> case flattenAbs core of
+        Just { params: ps, body } ->
+          case tryFloatBranchEffectDefer body, NEA.fromArray ps of
+            Just floated, Just nePs ->
+              rewrapOuterTyped outerTys (NeutralExpr (Abs nePs floated))
+            _, _ -> expr
+        Nothing -> expr
+
 tryFloatBranchEffectDefer :: NeutralExpr -> Maybe NeutralExpr
 tryFloatBranchEffectDefer body =
   let
-    Tuple outerFrames inner = extractCheapLetFrames body
+    Tuple outerFrames inner = extractPureBranchLets body
   in
     case peel inner of
       Branch pairs def
@@ -183,17 +202,30 @@ tryFloatBranchEffectDefer body =
                     case NEA.fromArray (map (\(Tuple c a) -> Pair c a.expr) pairArms) of
                       Just nePairs ->
                         Just
-                          ( rewrapLetFrames outerFrames
-                              (NeutralExpr (EffectDefer (NeutralExpr (Branch nePairs defArm.expr))))
+                          ( NeutralExpr
+                              ( EffectDefer
+                                  ( rewrapLetFrames outerFrames
+                                      (NeutralExpr (Branch nePairs defArm.expr))
+                                  )
+                              )
                           )
                       Nothing -> Nothing
               _, _ -> Nothing
       _ -> Nothing
 
+extractPureBranchLets :: NeutralExpr -> Tuple (Array LetFrame) NeutralExpr
+extractPureBranchLets expr = case peel expr of
+  Let ident lvl val body | isCheapPure val || isPureBranchCond val ->
+    let
+      Tuple rest inner = extractPureBranchLets body
+    in
+      Tuple (A.cons { ident, level: lvl, value: val } rest) inner
+  _ -> Tuple [] expr
+
 decomposeEffArm :: NeutralExpr -> Maybe { explicit :: Boolean, expr :: NeutralExpr }
 decomposeEffArm br =
   let
-    Tuple brFrames brInner = extractCheapLetFrames br
+    Tuple brFrames brInner = extractPureBranchLets br
   in
     case peel brInner of
       EffectDefer eff -> Just { explicit: true, expr: rewrapLetFrames brFrames eff }
@@ -201,6 +233,10 @@ decomposeEffArm br =
         Just { explicit: true, expr: rewrapLetFrames brFrames brInner }
       _ | isPureEffectCall brInner ->
         Just { explicit: false, expr: rewrapLetFrames brFrames brInner }
+      Branch _ _ -> case tryFloatBranchEffectDefer brInner of
+        Just (NeutralExpr (EffectDefer innerEff)) ->
+          Just { explicit: true, expr: rewrapLetFrames brFrames innerEff }
+        _ -> Nothing
       _ -> Nothing
 
 isPureEffectCall :: NeutralExpr -> Boolean

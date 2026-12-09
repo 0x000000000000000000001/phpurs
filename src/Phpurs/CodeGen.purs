@@ -39,6 +39,7 @@ import Phpurs.CodeGen.Expr (translateExpr) as Expr
 import Phpurs.CodeGen.Pipeline as Pipeline
 import Phpurs.CodeGen.Types (extractFuncType)
 import Phpurs.PhpPass.CopyCleanup as CopyCleanup
+import Phpurs.PhpPass.EffectDirect as EffectDirect
 import Phpurs.TastPass.EnumRegions as EnumRegions
 import Phpurs.Foreign.Traversals (Traversals)
 import Phpurs.TastPass.GenericDeforest as GenericDeforest
@@ -328,6 +329,9 @@ runPhpPasses meta phpFile =
     nonNullPrivateClasses = Set.filter (\c -> Map.lookup c meta.nullableClasses /= Just true)
       meta.privateClasses
     owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
+    directEff = EffectDirect.optimize owned
   in
     ReturnUnbox.optimize
-      (OrdSpec.optimize (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned))))
+      ( OrdSpec.optimize
+          (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize directEff)))
+      )

@@ -14,6 +14,8 @@ module Phpurs.Budget
   , copyDepth
   , copyNodes
   , copyWidth
+  , effectDirectInlineMaxCalls
+  , effectDirectInlineMaxNodes
   , groupBindings
   , identityDepth
   , identityNodes
@@ -189,3 +191,10 @@ joinPointMaxUses = 3
 
 joinPointMaxNodes :: Int
 joinPointMaxNodes = 48
+
+-- | Bounds for statement-level leaf inlining in `PhpPass.EffectDirect`.
+effectDirectInlineMaxNodes :: Int
+effectDirectInlineMaxNodes = 72
+
+effectDirectInlineMaxCalls :: Int
+effectDirectInlineMaxCalls = 32

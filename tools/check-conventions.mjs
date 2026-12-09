@@ -35,14 +35,24 @@ const layerRules = [
     message: 'PhpAst is a base layer and may only depend on PhpAst modules',
   },
   {
-    layer: /^Phpurs\.Optimize(\.|$)/,
-    allows: (name) => /^Phpurs\.Optimize(\.|$)/.test(name),
-    message: 'Optimize helpers may only depend on Optimize modules',
+    layer: /^Phpurs\.Frontend(\.|$)/,
+    allows: (name) => /^Phpurs\.Frontend(\.|$)/.test(name),
+    message: 'Frontend may only depend on Frontend modules',
   },
   {
-    layer: /^Phpurs\.ArrayRefs(\.|$)/,
-    allows: (name) => /^(Phpurs\.ArrayRefs|Phpurs\.PhpAst)(\.|$)/.test(name),
-    message: 'ArrayRefs may only depend on ArrayRefs and PhpAst modules',
+    layer: /^Phpurs\.TastPass\.Common(\.|$)/,
+    allows: (name) => /^Phpurs\.TastPass\.Common(\.|$)/.test(name),
+    message: 'TastPass.Common helpers may only depend on TastPass.Common modules',
+  },
+  {
+    layer: /^Phpurs\.PhpPass\.ArrayRefs(\.|$)/,
+    allows: (name) => /^(Phpurs\.PhpPass\.ArrayRefs|Phpurs\.PhpAst)(\.|$)/.test(name),
+    message: 'PhpPass.ArrayRefs may only depend on ArrayRefs and PhpAst modules',
+  },
+  {
+    layer: /^Phpurs\.PhpPass(\.|$)/,
+    allows: (name) => /^(Phpurs\.PhpPass|Phpurs\.PhpAst|Phpurs\.Printer)(\.|$)/.test(name),
+    message: 'PhpPass may only depend on PhpPass, PhpAst and Printer helpers',
   },
   {
     layer: /^Phpurs\.Printer(\.|$)/,
@@ -60,13 +70,13 @@ const forbiddenImports = [
   },
   {
     from: /^Phpurs\.CodeGen(\.|$)/,
-    to: /^Phpurs\.Printer(\.|$)/,
-    message: 'CodeGen must not depend on Printer; printing happens after lowering',
+    to: /^Phpurs\.(Printer|Frontend|Build)(\.|$)/,
+    message: 'CodeGen must not depend on Printer, Frontend or Build',
   },
   {
-    from: /^Phpurs\.(PartialBindings|ThunkFusion|StateFusion|CallbackSpecialization|ArrayCallbacks|EnumRegions)$/,
-    to: /^Phpurs\.CodeGen\.(Expr|Declarations|Bindings|Context|Tco|Effects)(\.|$)/,
-    message: 'TAST passes must not depend on the CodeGen lowering internals',
+    from: /^Phpurs\.TastPass(\.|$)/,
+    to: /^Phpurs\.(CodeGen\.(Expr|Declarations|Bindings|Context|Tco|Effects|Intrinsics|Loops)|Frontend|Build)(\.|$)/,
+    message: 'TAST passes must not depend on CodeGen lowering internals, Frontend or Build',
   },
   {
     from: /^Main\.(Selection|Options|Prepare)$/,
@@ -221,7 +231,7 @@ const acceptedSentinels = {};
 
 // Safety valves are not pass settings: numeric thresholds belong to
 // Phpurs.Budget. RewriteLimit's default is a CLI option and stays exempt.
-const budgetExempt = new Set(['src/Phpurs/Budget.purs', 'src/Phpurs/RewriteLimit.purs']);
+const budgetExempt = new Set(['src/Phpurs/Budget.purs', 'src/Phpurs/Build/RewriteLimit.purs']);
 for (const module of modules) {
   if (!budgetExempt.has(module.rel)) {
     module.source.split('\n').forEach((line, index) => {

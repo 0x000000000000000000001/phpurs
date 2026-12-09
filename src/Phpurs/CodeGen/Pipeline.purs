@@ -13,14 +13,14 @@ import Prelude
 
 import Data.Array as Array
 import Data.Foldable (foldl)
-import Phpurs.ArrayCallbacks as ArrayCallbacks
-import Phpurs.CallbackSpecialization as CallbackSpecialization
-import Phpurs.EnumRegions as EnumRegions
-import Phpurs.ForeignTraversals (Traversals)
-import Phpurs.NativeCallbacks (Callbacks)
-import Phpurs.PartialBindings as PartialBindings
-import Phpurs.StateFusion as StateFusion
-import Phpurs.ThunkFusion as ThunkFusion
+import Phpurs.TastPass.ArrayCallbacks as ArrayCallbacks
+import Phpurs.TastPass.CallbackSpecialization as CallbackSpecialization
+import Phpurs.TastPass.EnumRegions as EnumRegions
+import Phpurs.Foreign.Traversals (Traversals)
+import Phpurs.Foreign.NativeCallbacks (Callbacks)
+import Phpurs.TastPass.PartialBindings as PartialBindings
+import Phpurs.TastPass.StateFusion as StateFusion
+import Phpurs.TastPass.ThunkFusion as ThunkFusion
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 
 foreign import refEq :: forall a. a -> a -> Boolean

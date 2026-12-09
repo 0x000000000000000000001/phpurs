@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as A from '../../../output/Phpurs.PhpAst/index.js';
-import { optimize, bodyBudget, callerBudget } from '../../../output/Phpurs.TailInline/index.js';
+import {
+  optimize,
+  bodyBudget,
+  callerBudget,
+} from '../../../output/Phpurs.PhpPass.TailInline/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
 import { empty, insert } from '../../../output/Data.Map/index.js';

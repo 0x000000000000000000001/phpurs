@@ -7,7 +7,7 @@ import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { ordIdent } from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
 import { empty as emptySet } from '../../../output/Data.Set/index.js';
 import { empty as emptyMap } from '../../../output/Data.Map/index.js';
-import { genForeignModule } from '../../../output/Phpurs.GenNativeForeign/index.js';
+import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 
 export const name = 'ffi';

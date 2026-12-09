@@ -8,7 +8,7 @@ import {
   TcoExpr,
 } from '../../../output/PureScript.Backend.Optimizer.Codegen.Tco/index.js';
 import { freeVars as reference } from '../../../output/PureScript.Backend.Optimizer.FreeVars/index.js';
-import { freeVars } from '../../../output/Phpurs.FreeVars/index.js';
+import { freeVars } from '../../../output/Phpurs.PhpAst.FreeVars/index.js';
 import { initialContext, translateExpr } from '../../../output/Phpurs.CodeGen/index.js';
 import { printExpr } from '../../../output/Phpurs.Printer/index.js';
 import { empty, insert } from '../../../output/Data.Map/index.js';
@@ -224,7 +224,7 @@ test('free vars: completed expression graphs and cached nonempty sets can be col
       `
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { freeVars } from ${JSON.stringify(moduleURL('Phpurs.FreeVars'))};
+import { freeVars } from ${JSON.stringify(moduleURL('Phpurs.PhpAst.FreeVars'))};
 import { TcoExpr } from ${JSON.stringify(moduleURL('PureScript.Backend.Optimizer.Codegen.Tco'))};
 import { Local, Lit } from ${JSON.stringify(moduleURL('PureScript.Backend.Optimizer.Syntax'))};
 import { LitArray } from ${JSON.stringify(moduleURL('PureScript.Backend.Optimizer.CoreFn'))};

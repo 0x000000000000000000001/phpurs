@@ -5,7 +5,7 @@
 // shared values are never mutated.
 import assert from 'node:assert/strict';
 import * as P from '../../../output/Phpurs.PhpAst/index.js';
-import { optimize } from '../../../output/Phpurs.ArrayRefs/index.js';
+import { optimize } from '../../../output/Phpurs.PhpPass.ArrayRefs/index.js';
 import { fromFoldable as setFromFoldable } from '../../../output/Data.Set/index.js';
 import { fromFoldable as mapFromFoldable } from '../../../output/Data.Map/index.js';
 import { foldableArray } from '../../../output/Data.Foldable/index.js';

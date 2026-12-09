@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
-import { resolvePackagePaths, findForeignFile } from '../../../output/Phpurs.PackagePaths/index.js';
+import {
+  resolvePackagePaths,
+  findForeignFile,
+} from '../../../output/Phpurs.Build.PackagePaths/index.js';
 
 function withProject(run) {
   const cwd = process.cwd();

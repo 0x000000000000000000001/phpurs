@@ -15,9 +15,9 @@ import {
   MissingForeign,
   ForeignSource,
   planKeys,
-} from '../../../output/Phpurs.CacheKey/index.js';
-import { findForeignFile } from '../../../output/Phpurs.PackagePaths/index.js';
-import { printBundleEntryPoint } from '../../../output/Phpurs.EntryPoint/index.js';
+} from '../../../output/Phpurs.Build.CacheKey/index.js';
+import { findForeignFile } from '../../../output/Phpurs.Build.PackagePaths/index.js';
+import { printBundleEntryPoint } from '../../../output/Phpurs.Printer.EntryPoint/index.js';
 
 const fingerprint = (input) => fingerprintBytes(Buffer.from(input));
 const context = () => ({

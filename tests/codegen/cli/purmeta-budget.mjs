@@ -14,7 +14,7 @@ import {
   runAff,
 } from '../../../output/Effect.Aff/index.js';
 import * as Cache from '../../../output/PureScript.Backend.Optimizer.Cache/index.js';
-import { parseBudget, withBudget } from '../../../output/Phpurs.PurmetaBudget/index.js';
+import { parseBudget, withBudget } from '../../../output/Phpurs.Build.PurmetaBudget/index.js';
 import { writeFixture } from '../fixtures/cache-inputs.mjs';
 import { temporaryRoot } from '../fixtures/cli.mjs';
 

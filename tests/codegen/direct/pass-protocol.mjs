@@ -13,7 +13,7 @@ import {
   scanGroups,
   smallModule,
   unchanged,
-} from '../../../output/Phpurs.Pass/index.js';
+} from '../../../output/Phpurs.TastPass.Protocol/index.js';
 
 const moduleOf = (bindings) => ({
   name: 'Demo',

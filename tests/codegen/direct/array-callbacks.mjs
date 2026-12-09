@@ -13,18 +13,18 @@ import {
 } from '../../../output/Data.Set/index.js';
 import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { ordString } from '../../../output/Data.Ord/index.js';
-import { fromForeign as callbacksFromForeign } from '../../../output/Phpurs.NativeCallbacks/index.js';
+import { fromForeign as callbacksFromForeign } from '../../../output/Phpurs.Foreign.NativeCallbacks/index.js';
 import {
   fromForeign,
   FoldlArray,
   FilterImpl,
   ordTraversal,
-} from '../../../output/Phpurs.ForeignTraversals/index.js';
-import { optimize, workerBudget } from '../../../output/Phpurs.ArrayCallbacks/index.js';
+} from '../../../output/Phpurs.Foreign.Traversals/index.js';
+import { optimize, workerBudget } from '../../../output/Phpurs.TastPass.ArrayCallbacks/index.js';
 import { translateWithContracts } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
-import { renderModuleState } from '../../../output/Phpurs.ModuleState/index.js';
+import { renderModuleState } from '../../../output/Phpurs.Build.ModuleState/index.js';
 
 const int = T.Int.value,
   any = T.Any.value,

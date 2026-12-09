@@ -1,0 +1,124 @@
+-- | Connect a complete captured key plan to the optional module-state store.
+module Phpurs.Build.Cache
+  ( CacheSession
+  , SyncCacheHooks
+  , MemoryCache
+  , disabled
+  , prepareCache
+  , prepareCacheWithMemory
+  ) where
+
+import Prelude
+
+import Data.Either (Either(..))
+import Data.Map (Map)
+import Data.Map as Map
+import Data.Maybe (Maybe(..))
+import Data.Newtype (unwrap)
+import Data.Tuple (Tuple(..))
+import Effect (Effect)
+import Effect.Class (liftEffect)
+import Effect.Console as Console
+import Effect.Ref (Ref)
+import Effect.Ref as Ref
+import Phpurs.Build.CacheKey (BuildContext, Fingerprint, ModuleInput, fingerprintString, planKeys)
+import Phpurs.Build.ModuleCache (CacheHooks, loadModuleState, saveModuleState)
+import Phpurs.Build.ModuleState (Emission, ModuleState, supportsEmission)
+import PureScript.Backend.Optimizer.CoreFn (ModuleName)
+
+type SyncCacheHooks =
+  { load :: ModuleName -> Effect (Maybe ModuleState)
+  , store :: ModuleState -> Effect Unit
+  }
+
+type CacheSession =
+  { hooks :: CacheHooks
+  , sync :: Maybe SyncCacheHooks
+  , report :: Effect Unit
+  }
+
+type MemoryCache = Ref (Map String ModuleState)
+
+disabled :: CacheSession
+disabled =
+  { hooks: { load: \_ -> pure Nothing, store: \_ -> pure unit }
+  , sync: Just { load: \_ -> pure Nothing, store: \_ -> pure unit }
+  , report: pure unit
+  }
+
+prepareCache :: BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
+prepareCache = prepareCacheWithMemory Nothing
+
+prepareCacheWithMemory
+  :: Maybe MemoryCache -> BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
+prepareCacheWithMemory mbMem context inputs = case inputs >>= planKeys context of
+  Left reason -> do
+    Console.error $ "[phpurs] cache disabled: " <> reason
+    pure disabled
+  Right plan -> do
+    counts <- Ref.new { hits: 0, misses: 0, stores: 0 }
+    let
+      keys = Map.fromFoldable (map (\entry -> Tuple entry.name entry.key) plan.modules)
+      directory = context.options.outputDir <> "/.phpurs-cache"
+      emission =
+        { emitModules: context.options.emitModules, emitBundle: context.options.emitBundle }
+      loadSync name = do
+        result <- case Map.lookup (unwrap name) keys of
+          Nothing -> pure Nothing
+          Just key -> loadEntry mbMem directory emission key name
+        Ref.modify_
+          ( \c -> case result of
+              Just _ -> c { hits = c.hits + 1 }
+              Nothing -> c { misses = c.misses + 1 }
+          )
+          counts
+        pure result
+      storeSync state = case Map.lookup (unwrap state.backend.name) keys of
+        Nothing -> pure unit
+        Just key -> do
+          saved <- storeEntry mbMem directory key state
+          when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
+      load = liftEffect <<< loadSync
+      store = liftEffect <<< storeSync
+      report = do
+        c <- Ref.read counts
+        Console.error $ "[phpurs] cache: " <> show c.hits <> " hits, " <> show c.misses
+          <> " misses, "
+          <> show c.stores
+          <> " stores"
+    pure { hooks: { load, store }, sync: Just { load: loadSync, store: storeSync }, report }
+
+loadEntry
+  :: Maybe MemoryCache
+  -> String
+  -> Emission
+  -> Fingerprint
+  -> ModuleName
+  -> Effect (Maybe ModuleState)
+loadEntry mbMem directory emission key moduleName = do
+  let keyStr = fingerprintString key
+  memHit <- case mbMem of
+    Nothing -> pure Nothing
+    Just ref -> do
+      entries <- Ref.read ref
+      pure case Map.lookup keyStr entries of
+        Just st | supportsEmission emission st -> Just st
+        _ -> Nothing
+  case memHit of
+    Just st -> pure (Just st)
+    Nothing -> do
+      diskHit <- loadModuleState { directory, key, moduleName, emission }
+      case diskHit, mbMem of
+        Just st, Just ref -> Ref.modify_ (Map.insert keyStr st) ref *> pure (Just st)
+        _, _ -> pure diskHit
+
+storeEntry :: Maybe MemoryCache -> String -> Fingerprint -> ModuleState -> Effect Boolean
+storeEntry mbMem directory key state = do
+  let keyStr = fingerprintString key
+  case mbMem of
+    Nothing -> pure unit
+    Just ref -> Ref.modify_ (Map.insert keyStr state) ref
+  saved <- saveModuleState directory key state
+  pure case mbMem of
+    Just _ -> true
+    Nothing -> saved

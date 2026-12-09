@@ -70,7 +70,7 @@ The limit is still applied only at module boundaries. Oversized entries are
 available within the module and evicted at its next trim; the limit is a
 serialized-size accounting budget, not a heap/RSS cap.
 
-[`Phpurs.PurmetaBudget`](../src/Phpurs/PurmetaBudget.purs) brackets optimization/
+[`Phpurs.Build.PurmetaBudget`](../src/Phpurs/Build/PurmetaBudget.purs) brackets optimization/
 emission with the override, restoring the previous value on success, failure or
 Aff cancellation. Scope exit also trims to the restored limit so a larger
 override cannot leave excess retained data for the next caller. The optional
@@ -137,7 +137,7 @@ Enabling starts new counters without touching cache contents; each subsequent
 Per-operation clocks are read only while profiling is enabled; RSS is sampled at
 initialization and snapshot rather than on cache hits.
 
-[`Phpurs.PurmetaProfile`](../src/Phpurs/PurmetaProfile.purs) brackets the builder
+[`Phpurs.Build.PurmetaProfile`](../src/Phpurs/Build/PurmetaProfile.purs) brackets the builder
 action, reports the snapshot, and disables profiling on success or failure.
 Other JavaScript callers retain disabled diagnostics unless they opt in.
 

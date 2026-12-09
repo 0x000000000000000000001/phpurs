@@ -4,7 +4,7 @@ import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import * as C from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
 import * as S from '../../../output/PureScript.Backend.Optimizer.Syntax/index.js';
-import { countNodes, countModuleNodes } from '../../../output/Phpurs.AstMetrics/index.js';
+import { countNodes, countModuleNodes } from '../../../output/Phpurs.PhpAst.Metrics/index.js';
 
 const leaf = new S.Lit(new C.LitInt(42));
 const name = new C.Qualified(new Just('Fixture'), 'value');

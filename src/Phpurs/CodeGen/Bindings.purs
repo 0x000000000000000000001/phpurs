@@ -15,7 +15,7 @@ import Data.Array.NonEmpty (fromArray, toArray)
 import Data.Foldable (all, foldl)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.FreeVars (freeVars)
+import Phpurs.PhpAst.FreeVars (freeVars)
 import PureScript.Backend.Optimizer.Codegen.Tco as Tco
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident, ModuleName, Prop(..), Qualified(..))

@@ -16,11 +16,11 @@ import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Ref as Ref
 import Main.Selection as Selection
-import Phpurs.BuildProfile as Profile
-import Phpurs.ComposerMerge (mergeComposers)
-import Phpurs.EntryPoint (printBundleEntryPoint, printModularEntryPoint)
-import Phpurs.ModuleState (BuildRefs, Emission)
-import Phpurs.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.ComposerMerge (mergeComposers)
+import Phpurs.Printer.EntryPoint (printBundleEntryPoint, printModularEntryPoint)
+import Phpurs.Build.ModuleState (BuildRefs, Emission)
+import Phpurs.Build.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
 import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.CoreFn (Module(..), ModuleName(..))
 

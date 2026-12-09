@@ -16,8 +16,8 @@ import { empty as emptyMap, fromFoldable } from '../../../output/Data.Map/index.
 import { empty as emptySet } from '../../../output/Data.Set/index.js';
 import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { translate } from '../../../output/Phpurs.CodeGen/index.js';
-import { genForeignModule } from '../../../output/Phpurs.GenNativeForeign/index.js';
-import { optimize as hoistCafs } from '../../../output/Phpurs.HoistCafs/index.js';
+import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
+import { optimize as hoistCafs } from '../../../output/Phpurs.PhpPass.HoistCafs/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
 

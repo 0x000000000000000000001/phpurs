@@ -12,7 +12,7 @@ import { empty, fromFoldable } from '../../../output/Data.Map/index.js';
 import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
-import { genForeignModule } from '../../../output/Phpurs.GenNativeForeign/index.js';
+import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { sharedRuntime, sharedRuntimeFile } from '../../../output/Phpurs.Printer.Runtime/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';

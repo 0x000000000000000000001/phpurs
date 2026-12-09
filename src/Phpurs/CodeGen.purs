@@ -22,9 +22,9 @@ import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.ArrayRefs as ArrayRefs
-import Phpurs.ArrayCallbacks as ArrayCallbacks
-import Phpurs.CallbackSpecialization as CallbackSpecialization
+import Phpurs.PhpPass.ArrayRefs as ArrayRefs
+import Phpurs.TastPass.ArrayCallbacks as ArrayCallbacks
+import Phpurs.TastPass.CallbackSpecialization as CallbackSpecialization
 import Phpurs.CodeGen.Bindings (analyzeBindings)
 import Phpurs.CodeGen.Context
   ( LoopContext
@@ -38,26 +38,26 @@ import Phpurs.CodeGen.Declarations (translateBindingGroup, translateConstructors
 import Phpurs.CodeGen.Expr (translateExpr) as Expr
 import Phpurs.CodeGen.Pipeline as Pipeline
 import Phpurs.CodeGen.Types (extractFuncType)
-import Phpurs.CopyCleanup as CopyCleanup
-import Phpurs.EnumRegions as EnumRegions
-import Phpurs.ForeignTraversals (Traversals)
-import Phpurs.GenericDeforest as GenericDeforest
-import Phpurs.HoistCafs as HoistCafs
-import Phpurs.LetRecLift as LetRecLift
-import Phpurs.NativeCallbacks (Callbacks)
-import Phpurs.NullableConstructors as Nullable
-import Phpurs.OrdSpec as OrdSpec
-import Phpurs.PartialBindings as PartialBindings
+import Phpurs.PhpPass.CopyCleanup as CopyCleanup
+import Phpurs.TastPass.EnumRegions as EnumRegions
+import Phpurs.Foreign.Traversals (Traversals)
+import Phpurs.TastPass.GenericDeforest as GenericDeforest
+import Phpurs.PhpPass.HoistCafs as HoistCafs
+import Phpurs.TastPass.LetRecLift as LetRecLift
+import Phpurs.Foreign.NativeCallbacks (Callbacks)
+import Phpurs.PhpPass.NullableConstructors as Nullable
+import Phpurs.PhpPass.OrdSpec as OrdSpec
+import Phpurs.TastPass.PartialBindings as PartialBindings
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile, directExactArityOffset, exactSuffix)
 import Phpurs.PhpAst.Names (safeFuncName, safeName)
 import Phpurs.PhpAst.Traversal (containsClosure)
-import Phpurs.ReturnUnbox as ReturnUnbox
-import Phpurs.Simplify as Simplify
-import Phpurs.StateFusion as StateFusion
-import Phpurs.StringCursor as StringCursor
-import Phpurs.TailInline as TailInline
-import Phpurs.TcoRecordOpt as TcoRecordOpt
-import Phpurs.ThunkFusion as ThunkFusion
+import Phpurs.PhpPass.ReturnUnbox as ReturnUnbox
+import Phpurs.TastPass.Simplify as Simplify
+import Phpurs.TastPass.StateFusion as StateFusion
+import Phpurs.PhpPass.StringCursor as StringCursor
+import Phpurs.PhpPass.TailInline as TailInline
+import Phpurs.PhpPass.TcoRecordOpt as TcoRecordOpt
+import Phpurs.TastPass.ThunkFusion as ThunkFusion
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..))
 

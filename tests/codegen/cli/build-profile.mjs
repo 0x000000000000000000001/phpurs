@@ -13,7 +13,7 @@ import {
   never,
   runAff,
 } from '../../../output/Effect.Aff/index.js';
-import * as Profile from '../../../output/Phpurs.BuildProfile/index.js';
+import * as Profile from '../../../output/Phpurs.Build.Profile/index.js';
 import { writeFixture } from '../fixtures/cache-inputs.mjs';
 import { temporaryRoot } from '../fixtures/cli.mjs';
 

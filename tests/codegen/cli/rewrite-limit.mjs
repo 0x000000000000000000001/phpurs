@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Left, Right } from '../../../output/Data.Either/index.js';
-import { parseLimit } from '../../../output/Phpurs.RewriteLimit/index.js';
+import { parseLimit } from '../../../output/Phpurs.Build.RewriteLimit/index.js';
 import { corefn, write, writeFixture } from '../fixtures/cache-inputs.mjs';
 import { temporaryRoot } from '../fixtures/cli.mjs';
 

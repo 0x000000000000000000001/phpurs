@@ -13,12 +13,12 @@ import Effect.Class (liftEffect)
 import Main.Options (Options)
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
-import Phpurs.BuildInputs (LoadedInputs, loadInputsWithProfile)
-import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (fingerprintBytes)
+import Phpurs.Build.Inputs (LoadedInputs, loadInputsWithProfile)
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.CacheKey (fingerprintBytes)
 import Phpurs.Frontend.Compile (runMuFrontend)
 import Phpurs.Frontend.MuHost as MuHost
-import Phpurs.Metrics as Metrics
+import Phpurs.Build.Metrics as Metrics
 
 useMuFrontend :: Options -> Effect Boolean
 useMuFrontend options =

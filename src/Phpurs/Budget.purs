@@ -164,7 +164,7 @@ asciiLimit = 128
 int32SafeMulBound :: Int
 int32SafeMulBound = 4194304
 
--- | Maximum simplification recursion depth per binding in `Phpurs.Simplify`.
+-- | Maximum simplification recursion depth per binding in `Phpurs.TastPass.Simplify`.
 simplifyDepth :: Int
 simplifyDepth = 64
 

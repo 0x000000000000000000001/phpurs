@@ -23,10 +23,10 @@ import Effect.Exception (error, message)
 import Effect.Ref as Ref
 import Main.Options (Options)
 import Main.Prepare (Prepared)
-import Phpurs.AstMetrics (countModuleNodes)
-import Phpurs.BuildProfile as Profile
-import Phpurs.Metrics as Metrics
-import Phpurs.ModuleState
+import Phpurs.PhpAst.Metrics (countModuleNodes)
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.Metrics as Metrics
+import Phpurs.Build.ModuleState
   ( ModuleState
   , TranslatedModule
   , publishModuleStateWithProfile
@@ -35,10 +35,10 @@ import Phpurs.ModuleState
   , translateModuleStateWithContracts
   , supportsEmission
   )
-import Phpurs.OutputManifest (rememberOutput)
-import Phpurs.Parallel as Parallel
-import Phpurs.PurmetaBudget as PurmetaBudget
-import Phpurs.PurmetaProfile (withProfile)
+import Phpurs.Build.OutputManifest (rememberOutput)
+import Phpurs.Build.Parallel as Parallel
+import Phpurs.Build.PurmetaBudget as PurmetaBudget
+import Phpurs.Build.PurmetaProfile (withProfile)
 import PureScript.Backend.Optimizer.Builder
   ( JobScheduler
   , buildModulesParallelWithBindingLookupAndProfile

@@ -8,13 +8,13 @@ import { Just } from '../../../output/Data.Maybe/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import * as M from '../../../output/Data.Map/index.js';
 import { empty as emptySet } from '../../../output/Data.Set/index.js';
-import { optimize } from '../../../output/Phpurs.EnumRegions/index.js';
+import { optimize } from '../../../output/Phpurs.TastPass.EnumRegions/index.js';
 import {
   layout,
   lower,
   nodeBudget,
   depthBudget,
-} from '../../../output/Phpurs.NullableConstructors/index.js';
+} from '../../../output/Phpurs.PhpPass.NullableConstructors/index.js';
 import { translate } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';

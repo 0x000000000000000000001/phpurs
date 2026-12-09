@@ -25,11 +25,11 @@ import Main.Selection as Selection
 import Main.Watch as Watch
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
-import Phpurs.BuildCache as BuildCache
-import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (Toolchain, fingerprintBytes)
-import Phpurs.Metrics as Metrics
-import Phpurs.ModuleCache (CacheHooks)
+import Phpurs.Build.Cache as BuildCache
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
+import Phpurs.Build.Metrics as Metrics
+import Phpurs.Build.ModuleCache (CacheHooks)
 
 main :: Effect Unit
 main = run Nothing Nothing

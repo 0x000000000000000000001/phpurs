@@ -12,7 +12,7 @@ import { ordString } from '../../../output/Data.Ord/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
 import * as P from '../../../output/Phpurs.PhpAst/index.js';
-import { genForeignModule } from '../../../output/Phpurs.GenNativeForeign/index.js';
+import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 import { printExpr, printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { corefn, write } from '../fixtures/cache-inputs.mjs';
 import { withRuntime } from '../fixtures/runtime.mjs';

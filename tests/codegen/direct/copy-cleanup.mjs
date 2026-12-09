@@ -7,7 +7,7 @@ import {
   nodeBudget,
   depthBudget,
   widthBudget,
-} from '../../../output/Phpurs.CopyCleanup/index.js';
+} from '../../../output/Phpurs.PhpPass.CopyCleanup/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
 import * as S from '../../../output/Data.Set/index.js';

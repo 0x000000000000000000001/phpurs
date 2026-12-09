@@ -20,7 +20,7 @@ import Main.Options (Options)
 import Phpurs.Budget (watchPollIntervalMs)
 import Phpurs.Frontend.MuHost as Host
 import Phpurs.Frontend.SpagoSources (discoverSpagoProject)
-import Phpurs.Host.Watch (waitForSourceChange)
+import Phpurs.Build.Watch (waitForSourceChange)
 
 -- | Run an initial build, then watch PureScript sources, PHP FFI files, and
 -- | manifests until `SIGINT`/`SIGTERM` stops the process cleanly.

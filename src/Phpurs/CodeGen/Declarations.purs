@@ -25,7 +25,7 @@ import Phpurs.CodeGen.Types
   , remainingArity
   , zipArgsWithTypes
   )
-import Phpurs.CompactLoops as CompactLoops
+import Phpurs.PhpPass.CompactLoops as CompactLoops
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (DataDecl, Ident(..), ModuleName(..), Qualified(..))

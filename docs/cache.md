@@ -1,11 +1,11 @@
 # Module-cache keys and state (B1)
 
-[`Phpurs.CacheKey`](../src/Phpurs/CacheKey.purs) defines content-based eligibility.
-[`Phpurs.ModuleCache`](../src/Phpurs/ModuleCache.purs) persists versioned module
-states, and [`Phpurs.ModuleState`](../src/Phpurs/ModuleState.purs) publishes both
+[`Phpurs.Build.CacheKey`](../src/Phpurs/Build/CacheKey.purs) defines content-based eligibility.
+[`Phpurs.Build.ModuleCache`](../src/Phpurs/Build/ModuleCache.purs) persists versioned module
+states, and [`Phpurs.Build.ModuleState`](../src/Phpurs/Build/ModuleState.purs) publishes both
 fresh and restored states. The packaged CLI calls `Main.mainWithToolchain` and
-enables caching by default. `Phpurs.BuildInputs` captures input bytes and
-`Phpurs.BuildCache` connects the key plan to the store. `--no-cache` bypasses
+enables caching by default. `Phpurs.Build.Inputs` captures input bytes and
+`Phpurs.Build.Cache` connects the key plan to the store. `--no-cache` bypasses
 both cache reads and writes, while retaining the same compilation/emission path.
 
 Entries live in `<outputDir>/.phpurs-cache/v1`. An invocation reports
@@ -239,7 +239,7 @@ planned `BuildCache` session.
 
 ## Output lifecycle and main selection
 
-[`Phpurs.OutputManifest`](../src/Phpurs/OutputManifest.purs) maintains
+[`Phpurs.Build.OutputManifest`](../src/Phpurs/Build/OutputManifest.purs) maintains
 `<outputDir>/.phpurs-outputs.json` independently of the optional module-state
 cache. It runs for fresh modules, restored modules, development entrypoints and
 `--no-cache`. `writeOutput` waits for byte-exact conditional emission, then records

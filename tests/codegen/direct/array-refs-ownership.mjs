@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as P from '../../../output/Phpurs.PhpAst/index.js';
-import { optimize } from '../../../output/Phpurs.ArrayRefs/index.js';
+import { optimize } from '../../../output/Phpurs.PhpPass.ArrayRefs/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
 import { fromFoldable as setFromFoldable } from '../../../output/Data.Set/index.js';

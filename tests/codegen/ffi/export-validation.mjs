@@ -7,7 +7,7 @@ import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { ordString } from '../../../output/Data.Ord/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
-import { genForeignModule } from '../../../output/Phpurs.GenNativeForeign/index.js';
+import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 
 const int = T.Int.value;
 const fn = new T.Func([int], int);

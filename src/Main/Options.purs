@@ -13,9 +13,9 @@ import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
-import Phpurs.ModuleState (Emission)
-import Phpurs.PurmetaBudget as PurmetaBudget
-import Phpurs.RewriteLimit as RewriteLimit
+import Phpurs.Build.ModuleState (Emission)
+import Phpurs.Build.PurmetaBudget as PurmetaBudget
+import Phpurs.Build.RewriteLimit as RewriteLimit
 import PureScript.Backend.Optimizer.App (CLIArgs, parseCLIArgs)
 
 type Options =

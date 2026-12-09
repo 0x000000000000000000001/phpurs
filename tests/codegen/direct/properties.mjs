@@ -10,9 +10,13 @@ import { Right } from '../../../output/Data.Either/index.js';
 import * as Ast from '../../../output/Phpurs.PhpAst/index.js';
 import { children, mapChildren } from '../../../output/Phpurs.PhpAst.Traversal/index.js';
 import { printExpr } from '../../../output/Phpurs.Printer/index.js';
-import { rename } from '../../../output/Phpurs.TailInline.Rewrite/index.js';
-import { fingerprintBytes, NoForeign, planKeys } from '../../../output/Phpurs.CacheKey/index.js';
-import { freeVars } from '../../../output/Phpurs.FreeVars/index.js';
+import { rename } from '../../../output/Phpurs.PhpPass.TailInline.Rewrite/index.js';
+import {
+  fingerprintBytes,
+  NoForeign,
+  planKeys,
+} from '../../../output/Phpurs.Build.CacheKey/index.js';
+import { freeVars } from '../../../output/Phpurs.PhpAst.FreeVars/index.js';
 import { analyze } from '../../../output/PureScript.Backend.Optimizer.Codegen.Tco/index.js';
 import * as S from '../../../output/PureScript.Backend.Optimizer.Syntax/index.js';
 import * as C from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';

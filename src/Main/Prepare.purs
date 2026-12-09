@@ -23,15 +23,15 @@ import Effect.Class (liftEffect)
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.Process as Process
-import Phpurs.BuildCache as BuildCache
-import Phpurs.BuildInputs (LoadedInputs, captureForeign)
-import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
-import Phpurs.ForeignTraversals as ForeignTraversals
-import Phpurs.ModuleCache (CacheHooks)
-import Phpurs.ModuleState (BuildRefs, Emission, newBuildRefs)
-import Phpurs.NativeCallbacks as NativeCallbacks
-import Phpurs.PackagePaths (PackagePaths, resolvePackagePaths)
+import Phpurs.Build.Cache as BuildCache
+import Phpurs.Build.Inputs (LoadedInputs, captureForeign)
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
+import Phpurs.Foreign.Traversals as ForeignTraversals
+import Phpurs.Build.ModuleCache (CacheHooks)
+import Phpurs.Build.ModuleState (BuildRefs, Emission, newBuildRefs)
+import Phpurs.Foreign.NativeCallbacks as NativeCallbacks
+import Phpurs.Build.PackagePaths (PackagePaths, resolvePackagePaths)
 import PureScript.Backend.Optimizer.App (CLIArgs, loadDirectives)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Directives.Defaults (defaultDirectives)

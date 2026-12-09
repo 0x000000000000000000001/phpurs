@@ -19,7 +19,7 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
-import Phpurs.CodeGen.Expr.StringIntrinsics (tryTranslateSplitLength)
+import Phpurs.CodeGen.Intrinsics.Strings (tryTranslateSplitLength)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , translateValue

@@ -27,11 +27,11 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
-import Phpurs.CodeGen.Expr.ArrayLoops (translateArrayLoopCall)
-import Phpurs.CodeGen.Expr.EffectLoops (translateEffectLoopCall)
-import Phpurs.CodeGen.Expr.PureLoops (translatePureRecCall)
-import Phpurs.CodeGen.Expr.STArrayIntrinsics (translateSTArrayEffectIntrinsic)
-import Phpurs.CodeGen.Expr.StringIntrinsics (translateStringIntrinsic)
+import Phpurs.CodeGen.Loops.ArrayLoops (translateArrayLoopCall)
+import Phpurs.CodeGen.Loops.EffectLoops (translateEffectLoopCall)
+import Phpurs.CodeGen.Loops.PureLoops (translatePureRecCall)
+import Phpurs.CodeGen.Intrinsics.STArray (translateSTArrayEffectIntrinsic)
+import Phpurs.CodeGen.Intrinsics.Strings (translateStringIntrinsic)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures

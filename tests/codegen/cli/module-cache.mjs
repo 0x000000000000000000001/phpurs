@@ -16,9 +16,15 @@ import {
   NoForeign,
   ForeignSource,
   planKeys,
-} from '../../../output/Phpurs.CacheKey/index.js';
-import { loadModuleState, saveModuleState } from '../../../output/Phpurs.ModuleCache/index.js';
-import { newBuildRefs, publishModuleState } from '../../../output/Phpurs.ModuleState/index.js';
+} from '../../../output/Phpurs.Build.CacheKey/index.js';
+import {
+  loadModuleState,
+  saveModuleState,
+} from '../../../output/Phpurs.Build.ModuleCache/index.js';
+import {
+  newBuildRefs,
+  publishModuleState,
+} from '../../../output/Phpurs.Build.ModuleState/index.js';
 import { bundleHeader } from '../../../output/Phpurs.Printer.Runtime/index.js';
 import { runAff } from '../../../output/Effect.Aff/index.js';
 import { defaultDirectives } from '../../../output/PureScript.Backend.Optimizer.Directives.Defaults/index.js';

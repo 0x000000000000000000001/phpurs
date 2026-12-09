@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { temporaryRoot } from '../fixtures/cli.mjs';
-import { mergeComposers } from '../../../output/Phpurs.ComposerMerge/index.js';
+import { mergeComposers } from '../../../output/Phpurs.Build.ComposerMerge/index.js';
 
 test('composer merge: ordered roots, malformed manifests and missing roots', (t) => {
   const root = temporaryRoot(t, 'phpurs-composer-merge-');

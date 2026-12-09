@@ -6,7 +6,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { main, mainWithCache } from '../../../output/Main/index.js';
 import { monadEffectAff } from '../../../output/Effect.Aff/index.js';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
-import { loadModuleState, saveModuleState } from '../../../output/Phpurs.ModuleCache/index.js';
+import {
+  loadModuleState,
+  saveModuleState,
+} from '../../../output/Phpurs.Build.ModuleCache/index.js';
 
 const config = JSON.parse(fs.readFileSync(process.env.PHPURS_TEST_CACHE_CONFIG, 'utf8'));
 const keys = new Map(config.keys.map(({ name, key }) => [name, key]));

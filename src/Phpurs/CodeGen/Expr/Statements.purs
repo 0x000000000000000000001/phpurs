@@ -27,13 +27,13 @@ import Phpurs.CodeGen.Context
   , valueContext
   )
 import Phpurs.CodeGen.Effects (executeIfOpaque)
-import Phpurs.CodeGen.Expr.EffectLoops
+import Phpurs.CodeGen.Loops.EffectLoops
   ( discardEffectStmt
   , tryTranslateTailRecBind
   , tryTranslateTailRecLet
   )
-import Phpurs.CodeGen.Expr.STArrayEscape (onlyUsesMaybeTagAndVal)
-import Phpurs.CodeGen.Expr.STArrayIntrinsics (tryTranslateSTArrayEffectBind)
+import Phpurs.CodeGen.Intrinsics.STArrayEscape (onlyUsesMaybeTagAndVal)
+import Phpurs.CodeGen.Intrinsics.STArray (tryTranslateSTArrayEffectBind)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , captureVariable

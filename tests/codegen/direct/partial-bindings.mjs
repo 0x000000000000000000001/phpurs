@@ -7,7 +7,7 @@ import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import { empty as emptyMap } from '../../../output/Data.Map/index.js';
 import { empty as emptySet, size } from '../../../output/Data.Set/index.js';
-import { optimize, workerBudget } from '../../../output/Phpurs.PartialBindings/index.js';
+import { optimize, workerBudget } from '../../../output/Phpurs.TastPass.PartialBindings/index.js';
 import { translate } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';

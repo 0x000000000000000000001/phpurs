@@ -5,7 +5,7 @@ import { ModuleName } from '../../../output/PureScript.Backend.Optimizer.CoreFn/
 import {
   printBundleEntryPoint,
   printModularEntryPoint,
-} from '../../../output/Phpurs.EntryPoint/index.js';
+} from '../../../output/Phpurs.Printer.EntryPoint/index.js';
 
 export const name = 'entrypoints';
 

@@ -34,7 +34,7 @@ import Phpurs.CodeGen.Context
   , TranslationResult
   , valueContext
   )
-import Phpurs.FreeVars (freeVars)
+import Phpurs.PhpAst.FreeVars (freeVars)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco
   ( TcoAnalysis(..)

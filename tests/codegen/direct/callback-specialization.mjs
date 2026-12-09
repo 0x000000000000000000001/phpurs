@@ -9,12 +9,15 @@ import { empty as emptyMap, fromFoldable, union } from '../../../output/Data.Map
 import { empty as emptySet, size } from '../../../output/Data.Set/index.js';
 import { foldableArray } from '../../../output/Data.Foldable/index.js';
 import { ordString } from '../../../output/Data.Ord/index.js';
-import { optimize, workerBudget } from '../../../output/Phpurs.CallbackSpecialization/index.js';
-import { fromForeign } from '../../../output/Phpurs.NativeCallbacks/index.js';
+import {
+  optimize,
+  workerBudget,
+} from '../../../output/Phpurs.TastPass.CallbackSpecialization/index.js';
+import { fromForeign } from '../../../output/Phpurs.Foreign.NativeCallbacks/index.js';
 import { translateWithCallbacks } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
-import { renderModuleState } from '../../../output/Phpurs.ModuleState/index.js';
+import { renderModuleState } from '../../../output/Phpurs.Build.ModuleState/index.js';
 
 const int = T.Int.value,
   any = T.Any.value,

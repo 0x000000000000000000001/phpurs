@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as A from '../../../output/Phpurs.PhpAst/index.js';
 import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js';
-import { optimize } from '../../../output/Phpurs.CompactLoops/index.js';
+import { optimize } from '../../../output/Phpurs.PhpPass.CompactLoops/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';

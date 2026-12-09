@@ -6,7 +6,11 @@ import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
 import { Tuple } from '../../../output/Data.Tuple/index.js';
 import { empty as emptyMap } from '../../../output/Data.Map/index.js';
 import { empty as emptySet, size } from '../../../output/Data.Set/index.js';
-import { optimize, nodeBudget, workerBudget } from '../../../output/Phpurs.EnumRegions/index.js';
+import {
+  optimize,
+  nodeBudget,
+  workerBudget,
+} from '../../../output/Phpurs.TastPass.EnumRegions/index.js';
 import { translate } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { withRuntime } from '../fixtures/runtime.mjs';

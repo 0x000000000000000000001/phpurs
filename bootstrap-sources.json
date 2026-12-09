@@ -155,6 +155,10 @@
     "unsafe-coerce": {
       "url": "https://github.com/0x000000000000000000001/phpurs-unsafe-coerce.git",
       "rev": "8bcd1cc72db06ad4260d82aae5319f3948986362"
+    },
+    "variant": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-variant.git",
+      "rev": "cebfe1ee8f8d1541caea9bb777b80d63d586611b"
     }
   }
 }

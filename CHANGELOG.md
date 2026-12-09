@@ -20,7 +20,7 @@ First production-ready `1.0.0` release of `phpurs` under Semantic Versioning 2.0
 - **Full qualification & CI benchmark guardrails:**
   - Autonomous zero-`purs` passing-fixtures runner (`tools/run-passing.mjs`, **319/319** active fixtures across Release modular + bundle + JIT and `--dev`, sharded across 4 CI jobs).
   - Byte-for-byte JS host == Native Go host output identity verifier (`tools/check-output-identity.mjs`) wired into CI and multi-OS release gates.
-  - Pinned toolchain & library manifest (`bootstrap-sources.json` pinning `purs-tast`, `pbo`, `mu`, `gopurs 1.3.0`, `altbak.pub`, and 32 public `phpurs-*` libraries), parallel fetcher (`tools/fetch-phpurs-libs.mjs`), and sibling library test runner (`tools/run-library-tests.mjs`, 11/11 suites).
+  - Pinned toolchain & library manifest (`bootstrap-sources.json` pinning `purs-tast`, `pbo`, `mu`, `gopurs 1.3.0`, `altbak.pub`, and 33 public `phpurs-*` libraries), parallel fetcher (`tools/fetch-phpurs-libs.mjs`), and sibling library test runner (`tools/run-library-tests.mjs`, 11/11 suites).
   - Two-layer CI benchmark & compile-time guardrail (`tools/ci-benchmark-guard.mjs`) running `altbak.pub` `AppAll` (**143/143** exact oracles, `--profile-build` deterministic invariants, structural codegen sentinels, and runner-calibrated compile/runtime anti-explosion ceilings with GitHub Step Summaries).
   - `1.0` governance & reproducibility docs (`docs/publication-scope.md`, `docs/release.md`, `docs/benchmark-protocol.md`, `docs/nix.md`) and version-sync checker (`tools/sync-docs.mjs`).
 - **Full `146/146` benchmark coverage & cold compilation benchmarks (`altbak.pub`):**

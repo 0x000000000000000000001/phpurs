@@ -442,8 +442,12 @@ const main = async () => {
       if (fs.existsSync(path.join(baseDir, 'spago.lock'))) {
         fs.copyFileSync(path.join(baseDir, 'spago.lock'), path.join(wDir, 'spago.lock'));
       }
-      if (fs.existsSync(path.join(baseDir, '.spago'))) {
-        fs.symlinkSync(fs.readlinkSync(path.join(baseDir, '.spago')), path.join(wDir, '.spago'));
+      const baseSpago = path.join(baseDir, '.spago');
+      if (fs.existsSync(baseSpago)) {
+        const target = fs.lstatSync(baseSpago).isSymbolicLink()
+          ? fs.readlinkSync(baseSpago)
+          : baseSpago;
+        fs.symlinkSync(target, path.join(wDir, '.spago'));
       }
       fs.cpSync(path.join(baseDir, 'output/.mu-cache'), path.join(wDir, 'output/.mu-cache'), {
         recursive: true,

@@ -13,7 +13,7 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 
 | Gate | Command | Scope |
 | --- | --- | --- |
-| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.3.0` + `altbak.pub` + 32 `phpurs-*` libs), and `flake.lock` |
+| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.3.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
 | Version sync | `node tools/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
 | Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports (105 modules, 0 errors, 0 warnings) |
@@ -62,7 +62,7 @@ archived in [`2026-12-09-phpurs-v1-compile.json`](https://github.com/0x000000000
 
 ## Real-world validation
 
-- **32 pinned public `phpurs-*` libraries** (`bootstrap-sources.json`) plus 56
+- **33 pinned public `phpurs-*` libraries** (`bootstrap-sources.json`) plus 56
   ecosystem ports built and exercised across PureScript and PHP test suites.
 - **Complete runnable HTTP + SQLite service (`examples/task-list-api`):** pure
   PureScript domain & routing + idiomatic PHP 8 PDO SQLite WAL + raw TCP HTTP

@@ -189,7 +189,15 @@ const prepareWorkspace = (altbakDir, libRoot) => {
     const spagoBin = fs.existsSync(path.join(rootDir, 'node_modules/.bin/spago'))
       ? path.join(rootDir, 'node_modules/.bin/spago')
       : 'spago';
-    const fetched = runCmd(spagoBin, ['fetch'], { cwd: work, timeout: 180000 });
+    const shimDir = path.join(work, '.purs-version-shim');
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.writeFileSync(path.join(shimDir, 'purs'), '#!/bin/sh\necho 0.15.16\n', { mode: 0o755 });
+    const fetched = runCmd(spagoBin, ['fetch'], {
+      cwd: work,
+      timeout: 180000,
+      env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH || ''}` },
+    });
+    fs.rmSync(shimDir, { recursive: true, force: true });
     if (fetched.status !== 0) {
       throw new Error(`spago fetch failed:\n${fetched.stderr || fetched.stdout}`);
     }

@@ -114,7 +114,10 @@ jobs:
       - name: Populate Spago dependencies
         run: |
           npm ci --ignore-scripts
-          npx spago fetch
+          mkdir -p "$RUNNER_TEMP/purs-shim"
+          printf '#!/bin/sh\necho 0.15.16\n' > "$RUNNER_TEMP/purs-shim/purs"
+          chmod +x "$RUNNER_TEMP/purs-shim/purs"
+          PATH="$RUNNER_TEMP/purs-shim:$PATH" npx spago fetch
 
       - name: Build native binary (${{ matrix.target }})
         env:
@@ -144,6 +147,7 @@ jobs:
         if: matrix.target != 'linux-arm64'
         run: |
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          npm rebuild purescript esbuild purs-backend-es
           npm run build
           node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-world --bundle
           node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-ffi --bundle

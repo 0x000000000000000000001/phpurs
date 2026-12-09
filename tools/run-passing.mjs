@@ -253,11 +253,16 @@ const writeRunnerManifest = (workDir, libRoot) => {
     const spagoBin = fs.existsSync(path.join(rootDir, 'node_modules/.bin/spago'))
       ? path.join(rootDir, 'node_modules/.bin/spago')
       : 'spago';
+    const shimDir = path.join(workDir, '.purs-version-shim');
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.writeFileSync(path.join(shimDir, 'purs'), '#!/bin/sh\necho 0.15.16\n', { mode: 0o755 });
     const fetched = spawnSync(spagoBin, ['fetch'], {
       cwd: workDir,
       encoding: 'utf8',
       timeout: 180000,
+      env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH || ''}` },
     });
+    fs.rmSync(shimDir, { recursive: true, force: true });
     if (fetched.status !== 0) {
       throw new Error(
         `spago fetch failed in passing workspace:\n${fetched.stderr || fetched.stdout}`,

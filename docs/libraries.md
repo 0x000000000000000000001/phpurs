@@ -94,7 +94,7 @@ or scratch directories. PHP uses four-space indentation and a target width of
 
 Three sources have an additional compiler contract: `Data.Semiring.php`,
 `Data.Array.php` and `Data.Foldable.php`. The optimizer recognizes reviewed exact
-byte hashes in `Phpurs.NativeCallbacks` and `Phpurs.ForeignTraversals`; even
+byte hashes in `Phpurs.Foreign.NativeCallbacks` and `Phpurs.Foreign.Traversals`; even
 formatting changes their identity. When changing these files, verify the
 semantic contract and update the reviewed hashes and regression coverage. The
 compiler accepts both the original and the formatted versions from this cleanup.

@@ -1,7 +1,25 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map`. Do not edit by
-hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (190 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+
+## Layers
+
+| Layer | Namespace | Modules | Responsibility |
+| --- | --- | ---: | --- |
+| [CLI & Orchestration](#cli-orchestration) | `Main`, `Main.*` | 9 | CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization. |
+| [Core Leaf Modules](#core-leaf-modules) | `Phpurs.Budget`, `Phpurs.RuntimeNames` | 2 | Shared numeric safety valves and canonical PHP runtime helper identifiers available to every layer. |
+| [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 5 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
+| [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
+| [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 40 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 41 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
+| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
+
+## CLI & Orchestration
+
+CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization.
 
 | Module | Responsibility |
 | --- | --- |
@@ -14,23 +32,108 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Main.Prepare`](../../src/Main/Prepare.purs) | Capture FFI inputs, resolve package roots, build callback evidence and prepare the persistent cache for one build. |
 | [`Main.Selection`](../../src/Main/Selection.purs) | Pure main selection and CoreFn import-closure helpers. |
 | [`Main.Watch`](../../src/Main/Watch.purs) | Explicit foreground `--watch` mode (zero background daemon). |
+
+## Core Leaf Modules
+
+Shared numeric safety valves and canonical PHP runtime helper identifiers available to every layer.
+
+| Module | Responsibility |
+| --- | --- |
 | [`Phpurs.Budget`](../../src/Phpurs/Budget.purs) | Shared work bounds and allocation capacities. |
-| [`Phpurs.Build.Cache`](../../src/Phpurs/Build/Cache.purs) | Connect a complete captured key plan to the optional module-state store. |
-| [`Phpurs.Build.CacheKey`](../../src/Phpurs/Build/CacheKey.purs) | Content keys for module-state reuse, in the builder's module order. |
-| [`Phpurs.Build.ComposerMerge`](../../src/Phpurs/Build/ComposerMerge.purs) | Collect Composer requirements from resolved, ordered package roots. |
-| [`Phpurs.Build.FileEmission`](../../src/Phpurs/Build/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
-| [`Phpurs.Build.Inputs`](../../src/Phpurs/Build/Inputs.purs) | Capture each input once: the key and decoder/codegen consume the same bytes. |
-| [`Phpurs.Build.Metrics`](../../src/Phpurs/Build/Metrics.purs) | Measure named build phases and return the measured result. |
-| [`Phpurs.Build.ModuleCache`](../../src/Phpurs/Build/ModuleCache.purs) | Optional, versioned storage. |
-| [`Phpurs.Build.ModuleState`](../../src/Phpurs/Build/ModuleState.purs) | Per-module output and one publication path for fresh and restored modules. |
-| [`Phpurs.Build.OutputManifest`](../../src/Phpurs/Build/OutputManifest.purs) | Track successfully emitted PHP, including restored modules, for bounded removal of obsolete compiler-owned outputs after successful finalization. |
-| [`Phpurs.Build.PackagePaths`](../../src/Phpurs/Build/PackagePaths.purs) | Resolve package roots once per build for PHP FFI lookup and Composer. |
-| [`Phpurs.Build.Parallel`](../../src/Phpurs/Build/Parallel.purs) | Host-backed parallelism primitives (Go goroutines on native, sequential on JS). |
-| [`Phpurs.Build.Profile`](../../src/Phpurs/Build/Profile.purs) | Invocation-local, observational timings. |
-| [`Phpurs.Build.PurmetaBudget`](../../src/Phpurs/Build/PurmetaBudget.purs) | Parse and scope PHPurs's optional PBO RAM-cache budget. |
-| [`Phpurs.Build.PurmetaProfile`](../../src/Phpurs/Build/PurmetaProfile.purs) | Scope optional PBO diagnostics to one PHP optimization/emission phase. |
-| [`Phpurs.Build.RewriteLimit`](../../src/Phpurs/Build/RewriteLimit.purs) | Validate the effective per-binding optimizer iteration guard once, before loading inputs, then share it between the builder and persistent keys. |
-| [`Phpurs.Build.Watch`](../../src/Phpurs/Build/Watch.purs) | Foreground source-file watcher for `--watch` (works on JS and Go hosts). |
+| [`Phpurs.RuntimeNames`](../../src/Phpurs/RuntimeNames.purs) | Canonical names of the generated PHP runtime helpers. |
+
+## PHP AST
+
+PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.PhpAst`](../../src/Phpurs/PhpAst.purs) | Defines the Abstract Syntax Tree (AST) representing PHP code. |
+| [`Phpurs.PhpAst.FreeVars`](../../src/Phpurs/PhpAst/FreeVars.purs) | Reuse exact scope-aware results for immutable TcoExpr nodes. |
+| [`Phpurs.PhpAst.Metrics`](../../src/Phpurs/PhpAst/Metrics.purs) | Count occurrences in the optimized expression tree, including Typed and TypeApp wrappers, but excluding type metadata and binding/group wrappers. |
+| [`Phpurs.PhpAst.Names`](../../src/Phpurs/PhpAst/Names.purs) | Mangled PHP identifier names shared across lowering and printing. |
+| [`Phpurs.PhpAst.Traversal`](../../src/Phpurs/PhpAst/Traversal.purs) | Structural PHP AST traversal. |
+
+## Frontend
+
+Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.Frontend.Compile`](../../src/Phpurs/Frontend/Compile.purs) | Discover, compile and restore typed source modules for the PHP backend. |
+| [`Phpurs.Frontend.MuBridge`](../../src/Phpurs/Frontend/MuBridge.purs) | Convert Mu typed modules to PBO while retaining shared type metadata. |
+| [`Phpurs.Frontend.MuHost`](../../src/Phpurs/Frontend/MuHost.purs) | Host services and native acceleration hooks used by the embedded Mu frontend. |
+| [`Phpurs.Frontend.SpagoSources`](../../src/Phpurs/Frontend/SpagoSources.purs) | Resolve source files, FFI package roots and warning settings from Spago metadata. |
+
+## Foreign Function Interface
+
+Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.Foreign`](../../src/Phpurs/Foreign.purs) | Prepare a module's foreign exports and their public PHP calling wrappers. |
+| [`Phpurs.Foreign.Idiomatic`](../../src/Phpurs/Foreign/Idiomatic.purs) | Idiomatic PHP FFI bridge: maps ordinary PHP `function` / `const` files directly onto PureScript pure, `Effect`, `EffectFnAff`, and callback contracts. |
+| [`Phpurs.Foreign.IdiomaticTypes`](../../src/Phpurs/Foreign/IdiomaticTypes.purs) | Type adaptation, contract classification and declaration matching for idiomatic PHP FFI bindings. |
+| [`Phpurs.Foreign.Legacy`](../../src/Phpurs/Foreign/Legacy.purs) | Generate legacy `$exports`-table PHP wrappers and exact-arity helpers. |
+| [`Phpurs.Foreign.NativeCallbacks`](../../src/Phpurs/Foreign/NativeCallbacks.purs) | Evidence about native callback wrappers, separate from flattened type arity. |
+| [`Phpurs.Foreign.PhpScan`](../../src/Phpurs/Foreign/PhpScan.purs) | Lightweight pure-PureScript scanner for PHP FFI source files. |
+| [`Phpurs.Foreign.PhpScanDecls`](../../src/Phpurs/Foreign/PhpScanDecls.purs) | Extract top-level PHP `function` and `const` declarations, attributes and stripped spans from a tokenized PHP FFI source stream. |
+| [`Phpurs.Foreign.PhpScanTokens`](../../src/Phpurs/Foreign/PhpScanTokens.purs) | Pure PHP token types, token-stream navigation and `use`-alias resolution. |
+| [`Phpurs.Foreign.Traversals`](../../src/Phpurs/Foreign/Traversals.purs) | Exact contracts for the PHP traversal bodies consumed by ArrayCallbacks. |
+
+## TAST Optimization Passes
+
+Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.TastPass.ArrayCallbacks`](../../src/Phpurs/TastPass/ArrayCallbacks.purs) | Specialize only explicitly contracted FFI traversals. |
+| [`Phpurs.TastPass.CallbackSpecialization`](../../src/Phpurs/TastPass/CallbackSpecialization.purs) | Specialize a proven list fold at a known native binary Int callback. |
+| [`Phpurs.TastPass.Common.Names`](../../src/Phpurs/TastPass/Common/Names.purs) | Collision-free prefixes for private workers and constructors. |
+| [`Phpurs.TastPass.Common.NeutralExpr`](../../src/Phpurs/TastPass/Common/NeutralExpr.purs) | Shared inspection and construction of the optimizer's typed expressions. |
+| [`Phpurs.TastPass.Common.ScalarWorker`](../../src/Phpurs/TastPass/Common/ScalarWorker.purs) | Shared scalar loop used after a thunk or State chain has been proven safe. |
+| [`Phpurs.TastPass.EnumRegions`](../../src/Phpurs/TastPass/EnumRegions.purs) | Closed scalar computations can use private ADT layouts. |
+| [`Phpurs.TastPass.EnumRegions.Proof`](../../src/Phpurs/TastPass/EnumRegions/Proof.purs) | Proof that a closed scalar region can use private layouts. |
+| [`Phpurs.TastPass.EnumRegions.Rewrite`](../../src/Phpurs/TastPass/EnumRegions/Rewrite.purs) | Apply a proven enum region: private layouts, constructor copies and call sites. |
+| [`Phpurs.TastPass.EnumRegions.Types`](../../src/Phpurs/TastPass/EnumRegions/Types.purs) | Shared state for the enum-region proof and rewrite. |
+| [`Phpurs.TastPass.GenericDeforest`](../../src/Phpurs/TastPass/GenericDeforest.purs) | General deforestation of `Data.Generic.Rep` typeclass derivations (`Data.Eq.Generic.genericEq`, `Data.Ord.Generic.genericCompare`, `Data.Show.Generic.genericShow`). |
+| [`Phpurs.TastPass.GenericDeforest.Eq`](../../src/Phpurs/TastPass/GenericDeforest/Eq.purs) | Deforest `Data.Eq.Generic.genericEq` into direct tag and field equality checks without intermediate representation allocations. |
+| [`Phpurs.TastPass.GenericDeforest.Ord`](../../src/Phpurs/TastPass/GenericDeforest/Ord.purs) | Deforest `Data.Ord.Generic.genericCompare` into direct constructor tag and field comparisons without intermediate representation allocations. |
+| [`Phpurs.TastPass.GenericDeforest.Parse`](../../src/Phpurs/TastPass/GenericDeforest/Parse.purs) | Parse `Data.Generic.Rep.Generic` dictionaries into constructor-to-rep shapes for deforestation. |
+| [`Phpurs.TastPass.GenericDeforest.Show`](../../src/Phpurs/TastPass/GenericDeforest/Show.purs) | Deforest `Data.Show.Generic.genericShow` into direct constructor dispatch and string formatting without intermediate representation allocations. |
+| [`Phpurs.TastPass.GenericDeforest.Support`](../../src/Phpurs/TastPass/GenericDeforest/Support.purs) | Shared types, syntax helpers and dictionary hoisting for generic deforestation. |
+| [`Phpurs.TastPass.LetRecLift`](../../src/Phpurs/TastPass/LetRecLift.purs) | General `LetRec` unwrapping, top-level eta-expansion, single-property hoisting, and top-down singleton + mutual local lambda-lifting on `NeutralExpr`. |
+| [`Phpurs.TastPass.LetRecLift.EtaExpand`](../../src/Phpurs/TastPass/LetRecLift/EtaExpand.purs) | Top-level `LetRec` unwrapping and eta-expansion across cheap pure bindings, pure `Abs`-only `LetRec` workers, and pure-condition branches. |
+| [`Phpurs.TastPass.LetRecLift.MutualLift`](../../src/Phpurs/TastPass/LetRecLift/MutualLift.purs) | Lambda-lifting for mutually recursive local `LetRec` binding groups of 2..6 saturated workers. |
+| [`Phpurs.TastPass.LetRecLift.PropHoist`](../../src/Phpurs/TastPass/LetRecLift/PropHoist.purs) | Hoist free variables accessed solely through a single constant record property out of a recursive worker before lifting or TCO lowering. |
+| [`Phpurs.TastPass.LetRecLift.SingleLift`](../../src/Phpurs/TastPass/LetRecLift/SingleLift.purs) | Lambda-lifting for singleton local recursive `LetRec` bindings, preserving immediate single-use self-TCO loops for inline `goto` lowering. |
+| [`Phpurs.TastPass.LetRecLift.Support`](../../src/Phpurs/TastPass/LetRecLift/Support.purs) | Shared state, binder utilities, substitution and saturation helpers for `LetRec` lifting and eta-expansion. |
+| [`Phpurs.TastPass.PartialBindings`](../../src/Phpurs/TastPass/PartialBindings.purs) | Reuse a closure binding inside a closed, immediately consumed chain. |
+| [`Phpurs.TastPass.Protocol`](../../src/Phpurs/TastPass/Protocol.purs) | Shared protocol for local optimization passes: a pure `BackendModule` rewrite that also reports the private names it introduced. |
+| [`Phpurs.TastPass.Simplify`](../../src/Phpurs/TastPass/Simplify.purs) | General typed-AST simplifications on `NeutralExpr`: 1. |
+| [`Phpurs.TastPass.Simplify.Algebra`](../../src/Phpurs/TastPass/Simplify/Algebra.purs) | Application-level algebraic simplifications: beta reduction, `const` lowering, string length zero checks, fold callback eta-expansion, and known partial-application flattening. |
+| [`Phpurs.TastPass.Simplify.Branches`](../../src/Phpurs/TastPass/Simplify/Branches.purs) | Branch simplifications: identity constructor re-wrap elimination, single-use `Branch` application commutation, and bounded `Let`-`Branch` case-of-case commutation. |
+| [`Phpurs.TastPass.Simplify.Compose`](../../src/Phpurs/TastPass/Simplify/Compose.purs) | Lower `Control.Semigroupoid.composeImpl` applications into direct calls and single-argument lambdas. |
+| [`Phpurs.TastPass.Simplify.DataElim`](../../src/Phpurs/TastPass/Simplify/DataElim.purs) | Direct projection and non-escaping `Let` scalar replacement for record literals and saturated ADT constructors. |
+| [`Phpurs.TastPass.Simplify.Effects`](../../src/Phpurs/TastPass/Simplify/Effects.purs) | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls directly into `PrimEffect` nodes. |
+| [`Phpurs.TastPass.Simplify.Inline`](../../src/Phpurs/TastPass/Simplify/Inline.purs) | Call-site inlining of `const`, pattern-guard failure thunks, known local partial applications, and saturated `LetRec` uncurrying. |
+| [`Phpurs.TastPass.Simplify.Lazy`](../../src/Phpurs/TastPass/Simplify/Lazy.purs) | `Data.Lazy` force/defer lowering and single-use lazy `Let` fusion. |
+| [`Phpurs.TastPass.Simplify.OrdDeforest`](../../src/Phpurs/TastPass/Simplify/OrdDeforest.purs) | Deforestation of primitive `Data.Ord.ord*Impl` comparisons tested solely via `OpIsTag Data.Ordering.{LT,EQ,GT}`. |
+| [`Phpurs.TastPass.Simplify.Scope`](../../src/Phpurs/TastPass/Simplify/Scope.purs) | Lexical scope queries, capture-avoiding traversals and binder freshening shared across TAST simplification rules. |
+| [`Phpurs.TastPass.Simplify.SingleCall`](../../src/Phpurs/TastPass/Simplify/SingleCall.purs) | Single-use `Let`-bound lambda and pure partial constructor inlining in direct call position. |
+| [`Phpurs.TastPass.Simplify.Support`](../../src/Phpurs/TastPass/Simplify/Support.purs) | Shared context, syntax inspection and purity predicates for TAST simplification. |
+| [`Phpurs.TastPass.StateFusion`](../../src/Phpurs/TastPass/StateFusion.purs) | Immediately execute a proven State chain in a private scalar loop. |
+| [`Phpurs.TastPass.StateFusion.Prove`](../../src/Phpurs/TastPass/StateFusion/Prove.purs) | Proof for an immediately executed State chain. |
+| [`Phpurs.TastPass.StateFusion.Rewrite`](../../src/Phpurs/TastPass/StateFusion/Rewrite.purs) | Apply a proven State chain: private scalar workers, guards and call-site rewrites. |
+| [`Phpurs.TastPass.StateFusion.Types`](../../src/Phpurs/TastPass/StateFusion/Types.purs) | Shared types for the State-fusion proof and its rewrite. |
+| [`Phpurs.TastPass.ThunkFusion`](../../src/Phpurs/TastPass/ThunkFusion.purs) | Fuse an immediately forced, closed chain into a scalar TCO worker. |
+
+## Code Generation
+
+Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering.
+
+| Module | Responsibility |
+| --- | --- |
 | [`Phpurs.CodeGen`](../../src/Phpurs/CodeGen.purs) | Module compilation pipeline. |
 | [`Phpurs.CodeGen.Bindings`](../../src/Phpurs/CodeGen/Bindings.purs) | Binding-group analysis: TCO environments, safe recursive initialization order and lambda flattening. |
 | [`Phpurs.CodeGen.Context`](../../src/Phpurs/CodeGen/Context.purs) | Shared state of expression translation: loop scope, lexical names and evaluation position. |
@@ -84,24 +187,13 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.CodeGen.Pipeline`](../../src/Phpurs/CodeGen/Pipeline.purs) | Ordered module-pass table and per-module statistics. |
 | [`Phpurs.CodeGen.Tco`](../../src/Phpurs/CodeGen/Tco.purs) | TCO loop helpers: detect nested loops, select a tail target, save jump arguments and emit the loop entry protocol. |
 | [`Phpurs.CodeGen.Types`](../../src/Phpurs/CodeGen/Types.purs) | PHP signatures and runtime arity derived from typed optimizer expressions. |
-| [`Phpurs.Foreign`](../../src/Phpurs/Foreign.purs) | Prepare a module's foreign exports and their public PHP calling wrappers. |
-| [`Phpurs.Foreign.Idiomatic`](../../src/Phpurs/Foreign/Idiomatic.purs) | Idiomatic PHP FFI bridge: maps ordinary PHP `function` / `const` files directly onto PureScript pure, `Effect`, `EffectFnAff`, and callback contracts. |
-| [`Phpurs.Foreign.IdiomaticTypes`](../../src/Phpurs/Foreign/IdiomaticTypes.purs) | Type adaptation, contract classification and declaration matching for idiomatic PHP FFI bindings. |
-| [`Phpurs.Foreign.Legacy`](../../src/Phpurs/Foreign/Legacy.purs) | Generate legacy `$exports`-table PHP wrappers and exact-arity helpers. |
-| [`Phpurs.Foreign.NativeCallbacks`](../../src/Phpurs/Foreign/NativeCallbacks.purs) | Evidence about native callback wrappers, separate from flattened type arity. |
-| [`Phpurs.Foreign.PhpScan`](../../src/Phpurs/Foreign/PhpScan.purs) | Lightweight pure-PureScript scanner for PHP FFI source files. |
-| [`Phpurs.Foreign.PhpScanDecls`](../../src/Phpurs/Foreign/PhpScanDecls.purs) | Extract top-level PHP `function` and `const` declarations, attributes and stripped spans from a tokenized PHP FFI source stream. |
-| [`Phpurs.Foreign.PhpScanTokens`](../../src/Phpurs/Foreign/PhpScanTokens.purs) | Pure PHP token types, token-stream navigation and `use`-alias resolution. |
-| [`Phpurs.Foreign.Traversals`](../../src/Phpurs/Foreign/Traversals.purs) | Exact contracts for the PHP traversal bodies consumed by ArrayCallbacks. |
-| [`Phpurs.Frontend.Compile`](../../src/Phpurs/Frontend/Compile.purs) | Discover, compile and restore typed source modules for the PHP backend. |
-| [`Phpurs.Frontend.MuBridge`](../../src/Phpurs/Frontend/MuBridge.purs) | Convert Mu typed modules to PBO while retaining shared type metadata. |
-| [`Phpurs.Frontend.MuHost`](../../src/Phpurs/Frontend/MuHost.purs) | Host services and native acceleration hooks used by the embedded Mu frontend. |
-| [`Phpurs.Frontend.SpagoSources`](../../src/Phpurs/Frontend/SpagoSources.purs) | Resolve source files, FFI package roots and warning settings from Spago metadata. |
-| [`Phpurs.PhpAst`](../../src/Phpurs/PhpAst.purs) | Defines the Abstract Syntax Tree (AST) representing PHP code. |
-| [`Phpurs.PhpAst.FreeVars`](../../src/Phpurs/PhpAst/FreeVars.purs) | Reuse exact scope-aware results for immutable TcoExpr nodes. |
-| [`Phpurs.PhpAst.Metrics`](../../src/Phpurs/PhpAst/Metrics.purs) | Count occurrences in the optimized expression tree, including Typed and TypeApp wrappers, but excluding type metadata and binding/group wrappers. |
-| [`Phpurs.PhpAst.Names`](../../src/Phpurs/PhpAst/Names.purs) | Mangled PHP identifier names shared across lowering and printing. |
-| [`Phpurs.PhpAst.Traversal`](../../src/Phpurs/PhpAst/Traversal.purs) | Structural PHP AST traversal. |
+
+## PHP AST Optimization Passes
+
+Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing.
+
+| Module | Responsibility |
+| --- | --- |
 | [`Phpurs.PhpPass.ArrayRefs`](../../src/Phpurs/PhpPass/ArrayRefs.purs) | Promote private worker parameters to PHP references when every call site |
 | [`Phpurs.PhpPass.ArrayRefs.Analysis`](../../src/Phpurs/PhpPass/ArrayRefs/Analysis.purs) | Aggregate entry points for call-site discovery, decisions and the fixpoint. |
 | [`Phpurs.PhpPass.ArrayRefs.CallSites`](../../src/Phpurs/PhpPass/ArrayRefs/CallSites.purs) | Call-site discovery for array-reference promotion. |
@@ -143,6 +235,13 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.PhpPass.TcoRecordOpt.InPlace`](../../src/Phpurs/PhpPass/TcoRecordOpt/InPlace.purs) | Sub-pass B of `TcoRecordOpt`: unique-ownership single-clone for non-escaping TCO record updates. |
 | [`Phpurs.PhpPass.TcoRecordOpt.Scalarize`](../../src/Phpurs/PhpPass/TcoRecordOpt/Scalarize.purs) | Sub-pass A of `TcoRecordOpt`: nested/flat record literal scalarization for non-escaping TCO loop accumulators. |
 | [`Phpurs.PhpPass.TcoRecordOpt.Support`](../../src/Phpurs/PhpPass/TcoRecordOpt/Support.purs) | Shared AST predicates, exit-return variable analysis, and tail-jump slice parsing for `Phpurs.PhpPass.TcoRecordOpt`. |
+
+## Printer & Runtime
+
+PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering.
+
+| Module | Responsibility |
+| --- | --- |
 | [`Phpurs.Printer`](../../src/Phpurs/Printer.purs) | Public PHP printer facade. |
 | [`Phpurs.Printer.Context`](../../src/Phpurs/Printer/Context.purs) | Printer context shared by expression rendering and declaration emission. |
 | [`Phpurs.Printer.Curry`](../../src/Phpurs/Printer/Curry.purs) | Render curried PHP closures and partial-application fast paths. |
@@ -154,44 +253,26 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.Printer.Runtime`](../../src/Phpurs/Printer/Runtime.purs) | PHP runtime assembled once per output. |
 | [`Phpurs.Printer.RuntimeFfi`](../../src/Phpurs/Printer/RuntimeFfi.purs) | Idiomatic FFI runtime helpers: EffectFnAff runners, cooperative cancellation tokens, PHP 8 attributes, and Maybe/Either constructors. |
 | [`Phpurs.Printer.Support`](../../src/Phpurs/Printer/Support.purs) | Pure printer helpers: return annotations, captures, curry bodies and switch recognition. |
-| [`Phpurs.RuntimeNames`](../../src/Phpurs/RuntimeNames.purs) | Canonical names of the generated PHP runtime helpers. |
-| [`Phpurs.TastPass.ArrayCallbacks`](../../src/Phpurs/TastPass/ArrayCallbacks.purs) | Specialize only explicitly contracted FFI traversals. |
-| [`Phpurs.TastPass.CallbackSpecialization`](../../src/Phpurs/TastPass/CallbackSpecialization.purs) | Specialize a proven list fold at a known native binary Int callback. |
-| [`Phpurs.TastPass.Common.Names`](../../src/Phpurs/TastPass/Common/Names.purs) | Collision-free prefixes for private workers and constructors. |
-| [`Phpurs.TastPass.Common.NeutralExpr`](../../src/Phpurs/TastPass/Common/NeutralExpr.purs) | Shared inspection and construction of the optimizer's typed expressions. |
-| [`Phpurs.TastPass.Common.ScalarWorker`](../../src/Phpurs/TastPass/Common/ScalarWorker.purs) | Shared scalar loop used after a thunk or State chain has been proven safe. |
-| [`Phpurs.TastPass.EnumRegions`](../../src/Phpurs/TastPass/EnumRegions.purs) | Closed scalar computations can use private ADT layouts. |
-| [`Phpurs.TastPass.EnumRegions.Proof`](../../src/Phpurs/TastPass/EnumRegions/Proof.purs) | Proof that a closed scalar region can use private layouts. |
-| [`Phpurs.TastPass.EnumRegions.Rewrite`](../../src/Phpurs/TastPass/EnumRegions/Rewrite.purs) | Apply a proven enum region: private layouts, constructor copies and call sites. |
-| [`Phpurs.TastPass.EnumRegions.Types`](../../src/Phpurs/TastPass/EnumRegions/Types.purs) | Shared state for the enum-region proof and rewrite. |
-| [`Phpurs.TastPass.GenericDeforest`](../../src/Phpurs/TastPass/GenericDeforest.purs) | General deforestation of `Data.Generic.Rep` typeclass derivations (`Data.Eq.Generic.genericEq`, `Data.Ord.Generic.genericCompare`, `Data.Show.Generic.genericShow`). |
-| [`Phpurs.TastPass.GenericDeforest.Eq`](../../src/Phpurs/TastPass/GenericDeforest/Eq.purs) | Deforest `Data.Eq.Generic.genericEq` into direct tag and field equality checks without intermediate representation allocations. |
-| [`Phpurs.TastPass.GenericDeforest.Ord`](../../src/Phpurs/TastPass/GenericDeforest/Ord.purs) | Deforest `Data.Ord.Generic.genericCompare` into direct constructor tag and field comparisons without intermediate representation allocations. |
-| [`Phpurs.TastPass.GenericDeforest.Parse`](../../src/Phpurs/TastPass/GenericDeforest/Parse.purs) | Parse `Data.Generic.Rep.Generic` dictionaries into constructor-to-rep shapes for deforestation. |
-| [`Phpurs.TastPass.GenericDeforest.Show`](../../src/Phpurs/TastPass/GenericDeforest/Show.purs) | Deforest `Data.Show.Generic.genericShow` into direct constructor dispatch and string formatting without intermediate representation allocations. |
-| [`Phpurs.TastPass.GenericDeforest.Support`](../../src/Phpurs/TastPass/GenericDeforest/Support.purs) | Shared types, syntax helpers and dictionary hoisting for generic deforestation. |
-| [`Phpurs.TastPass.LetRecLift`](../../src/Phpurs/TastPass/LetRecLift.purs) | General `LetRec` unwrapping, top-level eta-expansion, single-property hoisting, and top-down singleton + mutual local lambda-lifting on `NeutralExpr`. |
-| [`Phpurs.TastPass.LetRecLift.EtaExpand`](../../src/Phpurs/TastPass/LetRecLift/EtaExpand.purs) | Top-level `LetRec` unwrapping and eta-expansion across cheap pure bindings, pure `Abs`-only `LetRec` workers, and pure-condition branches. |
-| [`Phpurs.TastPass.LetRecLift.MutualLift`](../../src/Phpurs/TastPass/LetRecLift/MutualLift.purs) | Lambda-lifting for mutually recursive local `LetRec` binding groups of 2..6 saturated workers. |
-| [`Phpurs.TastPass.LetRecLift.PropHoist`](../../src/Phpurs/TastPass/LetRecLift/PropHoist.purs) | Hoist free variables accessed solely through a single constant record property out of a recursive worker before lifting or TCO lowering. |
-| [`Phpurs.TastPass.LetRecLift.SingleLift`](../../src/Phpurs/TastPass/LetRecLift/SingleLift.purs) | Lambda-lifting for singleton local recursive `LetRec` bindings, preserving immediate single-use self-TCO loops for inline `goto` lowering. |
-| [`Phpurs.TastPass.LetRecLift.Support`](../../src/Phpurs/TastPass/LetRecLift/Support.purs) | Shared state, binder utilities, substitution and saturation helpers for `LetRec` lifting and eta-expansion. |
-| [`Phpurs.TastPass.PartialBindings`](../../src/Phpurs/TastPass/PartialBindings.purs) | Reuse a closure binding inside a closed, immediately consumed chain. |
-| [`Phpurs.TastPass.Protocol`](../../src/Phpurs/TastPass/Protocol.purs) | Shared protocol for local optimization passes: a pure `BackendModule` rewrite that also reports the private names it introduced. |
-| [`Phpurs.TastPass.Simplify`](../../src/Phpurs/TastPass/Simplify.purs) | General typed-AST simplifications on `NeutralExpr`: 1. |
-| [`Phpurs.TastPass.Simplify.Algebra`](../../src/Phpurs/TastPass/Simplify/Algebra.purs) | Application-level algebraic simplifications: beta reduction, `const` lowering, string length zero checks, fold callback eta-expansion, and known partial-application flattening. |
-| [`Phpurs.TastPass.Simplify.Branches`](../../src/Phpurs/TastPass/Simplify/Branches.purs) | Branch simplifications: identity constructor re-wrap elimination, single-use `Branch` application commutation, and bounded `Let`-`Branch` case-of-case commutation. |
-| [`Phpurs.TastPass.Simplify.Compose`](../../src/Phpurs/TastPass/Simplify/Compose.purs) | Lower `Control.Semigroupoid.composeImpl` applications into direct calls and single-argument lambdas. |
-| [`Phpurs.TastPass.Simplify.DataElim`](../../src/Phpurs/TastPass/Simplify/DataElim.purs) | Direct projection and non-escaping `Let` scalar replacement for record literals and saturated ADT constructors. |
-| [`Phpurs.TastPass.Simplify.Effects`](../../src/Phpurs/TastPass/Simplify/Effects.purs) | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls directly into `PrimEffect` nodes. |
-| [`Phpurs.TastPass.Simplify.Inline`](../../src/Phpurs/TastPass/Simplify/Inline.purs) | Call-site inlining of `const`, pattern-guard failure thunks, known local partial applications, and saturated `LetRec` uncurrying. |
-| [`Phpurs.TastPass.Simplify.Lazy`](../../src/Phpurs/TastPass/Simplify/Lazy.purs) | `Data.Lazy` force/defer lowering and single-use lazy `Let` fusion. |
-| [`Phpurs.TastPass.Simplify.OrdDeforest`](../../src/Phpurs/TastPass/Simplify/OrdDeforest.purs) | Deforestation of primitive `Data.Ord.ord*Impl` comparisons tested solely via `OpIsTag Data.Ordering.{LT,EQ,GT}`. |
-| [`Phpurs.TastPass.Simplify.Scope`](../../src/Phpurs/TastPass/Simplify/Scope.purs) | Lexical scope queries, capture-avoiding traversals and binder freshening shared across TAST simplification rules. |
-| [`Phpurs.TastPass.Simplify.SingleCall`](../../src/Phpurs/TastPass/Simplify/SingleCall.purs) | Single-use `Let`-bound lambda and pure partial constructor inlining in direct call position. |
-| [`Phpurs.TastPass.Simplify.Support`](../../src/Phpurs/TastPass/Simplify/Support.purs) | Shared context, syntax inspection and purity predicates for TAST simplification. |
-| [`Phpurs.TastPass.StateFusion`](../../src/Phpurs/TastPass/StateFusion.purs) | Immediately execute a proven State chain in a private scalar loop. |
-| [`Phpurs.TastPass.StateFusion.Prove`](../../src/Phpurs/TastPass/StateFusion/Prove.purs) | Proof for an immediately executed State chain. |
-| [`Phpurs.TastPass.StateFusion.Rewrite`](../../src/Phpurs/TastPass/StateFusion/Rewrite.purs) | Apply a proven State chain: private scalar workers, guards and call-site rewrites. |
-| [`Phpurs.TastPass.StateFusion.Types`](../../src/Phpurs/TastPass/StateFusion/Types.purs) | Shared types for the State-fusion proof and its rewrite. |
-| [`Phpurs.TastPass.ThunkFusion`](../../src/Phpurs/TastPass/ThunkFusion.purs) | Fuse an immediately forced, closed chain into a scalar TCO worker. |
+
+## Build, Cache & Parallel Execution
+
+Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.Build.Cache`](../../src/Phpurs/Build/Cache.purs) | Connect a complete captured key plan to the optional module-state store. |
+| [`Phpurs.Build.CacheKey`](../../src/Phpurs/Build/CacheKey.purs) | Content keys for module-state reuse, in the builder's module order. |
+| [`Phpurs.Build.ComposerMerge`](../../src/Phpurs/Build/ComposerMerge.purs) | Collect Composer requirements from resolved, ordered package roots. |
+| [`Phpurs.Build.FileEmission`](../../src/Phpurs/Build/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
+| [`Phpurs.Build.Inputs`](../../src/Phpurs/Build/Inputs.purs) | Capture each input once: the key and decoder/codegen consume the same bytes. |
+| [`Phpurs.Build.Metrics`](../../src/Phpurs/Build/Metrics.purs) | Measure named build phases and return the measured result. |
+| [`Phpurs.Build.ModuleCache`](../../src/Phpurs/Build/ModuleCache.purs) | Optional, versioned storage. |
+| [`Phpurs.Build.ModuleState`](../../src/Phpurs/Build/ModuleState.purs) | Per-module output and one publication path for fresh and restored modules. |
+| [`Phpurs.Build.OutputManifest`](../../src/Phpurs/Build/OutputManifest.purs) | Track successfully emitted PHP, including restored modules, for bounded removal of obsolete compiler-owned outputs after successful finalization. |
+| [`Phpurs.Build.PackagePaths`](../../src/Phpurs/Build/PackagePaths.purs) | Resolve package roots once per build for PHP FFI lookup and Composer. |
+| [`Phpurs.Build.Parallel`](../../src/Phpurs/Build/Parallel.purs) | Host-backed parallelism primitives (Go goroutines on native, sequential on JS). |
+| [`Phpurs.Build.Profile`](../../src/Phpurs/Build/Profile.purs) | Invocation-local, observational timings. |
+| [`Phpurs.Build.PurmetaBudget`](../../src/Phpurs/Build/PurmetaBudget.purs) | Parse and scope PHPurs's optional PBO RAM-cache budget. |
+| [`Phpurs.Build.PurmetaProfile`](../../src/Phpurs/Build/PurmetaProfile.purs) | Scope optional PBO diagnostics to one PHP optimization/emission phase. |
+| [`Phpurs.Build.RewriteLimit`](../../src/Phpurs/Build/RewriteLimit.purs) | Validate the effective per-binding optimizer iteration guard once, before loading inputs, then share it between the builder and persistent keys. |
+| [`Phpurs.Build.Watch`](../../src/Phpurs/Build/Watch.purs) | Foreground source-file watcher for `--watch` (works on JS and Go hosts). |

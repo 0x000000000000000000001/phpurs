@@ -1,69 +1,86 @@
 # Compiler host FFI boundaries
 
-This page describes the host primitives called by the compiler. JavaScript
-implementations support the Node.js host; adjacent `.go` implementations
-support the native executable. Their PureScript signatures define the shared
-boundary: data conversion, system access and host-specific operations.
+This page documents the host primitives invoked by the compiler itself. Every
+host FFI module under `src/` provides matching companion files:
+
+- a **`.js`** implementation for the Node.js host (`bin/phpurs.js`), and
+- a **`.go`** implementation for the standalone native Go host (`bin/phpurs-native`).
+
+The PureScript module's `foreign import` signatures define the shared contract
+across both hosts: data conversion, filesystem/OS access, parallelism, and
+host-specific utilities.
 
 ## Principles
 
-- PureScript values cross as curried functions; callbacks must not be stored
-  past the call without an explicit contract.
-- Validation errors are returned as `Either` when the signature allows it.
-  Caches and Composer manifests ignore some errors according to the contracts
-  below; other I/O errors propagate to the caller.
-- Buffers and serialized structures are treated as bytes, never as shared
-  mutable objects.
-- No internal TAST/PBO type is exposed as a PHP API; the cache serializes only a
-  validated data graph.
+- PureScript values cross as curried functions; callbacks must not be retained
+  past a call without an explicit lifecycle contract.
+- Validation failures return `Either` when the signature allows it. Caches and
+  Composer manifests ignore malformed/missing entries per the table below; all
+  other I/O errors propagate to the caller.
+- Buffers and serialized payloads are treated as immutable byte sequences, never
+  as shared mutable objects.
+- No internal TAST or PBO type is exposed as a PHP API; the module cache
+  serializes only a validated data graph.
 
 ## Generated output root
 
-The emitted tree is not `src/`: `runtime.php` sits at the output root, modules
-live in `<Module.Name>/index.php`, entrypoints in `bin/`, and the optional
-bundle at the root. `runtime.php` defines `PHPURS_ROOT` and
-`phpurs_root()`; both resolve to the directory that contains `runtime.php`
-(`__DIR__` at definition time). A file may call `phpurs_root()` only after it
-has required `runtime.php`. Entrypoints run before that first require, so they
-keep `__DIR__`-relative paths. Tests assert both the constant and the helper.
+The emitted PHP tree is separate from `src/`: `runtime.php` sits at the output
+root, modules live at `<Module.Name>/index.php`, entrypoints at
+`<Main>/main.mod.php` or `<Main>/main.bundle.php`, and optional combined bundles
+at `bundle.php`. `runtime.php` defines `PHPURS_ROOT` and `phpurs_root()`, both
+resolving to the directory containing `runtime.php` (`__DIR__` at definition
+time). A file may call `phpurs_root()` only after requiring `runtime.php`;
+entrypoints execute before that require and keep `__DIR__`-relative paths.
 
-The stable runtime contract is in [ffi-contract.md](ffi-contract.md).
+For the stable generated PHP runtime ABI, see [ffi-contract.md](ffi-contract.md).
 
-## Modules
+## Host FFI modules
 
-| JS module | Wrapper | Inputs / outputs | Errors |
+All 20 compiler host FFI modules provide paired `.js` and `.go` companions next
+to their `.purs` wrapper:
+
+| Host FFI (`src/...`) | PureScript wrapper | Inputs / outputs | Error behavior |
 | --- | --- | --- | --- |
-| `CodeGen/Pipeline.js` | `Phpurs.CodeGen.Pipeline` | Reference identity for pass results | Pure, no errors |
-| `ComposerMerge.js` | `Phpurs.ComposerMerge` | Output directory and package roots; writes the merged manifest | Missing, unreadable or malformed manifests are ignored; write errors propagate |
-| `BuildInputs.js` | `Phpurs.BuildInputs` | Paths, concurrency, missing-file test | No business validation |
-| `BuildProfile.js` | `Phpurs.BuildProfile` | Profile, spans, phases, JSON | A failing action ends the span as failed, then rethrows |
-| `CacheKey.js` | `Phpurs.CacheKey` | Context, inputs, dependencies, keys | `Either String` for invalid cwd/input/dependency |
-| `FileEmission.js` | `Phpurs.FileEmission` | Path, missing-file test | File-system errors propagate |
-| `FreeVars.js` | `Phpurs.FreeVars` | TAST graph memoization | Callback errors propagate |
-| `Frontend/MuHost.js` | `Phpurs.Frontend.MuHost` | mu filesystem, cache, source and host capabilities | Reads/writes return structured results; probes represent unavailable inputs as absent |
-| `Metrics.js` | `Phpurs.Metrics` | Monotonic clock | None |
-| `ModuleCache.js` | `Phpurs.ModuleCache` | Module states, V8 serialization, checksums | `Nothing` on read or `false` on write for invalid data and file-system errors |
-| `OutputManifest.js` | `Phpurs.OutputManifest` | Output tracking, manifest, cleanup | Invalid entries are ignored; file-system errors propagate |
-| `PackagePaths.js` | `Phpurs.PackagePaths` | Spago/FFI directories, candidate paths | File-system errors propagate |
-| `Printer/Expr.js` | `Phpurs.Printer.Expr` | PHP escaping and 32-bit integers | Pure, no errors |
-| `Printer/Names.js` | `Phpurs.Printer.Names` | PHP identifier escaping | Pure, no errors |
-| `PurmetaBudget.js` | `Phpurs.PurmetaBudget` | PBO memory budget | `Either String` for a missing/invalid value |
-| `RewriteLimit.js` | `Phpurs.RewriteLimit` | Rewrite limit | `Either String` for a missing/invalid value |
+| `Main.{js,go}` | `Main` | CLI argv, non-zero process exit, native host toolchain identity | Exits process on `exitFailure`; pure reads otherwise |
+| `Phpurs/Build/CacheKey.{js,go}` | `Phpurs.Build.CacheKey` | Cache context, inputs, dependencies, deterministic SHA-256 keys | `Either String` for invalid cwd, input, or dependency |
+| `Phpurs/Build/ComposerMerge.{js,go}` | `Phpurs.Build.ComposerMerge` | Output directory and package roots; writes merged `composer.json` | Missing, unreadable, or malformed manifests ignored; write errors propagate |
+| `Phpurs/Build/FileEmission.{js,go}` | `Phpurs.Build.FileEmission` | Target path, UTF-8 text, byte-exact conditional write | `ENOENT` treated as missing; other read/write errors propagate |
+| `Phpurs/Build/Inputs.{js,go}` | `Phpurs.Build.Inputs` | Paths, concurrency, raw byte capture and SHA-256 hashing | File-system errors propagate; no business validation |
+| `Phpurs/Build/Metrics.{js,go}` | `Phpurs.Build.Metrics` | Monotonic high-resolution clock | Pure/infallible |
+| `Phpurs/Build/ModuleCache.{js,go}` | `Phpurs.Build.ModuleCache` | Module states, serialization, checksums, atomic file replacement | `Nothing` on read or `false` on write for corrupt data or I/O errors |
+| `Phpurs/Build/OutputManifest.{js,go}` | `Phpurs.Build.OutputManifest` | Output ownership tracking, `.phpurs-outputs.json`, obsolete cleanup | Invalid manifest entries ignored; I/O errors propagate |
+| `Phpurs/Build/PackagePaths.{js,go}` | `Phpurs.Build.PackagePaths` | Spago/FFI root discovery and normalized candidate lookups | File-system errors propagate |
+| `Phpurs/Build/Parallel.{js,go}` | `Phpurs.Build.Parallel` | Worker pools, futures, parallel map, mkdir+conditional write (goroutines on Go, sequential on JS) | Worker errors stored and rethrown at `awaitJob` / `awaitFuture`; I/O errors propagate |
+| `Phpurs/Build/Profile.{js,go}` | `Phpurs.Build.Profile` | Build profile collector, nested spans, phase counters, JSON report | Failing actions close their span as `failed` and rethrow |
+| `Phpurs/Build/PurmetaBudget.{js,go}` | `Phpurs.Build.PurmetaBudget` | PBO decoded-implementation LRU memory budget (MiB) | `Either String` for missing/invalid value; always restores previous budget |
+| `Phpurs/Build/RewriteLimit.{js,go}` | `Phpurs.Build.RewriteLimit` | PBO per-binding rewrite iteration guard | `Either String` for missing/invalid value |
+| `Phpurs/Build/Watch.{js,go}` | `Phpurs.Build.Watch` | Foreground mtime/size source polling and `SIGINT`/`SIGTERM` handling | Missing files treated as empty snapshot; signals settle cleanly as `false` |
+| `Phpurs/CodeGen/Pipeline.{js,go}` | `Phpurs.CodeGen.Pipeline` | Pointer/reference identity (`refEq`) for pass change tracking | Pure, no errors |
+| `Phpurs/Foreign/PhpScan.{js,go}` | `Phpurs.Foreign.PhpScan` | Fast UTF-16/byte length, code-unit indexing, and safe slicing for PHP scanning | Pure, out-of-bounds clamped or `-1` |
+| `Phpurs/Frontend/MuHost.{js,go}` | `Phpurs.Frontend.MuHost` | Embedded `mu` filesystem, `.mu-cache`, source, and host capabilities | Reads/writes return structured results; missing probes return absent |
+| `Phpurs/PhpAst/FreeVars.{js,go}` | `Phpurs.PhpAst.FreeVars` | Immutable `TcoExpr` free-variable memoization (`WeakMap` on JS, pointer map on Go) | Callback errors propagate |
+| `Phpurs/PhpAst/Names.{js,go}` | `Phpurs.PhpAst.Names` | PHP identifier and case-preserving function-name mangling | Pure, no errors |
+| `Phpurs/Printer/Expr.{js,go}` | `Phpurs.Printer.Expr` | PHP string escaping and 32-bit signed integer conversions | Pure, no errors |
 
 ## Error coverage
 
-Error paths are mainly covered by:
+Host FFI error paths and parity are exercised by:
 
-- `tests/codegen/cli/cache-key.mjs` and `tests/codegen/cli/cache-cli.mjs` for
-  keys, manifests, corrupted caches and cleanup;
-- `tests/codegen/cli/build-profile.mjs` for spans, phases and failures;
-- `tests/codegen/cli/purmeta-budget.mjs` and
-  `tests/codegen/cli/rewrite-limit.mjs` for options;
-- `tests/codegen/ffi/missing-ffi.mjs` for PHP export errors;
-- `tests/codegen/cli/composer-merge.mjs` for malformed or missing Composer
+- `tests/codegen/cli/cache-key.mjs` and `tests/codegen/cli/cache-cli.mjs` — cache
+  keys, manifests, corrupt cache recovery, and cleanup;
+- `tests/codegen/cli/build-profile.mjs` — phase spans, cancellation, and failure
+  propagation;
+- `tests/codegen/cli/purmeta-budget.mjs` and `tests/codegen/cli/rewrite-limit.mjs`
+  — numeric CLI option parsing and restoration;
+- `tests/codegen/cli/composer-merge.mjs` — malformed and missing Composer
   manifests;
-- `tests/codegen/ffi/runtime-preamble.mjs` and the `tests/codegen/direct/` tests
-  for pure helpers.
+- `tests/codegen/ffi/missing-ffi.mjs` and `tests/codegen/ffi/runtime-preamble.mjs`
+  — FFI export errors and shared runtime checks;
+- `tests/codegen/direct/free-vars.mjs` and `tests/codegen/direct/pipeline.mjs` —
+  memoization and pass identity helpers;
+- `node tools/check/check-output-identity.mjs hosts` — byte-for-byte parity
+  between the `.js` and `.go` host implementations.
 
-Every new FFI export must state its input, output, data owner and error
-behaviour here.
+Every new compiler host FFI module must provide matching `.js` and `.go`
+implementations and document its inputs, outputs, data ownership, and error
+behavior here.

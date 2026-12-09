@@ -50,7 +50,7 @@ module imports do not supply an immutable executable identity. Explicit
 `mainWithCache` hooks remain available for state-layer tests. Custom callers of
 `mainWithToolchain` must provide an identity for the code actually loaded.
 
-`BuildInputs.loadInputs` reads each CoreFn once and derives both its fingerprint
+`Phpurs.Build.Inputs.loadInputs` reads each CoreFn once and derives both its fingerprint
 and decoded module from the **same captured bytes**. It keeps PBO's bounded
 `GOPURS_JOBS` loading policy and uses PBO's sorter, preserving the module order.
 It detects duplicate names before that sorter's module index could collapse them.
@@ -137,7 +137,7 @@ and every successor. Earlier keys stay equal. Adding/removing/reordering modules
 changes the graph context and invalidates all module keys.
 
 Duplicate/empty module names and dependencies on later loaded modules return
-`Left` before any plan is returned. This includes cycles. `BuildCache` uses the
+`Left` before any plan is returned. This includes cycles. `Phpurs.Build.Cache` uses the
 ordinary build for an unsupported plan. The current b8x corpus is
 accepted in PBO's actual order, including its self imports and absent built-ins.
 
@@ -235,7 +235,7 @@ for correct input capture/key planning; supplying hooks is not an automatic
 invalidation policy. The state checks also reject the wrong module or an
 incomplete emission before publishing. Fresh states are stored after successful
 publication. These explicit hooks are separate from the CLI's automatically
-planned `BuildCache` session.
+planned `Phpurs.Build.Cache` session.
 
 ## Output lifecycle and main selection
 

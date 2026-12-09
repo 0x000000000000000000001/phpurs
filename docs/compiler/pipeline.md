@@ -1,202 +1,195 @@
-# Pipeline, roles and passes
+# Pipeline, modes, and pass order
 
-This page covers the two compiler roles, the pipeline overview and the pass
-order. Per-pass contract cards live in [passes.md](passes.md); the generated
-module map is in [source-map.md](source-map.md).
+This guide covers compiler hosts, application input selection, Release vs `--dev`
+compilation modes, and the exact execution order of TAST and PHP AST passes.
+Per-pass contract cards live in [passes.md](passes.md); the generated 10-layer
+module inventory is in [source-map.md](source-map.md).
 
 ## Compiler hosts and application inputs
 
-The compiler is written in PureScript. `npm run build` uses this checkout's
-npm compiler and Spago to produce the Node.js host, `bin/phpurs.js`.
-`npm run build:native` uses gopurs and Go to produce `bin/phpurs-native`.
-The `bin/phpurs` launcher selects the native executable; `PHPURS_JS=1`
-selects Node.js. Both hosts embed mu, PBO and the PHP generator.
+The compiler is written in PureScript and ships as two hosts that produce
+byte-for-byte identical PHP output:
 
-Application input is a separate choice:
+- `npm run build` compiles `src/` with the checkout's npm `purs` + Spago and
+  bundles `bin/phpurs.js` (Node.js host, sequential execution).
+- `npm run build:native` compiles `mu`, PBO, and `phpurs` with `gopurs` and Go
+  into `bin/phpurs-native` (standalone native host, parallel goroutine workers).
+- The `bin/phpurs` launcher prefers `bin/phpurs-native` when present; set
+  `PHPURS_JS=1` to select `bin/phpurs.js`.
 
-| Invocation | Input |
+Both hosts embed `mu`, PBO, and PHP codegen. Application input selection is
+orthogonal to the host:
+
+| Invocation | Input source |
 | --- | --- |
-| `phpurs --spago --main Main` | Sources resolved from the application's Spago workspace and compiled by embedded mu. |
-| `phpurs --sources 'src/**/*.purs' --main Main` | Explicit sources/globs compiled by mu; repeat `--sources` for dependencies. |
-| `phpurs --from-corefn --main Main` | Existing TAST files under `--output` (default `output`). |
-| `phpurs --main Main` | Uses existing TAST when present; otherwise uses mu when `spago.yaml` exists, or attempts to load existing TAST without a workspace. |
+| `phpurs --spago --main Main` | Sources resolved from `spago.yaml` / `spago.lock` (`Phpurs.Frontend.SpagoSources`) and compiled in memory by `mu`. |
+| `phpurs --sources 'src/**/*.purs' --main Main` | Explicit source globs compiled by `mu` (repeatable for dependencies). |
+| `phpurs --from-corefn --main Main` | Pre-generated TAST `corefn.json` files under `--output` (default `output`). |
+| `phpurs --main Main` | Uses existing TAST files when present; otherwise invokes `mu` when `spago.yaml` is found, or loads existing TAST without a workspace. |
 
-`--spago` and explicit `--sources` select mu even when `--from-corefn` is also
-present. `--spago-test` includes test sources; `--emit-tcorefn` also writes TAST
-files from the mu frontend. Run `phpurs --help` for package selection,
-warning/error options and output paths.
+`--spago` and `--sources` take precedence over `--from-corefn`. `--spago-test`
+includes test sources, and `--emit-tcorefn` writes TAST files produced by `mu`.
+When using `--from-corefn`, files must come from the TAST-capable `purs` fork
+(carrying `dataDecls`, `classDecls`, and `typeTable`); upstream untyped CoreFn is
+ignored. Keep `node_modules/.bin` off an application's `PATH` when invoking the
+TAST fork so the host build's upstream `purs` is not picked up by mistake.
 
-The file-based path requires the TAST-capable `purs` fork to compile the
-application first: its `corefn.json` files carry `dataDecls`, `classDecls` and
-`typeTable`. Upstream untyped CoreFn is not a substitute. Keep this checkout's
-npm compiler scoped to the host build; adding `node_modules/.bin` to the
-application's `PATH` can select an upstream compiler instead of the TAST fork.
+See [development.md](../development.md) for local PBO/mu checkouts and host build
+prerequisites.
 
-The [development guide](../development.md) describes the local PBO/mu
-checkouts, native dependencies, build commands and test runners.
+## Compilation modes: Release vs `--dev`
 
-## Architecture
+`Main.Generate` selects the compilation mode across both PBO and PHPurs:
 
-See [`architecture.md`](../architecture.md) for the pipeline overview, FFI
-boundaries and output lifecycle, and [`development.md`](../development.md) for the
-build, tests and runners.
+| Stage | Release (default) | `--dev` |
+| --- | --- | --- |
+| PBO optimization profile | `Release` (full inlining and rewrite passes) | `Dev` (lightweight optimization profile) |
+| TAST passes (`runTastPasses`) | All 9 TAST passes + conditional `Simplify` | Skipped (`CodeGen.translateDev`) |
+| Constructor lowering & TCO | `translateConstructors`, `analyzeBindings`, `translateBindingGroup` (including `CompactLoops` and Effect-TCO) | Same |
+| Post-lowering PHP AST passes (`runPhpPasses`) | All 9 post-lowering PHP passes + contracted Array workers | Skipped |
+| FFI wrappers, arity table, printing, cache, manifest | Full semantics preserved | Full semantics preserved |
 
-## Source map
+`CodeGen.translateDev` keeps constructor lowering, PBO TCO analysis, expression
+and loop lowering, arity computation, and FFI semantics intact while bypassing
+whole-module TAST and PHP AST optimization passes for fast iteration.
 
-The module map is generated from module headers: [source-map.md](source-map.md).
-Run `npm run docs:source-map` after moving a module; `check:source-map` fails
-when the committed page is stale.
+## End-to-end build stages
 
-## Pass order
+1. **Input capture (`Main.Inputs`, `Phpurs.Frontend.*`, `Phpurs.Build.Inputs`)**:
+   compile sources with `mu` or load and hash TAST `corefn.json` files once.
+2. **Reachability selection (`Main.Selection`)**: keep the union of CoreFn import
+   closures rooted at the target main module(s) (or all modules when no main
+   exists).
+3. **Preparation (`Main.Prepare`)**: discover package/FFI roots once
+   (`Phpurs.Build.PackagePaths`), read and hash FFI files for modules with
+   foreign declarations, derive SHA-256 callback and traversal contracts
+   (`Phpurs.Foreign.NativeCallbacks`, `Phpurs.Foreign.Traversals`), and build the
+   content-addressed cache plan (`Phpurs.Build.Cache`).
+4. **Optimization, translation, and printing (`Main.Generate`, `Phpurs.CodeGen`,
+   `Phpurs.Printer`)**:
+   - On cache hit, `Phpurs.Build.ModuleState` restores the `BackendModule`, local
+     arities, and printed PHP directly.
+   - On cache miss, PBO optimizes the module, `Phpurs.CodeGen` translates it to a
+     `PhpFile`, `Phpurs.Foreign` assembles any foreign module, and
+     `Phpurs.Printer` renders modular and/or bundle PHP.
+   - On the Go host (`Phpurs.Build.Parallel.defaultJobs > 1`), PBO optimization,
+     module translation, and PHP printing run in parallel worker pools; canonical
+     arity merging and bundle concatenation remain deterministic in topological
+     module order.
+5. **Finalization (`Main.Outputs`, `Phpurs.Build.OutputManifest`,
+   `Phpurs.Build.ComposerMerge`)**: write entrypoints, shared `runtime.php`,
+   optional bundles, merged `composer.json`, and retire obsolete owned PHP files.
 
-`CodeGen.translateWithContracts` is the place to read the pipeline. The order matters because
-later passes consume both the rewritten code and the proofs attached to private
-workers and constructors.
+## Exact pass order
 
-Passes that rewrite the TAST share the `Phpurs.Pass` protocol: a pure
-`BackendModule -> { module_, privateNames }` function with shared module-size
-guards, binding traversal, scan budget and private-name convention. Each pass
-still owns its proofs, budgets and fallback. Safety valves (module size, scan
-nodes, fuel, worker and copy limits, depth and width) live in `Phpurs.Budget`;
-a pass must not hard-code one. Per-pass contract cards (proof, budgets,
-fallback, test) live in [`compiler/passes.md`](passes.md).
+`Phpurs.CodeGen.translateWithStats` (called via `translateWithContracts`) defines
+the authoritative Release pipeline. Order matters because later passes rely on
+the rewritten shapes and private-layout proofs produced by earlier ones.
 
-1. **`PartialBindings`** reuses partial applications inside proven private regions.
-2. **`ThunkFusion`** creates scalar workers for eligible immediately forced chains.
-3. **`StateFusion`** proves immediately executed State chains and their scalar projection.
-4. **`CallbackSpecialization`** copies proven list folds for native arithmetic callbacks.
-5. **`ArrayCallbacks`** selects contracted FFI traversal calls and prepares private PHP templates.
-6. **`EnumRegions`** proves closed regions and prepares private representations.
-7. **`analyzeBindings`** runs PBO's tail-call analysis. Within recursive groups,
-   safe initializations precede expressions that can call into the group.
-8. **`translateBindingGroup` / `translateExpr`** construct PHP declarations and
-   bodies. `CompactLoops` runs while emitting eligible top-level recursive functions.
-9. **`TailInline`** simplifies terminal control flow and inlines eligible leaves.
-10. Private workers become **`PhpPrivateFunction`** declarations.
-11. **`NullableConstructors`** lowers proven private empty constructors to `null`.
-12. **`CopyCleanup`** removes redundant copies using the private-region metadata.
-13. **`ArrayRefs`** promotes owned arguments and rewrites eligible node rebuilds.
-14. Contracted **Array traversal templates** are appended as private declarations,
-    after the PHP AST optimizations; their arities are included before printing.
+The six protocol-guarded TAST passes share `Phpurs.TastPass.Protocol` (a pure
+`BackendModule -> { module_, privateNames }` rewrite with shared module-size
+guards, group traversal, scan budget, and private-name helpers) and are tracked
+in `Phpurs.CodeGen.Pipeline`. Every numeric safety valve lives in
+`Phpurs.Budget`.
 
-The private scalar signatures are cleared before terminal inlining, where the
-typed-region proof already establishes the argument types. Public signatures
-and constructor representations are still generated at their boundaries.
-State guards retain the original constructor's PHP `Int` check on depth; their
-state and result remain untyped to preserve the original arithmetic at overflow.
-Callback-specialized copies retain the original fold's generic signature.
+### Stage 1: TAST optimization passes (`runTastPasses`)
 
-A closed record update is reconstructed directly only when the `Typed` result
-is `Record (Row fields Nothing)`, every row label is updated exactly once, and
-each nested update targets the expected field of the same local root. Values are
-translated in property order and the object is built in row order; the old
-record is never mutated. Partial updates, open rows and mismatched paths keep
-the existing clone-and-assign path. This is a bounded case of R5, not a general
-alias proof; see the [record measurement](../../audit/2026-10-19/record-updates/report.md).
+1. **`Phpurs.TastPass.PartialBindings`** — reuses partial applications inside
+   closed, immediately consumed chains.
+2. **`Phpurs.TastPass.ThunkFusion`** — fuses immediately forced `Unit -> Int`
+   chains into scalar TCO workers (with negative-depth fallback guards).
+3. **`Phpurs.TastPass.StateFusion`** — executes proven `State` chains directly in
+   private scalar loops (with dynamic-depth guards).
+4. **`Phpurs.TastPass.CallbackSpecialization`** — specializes proven same-module
+   list folds for native binary `Int` callbacks.
+5. **`Phpurs.TastPass.ArrayCallbacks`** — specializes contracted FFI `Array`
+   folds and filters and prepares private PHP worker templates.
+6. **`Phpurs.TastPass.EnumRegions`** — proves closed local ADT regions and
+   produces private scalar, nullable, and packed-array layout metadata.
+7. **`Phpurs.TastPass.GenericDeforest`** — compiles `Data.Generic.Rep`
+   `genericEq`, `genericCompare`, and `genericShow` directly into `OpIsTag`
+   dispatch and field operations with zero intermediate `Inl`/`Inr`/`Product`
+   allocations.
+8. **`Phpurs.TastPass.Simplify`** — performs general `NeutralExpr` simplifications
+   (beta-reduction, `Branch`-`App` commutation, single-call lambda inlining,
+   `Ord` deforestation, record/constructor `Let` elimination, `Effect.Ref`/ST
+   lowering, `Data.Lazy` fusion, and saturated `LetRec` uncurrying; up to 3
+   fixed-point rounds).
+9. **`Phpurs.TastPass.LetRecLift`** — unwraps top-level `LetRec`s, eta-expands
+   closure-returning wrappers, hoists single-property reads out of recursive
+   workers, and lifts non-escaping singleton and mutual (2–6 binding) local
+   `LetRec` groups to private module-level workers.
+10. **`Phpurs.TastPass.Simplify` (conditional second pass)** — runs only when
+    `LetRecLift` introduced at least one lifted worker, flattening top-level
+    abstractions and simplifying the newly lifted bindings.
 
-`ThunkFusion` accepts a `Unit -> Int` seed whose body is either an integer
-literal or a typed read of an already evaluated local. The scanner tracks
-parameters and strict `Let`/`EffectBind` results by name and level; recursive
-locals and the seed's own parameter are excluded. A dynamic depth uses a private
-guard with the original builder as its negative fallback. That fallback keeps
-construction and force as **nested applications**: the fusion scanner recognizes
-only flattened consumers, so repeated scans cannot fuse their own fallback.
-The PHP emitter may flatten these calls after this pass. Any extension of the
-candidate application shapes must preserve that idempotence contract. See the
-[captured-seed audit](../../audit/2026-10-05/scalar-seeds/report.md) and
-[`thunk-fusion.mjs`](../../tests/codegen/direct/thunk-fusion.mjs).
+### Stage 2: TCO analysis and lowering (`Phpurs.CodeGen.*`)
 
-`StateFusion` derives the two-field `Unit`/`Int` layout from the constructor's
-flattened signature, while requiring its actual runtime arity to be one. The
-zero case must return the input state with a canonical Unit value. The recursive
-case must prepare a proven same-module polymorphic modifier, with an optional
-proven getter, and run that transition before recurring at `depth - 1`. The
-callback must be a closed unary `Int` arithmetic operation (`+`, `-` or `*` by a
-literal); every operation survives in the TCO worker. Helper signatures and the
-effective native annotations are checked so no scalar coercion is silently lost.
+11. **`Phpurs.CodeGen.Declarations.translateConstructors`** — emits `final class`
+    constructor definitions (with class-constant `TAG` and nullary `$instance`
+    singletons; private constructors omit public tags and redundant property type
+    checks).
+12. **`Phpurs.CodeGen.Bindings.analyzeBindings`** — runs PBO TCO analysis and
+    orders recursive binding groups so safe initializers precede recursive calls.
+13. **`Phpurs.CodeGen.Declarations.translateBindingGroup` / `Phpurs.CodeGen.Expr`**
+    — lowers declarations, expressions, intrinsics, Effect-TCO, and pure/effect/array
+    loops into `PhpDecl`s. **`Phpurs.PhpPass.CompactLoops`** runs here while
+    emitting eligible top-level recursive pure functions.
+14. **Internal signature stripping (`stripInternalSignature`)** — removes redundant
+    scalar PHP parameter/return checks on proven private workers before terminal
+    inlining, while preserving signatures on `StateFusion` depth guards and
+    `CallbackSpecialization` copies.
 
-Only a flattened, fully applied constructor immediately projected on the state
-field is rewritten. Inputs must be typed integer literals or already evaluated
-lexical locals. Record results, value-field projections, retained States, unknown
-callbacks and foreign helpers retain their original paths. Both record labels
-and all function/module names come from the proof. Budgets limit bodies/helpers
-to 1,024 nodes, callers to 8,192 nodes, depth to 96, width to 64, scans to 32,768
-nodes and generated workers to 32 plus at most one guard per worker.
+### Stage 3: Post-lowering PHP AST passes (`runPhpPasses`)
 
-Dynamic depth uses a private guard with the original constructor and projection
-as its negative fallback. As in `ThunkFusion`, this fallback uses nested
-applications, preserving idempotence on rescans. Public functions, closures and
-records are unchanged. See [`state-fusion.mjs`](../../tests/codegen/direct/state-fusion.mjs),
-the executable `ImmediateStateFusion` fixture and the
-[integration measurements](../../audit/2026-10-06/state-fusion/report.md).
+15. **`Phpurs.PhpPass.TailInline`** — simplifies terminal control flow and
+    inlines eligible leaf bodies at bounded call sites.
+16. **Private-worker hiding (`hidePrivateWorker`)** — converts private workers
+    from `PhpNativeFunction` to `PhpPrivateFunction` (no `$GLOBALS` export).
+17. **`Phpurs.PhpPass.NullableConstructors`** — lowers proven private empty
+    constructors from `EnumRegions` to `null`.
+18. **`Phpurs.PhpPass.CopyCleanup`** — removes redundant local copies using
+    private-region worker and constructor metadata.
+19. **`Phpurs.PhpPass.ArrayRefs`** — promotes owned packed-array worker
+    parameters to PHP `&` references and rewrites eligible node rebuilds in place.
+20. **`Phpurs.PhpPass.HoistCafs`** — lazily floats closed pure subexpressions
+    (CAFs) out of value-taking functions and TCO loops into per-call or static
+    slots (never out of 0-arg `Effect` thunks).
+21. **`Phpurs.PhpPass.TcoRecordOpt`** — scalarizes non-escaping TCO record-literal
+    accumulators and applies unique-ownership single-clone in-place updates for
+    TCO record updates.
+22. **`Phpurs.PhpPass.StringCursor`** — introduces an ASCII-guarded integer offset
+    cursor (`$__sc_off`) for TCO loops consuming a `String` via
+    `Data.String.CodeUnits`, with an untouched UTF-16 fallback loop.
+23. **`Phpurs.PhpPass.OrdSpec`** — specializes polymorphic `Ord` workers and
+    composite `Ord` closures for canonical primitive comparators (`ordInt`,
+    `ordString`, `ordChar`, `ordBoolean`) and primitive pairs behind a single
+    pointer-identity guard.
+24. **`Phpurs.PhpPass.ReturnUnbox`** — unboxes 2–4 field product returns of
+    intra-module workers via `&` out-parameters (`__phpurs_unboxed`) at
+    non-escaping call sites.
+25. **Array worker emission** — contracted `ArrayCallbacks` private `foreach`
+    worker templates are appended *after* `runPhpPasses` so ownership and inlining
+    passes never misinterpret raw template bodies; their arities are merged into
+    `PhpFile.arities` before printing.
 
-`CallbackSpecialization` recognizes a same-module generic left fold from its
-body, polymorphic signature and two-constructor recursive layout. The empty
-branch returns the accumulator; the nonempty branch calls the callback on the
-accumulator and head, then recurs with the same callback and the tail. Constructor
-names and field positions come from declarations. Both the actual lambda chain
-and the effective flat native annotation must agree with the emitted arity.
+## Key contract notes
 
-A selected consumer supplies a known binary native `Int` callback and a typed
-integer literal accumulator. Same-module callback bodies are restricted to closed
-addition, subtraction or multiplication of their two parameters. Foreign evidence
-currently covers `Data.Semiring.intAdd` and `intMul`, with exact source SHA-256 and
-binary `Int` signatures. `Main` derives this evidence from the same captures used
-for FFI emission and cache identity on every invocation, including full/mixed
-cache hits. The evidence is not inferred from a callback's functional type alone.
-`translate` and `translateModuleState` remain wrappers with empty foreign evidence;
-their `WithCallbacks` variants accept this invocation's proven set.
-
-One private copy per fold/callback pair replaces the two curried callback entries
-with one saturated call to the **existing native wrapper**. Its return `Int` check
-therefore still fails at overflow. The literal seed and checked callback results
-ensure the accumulator's first-argument check cannot fail before reading the next
-head. Traversal branches, read order and input evaluation are preserved. The
-invalid-constructor path delegates to the original fold, retaining its failure
-message and generated source location. Public folds/callbacks, partial applications
-and unknown callbacks retain their calling conventions.
-
-Proof bodies are limited to 1,024 nodes, callers to 8,192, depth to 96, width to
-64, the scan to 32,768 nodes and copies to 32 per invocation. Module selection
-also caps binding groups at 256, bindings per group at 64 and declarations at 128.
-Nested consumers are visited within the same scan; the generated copy's direct
-callback call prevents it from matching the generic fold proof on a rescan.
-FFI Array traversals are handled separately by the contracted pass below.
-See [`callback-specialization.mjs`](../../tests/codegen/direct/callback-specialization.mjs),
-the executable `NativeFoldCallbacks` fixture and the
-[integration audit](../../audit/2026-10-06/callback-specialization/report.md).
-
-`ForeignTraversals` derives per-invocation evidence from the same source captures
-and type annotations as FFI emission/cache identity. Exact SHA-256 contracts cover
-`Data.Foldable.foldlArray` (generic native arity three) and `Data.Array.filterImpl`
-(generic raw `Fn2`). Each contract states traversal order, callback convention,
-result construction, input immutability and absence of callback retention. Changed
-bytes or incompatible signatures disable that contract, including on mixed cache
-hits. `translateWithContracts` / `translateModuleStateWithContracts` accept these
-contracts alongside native callback evidence; the earlier APIs supply no traversal
-evidence by default.
-
-`ArrayCallbacks` specializes fully applied folds with a known native binary Int
-callback and a typed literal Int seed. The private loop takes `count` once and
-visits increasing numeric indices, calling the existing native callback wrapper.
-Its return check preserves the Int accumulator invariant and overflow behavior.
-Non-arrays and non-list PHP arrays delegate to the original FFI, preserving
-Countable/ArrayAccess behavior and sparse-index diagnostics.
-
-Filters require an immediate unary lambda without a functional annotation or
-captures. The bounded predicate grammar permits Boolean literals, Int comparisons,
-logical operations and a parameter/literal scalar or modulo by a nonzero integer
-literal. The private `foreach` keeps insertion order and appends into a fresh dense
-array. Int elements use the proven expression; every other element invokes the
-original closure. Non-array inputs delegate to the original FFI, including iterator
-objects. Callback expressions and array inputs are still evaluated once, and the
-filter's result is materialized before a following fold.
-
-Predicate proofs are capped at 128 nodes; callers at 8,192; depth at 96; width at
-64; scans at 32,768; private copies at 32 per module. Selection also caps groups at
-256, bindings per group at 64 and declarations at 128. Copies are shared by native
-callback or normalized predicate, with fresh case-insensitive names and no public
-exports. The fixed `foreach` template contains only printer-rendered closed scalar
-code and is appended after ownership/inlining passes, which must not interpret it
-as a partially modeled loop. See [`array-callbacks.mjs`](../../tests/codegen/direct/array-callbacks.mjs),
-`NativeArrayCallbacks` and the [Array integration audit](../../audit/2026-10-06/array-callbacks/report.md).
+- **Idempotent fallbacks (`ThunkFusion`, `StateFusion`):** negative-depth guards
+  keep their fallback as nested applications rather than flattened calls so a
+  rescan can never re-fuse its own fallback (see the
+  [captured-seed audit](../../audit/2026-10-05/scalar-seeds/report.md) and
+  [state-fusion audit](../../audit/2026-10-06/state-fusion/report.md)).
+- **SHA-256 FFI evidence (`Phpurs.Foreign.NativeCallbacks`,
+  `Phpurs.Foreign.Traversals`):** `CallbackSpecialization` and `ArrayCallbacks`
+  require reviewed SHA-256 hashes and matching signatures derived from the same
+  captured FFI bytes used for emission and cache keys (covering
+  `Data.Semiring.{intAdd,intMul}`, `Data.Foldable.foldlArray`, and
+  `Data.Array.filterImpl`). Unrecognized bytes fall back cleanly to ordinary FFI
+  calls (see [callback-specialization audit](../../audit/2026-10-06/callback-specialization/report.md)
+  and [array-callbacks audit](../../audit/2026-10-06/array-callbacks/report.md)).
+- **Closed record-update fusion (`Phpurs.CodeGen.Expr.Update`):** reconstructs a
+  new record directly only when `Typed` yields a closed `Record (Row fields Nothing)`,
+  every label is updated once, and nested updates target the same local root.
+  Partial updates and open rows retain the clone-and-assign path (see the
+  [record-updates audit](../../audit/2026-10-19/record-updates/report.md)).

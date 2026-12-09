@@ -1,111 +1,81 @@
 # Working on the compiler
 
-The backend is a PureScript program with native Go and Node.js hosts. Both
-accept PureScript sources through embedded mu or pre-generated TAST files.
-This page is the hub; the detailed contracts live in the pages below.
+`phpurs` is written in PureScript and runs on two hosts—the native Go binary
+(`bin/phpurs-native`) and the Node.js bundle (`bin/phpurs.js`)—both embedding
+`mu`, `purescript-backend-optimizer` (PBO), and typed PHP 8.4+ code generation.
 
-| Page | Contents |
+This page is the navigation hub for compiler internals. Detailed contracts live
+in `docs/compiler/`:
+
+| Guide | Contents |
 | --- | --- |
-| [pipeline.md](compiler/pipeline.md) | Compiler hosts, input selection, pass order and the generated source map |
-| [passes.md](compiler/passes.md) | Contract cards for the eleven local passes |
-| [lowering.md](compiler/lowering.md) | Expression translation and PHP AST traversal contracts |
-| [printing.md](compiler/printing.md) | Expression, declaration and module printing |
-| [emission.md](compiler/emission.md) | File emission, entrypoints, owned outputs and aliases |
-| [diagnostics.md](compiler/diagnostics.md) | Missing foreign exports and build diagnostics |
-| [source-map.md](compiler/source-map.md) | Generated module-to-responsibility map |
+| [pipeline.md](compiler/pipeline.md) | Hosts, input selection, Release vs `--dev` modes, and exact pass order |
+| [passes.md](compiler/passes.md) | Contract cards for all 9 TAST passes and 10 PHP AST passes |
+| [lowering.md](compiler/lowering.md) | Expression translation, intrinsics, loops, deforestations, and AST traversal |
+| [printing.md](compiler/printing.md) | Exact-arity bodies, currying, `!noncallable`, first-class callables, and runtime |
+| [emission.md](compiler/emission.md) | Foreign module assembly, modular/bundle entrypoints, and arity precedence |
+| [diagnostics.md](compiler/diagnostics.md) | Missing foreign exports, output lifecycle, cache planning, and purmeta budgets |
+| [source-map.md](compiler/source-map.md) | Generated 10-layer map of every `.purs` module under `src/` |
+
+Related references:
+
+- [Backend architecture](architecture.md) — high-level domain layers and invariants.
+- [Compiler host FFI boundaries](ffi-boundaries.md) — JS/Go host primitives.
+- [Conventions](conventions.md) — zero-debt size limits, layer rules, and budgets.
+- [Development](development.md) — toolchain setup, runners, and refactor rules.
 
 ## Build and run
 
-Use `npm run build` for the Node.js host or `npm run build:native` for the
-native executable. The [development guide](development.md#compiler-hosts) describes
-checkout preparation, prerequisites and host selection.
-
-In an application, `phpurs --spago --main Main` compiles sources through mu;
-`phpurs --from-corefn --main Main` reads existing TAST files. See
-[compiler hosts and application inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs)
-for the automatic selection rules and the separate TAST-fork path.
-
-## Validation commands
-
-From this repository:
-
-```bash
-npm run build
-npm run test:codegen
-
-# With the TAST fork and application Spago on PATH:
-./bin/test
-./bin/modtest
+```sh
+npm run build         # build Node.js host (bin/phpurs.js)
+npm run build:native  # build native Go host (bin/phpurs-native)
 ```
 
-The codegen command runs the existing `.mjs` suites serially with Node's test
-runner. They import freshly compiled modules from `output`; several also run
-the generated PHP and check captures, effects, persistent values and boundaries.
-`branch-slots.mjs` uses `initialContext` and `translateExpr` directly when PBO
-would otherwise erase the shape under test.
-`file-emission.mjs` runs the compiled `Main` on small typed module fixtures in
-fresh directories. It checks default, relative and absolute output paths, executes
-modular and bundled entrypoints, and verifies FFI dependency discovery, Composer
-merge precedence and independence from stale output/cache files.
-It also tracks PHP file probes: modules without foreign declarations must avoid
-both adjacent and fallback FFI lookup, while their Composer requirements are kept.
-Equivalent candidates are probed once, package discovery is shared with Composer,
-and the absolute-output case also uses an absolute FFI directory.
-The emission cases cover default modular output, `--bundle`, standalone and
-combined `--bundle-only`, grouped CLI arguments, multiple discovered mains and
-preservation of pre-existing modular files in a bundle-only rebuild.
-Each mode also repeats the build and checks zero PHP writes, identical bytes and
-preserved modification times. Further cases change FFI while preserving its mtime,
-change the autoloader option, remove outputs, and damage same-size or UTF-8 contents.
-Only the affected files are rewritten; the changed executable fixture produces its
-new result in both modular and bundled form. Injected read/write failures verify
-error propagation and preservation of the previous output on those failures.
-`package-paths.mjs` verifies competing-file precedence, bounded lookup and successive
-preparations with different working directories and FFI options in one process.
+See [compiler hosts](development.md#compiler-hosts) for prerequisites and host
+selection (`PHPURS_JS=1`), and
+[compiler hosts and application inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs)
+for `--spago`, `--sources`, and `--from-corefn` rules.
 
-`module-cache.mjs` exercises the versioned state store and the real driver's
-explicit cache hooks. Cold, full-hit and mixed builds must match the uncached
-output and PHP execution in modular, bundle and bundle-only modes. It also checks
-constructor identity/sharing, deep expressions, arity precedence, corrupt entries,
-atomic replacement failure, current-build purmeta republication, output repair
-and output-error propagation. `cache-cli.mjs` runs the packaged executable with
-automatic reuse and `--no-cache`, checks invalidation and identical outputs, and
-replaces CoreFn, FFI and executable files after reads to check input capture.
+## Verification workflow
 
-`build-profile.mjs` validates the optional detailed phase collector, strict pure
-timing boundaries, asynchronous completion/cancellation, failure propagation,
-independent nested scopes, and the `--verbose` diagnostic gate. It compares PHP
-bytes and execution across flags, emission modes and fresh/restored module paths.
-The [profiling contract](build-profile.md) specifies the sequential optimizer
-hook boundary and the distinction between output comparisons and actual writes.
+Run the full local gate before opening a PR:
 
-`bin/test` accepts fixture names for targeted work. Its `tests/runner/src` and
-output directories are scratch space. `bin/modtest` exercises executable sibling
-package suites; asynchronous suites must reach their completion marker as well
-as exit successfully.
+```sh
+npm run check         # format, conventions, source-map, docs, shell, build, golden, codegen
+```
 
-For routine refactors, use b8x's generated PHP as the main differential check:
+Focused validation commands:
 
-1. Freeze one TAST input tree (`corefn.json`), its PHP FFI dependencies and the
-   backend options. Preserve relative module paths used to resolve FFI files.
-2. Build the baseline backend, generate PHP from that snapshot and save it.
-3. Build the refactored backend and generate again into a fresh copy of the same
-   input tree. Compare file contents byte for byte **and** the relative file set,
-   including entrypoints, so added or missing files cannot be hidden by stale output.
-4. Run `npm run test:codegen` for the focused compiler checks.
+| Command | Scope |
+| --- | --- |
+| `npm run test:codegen` | Direct pass/AST, CLI/cache/emission, and FFI suites (`tests/codegen/`). |
+| `npm run test:golden` | Byte-for-byte printed PHP snapshots (`tests/golden/`). |
+| `npm run test:passing` | Autonomous PureScript passing fixtures (Release and `--dev`, modular and bundle). |
+| `npm run test:libraries` | Sibling `phpurs-*` library test suites. |
+| `npm run test:bench-guard` | `altbak.pub` benchmark oracle, profile, and performance guardrail. |
+| `npm run test:smoke` | End-to-end release smoke (`--version`, `init`, idiomatic FFI, examples). |
+| `npm run check:identity` | Byte-for-byte parity between `bin/phpurs.js` and `bin/phpurs-native`. |
+| `npm run test:tast-smoke` | TAST fork integration smoke test (requires `purs-tast`). |
 
-Behavior changes also need the relevant executable regression or fixture. Run
-the complete fixture/library suites at broader milestones.
+See [`tests/codegen/README.md`](../tests/codegen/README.md) and
+[`tests/golden/README.md`](../tests/golden/README.md) for test families, shared
+fixtures, and adding new cases.
 
-The [B1 rebuild measurement](../audit/2026-10-01/build-scenarios/report.md) runs
-three controlled states on the frozen b8x corpus: unchanged input, a changed
-application leaf and a changed shared dependency. Its driver records codegen
-module lists, PHP and purmeta writes, phase timings and peak RSS. Each state is
-checked against fresh generation, and unchanged PHP must retain its mtime.
-The mutations replace one typed CoreFn literal, so these measurements cover the
-backend after the upstream PureScript compilation. Use this protocol when
-evaluating future build-cache hits and dependency invalidation.
+## Differential checks and benchmarks
 
-The benchmark checkout provides the usual `./bin/php/run -c` workflow (`runp`);
-it rebuilds the host backend and then uses the TAST compiler for the workloads.
-Published reference measurements live in `altbak.pub/README.md`.
+For structural refactors that must preserve emitted PHP:
+
+1. Capture a baseline snapshot of emitted PHP (`--no-cache`) for representative
+   projects or `node tools/check/check-output-identity.mjs snapshot`.
+2. Rebuild the compiler and regenerate into a clean output directory.
+3. Compare relative file sets and raw bytes (`check-output-identity.mjs compare`),
+   then run `npm run check`.
+
+For behavior or optimization changes:
+
+- Add a direct regression test under `tests/codegen/direct/`, update
+  `tests/golden/expected/` intentionally when printed output changes, and verify
+  JS == Native host parity (`node tools/check/check-output-identity.mjs hosts`).
+- Measure runtime and compilation impact against the published baselines in
+  `altbak.pub/README.md` (see [benchmark protocol](benchmark-protocol.md) and
+  the [rebuild measurement protocol](../audit/2026-10-01/build-scenarios/report.md)).

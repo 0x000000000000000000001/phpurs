@@ -2,124 +2,128 @@
 
 ## Compiler hosts
 
-Both hosts embed mu, the optimizer and the PHP generator. The launcher
-`bin/phpurs` uses `bin/phpurs-native` when available; `PHPURS_JS=1` selects
-the Node.js host explicitly.
+Both hosts embed `mu`, `purescript-backend-optimizer` (PBO), and typed PHP 8.4+
+code generation, producing byte-for-byte identical PHP output. The `bin/phpurs`
+launcher selects `bin/phpurs-native` when available; set `PHPURS_JS=1` to force
+the Node.js host.
 
 ```sh
 npm ci                 # install dependencies and build bin/phpurs.js
-npm run build          # rebuild the Node.js host
+npm run build          # rebuild the Node.js host (spago build + tools/build/bundle.mjs)
 npm run build:native   # build bin/phpurs-native with gopurs and Go
 ```
 
-The JavaScript build runs `spago build` with the npm compiler, then
-`tools/build/bundle.mjs` embeds the toolchain identity and enables the module cache.
-Both compiler binaries are ignored by Git and rebuilt on demand.
-The Nix flake builds the Node.js host with `nix build .#default` and provides
-its development tools through `nix develop`.
+- **Node.js host (`bin/phpurs.js`)**: `spago build` compiles `src/` with the
+  checkout's npm `purs`, then `tools/build/bundle.mjs` bundles `output/Main/index.js`
+  with esbuild, embedding the toolchain fingerprint and enabling the module cache.
+  The Nix flake builds this host via `nix build .#default` and exposes dev tools
+  via `nix develop`.
+- **Native Go host (`bin/phpurs-native`)**: `tools/build/build-native.sh` compiles
+  `mu`, PBO, and `phpurs` via `gopurs` and Go into a standalone executable with
+  parallel worker pools (`Phpurs.Build.Parallel`). It locates `gopurs` at
+  `../../gopurs/gopurs/bin/gopurs` and Go support libraries under `../../gopurs`
+  by default (override with `GOPURS_BIN`, `GOPURS_LIBRARY_ROOT`, or
+  `PHPURS_SPAGO_CACHE`; run `tools/build/build-native.sh --help` for all flags).
+- Both binaries are git-ignored and rebuilt on demand.
 
-The native build needs a current gopurs executable, Go, the `gopurs-*` library
-checkouts and the registry dependencies in `.spago`. By default it finds
-gopurs at `../../gopurs/gopurs/bin/gopurs`, its libraries under `../../gopurs`,
-and the shared source dependencies below. `tools/build/build-native.sh --help`
-lists build flags; `GOPURS_BIN`, `GOPURS_LIBRARY_ROOT` and
-`PHPURS_SPAGO_CACHE` override those locations. The native build compiles
-sources in memory through mu and does not invoke Node.js or `purs`.
+Application input mode (`--spago`, `--sources`, or `--from-corefn`) is
+independent of the compiler host; see
+[compiler hosts and application inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs).
 
-Application compilation is independent of the host choice. Both hosts can
-compile sources with mu (`--spago` or `--sources`) or consume existing TAST
-(`--from-corefn`). The latter requires application output from the
-TAST-capable PureScript fork; the npm compiler is only for building phpurs.
-See [compiler inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs).
+## Directory layout
 
-The benchmark runner `altbak.pub-phpurs/bin/php/run -c` also uses
-`tools/build/bundle.mjs` after its `spago build` pinned to the host compiler.
+```text
+src/
+  Main.purs, Main.{js,go}      # CLI entry point and host bindings
+  Main/                        # Options, Inputs, Selection, Prepare, Generate, Outputs, Init, Watch
+  Phpurs/
+    Budget.purs                # Shared numeric safety valves (leaf)
+    RuntimeNames.purs          # Canonical \phpurs_* identifiers (leaf)
+    PhpAst/                    # PHP AST, Traversal, FreeVars, Metrics, Names
+    Frontend/                  # Embedded mu bridge, MuHost, SpagoSources
+    Foreign/                   # Idiomatic & legacy FFI, PhpScan, SHA-256 contracts
+    TastPass/                  # 9 TAST passes + Protocol + Common helpers
+    CodeGen/                   # Pipeline, Bindings, Declarations, Expr, Intrinsics, Loops, Tco, Types
+    PhpPass/                   # 10 PHP AST optimization passes
+    Printer/                   # Decl, DeclExact, Expr, Curry, Support, EntryPoint, Runtime, RuntimeFfi
+    Build/                     # Cache, CacheKey, ModuleCache, OutputManifest, ComposerMerge, Parallel, Profile, Watch
+tools/
+  build/                       # bundle.mjs, build-native.sh, fetch-native-deps.mjs, clean.mjs
+  check/                       # check-conventions, check-docs, check-shell, check-toolchain, check-output-identity, check-commit-msg
+  docs/                        # docs-source-map.mjs, sync-docs.mjs, gen-readme-charts.mjs
+  test/                        # run-passing, run-library-tests, ci-benchmark-guard, release-smoke, format-packages
+tests/
+  codegen/{direct,cli,ffi}/    # Direct pass/AST, CLI/cache, and FFI suites
+  golden/                      # Byte-for-byte printed PHP snapshots
+  passing/                     # Upstream PureScript passing fixtures
+  tast/                        # TAST compiler-fork smoke test
+```
+
+See [`tools/README.md`](../tools/README.md) and
+[`docs/compiler/source-map.md`](compiler/source-map.md) for full inventories.
 
 ## Source toolchain
 
-`spago.yaml` resolves the shared source dependencies from
-`../../purescript-backend-optimizer` and `../../mu`. Their repository paths
-and expected revisions live in `tools/check/toolchain.json`.
-`npm run check:toolchain` checks both checkouts and their paths in
-`spago.yaml`. `./bin/setup` clones missing checkouts at the
-pinned revisions and leaves existing checkouts in place.
+`spago.yaml` resolves shared local sources from
+`../../purescript-backend-optimizer` and `../../mu`. Expected paths and pinned
+Git revisions live in `tools/check/toolchain.json`.
 
-The native build uses the same source directories by default. Use
-`PHPURS_PBO_DIR` or `PHPURS_MU_DIR` to select another checkout for a targeted
-experiment; record those revisions when comparing results.
+- Run `npm run check:toolchain` to verify checkouts, `spago.yaml`,
+  `bootstrap-sources.json`, and `flake.lock`.
+- Run `./bin/setup` to clone missing checkouts at their pinned revisions without
+  modifying existing directories.
+- Override local checkouts during experiments via `PHPURS_PBO_DIR` and
+  `PHPURS_MU_DIR`.
 
-## CI
-
-`.github/workflows/check.yml` checks formatting, conventions, the source map,
-docs, shell scripts, the JavaScript build, golden files and codegen tests.
-It recreates the local layout with `phpurs/phpurs`,
-`purescript-backend-optimizer` and `mu` under the workspace, installs Node 22
-and PHP 8.4, and verifies both source revisions and the PR title. npm and
-Spago caches are shared between runs. Coverage, Nix and the TAST smoke test
-are separate non-blocking checks; the smoke test skips when the fork is
-unavailable.
-
-## Formatting and organization
+## Formatting and checked conventions
 
 ```sh
-npm run format        # apply purs-tidy and Prettier
-npm run format:check  # check without modifying
+npm run format            # apply purs-tidy and Prettier
+npm run format:check      # check without modifying
+npm run check:conventions # headers, sizes, layer imports, budgets, PhpRaw
 ```
 
-Versions are pinned in `package.json`. `.editorconfig` fixes line endings and
-indentation; `.tidyrc.json` and `.prettierrc.json` carry the formatter options,
-including a 100-column target width.
+Formatter versions are pinned in `package.json`, with a 100-column target width
+in `.tidyrc.json` and `.prettierrc.json`. Maintained scope covers
+`src/**/*.{purs,js}`, `tests/**/*.mjs`, `tools/**/*.mjs`, root JSON files,
+`spago.yaml`, and `.github/**/*.yml`.
 
-The scope is the code maintained here: `src/**/*.purs`, `src/**/*.js`,
-`tests/**/*.mjs`, `tools/**/*.mjs`, the root JSON files and `spago.yaml`. Keep the
-fixtures imported from `tests/passing` and the historical audits in their
-original form.
+`npm run check:conventions` enforces:
 
-- Put each PureScript module at its name (`Phpurs.X` in `src/Phpurs/X.purs`) and
-  its JavaScript FFI next to it.
-- Name functions after their role and extract steps with a distinct
-  responsibility, without adding a facade or an unused abstraction.
-- Keep public contracts and invariants near the code that applies them; update
-  documentation links when moving a module.
+- a `-- |` header on every `.purs` module,
+- max **400 lines** per module and **60 lines** per top-level declaration,
+- **zero-debt baseline** in `tools/check/conventions-baseline.json` (no accepted
+  size or header exemptions),
+- no `PhpRaw ""` sentinels and no hard-coded budget literals (`>= 64`) outside
+  `src/Phpurs/Budget.purs`, and
+- strict layer dependency boundaries defined in `tools/check/conventions-rules.mjs`
+  across the eight domain layers under `src/Phpurs/`.
 
-## Checked conventions
-
-`npm run check:conventions` checks the rules the compiler and the formatters do
-not cover: one `-- |` header per module, maximum module size (400 lines) and
-declaration size (60 lines), no `PhpRaw ""`, and the allowed dependency
-direction between layers (`PhpAst`, `Optimize`, `ArrayRefs`, `Printer`,
-`CodeGen`, `Main`).
-
-Accepted debt lives in `tools/check/conventions-baseline.json`: an entry allows the
-current size, and any growth fails. After reducing debt, run
-`npm run conventions:update` and review the diff.
-
-The detailed rules (sizes, names, `PhpRaw`, budgets, tests, commits) are in
-[conventions.md](conventions.md); structural decisions are in
-[decisions/](decisions/README.md).
+See [conventions.md](conventions.md) and [decisions/](decisions/README.md).
 
 ## Tests
 
-Full verification, with a fresh build:
+### Full local gate
 
 ```sh
-npm run check  # format:check, conventions, source map, docs, shell, build, golden, tests
+npm run check  # format:check, conventions, source-map, docs, shell, build, golden, codegen
 ```
 
-After an up-to-date build, `npm run test:codegen` reruns only the tests.
+### Targeted and qualification suites
 
-The golden corpus freezes the printed PHP of representative cases:
+| Command | Scope |
+| --- | --- |
+| `npm run test:codegen` | All `tests/codegen/{direct,cli,ffi}/*.mjs` suites (serial Node test runner). |
+| `npm run test:golden` | Byte-for-byte printed PHP snapshots (`npm run golden:update` to refresh). |
+| `npm run test:passing` | Autonomous zero-`purs` runner over `tests/passing/*.purs` (Release/`--dev`, JIT, sharding). |
+| `npm run test:libraries` | Sibling `phpurs-*` library suites in modular and bundle modes. |
+| `npm run test:bench-guard` | Two-layer `altbak.pub` `AppAll` CI guardrail (143/143 oracles, profile & perf caps). |
+| `npm run test:smoke` | End-to-end release smoke (`--version`, `install.sh`, `phpurs init`, idiomatic FFI, examples). |
+| `npm run check:identity` | Byte-for-byte JS vs native host output comparison (`hosts`, `snapshot`, `compare`). |
+| `npm run test:coverage` | `c8` statement coverage over `output/Phpurs.*`. |
+| `npm run test:tast-smoke` | Real language fixture against the TAST `purs` fork (`PHPURS_TAST_PURS`). |
 
-```sh
-npm run test:golden    # compare byte for byte
-npm run golden:update  # rewrite expected/ after an intentional change
-```
-
-An intentional output change updates `tests/golden/expected/` in the same PR;
-the diff is reviewed. How it works and how to add a case are described in
-[`tests/golden/README.md`](../tests/golden/README.md).
-
-Targeted test:
+Run a single codegen test file directly:
 
 ```sh
 node --test tests/codegen/direct/<file>.mjs
@@ -127,88 +131,62 @@ node --test tests/codegen/cli/<file>.mjs
 node --test tests/codegen/ffi/<file>.mjs
 ```
 
-Families and conventions are described in
-[`tests/codegen/README.md`](../tests/codegen/README.md). Shared helpers live in
-`tests/codegen/fixtures/cli.mjs` (`temporaryRoot`, `runPhp`, `snapshotFiles`,
-`snapshotText`).
+CLI tests invoke `bin/phpurs.js` by default; set `PHPURS_TEST_CLI=bin/phpurs-native`
+to run them against the native binary. Correctness tests disable CLI OPcache.
+See [`tests/codegen/README.md`](../tests/codegen/README.md) and
+[`tests/golden/README.md`](../tests/golden/README.md).
 
-CLI tests use `bin/phpurs.js` by default and can replace it through
-`PHPURS_TEST_CLI`. PHP execution tests disable the CLI OPcache.
-
-The TAST smoke test compiles a real language fixture and executes its PHP:
+Legacy shell runners for TAST-fork fixtures and sibling packages:
 
 ```sh
-npm run test:tast-smoke
-PHPURS_TAST_PURS=/path/to/purs npm run test:tast-smoke
-PHPURS_TAST_FIXTURE=FunctionFFIBoundary npm run test:tast-smoke
-```
-
-`tests/tast/smoke.mjs` finds the built fork under `../../purescript` by
-default. `PHPURS_TAST_PURS` accepts its executable or checkout directory.
-The script puts that executable on a private `PATH`, and the language runner
-checks that the generated CoreFn contains TAST declarations before invoking
-phpurs. A missing default fork skips the smoke test; an invalid explicit
-compiler path fails. This smoke test is separate from `npm run check`.
-
-Language fixtures and PHP packages have their own runners:
-
-```sh
-./bin/test FunctionFFIBoundary     # targeted fixture, existing bundle
-./bin/test --skip-before=TCO      # suite starting at TCO
+./bin/test FunctionFFIBoundary   # targeted fixture against existing bundle
 ./bin/test -c                    # rebuild and run with cleared caches
-./bin/modtest                    # sibling package suites
+./bin/modtest                    # sibling package suites via bin/test-package
 ```
 
-`bin/test` validates selections before preparing the project and distinguishes
-PureScript compilation, PHP generation and execution failures. It prints the
-first failure's diagnostic and stops. Isolated tests of its control flow live in
-`tests/codegen/cli/language-runner.mjs`; they simulate executables without
-compiling fixtures. `tests/runner` is scratch space: do not keep personal
-sources there.
+See [libraries.md](libraries.md) for sibling `phpurs-*` test setup and
+`npm run format:packages`.
 
-`bin/modtest` counts executable suites in the sibling packages, reports their
-absence and stops at the first failure. Its isolated tests live in
-`tests/codegen/cli/sibling-runner.mjs`.
+## CI
 
-Library wrappers share `bin/test-package`, covered by
-`tests/codegen/cli/package-runner.mjs`. The
-[library guide](libraries.md) describes configuration selection/restoration,
-FFI tests and the `format:packages` and `format:packages:check` commands.
+`.github/workflows/check.yml` checks formatting, conventions, source map, docs,
+version sync, shell scripts, toolchain pins, PR commit title, Node.js build,
+golden snapshots, and codegen tests on Node 22 and PHP 8.4. Coverage, Nix,
+native builds, passing fixtures, library suites, and benchmark guardrails run in
+their dedicated workflows.
 
 ## Benchmarks
 
-The runner and performance fixtures live in `altbak.pub-phpurs`; they are not
-part of `npm run test:codegen`.
+Benchmark harnesses and published baselines live in `altbak.pub`:
 
 ```sh
 cd ../../altbak.pub-phpurs
-bin/php/run -c          # rebuild + 14 benchmarks
-bin/php/run --run-only  # benchmarks on the existing output
+bin/php/run -c          # rebuild + benchmark suite
+bin/php/run --run-only  # rerun on existing output
 ```
 
-Compare every measurement with the official baselines in altbak.pub's
-`README.md`, using the same workloads and PHP options. For a refactor, also
-check behaviour and PHP output for frozen inputs.
+Always compare measurements against the baselines in `altbak.pub/README.md` using
+the [benchmark protocol](benchmark-protocol.md), and validate performance
+guardrails with `npm run test:bench-guard`.
 
-## Cleaning
+## Cleaning and generated outputs
 
-`npm run clean` removes local outputs and caches (`output`, `.spago`,
-`.purmeta`, `bin/phpurs.js`, the runner's output/cache directories,
-`.tmp-home` and `.tmp-cache`).
-`npm run clean -- --dry-run` lists the targets without deleting anything. No
-target outside the repository is accepted.
+```sh
+npm run clean             # remove output/, .spago/, .purmeta/, bin/phpurs.js, local caches
+npm run clean -- --dry-run
+```
 
-## Generated outputs
-
-- `output/`, `.spago/`, `.purmeta/`, caches and both compiler binaries are ignored.
-- The npm package is filtered by `.npmignore`; do not reintroduce audits, tests
-  or caches there.
-- Historical audits stay in `audit/` and are indexed by `audit/README.md`.
+`output/`, `.spago/`, `.purmeta/`, caches, and both compiler binaries are
+git-ignored. `.npmignore` excludes audits, tests, and scratch files from the npm
+package. Historical audit reports live under `audit/` and are indexed in
+[`audit/README.md`](../audit/README.md).
 
 ## Refactor rules
 
-- An extracted module keeps the public API and the PHP output.
-- Build and run targeted tests after each extraction.
-- Check identical PHP output for `--main App --no-cache` when touching the
-  generator.
-- Do not mix a code move with an algorithm change.
+- Keep pure moves separate from algorithmic or output changes.
+- Rebuild and run targeted tests after each extraction (`npm run test:codegen`).
+- Verify byte-for-byte output identity (`--no-cache`, and JS == Native via
+  `node tools/check/check-output-identity.mjs hosts`) whenever touching the
+  generator or host FFI.
+- Run `npm run docs:source-map` whenever adding, moving, or renaming a `.purs`
+  module.

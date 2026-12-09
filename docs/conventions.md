@@ -1,102 +1,117 @@
 # Conventions
 
-Rules that the compiler, the formatters and `npm run check` enforce. They apply
-to `src/`, `tests/`, `tools/` and `docs/` in this repository.
+Rules enforced by the compiler, formatters, and `npm run check` across `src/`,
+`tests/`, `tools/`, and `docs/`.
 
-## Commands
+## Verification commands
 
 ```sh
-npm run check             # format, conventions, docs, shell, build, golden, tests
-npm run check:conventions # module headers, sizes, imports, raw sentinels, budgets
-npm run check:docs        # links, anchors, docs index and compiler hub size
+npm run check             # format, conventions, source-map, docs, shell, build, golden, codegen
+npm run check:conventions # headers, size limits, layer imports, raw sentinels, budgets
+npm run check:docs        # links, anchors, English consistency, version sync
 npm run check:shell       # bash -n and shellcheck on install.sh, bin/*, tools/*/*.sh
-npm run test:golden       # byte-for-byte PHP output
+npm run test:golden       # byte-for-byte printed PHP snapshots
 npm run check:commit -- "feat(ast): describe the change"
 ```
 
-`check` must fail on the first violation; scripts never mask an exit code (no
-`| tail` in npm scripts, `set -euo pipefail` in shell entry points).
+Checks fail on the first violation; scripts never mask exit codes (no `| tail`
+in npm scripts; shell entry points use `set -euo pipefail`).
 
-## Module shape
+## Module shape and zero-debt baseline
 
-- One module per concern; the file name matches the module name.
-- Every module starts with a `-- |` header stating its responsibility and, when
-  it owns proofs or budgets, its invariant.
-- Modules stay under 400 lines and top-level declarations under 60 lines.
-  Accepted exceptions are recorded with their current size in
-  `tools/check/conventions-baseline.json`; growing past that size fails, shrinking
-  below a limit asks for the entry to be removed.
-- Imports follow the layer direction: `PhpAst` → `Optimize` → `ArrayRefs` →
-  `Printer` → `CodeGen` → `Main`. `Phpurs.Budget` is a leaf available to every
-  layer.
+- **One concern per module:** file paths mirror module names
+  (`Phpurs.CodeGen.Expr` → `src/Phpurs/CodeGen/Expr.purs`), with paired `.js`
+  and `.go` host FFI files placed beside their `.purs` wrapper.
+- **Module headers:** every `.purs` module starts with a `-- |` header stating
+  its responsibility (and invariant when it owns proofs or budgets).
+- **Size limits:** modules stay at or below **400 lines** and top-level
+  declarations at or below **60 lines**.
+- **Zero-debt baseline:** [`tools/check/conventions-baseline.json`](../tools/check/conventions-baseline.json)
+  currently carries **zero accepted exceptions** (`modules: {}`, `functions: {}`,
+  `headers: []`, `rawSentinel: {}`). Do not introduce new size or header debt;
+  split helpers into cohesive submodules instead.
 
-## Accepted size exceptions
+## Architectural layer boundaries
 
-`tools/check/conventions-baseline.json` is the authoritative list of accepted module
-and function exceptions, with their reviewed size. Keep the numbers there so
-source changes do not leave a second inventory stale. The convention check
-rejects growth and asks for an obsolete exception to be removed after a split.
+`src/Phpurs/` is partitioned into two core leaf modules (`Phpurs.Budget`,
+`Phpurs.RuntimeNames`) and eight domain layers (`PhpAst`, `Frontend`, `Foreign`,
+`TastPass`, `CodeGen`, `PhpPass`, `Printer`, `Build`), orchestrated by `Main` /
+`Main.*`.
 
-## Names
+[`tools/check/conventions-rules.mjs`](../tools/check/conventions-rules.mjs)
+enforces these import boundaries statically:
 
-- `module_` is the PBO field name; do not rename it locally.
-- Private generated names use the `__phpurs_*` prefixes and go through
-  `Phpurs.Pass.privateName` or `freshPrefixFor`.
-- A PHP helper name is declared once in `Phpurs.RuntimeNames` and printed from
-  there.
+| Layer / module | Allowed internal imports | Forbidden imports |
+| --- | --- | --- |
+| `Phpurs.Budget`, `Phpurs.RuntimeNames` | Pure leaf modules available to every layer | `Main.*` |
+| `Phpurs.PhpAst.*` | `Phpurs.PhpAst.*` only | All higher layers |
+| `Phpurs.Frontend.*` | `Phpurs.Frontend.*` only | All other `Phpurs.*` layers |
+| `Phpurs.TastPass.Common.*` | `Phpurs.TastPass.Common.*` only | Pass implementations and higher layers |
+| `Phpurs.TastPass.*` | `TastPass.*`, `Foreign.*`, `PhpAst.*`, `CodeGen.Types` / `Pipeline`, `Budget` | `CodeGen.{Expr,Declarations,Bindings,Context,Tco,Effects,Intrinsics,Loops}`, `Frontend.*`, `Build.*` |
+| `Phpurs.CodeGen.*` | `CodeGen.*`, `TastPass.*`, `PhpPass.*`, `Foreign.*`, `PhpAst.*`, leaves | `Printer.*`, `Frontend.*`, `Build.*` |
+| `Phpurs.PhpPass.ArrayRefs.*` | `PhpPass.ArrayRefs.*`, `PhpAst.*` only | Other passes and layers |
+| `Phpurs.PhpPass.*` | `PhpPass.*`, `PhpAst.*`, `Printer.*` helpers | `CodeGen.*`, `TastPass.*`, `Frontend.*`, `Build.*` |
+| `Phpurs.Printer.*` | `Printer.*`, `PhpAst.*`, `Phpurs.RuntimeNames` | `CodeGen.*`, `TastPass.*`, `PhpPass.*`, `Frontend.*`, `Build.*` |
+| Any `Phpurs.*` module | Lower/peer compiler layers per rules above | `Main`, `Main.*` |
+| `Main.{Selection,Options,Prepare}` | `Phpurs.*` layers | Other `Main.*` modules |
+
+## Naming
+
+- Keep PBO's `module_` field name; do not rename it locally.
+- Private generated names use `__phpurs_*` prefixes through
+  `Phpurs.TastPass.Protocol.privateName` or
+  `Phpurs.TastPass.Common.Names.freshPrefixFor`.
+- Generated PHP runtime helper names are declared once in
+  `Phpurs.RuntimeNames` and referenced from there.
 
 ## PHP AST
 
-- No `PhpRaw ""` sentinel. Unary operators use `PhpUnaryOp`.
-- `PhpRaw` is an escape hatch for generated PHP only. Four uses are accepted:
-  the two Array traversal guards, the Array `foreach` template and the generated
-  pattern-match error message. A new use needs a comment and a test.
-- `PhpDirectCall` resolves a generated module global through `$GLOBALS`;
-  `PhpNamedCall` prints a literal function name (builtins and runtime helpers).
-  Do not confuse them.
-- Adding a constructor requires a sample in
-  `tests/codegen/direct/ast-traversal.mjs` and a decision in both traversal
-  matches.
+- Never use `PhpRaw ""` as a sentinel; unary operators use `PhpUnaryOp`.
+- `PhpRaw` is strictly limited to its documented escape hatches (contracted Array
+  traversal guards/`foreach` template, nullary singleton `::$instance` accesses,
+  and the generated pattern-match failure statement). Any new use needs a comment
+  and a test.
+- Distinguish `PhpDirectCall` (generated module global via `$GLOBALS`) from
+  `PhpNamedCall` (literal PHP function name / runtime helper).
+- Adding a `PhpExpr` constructor requires updating both matches in
+  `Phpurs.PhpAst.Traversal` and adding a sample in
+  `tests/codegen/direct/ast-traversal.mjs`.
 
 ## Budgets
 
-- Numeric safety valves live in `src/Phpurs/Budget.purs`. A pass must not
-  hard-code one; `check:conventions` rejects integers of 64 or more outside that
-  file (except the `RewriteLimit` CLI default).
-- Moving a budget must not change its value. Changing one requires a boundary
-  test and, when output changes, an ADR update.
+- Every numeric safety valve lives in [`src/Phpurs/Budget.purs`](../src/Phpurs/Budget.purs).
+  `check:conventions` rejects integer literals `>= 64` outside `Budget.purs`
+  (except the CLI default in `src/Phpurs/Build/RewriteLimit.purs`).
+- Moving a budget must preserve its value. Changing a threshold requires a
+  boundary test and, if output changes, a decision record in `docs/decisions/`.
 
 ## Tests
 
-- Families: `tests/codegen/direct/` (AST and passes), `cli/` (driver, cache,
-  emission), `ffi/` (foreign adaptation and runtime), `tests/golden/` (printed
-  PHP, byte-for-byte).
-- A failure message names the fixture and the contract being checked.
-- A golden change is intentional: update `tests/golden/expected/`, review the
-  diff, and keep the change in the same PR as the code.
-- Temporary directories go through `temporaryRoot` or `t.after`; no test depends
-  on a personal path or on another application's output.
+- Test families under `tests/codegen/`: `direct/` (AST, passes, lowerings),
+  `cli/` (driver, cache, emission), `ffi/` (foreign adaptation and runtime), plus
+  `tests/golden/` (byte-for-byte printed PHP).
+- Failure messages must name the fixture and contract under test.
+- Golden updates (`npm run golden:update`) must be intentional, reviewed, and
+  committed in the same PR as the code change.
+- Temporary directories must use `temporaryRoot` or `t.after`; tests never depend
+  on machine-local paths or external application trees.
 
-## Documentation
+## Documentation and hygiene
 
-- `README.md`, `CONTRIBUTING.md`, `tools/README.md`, and `docs/` are English; historical audit reports under `audit/` stay in their original language (French).
-- Every maintained page is linked from `docs/index.md` or its topic index. Links and anchors must resolve (`npm run check:docs`).
-- Per-pass contracts live in `docs/compiler/passes.md`; decisions live in
-  `docs/decisions/`.
-- `docs/compiler.md` is a hub of at most 250 lines; details move under
-  `docs/compiler/`.
-
-## Line endings
-
-Text files use LF (`.editorconfig`); binary assets are the only exceptions and
-can be checked with `git ls-files --eol`. Generated `output/`, `.purmeta/`,
-`bin/phpurs.js` and local scratch directories are never committed.
+- `README.md`, `CONTRIBUTING.md`, `tools/README.md`, and `docs/` are written in
+  English; historical reports under `audit/` remain in their original French.
+- Every maintained guide is linked from [`docs/index.md`](index.md) or its topic
+  index, and every link and heading anchor must resolve (`npm run check:docs`).
+- Per-pass contracts live in [`docs/compiler/passes.md`](compiler/passes.md);
+  architectural decisions live in [`docs/decisions/`](decisions/README.md).
+- Keep [`docs/compiler.md`](compiler.md) a concise hub (under 250 lines enforced
+  by `check-docs.mjs`; target `<= 150` lines).
+- Text files use LF line endings (`.editorconfig`). Never commit `output/`,
+  `.purmeta/`, `bin/phpurs.js`, `bin/phpurs-native`, or scratch directories.
 
 ## Commits and pull requests
 
-- Titles and commits follow Conventional Commits:
-  `type(scope): summary`, with `type` in
-  `feat|fix|refactor|docs|test|build|perf|chore` and a lowercase scope.
-- A pull request references its related issue or task (when applicable),
-  and includes tests and documentation.
-- Squash merge uses the PR title, so the title is the commit message.
+- Commit messages and PR titles follow Conventional Commits:
+  `type(scope): summary`, where `type` is one of
+  `feat|fix|refactor|docs|test|build|perf|chore` with a lowercase scope.
+- Squash merges use the PR title as the commit message.

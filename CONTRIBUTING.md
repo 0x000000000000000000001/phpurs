@@ -1,81 +1,92 @@
 # Contributing
 
-This repository builds the PHP backend for PureScript, embedding
-[mu](https://github.com/0x000000000000000000001/mu) and
-`purescript-backend-optimizer` (and also supporting TAST `corefn.json` via
-`--from-corefn`). The conventions are enforced by `npm run check`; the rationale
-lives in [`docs/conventions.md`](docs/conventions.md) and
-[`docs/decisions/`](docs/decisions/README.md).
+Welcome! This repository builds the PHP 8.4+ compiler backend for PureScript,
+embedding [mu](https://github.com/0x000000000000000000001/mu) and
+`purescript-backend-optimizer` (PBO), with both a standalone native Go binary
+(`bin/phpurs-native`) and a Node.js host (`bin/phpurs.js`).
+
+All structural and quality conventions are checked automatically by
+`npm run check`. See [`docs/conventions.md`](docs/conventions.md) for the rules
+and [`docs/decisions/`](docs/decisions/README.md) for architectural decisions.
 
 ## Setup
 
-Requirements for the JavaScript host: Node 20 or newer, npm 10 or newer,
-PHP 8.4 or newer, and Composer for application tests. Spago and `purs` come
-from the npm dependencies. The native host additionally needs gopurs, its
-library checkouts and Go; see [development](docs/development.md).
+**Node.js host prerequisites:** Node 20+, npm 10+, PHP 8.4+, and Composer (for
+application tests). Spago and the host `purs` compiler are installed via npm.
+**Native Go host prerequisites:** `gopurs`, its Go support libraries, and Go
+(see [`docs/development.md`](docs/development.md)).
 
 ```sh
-git clone git@github.com:0x000000000000000000001/phpurs.git
+git clone https://github.com/0x000000000000000000001/phpurs.git
 cd phpurs
 ./bin/setup             # clone sibling libraries and pinned PBO/mu sources
-npm ci                  # install dependencies and build the JavaScript host
-npm run check:toolchain # verify both source checkouts and configured paths
-npm run check           # formatting, structure, docs, build, golden, codegen tests
+npm ci                  # install dependencies and build bin/phpurs.js
+npm run check:toolchain # verify local PBO/mu checkouts and pinned revisions
+npm run check           # format, conventions, source-map, docs, shell, build, golden, codegen
 ```
 
-`tools/check/toolchain.json` pins the shared PBO and mu sources at
-`../../purescript-backend-optimizer` and `../../mu`. `./bin/setup` clones
-missing checkouts without changing existing ones.
+`tools/check/toolchain.json` pins the shared PBO and `mu` checkouts at
+`../../purescript-backend-optimizer` and `../../mu`. `./bin/setup` clones missing
+checkouts without touching existing ones.
 
-Both compiler hosts can compile applications from source with embedded mu.
-Using `--from-corefn`, the language fixture runner or `test:tast-smoke`
-requires the TAST-capable `purs` fork to compile the application first. The
-smoke test accepts its executable or checkout through `PHPURS_TAST_PURS`;
-see [tests](docs/development.md#tests).
+Both hosts compile applications directly from PureScript source via embedded
+`mu`. Using `--from-corefn`, `./bin/test`, or `npm run test:tast-smoke`
+additionally requires the TAST-capable `purs` fork (pass `PHPURS_TAST_PURS` to
+locate it; see [tests](docs/development.md#tests)).
 
-## Layout
+## Repository layout
 
-- `src/Phpurs/` — passes, PHP AST, printer, cache, emission.
-- `src/Main.purs` and `src/Main/` — CLI orchestration, inputs, generation and output.
-- `src/Phpurs/Frontend/` — mu compilation and application source discovery.
-- `tests/codegen/{direct,cli,ffi}/` — AST/pass, driver, and FFI tests.
-- `tests/golden/` — byte-for-byte printed PHP.
-- `tests/tast/` — integration with the TAST compiler fork.
-- `docs/` — contributor documentation; `docs/decisions/` holds ADRs.
-- [`tools/`](tools/README.md) — build, check, docs, and test helpers.
+- `src/Main.purs` and `src/Main/` — CLI orchestration, inputs, selection,
+  preparation, generation, watch mode, and output finalization.
+- `src/Phpurs/{Budget,RuntimeNames}.purs` — shared leaf budgets and runtime names.
+- `src/Phpurs/{PhpAst,Frontend,Foreign,TastPass,CodeGen,PhpPass,Printer,Build}/`
+  — the eight compiler domain layers (see [`docs/compiler/source-map.md`](docs/compiler/source-map.md)).
+- `tests/codegen/{direct,cli,ffi}/` — pass/AST, CLI/cache, and FFI test suites.
+- `tests/golden/` — byte-for-byte printed PHP snapshots.
+- `tests/passing/` and `tests/tast/` — PureScript language fixtures and TAST
+  fork integration smoke tests.
+- `docs/` — user, architecture, and maintainer documentation (`docs/decisions/`
+  holds ADRs).
+- [`tools/`](tools/README.md) — `build/`, `check/`, `docs/`, and `test/` scripts.
 
-## Recipes
+## Common recipes
 
-**Add a pass.** Create a module exporting `optimize :: BackendModule -> Result`
-(use `Phpurs.Pass` for the guard, `scanGroups`, `privateName`, and
-`Phpurs.Budget` for every threshold). Add its card to
-`docs/compiler/passes.md`, its row in the pass pipeline, a direct test, and a
-golden case when the printed output changes.
-
-**Change a budget.** Edit `src/Phpurs/Budget.purs` only; moving a value must not
-change it. Changing one needs a boundary test and an ADR when output changes.
-
-**Add a PHP AST form.** Add the constructor, both traversal matches, the printer
-case, a sample in `tests/codegen/direct/ast-traversal.mjs`, and update
-`docs/compiler.md` when a raw form is replaced.
-
-**Change FFI.** Keep the fragment self-contained, document the `$exports` shape
-and calling convention, and update [`docs/ffi-boundaries.md`](docs/ffi-boundaries.md)
-(and [`docs/ffi-idiomatic.md`](docs/ffi-idiomatic.md) for idiomatic PHP FFI).
-
-**Change printed output.** Run `npm run golden:update`, review the diff in
-`tests/golden/expected/`, and keep the update in the same PR as the code.
-
-**Move or rename a module.** Run `npm run docs:source-map`; `check:source-map`
-fails while the page is stale. Update the nearest architecture pointer and
-`docs/compiler/passes.md` if a pass moved.
+- **Add a TAST pass:** place it under `src/Phpurs/TastPass/`, export a pure
+  `optimize` function using `Phpurs.TastPass.Protocol` (`smallModule`,
+  `scanGroups`, `privateName`) and `Phpurs.Budget` for all numeric thresholds.
+  Wire it into `src/Phpurs/CodeGen.purs`, add its card to
+  [`docs/compiler/passes.md`](docs/compiler/passes.md), add a direct test under
+  `tests/codegen/direct/`, and run `npm run docs:source-map`.
+- **Add a PHP AST pass:** place it under `src/Phpurs/PhpPass/`, wire it into
+  `runPhpPasses` in `src/Phpurs/CodeGen.purs`, document it in
+  [`docs/compiler/passes.md`](docs/compiler/passes.md) and
+  [`docs/compiler/pipeline.md`](docs/compiler/pipeline.md), and add a direct test.
+- **Change a budget:** edit `src/Phpurs/Budget.purs` only. Keep moves
+  value-preserving; threshold changes require a boundary test and an ADR when
+  output changes.
+- **Add a `PhpExpr` form:** update `src/Phpurs/PhpAst.purs`, both matches in
+  `src/Phpurs/PhpAst/Traversal.purs`, the printer in `src/Phpurs/Printer/`,
+  `tests/codegen/direct/ast-traversal.mjs`, and
+  [`docs/compiler/lowering.md`](docs/compiler/lowering.md).
+- **Add or change compiler host FFI:** provide matching `.js` and `.go`
+  companions next to the `.purs` module, document the contract in
+  [`docs/ffi-boundaries.md`](docs/ffi-boundaries.md), and verify JS == Native
+  parity with `node tools/check/check-output-identity.mjs hosts`.
+- **Change printed PHP output:** run `npm run golden:update`, review the diff
+  under `tests/golden/expected/`, and include it in the same PR.
+- **Add, move, or rename a module:** run `npm run docs:source-map` so
+  `docs/compiler/source-map.md` stays in sync (`npm run check:source-map`
+  enforces this), and respect layer boundaries in
+  `tools/check/conventions-rules.mjs` and the zero-debt limits in
+  `tools/check/conventions-baseline.json`.
 
 ## Pull requests
 
-- Reference the related issue or task when applicable.
-- Keep one reviewable change per PR; do not mix a move with an algorithm change.
-- PR titles use Conventional Commits (`feat(passes): …`), enforced in CI.
-- `npm run check` must be green; a deliberate output change is a reviewed golden
-  diff, never a silent one.
-- CI runs `check`, the shell static analysis and the PR-title check. Branch
-  protection is a repository setting, not a file in this tree.
+- Keep one reviewable concern per PR; separate code moves from behavioral or
+  algorithmic changes.
+- Use Conventional Commits for PR titles and commits (`feat(passes): …`),
+  checked by `npm run check:commit` and CI.
+- Ensure `npm run check` passes cleanly (`0` convention violations, `0` doc
+  errors/warnings, green goldens and codegen tests).
+- Performance claims must follow [`docs/benchmark-protocol.md`](docs/benchmark-protocol.md)
+  and be compared against the baselines in `altbak.pub/README.md`.

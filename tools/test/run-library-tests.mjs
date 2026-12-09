@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const rootDir = fileURLToPath(new URL('..', import.meta.url));
+const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 
 const DEFAULT_SUITES = [
   'console',
@@ -41,7 +41,7 @@ const parseArgs = (argv) => {
     else if (a === '--dev') opts.dev = true;
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/run-library-tests.mjs [--bin <phpurs>] [--lib-root <dir>] [--jit] [--dev] [pkg ...]',
+        'Usage: node tools/test/run-library-tests.mjs [--bin <phpurs>] [--lib-root <dir>] [--jit] [--dev] [pkg ...]',
       );
       process.exit(0);
     } else if (a.startsWith('-')) {

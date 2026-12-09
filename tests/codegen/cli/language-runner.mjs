@@ -9,14 +9,14 @@ import { temporaryRoot } from '../fixtures/cli.mjs';
 function fixture(t) {
   const root = temporaryRoot(t, 'phpurs-language-runner-');
   const project = path.join(root, 'phpurs');
-  for (const directory of ['bin', 'tools', 'tests/passing', 'tests/runner']) {
+  for (const directory of ['bin', 'tools/check', 'tests/passing', 'tests/runner']) {
     fs.mkdirSync(path.join(project, directory), { recursive: true });
   }
   fs.mkdirSync(path.join(root, 'phpurs-prelude'));
   fs.copyFileSync(new URL('../../../bin/test', import.meta.url), path.join(project, 'bin/test'));
   fs.copyFileSync(
-    new URL('../../../tools/check-tast.mjs', import.meta.url),
-    path.join(project, 'tools/check-tast.mjs'),
+    new URL('../../../tools/check/check-tast.mjs', import.meta.url),
+    path.join(project, 'tools/check/check-tast.mjs'),
   );
   fs.writeFileSync(path.join(project, 'bin/pkg'), 'CORE_PACKAGES=(prelude)\n');
   for (const name of ['Alpha', 'Beta', '2136']) {

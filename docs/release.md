@@ -10,10 +10,10 @@ following checks on the exact tagged commit:
 
 1. **Version & manifest synchronization**
    - Update `"version"` in [`package.json`](../package.json).
-   - Run `node tools/sync-docs.mjs` to synchronize `src/Main/Options.purs`,
+   - Run `node tools/docs/sync-docs.mjs` to synchronize `src/Main/Options.purs`,
      `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, and
      `docs/publication-scope.md`.
-   - Run `npm run check:toolchain` to verify `tools/toolchain.json`,
+   - Run `npm run check:toolchain` to verify `tools/check/toolchain.json`,
      `bootstrap-sources.json`, and `flake.lock` agree on pinned compiler and
      library revisions.
    - Update [`CHANGELOG.md`](../CHANGELOG.md) with the dated release entry.
@@ -22,7 +22,7 @@ following checks on the exact tagged commit:
    - `npm run check:conventions` (0 errors, 0 warnings)
    - `npm run check:source-map` (all compiler modules mapped)
    - `npm run check:docs` (all Markdown links and anchors valid)
-   - `node tools/sync-docs.mjs --check`
+   - `node tools/docs/sync-docs.mjs --check`
    - `npm run check:shell` (`bash -n` + `shellcheck -x`)
    - `npm run build` (`spago build` + `bin/phpurs.js` bundle)
    - `npm run test:golden` (13 byte-for-byte PHP snapshots)
@@ -30,18 +30,18 @@ following checks on the exact tagged commit:
 3. **Native host & cross-host parity**
    - Build `bin/phpurs-native` using the pinned `gopurs` release from
      `bootstrap-sources.json`.
-   - Verify byte-for-byte JS == Native output identity (`tools/check-output-identity.mjs hosts`)
+   - Verify byte-for-byte JS == Native output identity (`tools/check/check-output-identity.mjs hosts`)
      on `examples/hello-world`, `examples/hello-ffi`, and `examples/task-list-api`
      in Release, `--dev`, and `--bundle` modes.
    - Pass `npm run test:smoke` and `node examples/task-list-api/test.mjs` on both
      `bin/phpurs.js` and `bin/phpurs-native`.
 4. **Language & ecosystem qualification**
-   - Pass all 319 active `tests/passing/` fixtures (`tools/run-passing.mjs`) in
+   - Pass all 319 active `tests/passing/` fixtures (`tools/test/run-passing.mjs`) in
      Release modular + bundle + PHP 8.5 JIT and `--dev` modular (4 CI shards).
    - Pass all 11 sibling `phpurs-*` library test suites
-     (`tools/run-library-tests.mjs --jit`).
+     (`tools/test/run-library-tests.mjs --jit`).
    - Pass the 2-layer `altbak.pub` benchmark & compile-time guardrails
-     (`tools/ci-benchmark-guard.mjs`, 143/143 exact oracles).
+     (`tools/test/ci-benchmark-guard.mjs`, 143/143 exact oracles).
    - Pass blocking `nix flake check`, `nix build`, and `nix develop`.
 
 ## Cutting a GitHub Release
@@ -61,8 +61,8 @@ following checks on the exact tagged commit:
    - `linux-arm64` (`ubuntu-24.04-arm`)
    - `darwin-arm64` (`macos-14`)
    Each target builds its native binary from pinned `gopurs`, runs
-   `tools/release-smoke.mjs`, `examples/task-list-api/test.mjs`, and
-   `tools/check-output-identity.mjs hosts`, generates `SHA256SUMS`, signs
+   `tools/test/release-smoke.mjs`, `examples/task-list-api/test.mjs`, and
+   `tools/check/check-output-identity.mjs hosts`, generates `SHA256SUMS`, signs
    GitHub build provenance attestations (`actions/attest-build-provenance`), and
    publishes the GitHub Release.
 
@@ -97,4 +97,4 @@ the previous stable release.
   2. On npm, deprecate the affected version (`npm deprecate phpurs@X.Y.Z "..."`)
      and point `dist-tag latest` to the fixed or previous safe release.
   3. Add a regression test (and, if performance-related, a deterministic Layer 1
-     sentinel in `tools/ci-benchmark-guard.mjs`) before cutting the patch.
+     sentinel in `tools/test/ci-benchmark-guard.mjs`) before cutting the patch.

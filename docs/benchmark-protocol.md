@@ -65,7 +65,7 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1255`) and Node.js 24 (V8).
 
 Shared GitHub Actions runners exhibit too much background CPU variance for tight
 microbenchmark assertions (`±5%` would flake constantly). Instead, CI runs a
-two-layer guardrail (`tools/ci-benchmark-guard.mjs`) against the pinned
+two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
 `altbak.pub` revision recorded in [`bootstrap-sources.json`](../bootstrap-sources.json):
 
 - **Layer 1 — Deterministic invariants (0% timing noise, blocking):**
@@ -95,7 +95,7 @@ two-layer guardrail (`tools/ci-benchmark-guard.mjs`) against the pinned
 
 ```bash
 # Run the exact CI guardrail locally against a sibling altbak.pub checkout
-node tools/ci-benchmark-guard.mjs \
+node tools/test/ci-benchmark-guard.mjs \
   --bin bin/phpurs-native \
   --altbak ../../altbak.pub \
   --lib-root ..

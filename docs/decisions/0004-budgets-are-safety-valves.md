@@ -17,5 +17,5 @@
 - Consequences: `check:conventions` rejects large numeric thresholds outside
   `Budget.purs`, and `docs/compiler/passes.md` lists the valves used by each
   pass.
-- References: `src/Phpurs/Budget.purs`, `tools/check-conventions.mjs`,
+- References: `src/Phpurs/Budget.purs`, `tools/check/check-conventions.mjs`,
   `tests/codegen/direct/pass-protocol.mjs`.

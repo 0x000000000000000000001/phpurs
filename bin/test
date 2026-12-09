@@ -144,7 +144,7 @@ run_fixture() {
     printf '[FAILED] PureScript compilation\n%s\n' "$output" >&2
     return 1
   fi
-  if ! output=$(node "$ROOT_DIR/tools/check-tast.mjs" output-test/Main/corefn.json 2>&1); then
+  if ! output=$(node "$ROOT_DIR/tools/check/check-tast.mjs" output-test/Main/corefn.json 2>&1); then
     printf '[FAILED] Expected typed CoreFn for Main\n%s\n' "$output" >&2
     return 1
   fi

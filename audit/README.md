@@ -150,3 +150,9 @@ Le backlog de performance complet est archivé dans
 | [Inventaire des flags et scripts](2026-10-20/surface-inventory/report.md) | Rapport | Surface active recensée ; aucun flag/script actif obsolète. |
 | [Clôture du cleanup](2026-10-20/cleanup-closeout/report.md) | Rapport | Bilan structurel, tests et décisions de clôture de la maintenabilité. |
 
+## 2026-12-09
+
+| Rapport | Statut | Sujet |
+| --- | --- | --- |
+| [Vagues d’optimisation 6–12 et FFI PHP idiomatique](2026-12-09/optimization-waves/report.md) | Intégré | Archive du plan complété (Vagues 6 à 12, promotion `106/106 Stable` à `192,99 ms` / `0.77x` JS, et FFI PHP idiomatique Niveaux A et B). |
+

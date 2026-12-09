@@ -3,87 +3,24 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  budgetExempt,
+  declarations,
+  findBudgetLiterals,
+  forbiddenImports,
+  functionLimit,
+  importsOf,
+  layerRules,
+  lineCount,
+  moduleLimit,
+  moduleNameOf,
+  rawSentinelsOf,
+} from './conventions-rules.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const srcRoot = path.join(root, 'src');
-const baselinePath = path.join(root, 'tools', 'conventions-baseline.json');
+const baselinePath = path.join(root, 'tools', 'check', 'conventions-baseline.json');
 const updateBaseline = process.argv.includes('--update-baseline');
-
-const moduleLimit = 400;
-const functionLimit = 60;
-
-const skipKeywords = new Set([
-  'module',
-  'import',
-  'type',
-  'data',
-  'newtype',
-  'class',
-  'instance',
-  'derive',
-  'foreign',
-  'infix',
-  'infixl',
-  'infixr',
-]);
-
-// Layer boundaries: lower layers never depend on orchestration or printing.
-const layerRules = [
-  {
-    layer: /^Phpurs\.PhpAst(\.|$)/,
-    allows: (name) => /^Phpurs\.PhpAst(\.|$)/.test(name),
-    message: 'PhpAst is a base layer and may only depend on PhpAst modules',
-  },
-  {
-    layer: /^Phpurs\.Frontend(\.|$)/,
-    allows: (name) => /^Phpurs\.Frontend(\.|$)/.test(name),
-    message: 'Frontend may only depend on Frontend modules',
-  },
-  {
-    layer: /^Phpurs\.TastPass\.Common(\.|$)/,
-    allows: (name) => /^Phpurs\.TastPass\.Common(\.|$)/.test(name),
-    message: 'TastPass.Common helpers may only depend on TastPass.Common modules',
-  },
-  {
-    layer: /^Phpurs\.PhpPass\.ArrayRefs(\.|$)/,
-    allows: (name) => /^(Phpurs\.PhpPass\.ArrayRefs|Phpurs\.PhpAst)(\.|$)/.test(name),
-    message: 'PhpPass.ArrayRefs may only depend on ArrayRefs and PhpAst modules',
-  },
-  {
-    layer: /^Phpurs\.PhpPass(\.|$)/,
-    allows: (name) => /^(Phpurs\.PhpPass|Phpurs\.PhpAst|Phpurs\.Printer)(\.|$)/.test(name),
-    message: 'PhpPass may only depend on PhpPass, PhpAst and Printer helpers',
-  },
-  {
-    layer: /^Phpurs\.Printer(\.|$)/,
-    allows: (name) =>
-      /^(Phpurs\.Printer|Phpurs\.PhpAst)(\.|$)/.test(name) || name === 'Phpurs.RuntimeNames',
-    message: 'Printer may only depend on Printer, PhpAst and RuntimeNames',
-  },
-];
-
-const forbiddenImports = [
-  {
-    from: /^Phpurs\./,
-    to: /^Main(\.|$)/,
-    message: 'compiler modules must not depend on the Main orchestration layer',
-  },
-  {
-    from: /^Phpurs\.CodeGen(\.|$)/,
-    to: /^Phpurs\.(Printer|Frontend|Build)(\.|$)/,
-    message: 'CodeGen must not depend on Printer, Frontend or Build',
-  },
-  {
-    from: /^Phpurs\.TastPass(\.|$)/,
-    to: /^Phpurs\.(CodeGen\.(Expr|Declarations|Bindings|Context|Tco|Effects|Intrinsics|Loops)|Frontend|Build)(\.|$)/,
-    message: 'TAST passes must not depend on CodeGen lowering internals, Frontend or Build',
-  },
-  {
-    from: /^Main\.(Selection|Options|Prepare)$/,
-    to: /^Main(\.|$)/,
-    message: 'leaf Main modules must not depend on other Main modules',
-  },
-];
 
 const errors = [];
 const warnings = [];
@@ -105,85 +42,6 @@ async function walk(directory) {
     else if (entry.isFile() && entry.name.endsWith('.purs')) files.push(full);
   }
   return files;
-}
-
-// Count physical lines without an extra empty line for the trailing newline.
-function lineCount(source) {
-  const lines = source.split('\n');
-  return source.endsWith('\n') ? lines.length - 1 : lines.length;
-}
-
-// Return top-level declarations with their measured span. Only the first line
-// of a declaration and its final content line matter: comments and blank lines
-// between declarations are attributed to neither side.
-function declarations(source) {
-  const lines = source.split('\n');
-  const found = [];
-  let current = null;
-  let blockComment = false;
-
-  const close = () => {
-    if (current === null) return;
-    found.push({
-      name: current.name,
-      line: current.line,
-      length: current.lastContent - current.line + 1,
-    });
-    current = null;
-  };
-
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    const trimmed = line.trim();
-
-    if (blockComment) {
-      if (line.includes('-}')) blockComment = false;
-      continue;
-    }
-    if (trimmed === '') continue;
-    if (line.trimStart().startsWith('{-') && !line.includes('-}')) {
-      blockComment = true;
-      if (!/^\s/.test(line)) close();
-      continue;
-    }
-    if (/^\s/.test(line)) {
-      if (current !== null) current.lastContent = index;
-      continue;
-    }
-    if (line.startsWith('--') || line.startsWith('|')) {
-      close();
-      continue;
-    }
-
-    const keyword = line.match(/^([a-z]+)/)?.[1];
-    if (keyword && skipKeywords.has(keyword)) {
-      close();
-      continue;
-    }
-
-    const nameMatch = line.match(/^([A-Za-z_][\w']*|\([^)]*\))/);
-    if (!nameMatch) {
-      close();
-      continue;
-    }
-    const name = nameMatch[1];
-    if (current !== null && current.name === name) continue;
-    close();
-    current = { name, line: index + 1, lastContent: index };
-  }
-  close();
-  return found;
-}
-
-function importsOf(source) {
-  return [...source.matchAll(/^import\s+([\w.]+)/gm)].map((match) => ({
-    name: match[1],
-    line: source.slice(0, match.index).split('\n').length,
-  }));
-}
-
-function moduleNameOf(source) {
-  return source.match(/^module\s+([\w.]+)/m)?.[1] ?? '<unknown>';
 }
 
 async function readBaseline() {
@@ -213,9 +71,7 @@ for (const file of files) {
     hasHeader: lines.slice(0, 10).some((line) => line.includes('-- |')),
     declarations: declarations(source),
     imports: importsOf(source),
-    sentinels: lines
-      .map((line, index) => ({ line, index }))
-      .filter(({ line }) => /PhpRaw\s+""/.test(line) && !/\bPhpRaw\s+""\s*->/.test(line)),
+    sentinels: rawSentinelsOf(lines),
   });
 }
 
@@ -229,22 +85,16 @@ const acceptedFunctions = {};
 const acceptedHeaders = [];
 const acceptedSentinels = {};
 
-// Safety valves are not pass settings: numeric thresholds belong to
-// Phpurs.Budget. RewriteLimit's default is a CLI option and stays exempt.
-const budgetExempt = new Set(['src/Phpurs/Budget.purs', 'src/Phpurs/Build/RewriteLimit.purs']);
 for (const module of modules) {
   if (!budgetExempt.has(module.rel)) {
-    module.source.split('\n').forEach((line, index) => {
-      const code = line.replace(/--.*$/, '').replace(/"(?:[^"\\]|\\.)*"/g, '""');
-      const match = code.match(/\b(?:[1-9][0-9]{2,}|[6-9][0-9])\b/);
-      if (match)
-        reportError(
-          module.rel,
-          index + 1,
-          'budget-literal',
-          `numeric threshold ${match[0]} outside Phpurs.Budget`,
-        );
-    });
+    for (const hit of findBudgetLiterals(module.source)) {
+      reportError(
+        module.rel,
+        hit.line,
+        'budget-literal',
+        `numeric threshold ${hit.literal} outside Phpurs.Budget`,
+      );
+    }
   }
 
   if (!module.hasHeader) {
@@ -334,23 +184,19 @@ for (const module of modules)
     measuredFunctions.set(`${module.rel}::${declaration.name}`, declaration.length);
 for (const [key, allowed] of Object.entries(baselineFunctions)) {
   const actual = measuredFunctions.get(key);
+  const file = key.split('::')[0];
   if (actual === undefined)
-    reportWarning(
-      key.split('::')[0],
-      1,
-      'function-size',
-      `${key} no longer exists; remove it from the baseline`,
-    );
+    reportWarning(file, 1, 'function-size', `${key} no longer exists; remove it from the baseline`);
   else if (actual <= functionLimit)
     reportWarning(
-      key.split('::')[0],
+      file,
       1,
       'function-size',
       `${key} is under the limit; remove it from the baseline`,
     );
   else if (actual < allowed)
     reportWarning(
-      key.split('::')[0],
+      file,
       1,
       'function-size',
       `${key} shrank from ${allowed} to ${actual}; update the baseline`,

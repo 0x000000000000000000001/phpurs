@@ -9,7 +9,7 @@ to `src/`, `tests/`, `tools/` and `docs/` in this repository.
 npm run check             # format, conventions, docs, shell, build, golden, tests
 npm run check:conventions # module headers, sizes, imports, raw sentinels, budgets
 npm run check:docs        # links, anchors, docs index and compiler hub size
-npm run check:shell       # bash -n and shellcheck on bin/*
+npm run check:shell       # bash -n and shellcheck on install.sh, bin/*, tools/*/*.sh
 npm run test:golden       # byte-for-byte PHP output
 npm run check:commit -- "feat(ast): describe the change"
 ```
@@ -24,7 +24,7 @@ npm run check:commit -- "feat(ast): describe the change"
   it owns proofs or budgets, its invariant.
 - Modules stay under 400 lines and top-level declarations under 60 lines.
   Accepted exceptions are recorded with their current size in
-  `tools/conventions-baseline.json`; growing past that size fails, shrinking
+  `tools/check/conventions-baseline.json`; growing past that size fails, shrinking
   below a limit asks for the entry to be removed.
 - Imports follow the layer direction: `PhpAst` → `Optimize` → `ArrayRefs` →
   `Printer` → `CodeGen` → `Main`. `Phpurs.Budget` is a leaf available to every
@@ -32,7 +32,7 @@ npm run check:commit -- "feat(ast): describe the change"
 
 ## Accepted size exceptions
 
-`tools/conventions-baseline.json` is the authoritative list of accepted module
+`tools/check/conventions-baseline.json` is the authoritative list of accepted module
 and function exceptions, with their reviewed size. Keep the numbers there so
 source changes do not leave a second inventory stale. The convention check
 rejects growth and asks for an obsolete exception to be removed after a split.
@@ -79,7 +79,7 @@ rejects growth and asks for an obsolete exception to be removed after a split.
 
 ## Documentation
 
-- `README.md` and `docs/` are English; `todo.md` is the French working backlog.
+- `README.md`, `CONTRIBUTING.md`, `tools/README.md`, and `docs/` are English; historical audit reports under `audit/` stay in their original language (French).
 - Every maintained page is linked from `docs/index.md` or its topic index. Links and anchors must resolve (`npm run check:docs`).
 - Per-pass contracts live in `docs/compiler/passes.md`; decisions live in
   `docs/decisions/`.
@@ -97,6 +97,6 @@ can be checked with `git ls-files --eol`. Generated `output/`, `.purmeta/`,
 - Titles and commits follow Conventional Commits:
   `type(scope): summary`, with `type` in
   `feat|fix|refactor|docs|test|build|perf|chore` and a lowercase scope.
-- A pull request references its `Mx-yy` task, updates the checkbox in `todo.md`,
+- A pull request references its related issue or task (when applicable),
   and includes tests and documentation.
 - Squash merge uses the PR title, so the title is the commit message.

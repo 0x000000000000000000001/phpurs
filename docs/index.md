@@ -1,7 +1,8 @@
 # Documentation
 
 Entry points for building, changing and operating the PHP backend. `README.md`
-is the project overview; `todo.md` is the maintainer's working backlog (French).
+is the project overview; historical optimization and audit reports live under
+[`audit/`](../audit/README.md).
 
 ## Getting started
 
@@ -25,6 +26,7 @@ is the project overview; `todo.md` is the maintainer's working backlog (French).
 - [Contributing](../CONTRIBUTING.md) — setup and recipes.
 - [Conventions](conventions.md) — sizes, names, budgets, tests, docs and commits.
 - [Libraries](libraries.md) — building and testing the sibling `phpurs-*` packages.
+- [Tools](../tools/README.md) — build, check, docs, and test scripts.
 
 ## Architecture
 

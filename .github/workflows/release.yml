@@ -74,8 +74,8 @@ jobs:
 
       - name: Checkout pinned PBO and mu from toolchain.json
         run: |
-          pbo_rev="$(node -p "require('./tools/toolchain.json').pbo.revision")"
-          mu_rev="$(node -p "require('./tools/toolchain.json').mu.revision")"
+          pbo_rev="$(node -p "require('./tools/check/toolchain.json').pbo.revision")"
+          mu_rev="$(node -p "require('./tools/check/toolchain.json').mu.revision")"
           git clone --depth 1 https://github.com/0x000000000000000000001/purescript-backend-optimizer.git ../../purescript-backend-optimizer
           git -C ../../purescript-backend-optimizer fetch --depth 1 origin "$pbo_rev"
           git -C ../../purescript-backend-optimizer checkout -q FETCH_HEAD
@@ -107,7 +107,7 @@ jobs:
           git -C "$RUNNER_TEMP/gopurs-src" remote add origin https://github.com/0x000000000000000000001/gopurs.git
           git -C "$RUNNER_TEMP/gopurs-src" fetch --depth 1 origin "${gopurs_rev}"
           git -C "$RUNNER_TEMP/gopurs-src" checkout -q FETCH_HEAD
-          node tools/fetch-native-deps.mjs \
+          node tools/build/fetch-native-deps.mjs \
             --manifest "$RUNNER_TEMP/gopurs-src/bootstrap-sources.json" \
             --dest "$RUNNER_TEMP/gopurs-libs"
 
@@ -127,7 +127,7 @@ jobs:
         run: |
           mkdir -p dist
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
-          bash tools/build-native.sh --target "${{ matrix.target }}" --output "dist/${asset}"
+          bash tools/build/build-native.sh --target "${{ matrix.target }}" --output "dist/${asset}"
           (
             cd dist
             if command -v sha256sum >/dev/null 2>&1; then
@@ -140,7 +140,7 @@ jobs:
       - name: Smoke test and task-list-api e2e on PHP 8.5 (${{ matrix.target }})
         run: |
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
-          node tools/release-smoke.mjs --bin "dist/${asset}"
+          node tools/test/release-smoke.mjs --bin "dist/${asset}"
           node examples/task-list-api/test.mjs --bin "dist/${asset}"
 
       - name: Verify JS == Native byte-for-byte identity (${{ matrix.target }})
@@ -149,10 +149,10 @@ jobs:
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
           npm rebuild purescript esbuild purs-backend-es
           npm run build
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-world --bundle
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-ffi --bundle
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --bundle
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --dev --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-world --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-ffi --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --dev --bundle
 
       - name: Attest build provenance
         if: github.event_name == 'push'

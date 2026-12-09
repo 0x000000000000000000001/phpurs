@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
 import * as php from '@prettier/plugin-php';
 
-const siblings = fileURLToPath(new URL('../../', import.meta.url));
+const siblings = fileURLToPath(new URL('../../../', import.meta.url));
 const args = process.argv.slice(2);
 const write = args.includes('--write');
 const selected = args.filter((arg) => arg !== '--write');

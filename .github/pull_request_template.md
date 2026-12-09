@@ -1,6 +1,6 @@
 ## Task
 
-- [ ] `Mx-yy` — link the task from `todo.md` and tick it in this PR.
+- [ ] Link the related issue or task (when applicable).
 
 ## What changes
 

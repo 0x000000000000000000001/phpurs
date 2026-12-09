@@ -13,7 +13,7 @@ npm run build:native   # build bin/phpurs-native with gopurs and Go
 ```
 
 The JavaScript build runs `spago build` with the npm compiler, then
-`tools/bundle.mjs` embeds the toolchain identity and enables the module cache.
+`tools/build/bundle.mjs` embeds the toolchain identity and enables the module cache.
 Both compiler binaries are ignored by Git and rebuilt on demand.
 The Nix flake builds the Node.js host with `nix build .#default` and provides
 its development tools through `nix develop`.
@@ -21,7 +21,7 @@ its development tools through `nix develop`.
 The native build needs a current gopurs executable, Go, the `gopurs-*` library
 checkouts and the registry dependencies in `.spago`. By default it finds
 gopurs at `../../gopurs/gopurs/bin/gopurs`, its libraries under `../../gopurs`,
-and the shared source dependencies below. `tools/build-native.sh --help`
+and the shared source dependencies below. `tools/build/build-native.sh --help`
 lists build flags; `GOPURS_BIN`, `GOPURS_LIBRARY_ROOT` and
 `PHPURS_SPAGO_CACHE` override those locations. The native build compiles
 sources in memory through mu and does not invoke Node.js or `purs`.
@@ -33,13 +33,13 @@ TAST-capable PureScript fork; the npm compiler is only for building phpurs.
 See [compiler inputs](compiler/pipeline.md#compiler-hosts-and-application-inputs).
 
 The benchmark runner `altbak.pub-phpurs/bin/php/run -c` also uses
-`tools/bundle.mjs` after its `spago build` pinned to the host compiler.
+`tools/build/bundle.mjs` after its `spago build` pinned to the host compiler.
 
 ## Source toolchain
 
 `spago.yaml` resolves the shared source dependencies from
 `../../purescript-backend-optimizer` and `../../mu`. Their repository paths
-and expected revisions live in `tools/toolchain.json`.
+and expected revisions live in `tools/check/toolchain.json`.
 `npm run check:toolchain` checks both checkouts and their paths in
 `spago.yaml`. `./bin/setup` clones missing checkouts at the
 pinned revisions and leaves existing checkouts in place.
@@ -71,7 +71,7 @@ indentation; `.tidyrc.json` and `.prettierrc.json` carry the formatter options,
 including a 100-column target width.
 
 The scope is the code maintained here: `src/**/*.purs`, `src/**/*.js`,
-`tests/**/*.mjs`, `tools/*.mjs`, the root JSON files and `spago.yaml`. Keep the
+`tests/**/*.mjs`, `tools/**/*.mjs`, the root JSON files and `spago.yaml`. Keep the
 fixtures imported from `tests/passing` and the historical audits in their
 original form.
 
@@ -90,7 +90,7 @@ declaration size (60 lines), no `PhpRaw ""`, and the allowed dependency
 direction between layers (`PhpAst`, `Optimize`, `ArrayRefs`, `Printer`,
 `CodeGen`, `Main`).
 
-Accepted debt lives in `tools/conventions-baseline.json`: an entry allows the
+Accepted debt lives in `tools/check/conventions-baseline.json`: an entry allows the
 current size, and any growth fails. After reducing debt, run
 `npm run conventions:update` and review the diff.
 

@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const strict = process.argv.includes('--strict');
 
 const errors = [];
@@ -53,7 +53,13 @@ const languageHints = {
   en: /\b(the|and|with|this|that|from|are|is|not|into|each|must|when|which)\b/gi,
 };
 
-const files = [...(await walk(path.join(root, 'docs'))), path.join(root, 'README.md')];
+const files = [
+  ...(await walk(path.join(root, 'docs'))),
+  path.join(root, 'README.md'),
+  path.join(root, 'CONTRIBUTING.md'),
+  path.join(root, 'tools', 'README.md'),
+  path.join(root, 'tests', 'codegen', 'README.md'),
+];
 for (const file of files) {
   const rel = path.relative(root, file).split(path.sep).join('/');
   const source = await fsp.readFile(file, 'utf8');
@@ -87,8 +93,7 @@ for (const file of files) {
 }
 
 for (const file of ['docs/index.md']) {
-  if (!fsExists(path.join(root, file)))
-    report(warnings, file, 1, 'index', 'missing docs index (created by M5-02)');
+  if (!fsExists(path.join(root, file))) report(warnings, file, 1, 'index', 'missing docs index');
 }
 
 const compilerDoc = path.join(root, 'docs', 'compiler.md');
@@ -100,7 +105,7 @@ if (fsExists(compilerDoc)) {
       'docs/compiler.md',
       1,
       'compiler-size',
-      `${lines} lines; split into docs/compiler/ (M5-02)`,
+      `${lines} lines; split into docs/compiler/`,
     );
 }
 

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/toolchain.json'), 'utf8'));
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/check/toolchain.json'), 'utf8'));
 const bootstrap = JSON.parse(fs.readFileSync(path.join(root, 'bootstrap-sources.json'), 'utf8'));
 const spago = fs.readFileSync(path.join(root, 'spago.yaml'), 'utf8');
 const flake = fs.readFileSync(path.join(root, 'flake.nix'), 'utf8');
@@ -33,7 +33,7 @@ for (const [name, dependency] of Object.entries(config)) {
     }).trim();
     if (actual !== dependency.revision) {
       errors.push(
-        `${name} checkout is at ${actual.slice(0, 12)}, expected ${dependency.revision.slice(0, 12)}; update tools/toolchain.json with the reviewed revision`,
+        `${name} checkout is at ${actual.slice(0, 12)}, expected ${dependency.revision.slice(0, 12)}; update tools/check/toolchain.json with the reviewed revision`,
       );
     }
   }

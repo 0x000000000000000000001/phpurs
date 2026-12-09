@@ -23,7 +23,7 @@ npm run check:toolchain # verify both source checkouts and configured paths
 npm run check           # formatting, structure, docs, build, golden, codegen tests
 ```
 
-`tools/toolchain.json` pins the shared PBO and mu sources at
+`tools/check/toolchain.json` pins the shared PBO and mu sources at
 `../../purescript-backend-optimizer` and `../../mu`. `./bin/setup` clones
 missing checkouts without changing existing ones.
 
@@ -42,7 +42,7 @@ see [tests](docs/development.md#tests).
 - `tests/golden/` — byte-for-byte printed PHP.
 - `tests/tast/` — integration with the TAST compiler fork.
 - `docs/` — contributor documentation; `docs/decisions/` holds ADRs.
-- `tools/` — checks, bundle and formatting helpers.
+- [`tools/`](tools/README.md) — build, check, docs, and test helpers.
 
 ## Recipes
 
@@ -60,8 +60,8 @@ case, a sample in `tests/codegen/direct/ast-traversal.mjs`, and update
 `docs/compiler.md` when a raw form is replaced.
 
 **Change FFI.** Keep the fragment self-contained, document the `$exports` shape
-and calling convention, and update `docs/ffi-boundaries.md` plus the task in
-`todo.md`. Build-time diagnostics belong to the FFI tasks (M7).
+and calling convention, and update [`docs/ffi-boundaries.md`](docs/ffi-boundaries.md)
+(and [`docs/ffi-idiomatic.md`](docs/ffi-idiomatic.md) for idiomatic PHP FFI).
 
 **Change printed output.** Run `npm run golden:update`, review the diff in
 `tests/golden/expected/`, and keep the update in the same PR as the code.
@@ -72,7 +72,7 @@ fails while the page is stale. Update the nearest architecture pointer and
 
 ## Pull requests
 
-- Reference the `Mx-yy` task and tick it in `todo.md`.
+- Reference the related issue or task when applicable.
 - Keep one reviewable change per PR; do not mix a move with an algorithm change.
 - PR titles use Conventional Commits (`feat(passes): …`), enforced in CI.
 - `npm run check` must be green; a deliberate output change is a reviewed golden

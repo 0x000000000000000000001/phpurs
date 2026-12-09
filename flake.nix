@@ -25,7 +25,7 @@
       inputs.ps-overlay.follows = "purescript-overlay";
     };
 
-    # Keep these source dependencies aligned with tools/toolchain.json.
+    # Keep these source dependencies aligned with tools/check/toolchain.json.
     # Their local Spago paths are replaced with store paths in the sandbox.
     pbo = {
       url = "github:0x000000000000000000001/purescript-backend-optimizer/82e397bb41bd4e6ee8c02c16009fc0ddeadd7471";

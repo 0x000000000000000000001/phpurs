@@ -62,7 +62,7 @@ printf 'Building %s with Spago...\n' "$(basename "$PACKAGE_DIR")"
 # Package locks describe the test environment; a test run must not rewrite them.
 spago build --pure || fail 'PureScript compilation failed.'
 
-node "$COMPILER_DIR/tools/check-tast.mjs" output/Test.Main/corefn.json ||
+node "$COMPILER_DIR/tools/check/check-tast.mjs" output/Test.Main/corefn.json ||
   fail 'Expected typed CoreFn for Test.Main.'
 
 printf 'Generating PHP...\n'

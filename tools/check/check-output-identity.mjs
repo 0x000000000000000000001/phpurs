@@ -12,10 +12,10 @@ const MAX_REPORT = 50;
 
 const usage = () => {
   console.error(`Usage:
-  node tools/check-output-identity.mjs snapshot <root> <manifest> [--ignore <glob>]
-  node tools/check-output-identity.mjs compare  <root> <manifest> [--ignore <glob>]
-  node tools/check-output-identity.mjs diff     <baseline-root> <current-root> [--ignore <glob>]
-  node tools/check-output-identity.mjs hosts --js <bin> --native <bin> --project <dir> [--main Main] [--dev] [--bundle]`);
+  node tools/check/check-output-identity.mjs snapshot <root> <manifest> [--ignore <glob>]
+  node tools/check/check-output-identity.mjs compare  <root> <manifest> [--ignore <glob>]
+  node tools/check/check-output-identity.mjs diff     <baseline-root> <current-root> [--ignore <glob>]
+  node tools/check/check-output-identity.mjs hosts --js <bin> --native <bin> --project <dir> [--main Main] [--dev] [--bundle]`);
 };
 
 const toPosix = (p) => p.split(path.sep).join('/');

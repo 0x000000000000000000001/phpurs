@@ -28,7 +28,7 @@ jobs:
         with:
           path: phpurs/phpurs
 
-      # Mirror the local dependency paths and revisions in tools/toolchain.json.
+      # Mirror the local dependency paths and revisions in tools/check/toolchain.json.
       - name: Checkout pinned PBO fork
         uses: actions/checkout@v4
         with:
@@ -117,7 +117,7 @@ jobs:
         if: github.event_name == 'pull_request' && matrix.php == '8.4'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: node tools/check-commit-msg.mjs "$PR_TITLE"
+        run: node tools/check/check-commit-msg.mjs "$PR_TITLE"
 
       - name: Install shellcheck
         if: matrix.php == '8.4'
@@ -156,7 +156,7 @@ jobs:
 
       - name: Check version sync across docs and packaging
         if: matrix.php == '8.4'
-        run: node tools/sync-docs.mjs --check
+        run: node tools/docs/sync-docs.mjs --check
 
       - name: Check shell
         if: matrix.php == '8.4'
@@ -264,7 +264,7 @@ jobs:
           git -C "$RUNNER_TEMP/gopurs-src" remote add origin https://github.com/0x000000000000000000001/gopurs.git
           git -C "$RUNNER_TEMP/gopurs-src" fetch --depth 1 origin "${gopurs_rev}"
           git -C "$RUNNER_TEMP/gopurs-src" checkout -q FETCH_HEAD
-          node tools/fetch-native-deps.mjs \
+          node tools/build/fetch-native-deps.mjs \
             --manifest "$RUNNER_TEMP/gopurs-src/bootstrap-sources.json" \
             --dest "$RUNNER_TEMP/gopurs-libs"
 
@@ -273,14 +273,14 @@ jobs:
           GOPURS_BIN: ${{ runner.temp }}/bin/gopurs
           GOPURS_LIBRARY_ROOT: ${{ runner.temp }}/gopurs-libs
           PHPURS_GOPROXY: https://proxy.golang.org,direct
-        run: bash tools/build-native.sh
+        run: bash tools/build/build-native.sh
 
       - name: Verify JS == Native byte-for-byte output identity
         run: |
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --bundle
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --dev
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-ffi --bundle
-          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/task-list-api --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --dev
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-ffi --bundle
+          node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/task-list-api --bundle
 
       - name: Smoke test native binary and task-list-api
         run: |
@@ -343,13 +343,13 @@ jobs:
         run: |
           chmod +x bin/phpurs-native
           npm ci --ignore-scripts
-          node tools/fetch-phpurs-libs.mjs --only core --dest ..
+          node tools/test/fetch-phpurs-libs.mjs --only core --dest ..
 
       - name: Run passing fixtures shard ${{ matrix.shard }}/4 (Release modular + bundle + JIT)
-        run: node tools/run-passing.mjs --bin bin/phpurs-native --mode both --jit --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
+        run: node tools/test/run-passing.mjs --bin bin/phpurs-native --mode both --jit --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
 
       - name: Run passing fixtures shard ${{ matrix.shard }}/4 (--dev modular)
-        run: node tools/run-passing.mjs --bin bin/phpurs-native --dev --mode modular --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
+        run: node tools/test/run-passing.mjs --bin bin/phpurs-native --dev --mode modular --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
 
   library-tests:
     needs: native-build
@@ -396,10 +396,10 @@ jobs:
         run: |
           chmod +x bin/phpurs-native
           npm ci --ignore-scripts
-          node tools/fetch-phpurs-libs.mjs --dest ..
+          node tools/test/fetch-phpurs-libs.mjs --dest ..
 
       - name: Run sibling phpurs-* library test suites (modular + bundle + JIT)
-        run: node tools/run-library-tests.mjs --bin bin/phpurs-native --jit
+        run: node tools/test/run-library-tests.mjs --bin bin/phpurs-native --jit
 
   benchmark-guard:
     needs: native-build
@@ -453,10 +453,10 @@ jobs:
           git -C ../../altbak.pub remote add origin "$altbak_url"
           git -C ../../altbak.pub fetch --depth 1 origin "$altbak_rev"
           git -C ../../altbak.pub checkout -q FETCH_HEAD
-          node tools/fetch-phpurs-libs.mjs --dest ..
+          node tools/test/fetch-phpurs-libs.mjs --dest ..
 
       - name: Run altbak.pub compile & runtime guardrails (143/143 oracles)
-        run: node tools/ci-benchmark-guard.mjs --bin bin/phpurs-native --altbak ../../altbak.pub --lib-root .. --json bench-guard.json
+        run: node tools/test/ci-benchmark-guard.mjs --bin bin/phpurs-native --altbak ../../altbak.pub --lib-root .. --json bench-guard.json
 
       - name: Upload benchmark guardrail report
         if: always()

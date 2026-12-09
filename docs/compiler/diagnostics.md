@@ -103,7 +103,7 @@ and manifest I/O errors propagate. This lifecycle runs on hits, misses and build
 with `--no-cache`; see the [detailed contract](../cache.md#output-lifecycle-and-main-selection).
 
 The packaged CLI enables cache reuse by default; `--no-cache` compiles every
-module without reading or storing cached states. `tools/bundle.mjs` embeds all
+module without reading or storing cached states. `tools/build/bundle.mjs` embeds all
 compiler JavaScript and hashes the same in-memory source that it evaluates,
 passing its identity to `Main.mainWithToolchain`. Direct development imports
 through `Main.main` use disabled hooks; `Main.mainWithCache` accepts explicit

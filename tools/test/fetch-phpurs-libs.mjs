@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const rootDir = fileURLToPath(new URL('..', import.meta.url));
+const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 const manifestPath = path.join(rootDir, 'bootstrap-sources.json');
 
 const CORE_20 = [
@@ -44,7 +44,7 @@ const parseArgs = (argv) => {
     else if (a === '--jobs' || a === '-j') opts.jobs = Math.max(1, Number(argv[++i]));
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/fetch-phpurs-libs.mjs [--dest <dir>] [--only core|a,b,c] [--jobs 6]',
+        'Usage: node tools/test/fetch-phpurs-libs.mjs [--dest <dir>] [--only core|a,b,c] [--jobs 6]',
       );
       process.exit(0);
     } else {

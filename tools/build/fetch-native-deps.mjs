@@ -13,7 +13,9 @@ function parseArg(name, fallback) {
 const manifestPath = path.resolve(parseArg('--manifest', ''));
 const destDir = path.resolve(parseArg('--dest', ''));
 if (!manifestPath || !destDir) {
-  console.error('Usage: fetch-native-deps.mjs --manifest <bootstrap-sources.json> --dest <dir>');
+  console.error(
+    'Usage: node tools/build/fetch-native-deps.mjs --manifest <bootstrap-sources.json> --dest <dir>',
+  );
   process.exit(1);
 }
 

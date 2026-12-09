@@ -3,7 +3,7 @@ import fs from 'node:fs';
 
 const file = process.argv[2];
 if (!file) {
-  console.error('Usage: node tools/check-tast.mjs MODULE/corefn.json');
+  console.error('Usage: node tools/check/check-tast.mjs MODULE/corefn.json');
   process.exit(1);
 }
 const input = JSON.parse(fs.readFileSync(file, 'utf8'));

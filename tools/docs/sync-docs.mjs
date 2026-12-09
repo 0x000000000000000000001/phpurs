@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const rootDir = fileURLToPath(new URL('..', import.meta.url));
+const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 const checkOnly = process.argv.includes('--check');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
@@ -103,7 +103,7 @@ if (checkOnly) {
   if (stale.length > 0) {
     console.error(`Version sync drift detected (package.json is ${ver}):`);
     for (const f of stale) console.error(`  - ${f}`);
-    console.error('Run `node tools/sync-docs.mjs` to synchronize.');
+    console.error('Run `node tools/docs/sync-docs.mjs` to synchronize.');
     process.exit(1);
   }
   console.log(`sync-docs: ${rules.length} files synchronized with phpurs ${ver}.`);

@@ -34,7 +34,7 @@ opaque SHA-256 value; `fingerprintBytes` hashes immutable buffers and
 | `ModuleInput.dependencies` | Imported module names; self imports are ignored and other edges form a sorted set. |
 | Module array order | Complete loaded graph membership and actual builder order. |
 
-[`tools/bundle.mjs`](../tools/bundle.mjs) uses esbuild to package all compiler and
+[`tools/build/bundle.mjs`](../tools/build/bundle.mjs) uses esbuild to package all compiler and
 host-library JavaScript in a CommonJS source string inside the single executable
 `bin/phpurs.js`. Only Node built-ins may remain external; the build rejects other
 external imports. The startup function hashes an explicitly framed tuple of this

@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Clones all core phpurs-* repositories as siblings of the phpurs directory,
-# plus the source dependencies pinned in tools/toolchain.json.
+# plus the source dependencies pinned in tools/check/toolchain.json.
 # Useful for setting up the local development and testing environment.
 
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 SIBLING_DIR="$ROOT_DIR/.."
-TOOLCHAIN="$ROOT_DIR/tools/toolchain.json"
+TOOLCHAIN="$ROOT_DIR/tools/check/toolchain.json"
 
 # shellcheck disable=SC1091
 source "$(dirname "$0")/pkg"

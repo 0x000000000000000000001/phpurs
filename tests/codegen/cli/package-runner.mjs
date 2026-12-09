@@ -17,7 +17,7 @@ function fixture(t, configuration = 'regular') {
   const calls = path.join(root, 'calls');
   for (const directory of [
     path.join(compiler, 'bin'),
-    path.join(compiler, 'tools'),
+    path.join(compiler, 'tools/check'),
     path.join(compiler, 'output'),
     path.join(library, 'output'),
     path.join(library, '.spago'),
@@ -32,8 +32,8 @@ function fixture(t, configuration = 'regular') {
     path.join(compiler, 'bin/test-package'),
   );
   fs.copyFileSync(
-    new URL('../../../tools/check-tast.mjs', import.meta.url),
-    path.join(compiler, 'tools/check-tast.mjs'),
+    new URL('../../../tools/check/check-tast.mjs', import.meta.url),
+    path.join(compiler, 'tools/check/check-tast.mjs'),
   );
   const originalConfig = 'package:\n  name: original-config\n';
   fs.writeFileSync(path.join(library, 'spago.php.yaml'), 'package:\n  name: php-config\n');

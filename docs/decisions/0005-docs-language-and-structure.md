@@ -15,4 +15,4 @@
 - Consequences: the three French pages were translated; `check:docs` verifies
   links, anchors and the hub size; the source map is generated from module
   headers rather than edited by hand.
-- References: `docs/development.md`, `tools/check-docs.mjs`, task M5-01.
+- References: `docs/development.md`, `tools/check/check-docs.mjs`, task M5-01.

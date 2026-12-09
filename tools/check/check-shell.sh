@@ -4,9 +4,9 @@ set -euo pipefail
 # Parse every shell entry point and, when available, run shellcheck on it.
 # CI sets SHELLCHECK_REQUIRED=1 so a runner without shellcheck fails instead of
 # silently skipping the static analysis.
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 files=()
-for file in "$root"/install.sh "$root"/bin/* "$root"/tools/*.sh; do
+for file in "$root"/install.sh "$root"/bin/* "$root"/tools/*/*.sh; do
   [ -f "$file" ] || continue
   [[ "$(head -c 2 "$file")" == '#!' ]] || continue
   case "$(head -n 1 "$file")" in

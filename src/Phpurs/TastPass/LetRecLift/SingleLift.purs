@@ -191,78 +191,93 @@ isImmediateSingleUseTco target arity goBody recBody =
     && allCallsInTailPos target arity goBody
 
 allCallsInTailPos :: Level -> Int -> NeutralExpr -> Boolean
-allCallsInTailPos target arity = go
-  where
-  go expr = case peel expr of
-    App _ _ ->
-      let
-        Tuple head allArgs = collectFlatApps expr
-      in
-        case peel head of
-          Local _ l
-            | l == target
-            , A.length allArgs == arity ->
-                all (\a -> countLevel target a == 0) allArgs
-          _ -> countLevel target expr == 0
-    Let _ l val body ->
-      countLevel target val == 0 && (l == target || go body)
-    Branch pairs def ->
-      all (\(Pair c b) -> countLevel target c == 0 && go b) (NEA.toArray pairs) && go def
-    _ -> countLevel target expr == 0
+allCallsInTailPos target arity expr = case peel expr of
+  App _ _ ->
+    let
+      Tuple head allArgs = collectFlatApps expr
+    in
+      case peel head of
+        Local _ l
+          | l == target
+          , A.length allArgs == arity ->
+              all (\a -> countLevel target a == 0) allArgs
+        _ -> countLevel target expr == 0
+  Let _ l val body ->
+    countLevel target val == 0 && (l == target || allCallsInTailPos target arity body)
+  Branch pairs def ->
+    all (\(Pair c b) -> countLevel target c == 0 && allCallsInTailPos target arity b)
+      (NEA.toArray pairs)
+      && allCallsInTailPos target arity def
+  _ -> countLevel target expr == 0
 
 allUncurriedCallsSaturated :: Level -> Int -> NeutralExpr -> Boolean
-allUncurriedCallsSaturated target arity = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local _ l -> l /= target
-    UncurriedApp fn args ->
-      case peel fn of
-        Local _ l | l == target ->
-          A.length args == arity && all go args
-        _ -> go fn && all go args
-    Let _ l val body -> go val && (l == target || go body)
-    EffectBind _ l val body -> go val && (l == target || go body)
-    Abs params body ->
-      A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) || go body
-    UncurriedAbs params body ->
-      A.any (\(Tuple _ l) -> l == target) params || go body
-    UncurriedEffectAbs params body ->
-      A.any (\(Tuple _ l) -> l == target) params || go body
-    LetRec l binds body ->
-      l == target || (all (\(Tuple _ v) -> go v) (NEA.toArray binds) && go body)
-    other -> foldl (\acc child -> acc && go child) true other
+allUncurriedCallsSaturated target arity (NeutralExpr syntax) = case syntax of
+  Local _ l -> l /= target
+  UncurriedApp fn args ->
+    case peel fn of
+      Local _ l | l == target ->
+        A.length args == arity && all (allUncurriedCallsSaturated target arity) args
+      _ ->
+        allUncurriedCallsSaturated target arity fn
+          && all (allUncurriedCallsSaturated target arity) args
+  Let _ l val body ->
+    allUncurriedCallsSaturated target arity val
+      && (l == target || allUncurriedCallsSaturated target arity body)
+  EffectBind _ l val body ->
+    allUncurriedCallsSaturated target arity val
+      && (l == target || allUncurriedCallsSaturated target arity body)
+  Abs params body ->
+    A.any (\(Tuple _ l) -> l == target) (NEA.toArray params)
+      || allUncurriedCallsSaturated target arity body
+  UncurriedAbs params body ->
+    A.any (\(Tuple _ l) -> l == target) params
+      || allUncurriedCallsSaturated target arity body
+  UncurriedEffectAbs params body ->
+    A.any (\(Tuple _ l) -> l == target) params
+      || allUncurriedCallsSaturated target arity body
+  LetRec l binds body ->
+    l == target
+      ||
+        ( all (\(Tuple _ v) -> allUncurriedCallsSaturated target arity v) (NEA.toArray binds)
+            && allUncurriedCallsSaturated target arity body
+        )
+  other -> foldl (\acc child -> acc && allUncurriedCallsSaturated target arity child) true other
 
 rewriteSaturatedUncurriedCalls
   :: Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
-rewriteSaturatedUncurriedCalls target arity workerVar extraArgs = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    UncurriedApp fn args ->
-      case peel fn of
-        Local _ l
-          | l == target
-          , A.length args == arity ->
-              case NEA.fromArray (extraArgs <> map go args) of
-                Just neArgs -> NeutralExpr (App workerVar neArgs)
-                Nothing -> NeutralExpr (map go syntax)
-        _ -> NeutralExpr (map go syntax)
-    other -> mapNonShadowed target go other
+rewriteSaturatedUncurriedCalls target arity workerVar extraArgs (NeutralExpr syntax) =
+  let
+    recur = rewriteSaturatedUncurriedCalls target arity workerVar extraArgs
+  in
+    case syntax of
+      UncurriedApp fn args ->
+        case peel fn of
+          Local _ l
+            | l == target
+            , A.length args == arity ->
+                case NEA.fromArray (extraArgs <> map recur args) of
+                  Just neArgs -> NeutralExpr (App workerVar neArgs)
+                  Nothing -> NeutralExpr (map recur syntax)
+          _ -> NeutralExpr (map recur syntax)
+      other -> mapNonShadowed target recur other
 
 rewriteSaturatedCalls
   :: Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
-rewriteSaturatedCalls target arity workerVar extraArgs = go
-  where
-  go expr@(NeutralExpr syntax) = case syntax of
-    App _ _ ->
-      let
-        Tuple head allArgs = collectFlatApps expr
-      in
-        case peel head of
-          Local _ l
-            | l == target
-            , A.length allArgs == arity ->
-                case NEA.fromArray (extraArgs <> map go allArgs) of
-                  Just neArgs -> NeutralExpr (App workerVar neArgs)
-                  Nothing -> NeutralExpr (map go syntax)
-          _ -> NeutralExpr (map go syntax)
-    other -> mapNonShadowed target go other
+rewriteSaturatedCalls target arity workerVar extraArgs expr@(NeutralExpr syntax) =
+  let
+    recur = rewriteSaturatedCalls target arity workerVar extraArgs
+  in
+    case syntax of
+      App _ _ ->
+        let
+          Tuple head allArgs = collectFlatApps expr
+        in
+          case peel head of
+            Local _ l
+              | l == target
+              , A.length allArgs == arity ->
+                  case NEA.fromArray (extraArgs <> map recur allArgs) of
+                    Just neArgs -> NeutralExpr (App workerVar neArgs)
+                    Nothing -> NeutralExpr (map recur syntax)
+            _ -> NeutralExpr (map recur syntax)
+      other -> mapNonShadowed target recur other

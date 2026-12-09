@@ -150,4 +150,4 @@ isCheapPure e = case peel e of
   _ -> false
 
 exprSize :: NeutralExpr -> Int
-exprSize (NeutralExpr syntax) = 1 + foldl (\acc child -> acc + exprSize child) 0 syntax
+exprSize e = 1 + foldl (\acc child -> acc + exprSize child) 0 (peel e)

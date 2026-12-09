@@ -2,6 +2,7 @@
 -- | shared across TAST simplification rules.
 module Phpurs.TastPass.Simplify.Scope
   ( allUsesAreSaturatedCalls
+  , allUsesAreSaturatedUncurriedCalls
   , bindsLevel
   , countLevel
   , freeLevels
@@ -28,7 +29,7 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Support (peel)
+import Phpurs.TastPass.Simplify.Support (collectFlatApps, peel)
 import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
@@ -174,14 +175,51 @@ freshenBindersM = go Map.empty
 allUsesAreSaturatedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
 allUsesAreSaturatedCalls target minArity repFvs = go false
   where
+  go shadowed expr@(NeutralExpr syntax) = case syntax of
+    Local _ l -> l /= target
+    App _ _
+      | Tuple head callArgs <- collectFlatApps expr
+      , Local _ l <- peel head
+      , l == target ->
+          not shadowed
+            && A.length callArgs >= minArity
+            && A.all (go shadowed) callArgs
+    Let _ l v b ->
+      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
+    EffectBind _ l v b ->
+      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
+    Abs params b ->
+      let
+        ps = NEA.toArray params
+      in
+        A.any (\(Tuple _ l) -> l == target) ps
+          || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) ps) b
+    UncurriedAbs params b ->
+      A.any (\(Tuple _ l) -> l == target) params
+        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
+    UncurriedEffectAbs params b ->
+      A.any (\(Tuple _ l) -> l == target) params
+        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
+    LetRec l binds b ->
+      if l == target then true
+      else
+        let
+          sh' = shadowed || Set.member l repFvs
+        in
+          A.all (\(Tuple _ v) -> go sh' v) (NEA.toArray binds) && go sh' b
+    other -> foldl (\acc child -> acc && go shadowed child) true other
+
+allUsesAreSaturatedUncurriedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
+allUsesAreSaturatedUncurriedCalls target exactArity repFvs = go false
+  where
   go shadowed (NeutralExpr syntax) = case syntax of
     Local _ l -> l /= target
-    App fn callArgs
+    UncurriedApp fn callArgs
       | Local _ l <- peel fn
       , l == target ->
           not shadowed
-            && A.length (NEA.toArray callArgs) >= minArity
-            && A.all (go shadowed) (NEA.toArray callArgs)
+            && A.length callArgs == exactArity
+            && A.all (go shadowed) callArgs
     Let _ l v b ->
       go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
     EffectBind _ l v b ->

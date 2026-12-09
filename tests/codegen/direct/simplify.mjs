@@ -12,6 +12,7 @@ import {
   lit,
   litStr,
   app,
+  uapp,
   abs,
   rec,
   prop,
@@ -324,6 +325,132 @@ $cNeg = \\Demo\\majDemo_casemajOfmajCase(-3);
 $cPos = \\Demo\\majDemo_casemajOfmajCase(5);
 if (!($cNeg instanceof \\Data\\Either\\Data_Either_Left) || $cNeg->value0 !== -3) throw new \\Exception('caseOfCase Left');
 if (!($cPos instanceof \\Data\\Either\\Data_Either_Right) || $cPos->value0 !== 12) throw new \\Exception('caseOfCase Right');
+`,
+  );
+});
+
+test('Simplify: join-point lambda inlining, shadowing guard, and use-count budget', () => {
+  // 2-use join lambda: should inline both calls and allocate no local closure.
+  const joinInline = new Tuple(
+    'joinInline',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('join'),
+        2,
+        abs([3, 4], add(mulInt(loc(3), loc(1)), loc(4))),
+        new S.Branch(
+          [
+            new S.Pair(lt(loc(0), lit(0)), app(loc(2, 'join'), [subInt(lit(0), loc(0)), lit(1)])),
+            new S.Pair(eqInt(loc(0), lit(0)), lit(99)),
+          ],
+          app(loc(2, 'join'), [loc(0), lit(2)]),
+        ),
+      ),
+    ),
+  );
+
+  // 2-use UncurriedAbs/UncurriedApp join lambda (as emitted by PBO pattern-match sharing).
+  const joinUncurried = new Tuple(
+    'joinUncurried',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('ujoin'),
+        2,
+        new S.UncurriedAbs(
+          [new Tuple(new Just('a'), 3), new Tuple(new Just('b'), 4)],
+          add(mulInt(loc(3, 'a'), loc(1)), loc(4, 'b')),
+        ),
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(0)), uapp(loc(2, 'ujoin'), [subInt(lit(0), loc(0)), lit(3)]))],
+          uapp(loc(2, 'ujoin'), [loc(0), lit(4)]),
+        ),
+      ),
+    ),
+  );
+
+  // 4-use join lambda: exceeds joinPointMaxUses (3), must remain a local closure.
+  const joinMany = new Tuple(
+    'joinMany',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('join'),
+        2,
+        abs([3, 4], add(mulInt(loc(3), loc(1)), loc(4))),
+        new S.Branch(
+          [
+            new S.Pair(eqInt(loc(0), lit(0)), app(loc(2, 'join'), [lit(1), lit(1)])),
+            new S.Pair(eqInt(loc(0), lit(1)), app(loc(2, 'join'), [lit(2), lit(2)])),
+            new S.Pair(eqInt(loc(0), lit(2)), app(loc(2, 'join'), [lit(3), lit(3)])),
+          ],
+          app(loc(2, 'join'), [loc(0), lit(4)]),
+        ),
+      ),
+    ),
+  );
+
+  // Shadowing guard: live inner binding shadows free var level 1 of join, must NOT inline.
+  const joinShadow = new Tuple(
+    'joinShadow',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('join'),
+        2,
+        abs([3], add(loc(3), loc(1))),
+        new S.Branch(
+          [
+            new S.Pair(
+              lt(loc(0), lit(0)),
+              new S.Let(new Just('sh'), 1, lit(100), app(loc(2, 'join'), [loc(1, 'sh')])),
+            ),
+          ],
+          app(loc(2, 'join'), [loc(0)]),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [joinInline, joinUncurried, joinMany, joinShadow] },
+  ]);
+  const inlineSec = php.slice(
+    php.indexOf('function majDemo_joinmajInline__phpurs_exact'),
+    php.indexOf('function majDemo_joinmajInline('),
+  );
+  const uncurriedSec = php.slice(
+    php.indexOf('function majDemo_joinmajUncurried__phpurs_exact'),
+    php.indexOf('function majDemo_joinmajUncurried('),
+  );
+  const manySec = php.slice(
+    php.indexOf('function majDemo_joinmajMany__phpurs_exact'),
+    php.indexOf('function majDemo_joinmajMany('),
+  );
+  const shadowSec = php.slice(
+    php.indexOf('function majDemo_joinmajShadow__phpurs_exact'),
+    php.indexOf('function majDemo_joinmajShadow('),
+  );
+
+  assert.doesNotMatch(inlineSec, /function\(/, '2-use join lambda inlined without closure');
+  assert.doesNotMatch(
+    uncurriedSec,
+    /function\(/,
+    '2-use UncurriedAbs join lambda inlined without closure',
+  );
+  assert.match(manySec, /function\(/, '4-use join lambda exceeds budget and stays a closure');
+  assert.match(shadowSec, /function\(/, 'shadowed free var prevents unsound join inlining');
+
+  runPhp(
+    php,
+    `
+if (\\Demo\\majDemo_joinmajInline(-3, 5) !== 16) throw new \\Exception('joinInline neg');
+if (\\Demo\\majDemo_joinmajInline(0, 5) !== 99) throw new \\Exception('joinInline zero');
+if (\\Demo\\majDemo_joinmajInline(4, 5) !== 22) throw new \\Exception('joinInline pos');
+if (\\Demo\\majDemo_joinmajUncurried(-3, 5) !== 18 || \\Demo\\majDemo_joinmajUncurried(4, 5) !== 24) throw new \\Exception('joinUncurried');
+if (\\Demo\\majDemo_joinmajMany(0, 10) !== 11 || \\Demo\\majDemo_joinmajMany(5, 10) !== 54) throw new \\Exception('joinMany');
+if (\\Demo\\majDemo_joinmajShadow(-2, 10) !== 110 || \\Demo\\majDemo_joinmajShadow(3, 10) !== 13) throw new \\Exception('joinShadow');
 `,
   );
 });

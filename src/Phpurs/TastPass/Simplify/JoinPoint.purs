@@ -7,6 +7,7 @@ module Phpurs.TastPass.Simplify.JoinPoint
 import Prelude
 
 import Control.Monad.State (State, runState)
+import Data.Array as A
 import Data.Array.NonEmpty as NEA
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
@@ -14,13 +15,14 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Simplify.Scope
   ( allUsesAreSaturatedCalls
+  , allUsesAreSaturatedUncurriedCalls
   , countLevel
   , freeLevels
   , freshenBindersM
   , maxLevel
   , traverseNonShadowed
   )
-import Phpurs.TastPass.Simplify.Support (exprSize, peel)
+import Phpurs.TastPass.Simplify.Support (collectFlatApps, exprSize, peel)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
@@ -30,33 +32,61 @@ import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 -- | allocation on function entry and unlocks downstream ADT reuse.
 tryInlineJoinPointLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlineJoinPointLet lvl val body = case peel val of
-  Abs params rhs ->
-    inlineJoin lvl val (NEA.length params) rhs body
-  _ -> Nothing
+  UncurriedAbs params rhs ->
+    inlineJoin lvl val true (A.length params) rhs body
+  _ -> case flattenAbs val of
+    Just { arity, rhs } -> inlineJoin lvl val false arity rhs body
+    Nothing -> Nothing
 
-inlineJoin :: Level -> NeutralExpr -> Int -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-inlineJoin lvl val arity rhs body =
+flattenAbs :: NeutralExpr -> Maybe { arity :: Int, rhs :: NeutralExpr }
+flattenAbs e = case peel e of
+  Abs ps body -> Just (go (NEA.length ps) body)
+  _ -> Nothing
+  where
+  go n b = case peel b of
+    Abs ps' b' -> go (n + NEA.length ps') b'
+    _ -> { arity: n, rhs: b }
+
+inlineJoin
+  :: Level -> NeutralExpr -> Boolean -> Int -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+inlineJoin lvl val isUncurried arity rhs body =
   let
     uses = countLevel lvl body
     valFvs = freeLevels val
+    allSaturated =
+      if isUncurried then allUsesAreSaturatedUncurriedCalls lvl arity valFvs body
+      else allUsesAreSaturatedCalls lvl arity valFvs body
   in
     if uses < 2 || uses > Budget.joinPointMaxUses then Nothing
     else if exprSize rhs > Budget.joinPointMaxNodes then Nothing
-    else if not (allUsesAreSaturatedCalls lvl arity valFvs body) then Nothing
-    else Just (replaceJoinCalls lvl val arity (max (maxLevel val) (maxLevel body) + 1) body)
+    else if not allSaturated then Nothing
+    else Just
+      (replaceJoinCalls lvl val isUncurried arity (max (maxLevel val) (maxLevel body) + 1) body)
 
-replaceJoinCalls :: Level -> NeutralExpr -> Int -> Int -> NeutralExpr -> NeutralExpr
-replaceJoinCalls target replacement arity startBase expr =
-  case runState (rewriteJoin target replacement arity expr) startBase of
+replaceJoinCalls :: Level -> NeutralExpr -> Boolean -> Int -> Int -> NeutralExpr -> NeutralExpr
+replaceJoinCalls target replacement isUncurried arity startBase expr =
+  case runState (rewriteJoin target replacement isUncurried arity expr) startBase of
     Tuple res _ -> res
 
-rewriteJoin :: Level -> NeutralExpr -> Int -> NeutralExpr -> State Int NeutralExpr
-rewriteJoin target replacement arity (NeutralExpr syntax) = case syntax of
-  App fn callArgs
-    | Local _ l <- peel fn
+rewriteJoin :: Level -> NeutralExpr -> Boolean -> Int -> NeutralExpr -> State Int NeutralExpr
+rewriteJoin target replacement isUncurried arity expr@(NeutralExpr syntax) = case syntax of
+  UncurriedApp fn callArgs
+    | isUncurried
+    , Local _ l <- peel fn
     , l == target
-    , NEA.length callArgs >= arity -> do
-        args' <- traverse (rewriteJoin target replacement arity) callArgs
+    , A.length callArgs == arity -> do
+        args' <- traverse (rewriteJoin target replacement isUncurried arity) callArgs
         freshRep <- freshenBindersM replacement
-        pure (NeutralExpr (App freshRep args'))
-  other -> traverseNonShadowed target (rewriteJoin target replacement arity) other
+        pure (NeutralExpr (UncurriedApp freshRep args'))
+  App _ _
+    | not isUncurried
+    , Tuple head callArgs <- collectFlatApps expr
+    , Local _ l <- peel head
+    , l == target
+    , A.length callArgs >= arity -> do
+        args' <- traverse (rewriteJoin target replacement isUncurried arity) callArgs
+        freshRep <- freshenBindersM replacement
+        case NEA.fromArray args' of
+          Just neArgs -> pure (NeutralExpr (App freshRep neArgs))
+          Nothing -> pure expr
+  other -> traverseNonShadowed target (rewriteJoin target replacement isUncurried arity) other

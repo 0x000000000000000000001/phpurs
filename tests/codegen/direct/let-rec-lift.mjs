@@ -6,6 +6,7 @@ import {
   S,
   Just,
   Tuple,
+  v,
   loc,
   lit,
   app,
@@ -97,6 +98,104 @@ test('LetRecLift: local UncurriedAbs LetRec lifts to top-level worker', () => {
     php,
     `
 if (\\Demo\\majDemo_uncurriedmajLift(10) !== 55) throw new \\Exception('uncurriedLift');
+`,
+  );
+});
+
+test('LetRecLift: wide-param worker lifting and branch EffectDefer floating with Effect TCO', () => {
+  // 10 total params (5 captured + 5 own) exceeds legacy 8-param cap and lifts cleanly.
+  const wideLift = new Tuple(
+    'wideLift',
+    abs(
+      [0, 1, 2, 3, 4],
+      new S.LetRec(
+        5,
+        [
+          new Tuple(
+            'step',
+            abs(
+              [6, 7, 8, 9, 10],
+              new S.Branch(
+                [
+                  new S.Pair(
+                    lte(loc(6), lit(0)),
+                    add(
+                      add(add(loc(0), loc(1)), add(loc(2), loc(3))),
+                      add(add(loc(4), loc(7)), add(add(loc(8), loc(9)), loc(10))),
+                    ),
+                  ),
+                ],
+                app(loc(5, 'step'), [
+                  subInt(loc(6), lit(1)),
+                  add(loc(7), lit(1)),
+                  loc(8),
+                  loc(9),
+                  loc(10),
+                ]),
+              ),
+            ),
+          ),
+        ],
+        add(
+          app(loc(5, 'step'), [lit(3), lit(1), lit(2), lit(3), lit(4)]),
+          app(loc(5, 'step'), [lit(1), lit(0), lit(0), lit(0), lit(0)]),
+        ),
+      ),
+    ),
+  );
+
+  // Recursive Effect function whose pure-condition Branch mixes EffectPure,
+  // direct self-effect-tail-call, and EffectDefer (EffectBind ... self-call).
+  const effSkipLoop = new Tuple(
+    'effSkipLoop',
+    abs(
+      [0, 1],
+      new S.Branch(
+        [
+          new S.Pair(lte(loc(0), lit(0)), new S.EffectDefer(new S.EffectPure(loc(1)))),
+          new S.Pair(
+            lt(loc(0), lit(3)),
+            app(v('effSkipLoop'), [subInt(loc(0), lit(1)), add(loc(1), lit(10))]),
+          ),
+        ],
+        new S.EffectDefer(
+          new S.EffectBind(
+            new Just('v'),
+            2,
+            new S.EffectPure(add(loc(1), loc(0))),
+            app(v('effSkipLoop'), [subInt(loc(0), lit(1)), loc(2, 'v')]),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [wideLift] },
+    { recursive: true, bindings: [effSkipLoop] },
+  ]);
+  const wideSec = php.slice(0, php.indexOf('// Demo_effSkipLoop'));
+  const effSec = php.slice(
+    php.indexOf('function majDemo_effmajSkipmajLoop__phpurs_exact'),
+    php.indexOf('function majDemo_effmajSkipmajLoop('),
+  );
+
+  assert.match(wideSec, /___phpurs_lift_.*_step/, '10-param LetRec lifted to module worker');
+  assert.match(effSec, /tco_loop_Demo_effSkipLoop/, 'floated branch EffectDefer uses Effect TCO');
+  assert.doesNotMatch(
+    effSec.slice(effSec.indexOf('tco_loop_Demo_effSkipLoop')),
+    /majDemo_effmajSkipmajLoop__phpurs_exact/,
+    'both self-effect tail arms jump via goto without recursive call',
+  );
+
+  runPhp(
+    php,
+    `
+// wideLift(1,2,3,4,5) = (15 + 4 + 2 + 3 + 4) + (15 + 1) = 44
+if (\\Demo\\majDemo_widemajLift(1, 2, 3, 4, 5) !== 44) throw new \\Exception('wideLift');
+// effSkipLoop(5, 0): 5->+5, 4->+4, 3->+3, 2->+10, 1->+10 = 32
+$eff = \\Demo\\majDemo_effmajSkipmajLoop(5, 0);
+if ($eff() !== 32) throw new \\Exception('effSkipLoop');
 `,
   );
 });

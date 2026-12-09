@@ -267,6 +267,20 @@ const closedPureThaw = stRun(
   ),
 );
 
+// 9. Data.Array.indexImpl null-safe FlaggedMaybe deforestation (including null elements).
+const arrayIndexDeforest = new S.Let(
+  new Just('m'),
+  11,
+  new S.UncurriedApp(qvar('Data.Array', 'indexImpl'), [justVar, nothingVar, a0, a1]),
+  matchMaybe(m, (v) => v, i(-1)),
+);
+const arrayIndexNullSound = new S.Let(
+  new Just('m'),
+  11,
+  new S.UncurriedApp(qvar('Data.Array', 'indexImpl'), [justVar, nothingVar, a0, a1]),
+  matchMaybe(m, () => i(1), i(0)),
+);
+
 const file = translate([])(
   mod([
     fn('unboxedLitPop', [intTy], intTy, unboxedLitPop),
@@ -278,6 +292,8 @@ const file = translate([])(
     fn('escapingClosure', [intTy], arrIntTy, escapingClosure),
     fn('escapingReturn', [intTy], anyTy, escapingReturn),
     fn('closedPureThaw', [intTy], arrIntTy, closedPureThaw),
+    fn('arrayIndexDeforest', [arrIntTy, intTy], intTy, arrayIndexDeforest),
+    fn('arrayIndexNullSound', [arrIntTy, intTy], intTy, arrayIndexNullSound),
   ]),
 );
 
@@ -318,6 +334,17 @@ assert.match(
   'escapingClosure keeps boxed stdClass',
 );
 
+const arrIdxMatch = php.match(
+  /function majDemo_arraymajIndexmajDeforest__phpurs_exact[\s\S]*?\n\}/,
+);
+assert.ok(arrIdxMatch, 'arrayIndexDeforest generated');
+assert.match(arrIdxMatch[0], /\$__ai_ok_/, 'Data.Array.indexImpl deforests to boolean flag');
+assert.doesNotMatch(
+  arrIdxMatch[0],
+  /Data_Maybe_Just/,
+  'Data.Array.indexImpl allocates no Maybe Just',
+);
+
 const harness = `
   $GLOBALS['Data_Unit_unit'] = null;
   $GLOBALS['Data_Array_replicate'] = static function ($n, $v = null) {
@@ -342,6 +369,10 @@ const harness = `
     'escObjVal' => $escObj->value,
     'caf1' => $caf1,
     'caf2' => $caf2,
+    'arrIdxHit' => ($GLOBALS['Demo_arrayIndexDeforest'])([10, 20, 30])(1),
+    'arrIdxNull' => ($GLOBALS['Demo_arrayIndexNullSound'])([null, 20])(0),
+    'arrIdxOob' => ($GLOBALS['Demo_arrayIndexDeforest'])([10, 20])(5),
+    'arrIdxNeg' => ($GLOBALS['Demo_arrayIndexDeforest'])([10, 20])(-1),
   ];
   echo \\json_encode($out);
 `;
@@ -377,6 +408,10 @@ assert.deepEqual(
   [10, 10, 10, 2],
   'second closedPureThaw call must not share mutable STArray CAF',
 );
+assert.equal(out.arrIdxHit, 20);
+assert.equal(out.arrIdxNull, 1, 'Data.Array.indexImpl on null element MUST match Just');
+assert.equal(out.arrIdxOob, -1);
+assert.equal(out.arrIdxNeg, -1);
 
 console.log(
   'st-array-intrinsics: unboxed STArray, FlaggedMaybe (null-safe), COW thaw/freeze and escape fallbacks passed',

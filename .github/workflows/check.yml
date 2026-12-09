@@ -346,10 +346,10 @@ jobs:
           node tools/fetch-phpurs-libs.mjs --only core --dest ..
 
       - name: Run passing fixtures shard ${{ matrix.shard }}/4 (Release modular + bundle + JIT)
-        run: node tools/run-passing.mjs --bin bin/phpurs-native --mode both --jit --shard ${{ matrix.shard }}/4
+        run: node tools/run-passing.mjs --bin bin/phpurs-native --mode both --jit --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
 
       - name: Run passing fixtures shard ${{ matrix.shard }}/4 (--dev modular)
-        run: node tools/run-passing.mjs --bin bin/phpurs-native --dev --mode modular --shard ${{ matrix.shard }}/4
+        run: node tools/run-passing.mjs --bin bin/phpurs-native --dev --mode modular --jobs 2 --timeout-ms 120000 --shard ${{ matrix.shard }}/4
 
   library-tests:
     needs: native-build

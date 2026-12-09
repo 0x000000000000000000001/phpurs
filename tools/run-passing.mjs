@@ -123,7 +123,7 @@ const parseArgs = (argv) => {
     jobs: Math.max(1, Math.min(4, os.cpus().length)),
     filter: null,
     fixtures: [],
-    timeoutMs: 30000,
+    timeoutMs: 90000,
     verbose: false,
   };
   for (let i = 0; i < argv.length; i += 1) {

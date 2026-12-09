@@ -1,4 +1,4 @@
-# B4 — comptage AST complet et limite de réécriture effective
+# B4 : comptage AST complet et limite de réécriture effective
 
 Date : 3 octobre 2026. Deuxième micro-étape B4.
 

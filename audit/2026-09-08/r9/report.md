@@ -1,4 +1,4 @@
-# R9 — Inlining terminal intégré
+# R9 : Inlining terminal intégré
 
 Le backend régénère désormais un PHP qui supprime les deux appels terminaux de `ins` à `balance`, sans traitement spécifique à RBTree. Les 14 résultats restent exacts. Le total passe de **399,670–409,605 ms à 355,170–358,711 ms** dans une comparaison contrôlée, soit **11,1–12,4 % de temps en moins**. RBTree passe de **285,328–292,116 ms à 239,411–240,267 ms** (16,1–17,8 % de moins).
 

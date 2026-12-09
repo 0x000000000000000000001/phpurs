@@ -84,7 +84,7 @@ from a standalone native binary with zero Node.js and zero `purs`.
     (`map`/`filter`/`foldl`/`foldr`/`zipWith`/`unzip`/`mapMaybe`/`any`/`all`).
   - Zero-cost `public const TAG` ADT representation, unboxed typed PHP loops,
     nullable constructors, record-update fusion, fast-path string/regex/array/
-    `ST`/`Lazy`/`Object`/`Ord`/`Traversable` lowering — reaching **192.99 ms**
+    `ST`/`Lazy`/`Object`/`Ord`/`Traversable` lowering, reaching **192.99 ms**
     (`0.77×` /JS, `0.91×` G/JS, `8.27×` /C, **1.68×** faster than hand-written
     imperative PHP).
 - **Documentation, examples & governance:**

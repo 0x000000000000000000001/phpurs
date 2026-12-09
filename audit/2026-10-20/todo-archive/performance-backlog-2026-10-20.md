@@ -1,4 +1,4 @@
-# PHPurs — performances et petites étapes
+# PHPurs : performances et petites étapes
 
 Audit du 8 septembre 2026. Ce fichier est le nouveau backlog de performance ; aucun ancien todo.md n'était présent dans ce dépôt. Les pistes viennent de la lecture du générateur, de PBO et du PHP produit. Le [profil RBTree](audit/2026-09-08/rbtree/report.md) identifie le premier coût ; [R0 est maintenant intégré et mesuré](audit/2026-09-08/r0/report.md). Le [profil LazyEvaluation](audit/2026-09-08/lazy/report.md) est terminé : les captures des closures dominent ; le prototype d'objets invocables a été retiré à cause du contrat FFI actuel (R8). [R9 est intégré et mesuré](audit/2026-09-08/r9/report.md) : total 355–359 ms après régénération, contre 400–410 ms avec la passe désactivée. [R8 est également intégré](audit/2026-09-08/r8-integrated/report.md) : Lazy ~50 ms et total régénéré 328–332 ms.
 
@@ -65,7 +65,7 @@ Les chronos actuels sont déjà pris dans l'exécution de Bench.purs : ils convi
 
 Une petite étape = un changement révisable, une régression ciblée, une mesure avant/après. Ne pas cumuler plusieurs optimisations avant de mesurer. Aucun changement de charge ou de résultat attendu pour faire baisser un temps.
 
-## M0 — P2 — Enrichir le protocole de mesure existant
+## M0 (P2): Enrichir le protocole de mesure existant
 
 Constat : Bench.php utilise microtime(true), appelé à l'intérieur du protocole de Bench.purs, qui conserve le minimum de dix passages. Ce chrono exclut bien le build et Composer, même si bin/php/run orchestre aussi ces phases. PBO contient des directives Test.Polymorphism.*, Test.RBTree.* et Test.LazyEvaluation.* dans Directives/Defaults.purs, lignes 40–60. Le nom « 10M Type Class Dict Lookups » ne garantit donc pas que dix millions de dispatchs survivent à l'optimisation.
 
@@ -81,7 +81,7 @@ Constat : Bench.php utilise microtime(true), appelé à l'intérieur du protocol
 
 Validation : les 14 résultats restent identiques. Rapporter démarrage froid, exécution chaude et compilation dans des colonnes séparées. Utiliser un profiler avec JIT désactivé pour localiser les coûts, puis remesurer sans instrumentation avec les paramètres de production.
 
-## M1 — P0 — Verrouiller les contrats avant de supprimer des coûts
+## M1 (P0): Verrouiller les contrats avant de supprimer des coûts
 
 Constat : les primitives `PrimEffect` (ST/Effect new/read/write) sont désormais traduites vers les helpers runtime `phpurs_ref_new/read/write` ; la traduction, les captures et l'exécution sont couvertes par les tests de la plage 0→E et par `tests/codegen/references.mjs`. `GenNativeForeign` signale désormais une FFI absente à sa demande, avec le module et l'export, au lieu de renvoyer un objet invocable factice. Le runner exclut notamment une frontière Int32 et un cas d'initialisation cyclique : son succès n'est pas une preuve complète de compatibilité.
 
@@ -97,7 +97,7 @@ Constat : les primitives `PrimEffect` (ST/Effect new/read/write) sont désormais
 
 Terminé quand : un scénario incorrect échoue explicitement ; chaque scénario supporté produit la valeur attendue et le nombre attendu d'effets. Les zones encore non supportées restent identifiées, sans être comptées comme gains de performance.
 
-## R0 — P1 — Réutiliser les variables des branches exclusives
+## R0 (P1): Réutiliser les variables des branches exclusives
 
 **Première optimisation livrée dans le checkout, sans commit.** RBTree : 693,896 ms avant, 287,723–296,565 ms après (environ 57–59 % de temps en moins). Somme des 14 tests : 816,808 ms avant, 407,670–417,580 ms après (environ 49–50 % de moins). Le README historique donne 269,606 ms pour RBTree et 381,61 ms au total : cette étape revient près de ces références, sans les dépasser. Journaux, état JIT et limites dans le [bilan R0](audit/2026-09-08/r0/report.md).
 
@@ -118,7 +118,7 @@ Première implémentation limitée : bindings anonymes en position terminale, ho
 
 Terminé quand : le gain subsiste après régénération par PHPurs, les captures/portées restent correctes et aucun traitement spécial de Test.RBTree n'est ajouté au compilateur.
 
-## R1 — P1 — Appeler un corps natif à arité exacte
+## R1 (P1): Appeler un corps natif à arité exacte
 
 Constat : Printer.purs, lignes 62–89, ajoute func_num_args, fallback de currying et gestion de surapplication à chaque fonction native. Les appels connus sont déjà directs, lignes 151–179, mais ciblent encore cette enveloppe.
 
@@ -130,7 +130,7 @@ Constat : Printer.purs, lignes 62–89, ajoute func_num_args, fallback de curryi
 
 Mesure : Fib et Ackermann, puis petit microbenchmark d'appels ; vérifier aussi Polymorphism dans les deux profils M0. Compter les enveloppes contournées et les octets ajoutés avant de généraliser. Résultat : 47 corps dans 22 modules, +7 446 octets ; Fib 1,527 → 1,120 µs, Ackermann 48,523 → 44,942 µs. Le total, RBTree, Church et Lazy ne sont pas attribués à cette passe. Voir le [bilan](audit/2026-10-19/exact-arity/report.md).
 
-## R2 — P1 — Préserver les fonctions explicitement uncurried
+## R2 (P1): Préserver les fonctions explicitement uncurried
 
 Constat : CodeGen.purs, lignes 329–365, ramène Abs, UncurriedAbs et UncurriedEffectAbs au même PhpFunction. Printer.purs, lignes 95–131, recrée alors une IIFE et une closure avec protocole de currying pour plusieurs arguments.
 
@@ -144,7 +144,7 @@ Constat : CodeGen.purs, lignes 329–365, ramène Abs, UncurriedAbs et Uncurried
 
 Mesure : callbacks de Church, ArrayOps et StateMonad ; ajouter un cas EffectFn. Critère : moins de closures intermédiaires sans modifier le comportement des appels partiels. L'inventaire montre que ces charges ne contiennent pas les formes visées ; ne pas implémenter R2 sans une nouvelle cible mesurée.
 
-## R3 — P1 — Éliminer les enveloppes Effect avec une information explicite
+## R3 (P1): Éliminer les enveloppes Effect avec une information explicite
 
 Constat : CodeGen.purs, lignes 143–150 et 487–519, construit les actions et leurs binds ; executeIfOpaque, lignes 908–911, peut appeler phpurs_execute_effect sur une valeur pure. Le helper dans Printer.purs, lignes 389–395, invoque toute valeur is_callable.
 
@@ -158,7 +158,7 @@ Inventaire du 20 octobre 2026 : **157 appels** au helper dans 22 modules, concen
 
 Mesure : benchmark dédié de chaînes Effect/bind/Ref et nombre de closures produites. StateMonad est une monade pure personnalisée : il ne suffit pas pour valider ce chantier.
 
-## R4 — P1 — Réduire les copies de paramètres dans les boucles TCO
+## R4 (P1): Réduire les copies de paramètres dans les boucles TCO
 
 Constat : CodeGen.purs, lignes 270–273 et 306–309, copie arguments → temporaires → variables de boucle ; lignes 777–778, la boucle recopie vers les paramètres. Les transformations TCO locales et globales sont limitées à un groupe d'une fonction.
 
@@ -175,7 +175,7 @@ Mesure : TCO puis ListOps/Records ; ajouter un vrai cas mutuellement récursif. 
 
 **R4 clôturé pour l’optimisation** : les registres directs sont intégrés, les tests de permutation/dépendances/closure passent et le détour de branche a été mesuré puis refusé. Les cases restantes (affectations identiques générales, dispatcher mutuel) ne sont pas prioritaires après le profil RBTree.
 
-## R5 — P2 — Réduire les clones de records avec des preuves locales
+## R5 (P2): Réduire les clones de records avec des preuves locales
 
 Constat : chaque Update clone son objet dans CodeGen.purs, lignes 566–580. Test.Records met à jour trois niveaux et produit trois clones par itération.
 
@@ -188,7 +188,7 @@ Constat : chaque Update clone son objet dans CodeGen.purs, lignes 566–580. Tes
 
 Mesure : Records, allocations et mémoire ; régressions d'updates imbriqués et d'alias. Conserver le clone comme chemin de repli sûr.
 
-## R6 — P2 — Réutiliser les constructeurs sans champ
+## R6 (P2): Réutiliser les constructeurs sans champ
 
 Constat : CtorSaturated fait toujours new dans CodeGen.purs, lignes 582–599. CtorDef utilise déjà un singleton, lignes 601–610, mais sa clé ne contient que le nom du constructeur et peut entrer en collision entre modules.
 
@@ -199,7 +199,7 @@ Constat : CtorSaturated fait toujours new dans CodeGen.purs, lignes 582–599. C
 
 Mesure : ListOps/RBTree/AstTree et microbenchmark opaque de constructeurs nullaires. Ne pas extrapoler aux constructeurs à champs, qui peuvent dominer les allocations. La correction de clé est intégrée ; elle ne revendique aucun gain runtime.
 
-## R7 — P2 — Réduire le PHP émis et le coût de démarrage
+## R7 (P2): Réduire le PHP émis et le coût de démarrage
 
 Constat : Printer.purs, lignes 319–411, répète les helpers et treize classes génériques par namespace. Main.purs ne filtre la reachability qu'au moment des requires de main.mod.php ; le bundle a déjà accumulé tous les modules.
 
@@ -212,7 +212,7 @@ Constat : Printer.purs, lignes 319–411, répète les helpers et treize classes
 
 Mesure : nombre de modules/bindings, octets PHP, mémoire et démarrage d'un petit programme avec OPcache désactivé puis activé. Séparer ces gains des boucles chaudes des 14 benchmarks.
 
-## R8 — P1 — Compacter les captures avec un contrat FFI préservé
+## R8 (P1): Compacter les captures avec un contrat FFI préservé
 
 **Première optimisation générique intégrée et mesurée.** Le [bilan R8 intégré](audit/2026-09-08/r8-integrated/report.md) donne LazyEvaluation **49,540–49,886 ms** contre **104,907–105,704 ms** dans les contrôles complets ; total **327,679–331,761 ms** contre **372,677–399,379 ms**, avec variation de RBTree identique par empreinte. bin/php/run -c passe et le PHP actif correspond à la variante mesurée.
 
@@ -234,7 +234,7 @@ Le prototype générique (fonctions locales à un argument, captures par valeur)
 
 Terminé quand : la reconnaissance des fonctions et leur exécution restent correctes à la frontière FFI, et un gain important subsiste après régénération complète. Les types TAST rendent les frontières analysables ; ils ne changent pas à eux seuls la représentation reconnue par le runtime PHP existant.
 
-## R9 — P1 — Réduire les appels terminaux entre fonctions connues
+## R9 (P1): Réduire les appels terminaux entre fonctions connues
 
 **Première passe générique intégrée et mesurée.** Le [bilan R9](audit/2026-09-08/r9/report.md) compare le PHP entièrement régénéré avec la passe activée/désactivée, dans les deux ordres : **355,170–358,711 ms au total contre 399,670–409,605 ms** (11,1–12,4 % de temps en moins). RBTree : **239,411–240,267 ms contre 285,328–292,116 ms**. La référence historique du README est 381,61 ms au total et 269,606 ms pour RBTree.
 
@@ -249,7 +249,7 @@ La passe structure les jonctions en retours, compacte les copies simples et ins�
 
 Cette première étape R9 est terminée dans le checkout, sans commit de cette étape. L'extension aux cibles typées/non feuilles ou aux appels non terminaux reste hors du périmètre validé. Le TAST v3 conserve types, instanciations et layouts ; cette passe agit sur le flot de contrôle du PHP AST sans nouvelle représentation FFI. Réduire fortement les allocations d'arbres persistants demanderait une preuve distincte d'absence d'alias. R8 est désormais intégré pour le trajet fonctionnel interne prouvé ; le total régénéré est de 328–332 ms dans ses contrôles.
 
-## R10 — P1 — Représentation scalaire des ADT internes
+## R10 (P1): Représentation scalaire des ADT internes
 
 **Extension nullable intégrée.** La preuve de région fermée accepte aussi les layouts monomorphes à un constructeur vide et un constructeur avec champs, même sans enum. Les noms privés prouvés guident `NullableConstructors` dans l'AST PHP : allocation vide vers null, tests vers `=== null`/`!== null`, constructeur avec champs toujours objet. Un dépassement de budget conserve la représentation objet pour tout le module. Après `bin/php/run -c`, les paires donnent total 165,547–167,945 ms contre 196,398–198,500 ms, RBTree 146,033–148,072 ms contre 176,845–179,300 ms et pic mémoire 26 contre 34 MiB. Voir le [bilan intégré](audit/2026-09-09/r10-null-integrated/report.md).
 
@@ -272,9 +272,9 @@ Le TAST décrit explicitement `Color = R | B` et `Tree = E | T Color Tree Int Tr
 - [x] **Suite R10, prototype nullable après R11.** Layout TAST monomorphe `Tree = E | T Color Tree Int Tree` vérifié dans la région privée existante. Sur copies : `E = null` seul donne RBTree 159–160 ms contre 176–178 ms en isolé ; ajouter les tests `T !== null` donne 140–144 ms. Dans la suite complète : RBTree 138–140 ms, total 157–159 ms contre 190–193 ms, pic mémoire 26 contre 34 MiB. Les 200 001 allocations de E disparaissent ; 2 583 932 T et 2 283 976 appels à ins restent. Les 14 résultats, 1 285 insertions, 1 290 paires d'anciennes racines, invariants rouge/noir et sérialisations publiques passent. Voir le [bilan](audit/2026-09-09/r10-null/report.md). Aucun changement du générateur ni des 301 modules actifs.
 - [x] **Intégrer la représentation nullable privée.** `EnumRegions` vérifie layouts et usages dans le TAST ; `NullableConstructors` abaisse leurs seuls noms privés dans l'AST PHP. Constructeurs avec champs conservés, y compris pour deux domaines nullable imbriqués ; cas ambigus/inconnus et sorties publiques refusés, budgets atomiques par module. Sept suites AST, quinze fixtures PHP/JS, invariants rouge/noir, 1 285 insertions et 1 290 paires d'anciennes racines passent. `bin/php/run -c` réussit ; désactiver la nouvelle transformation retrouve les 302 fichiers PHP précédents. Seul RBTree change, et son préfixe public reste identique. Les 200 001 E disparaissent ; les nœuds T et appels récursifs restent en même nombre. Total mesuré : 15,39–15,71 % de moins, chiffres distincts du prototype.
 
-## R11 — P1 — Fusion des chaînes de thunks immédiatement forcées
+## R11 (P1): Fusion des chaînes de thunks immédiatement forcées
 
-La couverture initiale décrite ici est élargie par [R14](#r14--p1--profondeur-dynamique-des-thunks) aux profondeurs locales dynamiques, avec garde et repli, puis aux seeds lisant une capture locale `Int` déjà évaluée.
+La couverture initiale décrite ici est élargie par [R14](#r14-p1-profondeur-dynamique-des-thunks) aux profondeurs locales dynamiques, avec garde et repli, puis aux seeds lisant une capture locale `Int` déjà évaluée.
 
 **Intégré et mesuré après `bin/php/run -c`.** Lazy passe de 46,672–47,147 à 0,783–0,828 ms dans les 14 benchmarks ; le total de 238,733–243,727 à 196,111–200,029 ms, soit 17,85–17,93 % de moins dans les paires contemporaines. La baseline du README principal reste 237,07 ms / 44,911 ms ; le natif optimisé historique donne 200,45 ms / 0,368 ms. Voir le [bilan de l'intégration](audit/2026-09-09/r11-integrated/report.md). Le [prototype manuel](audit/2026-09-09/lazy-fusion/report.md), à 0,347–0,372 ms, reste une mesure distincte : l'intégration réutilise les boucles TCO génériques.
 
@@ -285,7 +285,7 @@ La couverture initiale décrite ici est élargie par [R14](#r14--p1--profondeur-
 - [x] **Passe AST générique bornée.** `ThunkFusion.purs` prouve la signature aplatie, deux binders réels, le décompte vers zéro et un pas uniforme `+`, `-` ou `*` par littéral. Le site doit être immédiatement consommé, de profondeur littérale non négative, avec seed `Unit -> Int` au corps littéral et Unit canonique. Les formes non prouvées gardent leur AST ; les workers privés réutilisent TCO, sans `$GLOBALS` public. Le constructeur public reste identique.
 - [x] Rejouer les contre-exemples et R8/R9/R10, régénérer avec `bin/php/run -c`, puis comparer à passe désactivée. Six suites AST, 14 fixtures PHP/JS et 14 résultats par run passent ; 48 comparaisons numériques plus les observations de pile, débordement, captures et exceptions. Un seul des 301 modules PHP change. Le comptage intégré confirme zéro objet/appel intermédiaire et zéro appel au seed littéral, toujours un million d'additions.
 
-## R12 — P1 — Supprimer les copies internes après inlining
+## R12 (P1): Supprimer les copies internes après inlining
 
 **Intégré et mesuré** : [bilan, scripts et contrôles](audit/2026-09-09/copy-cleanup/report.md). La passe `CopyCleanup` reçoit les fonctions et constructeurs des régions fermées prouvées dans le TAST, après inlining et abaissement nullable. Les signatures publiques, allocations et frontières FFI sont préservées.
 
@@ -299,7 +299,7 @@ La couverture initiale décrite ici est élargie par [R14](#r14--p1--profondeur-
 
 Seul RBTree change parmi 301 modules. `ins` passe de 36 à 9 variables locales ; les 2 283 976 appels et 2 583 932 nœuds restent identiques. La référence officielle du README reste 158,97 ms au total et 140,005 ms pour RBTree ; le natif historique est à 123,096 ms, sans nouvelle mesure native dans cette série. Les résultats nouveaux sont consignés ici et dans l'audit, sans réécrire le tableau partagé entre worktrees.
 
-## R13 — P1 — Réutiliser les applications partielles des chaînes internes
+## R13 (P1): Réutiliser les applications partielles des chaînes internes
 
 **Intégré et mesuré** : [bilan et contrôles](audit/2026-09-09/partial-bindings/report.md). `PartialBindings` prouve les producteurs et leur consommation scalaire sur le TAST, puis transforme uniquement une copie interne du successeur : `\f -> \x -> f (n f x)` devient `\f -> let bound = n f in \x -> f (bound x)`.
 
@@ -314,7 +314,7 @@ Seul RBTree change parmi 301 modules. `ins` passe de 36 à 9 variables locales ;
 
 Référence officielle actuelle : README principal, Church 8,794 ms, RBTree 107,566 ms, total 126,41 ms ; natif Church 0,105 ms avec une boucle différente. Les nouveaux résultats restent ici ; aucun README de benchmark n'est réécrit.
 
-## R14 — P1 — Profondeur dynamique des thunks
+## R14 (P1): Profondeur dynamique des thunks
 
 **Première intégration mesurée après `bin/php/run -c`.** Le garde privé teste une fois `depth >= 0`, puis appelle le worker arithmétique existant. Une profondeur négative appelle le constructeur public original. Cette première version ajoute les profondeurs locales typées `Int` avec seeds littéraux ; voir le [bilan initial](audit/2026-09-09/dynamic-thunks/report.md). L'[extension du 5 octobre](audit/2026-10-05/scalar-seeds/report.md) accepte aussi un seed qui lit seulement un local `Int` déjà évalué et disponible dans sa portée.
 
@@ -332,7 +332,7 @@ Référence officielle actuelle : README principal, Church 8,794 ms, RBTree 107,
 - [x] **Spécialiser les callbacks connus des folds TAST.** `CallbackSpecialization` prouve le corps polymorphe, le layout récursif, la chaîne de lambdas et l'arité native effective, avec alpha-renommage des variables de type. Copies privées bornées pour callbacks arithmétiques natifs et seed littéral `Int` ; contrat FFI de `intAdd`/`intMul` lié aux octets capturés, appels saturés conservant le contrôle de retour PHP. 53 refus, appels imbriqués, frontières publiques/FFI, débordements et cache mixte/invalidation vérifiés. Build sans warning, 85 contrôles codegen, sept fixtures PHP/JS et 14 valeurs après `bin/php/run -c` passent. ListOps isolé : 146–148 → 65,8–66,2 µs (−55,18 %, ×2,23) ; 450 closures partielles → 0, mêmes 450 additions et collections. Gain direct dans la suite ~0,079 ms ; seul ListOps change sur 307 PHP régénérés. Voir le [bilan intégré](audit/2026-10-06/callback-specialization/report.md).
 - [x] **Étendre aux parcours FFI d'Array.** `ForeignTraversals` lie les contrats de `foldlArray` et `filterImpl` aux signatures et aux octets PHP capturés ; `ArrayCallbacks` génère des copies privées bornées, conservant les enveloppes natives, l'ordre des visites, les tableaux produits et les replis pour entrées atypiques. Build sans warning, 86 contrôles codegen (34 refus Array), quatre fixtures PHP/JS, bundle, cache froid/chaud/mixte/invalidation et 14 valeurs après `bin/php/run -c` passent. ArrayOps isolé : 98–100 → 13,7–13,8 µs (−86,14 %, ×7,22), dont fold seul 17,7 µs et filtre seul 95,1 µs. 450 closures partielles et 900 appels prédicat supprimés, toujours 450 additions et 900 tests ; gain direct suite ~0,085 ms. Quatre fichiers changent sur 307, dont trois workloads auxiliaires contrôlés ; le TypeError Number.floor préexistant est documenté et comparé au témoin. Voir le [bilan intégré](audit/2026-10-06/array-callbacks/report.md).
 
-## R15 — P1 — Détecter une région scalaire sans annotation `Typed`
+## R15 (P1): Détecter une région scalaire sans annotation `Typed`
 
 **Intégré et mesuré après `bin/php/run -c`.** Le banc numérique canonique écrit `act = pure (depth (buildTree dummy E))` ; PBO ne conserve pas d'annotation `Typed Int` sur cet appel en position nue, contrairement à l'ancien banc à `show`. La détection exigeait `Typed ty inner` avec `ty` scalaire : `Test.RBTree` ne sélectionnait plus aucune région et le total canonique restait proche de 262 ms alors que le worktree mesurait ~127 ms avec l'ancien programme.
 
@@ -345,7 +345,7 @@ Référence officielle actuelle : README principal, Church 8,794 ms, RBTree 107,
 
 Validation : 14 résultats par processus, médiane par ligne sur trois processus, total = somme des médianes. Le coût de compilation reste borné par les mêmes budgets et refus. Voir [le bilan de campagne](../../altbak.pub/docs/benchmark-results/2026-09-24-php-enum-regions.md).
 
-## R16 — P1 — Supprimer le tag des constructeurs privés
+## R16 (P1): Supprimer le tag des constructeurs privés
 
 **Intégré au générateur, mesuré et republié : la colonne compilée du README passe à 116,59 ms, les colonnes FFI sont conservées.** Les constructeurs privés d'`EnumRegions` portaient un `$tag` que le code généré ne lit jamais : les correspondances passent par `instanceof` (`translateOperator1 (OpIsTag ...)`), les énumérations prouvées sont des entiers et les frontières FFI/publiques restent exclues. Le `$tag` est conservé sur les classes publiques.
 
@@ -359,7 +359,7 @@ Validation : 14 résultats par processus, médiane par ligne sur trois processus
 
 Validation : quatorze résultats dans les deux variantes, aucun accès `tag` généré, préfixe public inchangé, coût de compilation inchangé. Voir [le bilan](audit/2026-09-24/private-tag/report.md) et [la note de campagne](../../altbak.pub/docs/benchmark-results/2026-09-24-php-private-tag.md).
 
-## B1 — P1 build — Réutiliser une compilation PHP inchangée
+## B1 (P1 build): Réutiliser une compilation PHP inchangée
 
 Constat actuel : la CLI packagée active le cache de modules par défaut dans `<output>/.phpurs-cache/v1` ; `--no-cache` fournit le chemin de compilation complet. `BuildInputs` hache/décode les mêmes octets CoreFn et capture les FFI avant lookup. Le bundle fournit l'identité du code réellement chargé. Les hits restaurent l'état PBO et les refs/sorties via la publication commune ; les plans incomplets/ambigus reviennent à la compilation ordinaire. Le manifeste de sorties suit aussi les hits et permet de retirer les anciens PHP/entrypoints identiques après suppression de module ou changement de main, en respectant les familles d'émission désactivées. B1 est validé jusqu'aux changements de graphe et de main.
 
@@ -372,7 +372,7 @@ Constat actuel : la CLI packagée active le cache de modules par défaut dans `<
 
 Mesure : temps de build, nombre de modules retraités et RSS. Aucun gain runtime attendu de ce cache seul.
 
-## B2 — P2 build — Borner un cache mémoire PBO utile au frontend PHP
+## B2 (P2 build): Borner un cache mémoire PBO utile au frontend PHP
 
 Constat actualisé : le builder PBO appelle déjà `trimPurmetaCache` après chaque publication. `Cache.js` conserve une LRU de modules décodés avec un budget par défaut de 64 Mio calculé sur leurs tailles sérialisées, configurable dans PHPurs via `--purmeta-cache-mib N` et élagué entre modules ; ce budget ne borne pas directement le heap/RSS et peut être dépassé pendant un module. `beginPurmetaBuild` réinitialise RAM et appartenance au build courant. Le clear explicite reste disponible. La première étape B2 instrumente cette politique existante via `--profile-purmeta` ; `--no-cache` permet d'observer l'optimisation complète plutôt que les seuls états restaurés par PHPurs.
 
@@ -383,7 +383,7 @@ Constat actualisé : le builder PBO appelle déjà `trimPurmetaCache` après cha
 
 Mesure : compilation uniquement, PHP et résultats inchangés. Travailler dans purescript-backend-optimizer-phpurs et conserver un repli vers la politique actuelle.
 
-## B3 — P2 build — Éviter les scans et sorties inutiles
+## B3 (P2 build): Éviter les scans et sorties inutiles
 
 Constat actuel : `Phpurs.PackagePaths` prépare une fois par build les racines partagées par la recherche FFI et Composer ; les chemins candidats FFI sont dédupliqués. `--bundle-only` permet désormais une émission limitée aux bundles et au manifeste Composer. Le cleanup du 1er octobre a supprimé la relecture des CoreFn par Composer, rendu les destinations cohérentes avec `--output` et court-circuité les recherches FFI pour les modules sans déclaration foreign.
 
@@ -395,7 +395,7 @@ Constat actuel : `Phpurs.PackagePaths` prépare une fois par build les racines p
 
 Mesure : nombre de stat/read/write, temps FFI/Composer/printing et octets écrits ; tester source FFI locale, --ffi, dépendances et dossier de sortie non standard.
 
-## B4 — P3 build — Profiler puis réduire les allocations du compilateur
+## B4 (P3 build): Profiler puis réduire les allocations du compilateur
 
 Constat initial : Main.purs imposait rewriteLimit = 10000 malgré une option CLI existante ; le compteur « Total AST Nodes » omettait plusieurs formes. Le compteur, la limite effective, l'accumulation de translateValues et les revisites freeVars sont corrigés ci-dessous. D'autres concaténations subsistent dans CodeGen, flattenApp et flattenPhpCalls.
 

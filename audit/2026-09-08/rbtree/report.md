@@ -1,4 +1,4 @@
-# Profil RBTree — 8 septembre 2026
+# Profil RBTree (8 septembre 2026)
 
 **Premier chantier : réduire les variables locales générées dans les branches exclusives de `balance`.** Une variante qui ne change que leurs noms passe de **644,6–677,4 ms à 282,6–283,5 ms**, soit environ **56–58 % de temps en moins**. Ce potentiel est mesuré sur une copie diagnostique du PHP ; il reste à implémenter et valider la transformation générique dans PHPurs.
 

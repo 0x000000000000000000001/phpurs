@@ -34,13 +34,13 @@ directories.
 
 ## Shared fixtures and conventions
 
-- `fixtures/cli.mjs` — `temporaryRoot`, `runPhp`, `snapshotFiles`, and
+- `fixtures/cli.mjs`: `temporaryRoot`, `runPhp`, `snapshotFiles`, and
   `snapshotText` for CLI and file-emission tests.
-- `fixtures/cache-inputs.mjs` — minimal typed CoreFn builders (`corefn`,
+- `fixtures/cache-inputs.mjs`: minimal typed CoreFn builders (`corefn`,
   `writeFixture`) for module-cache and CLI driver tests.
-- `fixtures/runtime.mjs` — `withRuntime` and `moduleBlock` to wrap printed
+- `fixtures/runtime.mjs`: `withRuntime` and `moduleBlock` to wrap printed
   modules with the shared global runtime outside a full output directory.
-- `fixtures/tast-builders.mjs` — shared TAST/CoreFn syntax builders (`v`, `loc`,
+- `fixtures/tast-builders.mjs`: shared TAST/CoreFn syntax builders (`v`, `loc`,
   `lit`, `app`, `abs`, `ctor`, `productCtor`, `prop`, `isTag`, primitive
   operators), `makeModule` / `render`, standard library ADT and `CodeUnits`
   stubs (`stdAdtStubs`, `orderingStub`, `codeUnitsStub`), and PHP execution
@@ -61,13 +61,13 @@ by `npm run format:check`.
 
 ## Properties, coverage, and smoke tests
 
-- `direct/properties.mjs` — five `fast-check` suites covering
+- `direct/properties.mjs`: five `fast-check` suites covering
   `children`/`mapChildren` identity, free-variable monotonicity, rename
   composition, cache-key determinism/sensitivity, and printer invariants (no
   error markers, balanced delimiters).
-- `npm run test:coverage` — runs `c8` over `output/Phpurs.*` with text and JSON
+- `npm run test:coverage`: runs `c8` over `output/Phpurs.*` with text and JSON
   summaries (non-blocking in CI; 70% statement target on core modules).
-- `npm run test:tast-smoke` — compiles and executes a smoke fixture against the
+- `npm run test:tast-smoke`: compiles and executes a smoke fixture against the
   TAST fork and sibling `phpurs-*` packages, skipping cleanly when absent.
 
 ## Pass and lowering contracts

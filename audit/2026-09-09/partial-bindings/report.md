@@ -1,4 +1,4 @@
-# R13 — réutiliser les applications partielles internes
+# R13 : réutiliser les applications partielles internes
 
 La passe `Phpurs.PartialBindings` est intégrée au générateur, avant la fusion des thunks et les régions ADT. Sur le point d'entrée normal de la suite, Church passe de **9,011–9,170 ms à 2,088–2,170 ms**, soit **75,9–77,2 % de moins**. Le total passe de **130,428–132,246 ms à 126,069–127,121 ms**, soit **2,54–4,67 % de moins** dans les deux paires de processus.
 

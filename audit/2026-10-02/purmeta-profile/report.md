@@ -1,4 +1,4 @@
-# B2 — Mesurer le cache mémoire PBO existant
+# B2 : Mesurer le cache mémoire PBO existant
 
 Base PHPurs : `a7b414aff7578a779446b61df9fb7fe6c0a2ef14`. Base PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`. Le bundle instrumenté porte la SHA-256 `5a177451d97eef432fb87ef87503fb7aa768ba1a37368f0f9e50263f2c3498ec`.
 
@@ -48,15 +48,15 @@ Les trois répétitions ont exactement les mêmes compteurs logiques, confirmés
 | Hits RAM | **53 167** |
 | Misses RAM = lectures/désérialisations disque réussies | **717** |
 | Taux de hit, hors rejets d'appartenance | **98,67 %** |
-| Octets lus | **84 025 923 — 80,13 Mio** |
+| Octets lus | **84 025 923 (80,13 Mio)** |
 | Sérialisations/écritures | 2 684 |
-| Octets écrits | **179 596 288 — 171,28 Mio** |
+| Octets écrits | **179 596 288 (171,28 Mio)** |
 | Fichiers absents / erreurs | 0 / 0 |
 | Trims / clears explicites | 2 684 / 0 |
 | Évictions LRU | 2 443 |
-| Pic de taille sérialisée retenue, pendant un module | **88 156 228 octets — 84,07 Mio** |
-| Maximum juste après un trim | 67 108 740 octets — moins de 64 Mio |
-| Taille retenue à la fin | 66 240 929 octets — 63,17 Mio, 958 modules |
+| Pic de taille sérialisée retenue, pendant un module | **88 156 228 octets (84,07 Mio)** |
+| Maximum juste après un trim | 67 108 740 octets (moins de 64 Mio) |
+| Taille retenue à la fin | 66 240 929 octets (63,17 Mio, 958 modules) |
 
 Le budget concerne une estimation sérialisée du contenu retenu, pas la mémoire totale du compilateur. Le dépassement observé pendant un module est conforme à la politique d'élagage aux frontières. Les entrées relues peuvent être évincées à nouveau : le compteur d'évictions décrit des événements, pas des noms de modules uniques.
 

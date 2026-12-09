@@ -3,17 +3,17 @@
 `Phpurs.CodeGen` lowers PBO's TCO-analyzed `TcoExpr` trees into `PhpDecl` and
 `PhpExpr` nodes. Lowering is split across four focused groups:
 
-- **`Phpurs.CodeGen.Expr.*`** — core syntax translation (`Terms`, `Statements`,
+- **`Phpurs.CodeGen.Expr.*`**: core syntax translation (`Terms`, `Statements`,
   `Prims`, `LetRec`, `Update`, `Support`) plus allocation-eliminating
   deforestations (`MaybeDeforest`, `UnconsDeforest`).
-- **`Phpurs.CodeGen.Intrinsics.*`** — direct PHP lowering for standard-library
+- **`Phpurs.CodeGen.Intrinsics.*`**: direct PHP lowering for standard-library
   primitives (`Primitives`, `Uncurried`, `Strings`, `CodeUnits`, `RecordLazy`,
   `STArray`, `STArrayEscape`, `STArrayOps`, `Common`).
-- **`Phpurs.CodeGen.Loops.*`** — allocation-free PHP loops for pure arrays/lists
+- **`Phpurs.CodeGen.Loops.*`**: allocation-free PHP loops for pure arrays/lists
   (`ArrayLoops.*`), pure `MonadRec` (`PureLoops.*`), and `Effect`/`ST` loops
   and exception handlers (`EffectLoops.*`, `Common`).
-- **`Phpurs.CodeGen.{Bindings,Context,Declarations,Effects,Operators,Tco,Types}`**
-  — binding-group ordering, lexical/tail/effect context, constructor classes,
+- **`Phpurs.CodeGen.{Bindings,Context,Declarations,Effects,Operators,Tco,Types}`**:
+  binding-group ordering, lexical/tail/effect context, constructor classes,
   Effect-TCO, PHP operators, and signature extraction.
 
 ## Expression translation contracts
@@ -47,7 +47,7 @@ statements (see `operand-accumulator.mjs` and the
 `Phpurs.PhpAst.FreeVars.freeVars` shares PBO's `freeVarsWith` scope rules and
 memoizes each visited immutable `TcoExpr` node (using a weak-key table on Node.js
 and a pointer-keyed cache on Go). Cached values hold **original local-ID strings**
-only—renaming via `boundVars` and reference capture via `recursiveVars` happen on
+only; renaming via `boundVars` and reference capture via `recursiveVars` happen on
 every use, so shared subtrees translate safely across different lexical and
 effect contexts. Passes and rewrites must never mutate an analyzed `TcoExpr`.
 See `free-vars.mjs` and the

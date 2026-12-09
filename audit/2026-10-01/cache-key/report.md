@@ -1,4 +1,4 @@
-# B1 — Clé de cache de module, v1
+# B1 : Clé de cache de module, v1
 
 Base PHPurs : `415487f7838e9db8ffd1a876b3bc8c2558c18f7d`. PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`. Le lot précédent de [mesure M0](../build-scenarios/report.md) fournit les mutations et les différences PHP de référence.
 

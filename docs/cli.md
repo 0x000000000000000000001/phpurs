@@ -64,8 +64,8 @@ When `spago.yaml` exists in the current directory and `--from-corefn` is not set
 | `--profile-purmeta` | off | Report PBO `.purmeta` cache hit/miss statistics (see [Purmeta profile](purmeta-profile.md)). |
 | `--verbose` | off | Print per-module codegen diagnostics. Mutually exclusive with `-q`/`--quiet`. |
 | `-q`, `--quiet` | off | Suppress progress and timing diagnostics on stderr (errors, warnings, and `--json-errors` remain). |
-| `-v`, `-V`, `--version` | — | Print `phpurs <version>` and exit. |
-| `-h`, `--help` | — | Print usage summary and exit. |
+| `-v`, `-V`, `--version` | - | Print `phpurs <version>` and exit. |
+| `-h`, `--help` | - | Print usage summary and exit. |
 
 ## Environment variables
 
@@ -76,5 +76,5 @@ When `spago.yaml` exists in the current directory and `--from-corefn` is not set
 
 ## Exit codes
 
-- `0` — Compilation or command succeeded.
-- `1` — Invalid CLI flags, compiler/type error, FFI validation error, or I/O failure.
+- `0`: Compilation or command succeeded.
+- `1`: Invalid CLI flags, compiler/type error, FFI validation error, or I/O failure.

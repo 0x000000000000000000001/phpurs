@@ -12,7 +12,7 @@ import Data.Maybe (Maybe(..))
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
-import Phpurs.CodeGen.Intrinsics.STArrayEscape (onlyUsesMaybeTagAndVal)
+import Phpurs.CodeGen.Intrinsics.STArrayEscape (isMaybeJust, isMaybeNothing, onlyUsesMaybeTagAndVal)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
@@ -43,11 +43,69 @@ tryTranslateNullableMaybeLet
   -> Maybe TranslationResult
 tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
   if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
-  else case matchCharToEnum val of
-    Just cArg | ctx.moduleName /= "Data_Enum" ->
-      Just (emitCharToEnumLet translate ctx nextId ident level cArg body)
-    _ | ctx.moduleName == "Data_String_CodeUnits" -> Nothing
-    _ -> map (emitNullableCallLet translate ctx nextId ident level body) (matchNullableCall val)
+  else case matchArrayIndex val of
+    Just { xs, idx } | ctx.moduleName /= "Data_Array" ->
+      Just (emitArrayIndexLet translate ctx nextId ident level xs idx body)
+    _ -> case matchCharToEnum val of
+      Just cArg | ctx.moduleName /= "Data_Enum" ->
+        Just (emitCharToEnumLet translate ctx nextId ident level cArg body)
+      _ | ctx.moduleName == "Data_String_CodeUnits" -> Nothing
+      _ -> map (emitNullableCallLet translate ctx nextId ident level body) (matchNullableCall val)
+
+emitArrayIndexLet
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Maybe Ident
+  -> Level
+  -> TcoExpr
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+emitArrayIndexLet translate ctx nextId ident level xs idx body =
+  let
+    resXs = translateValue translate ctx nextId xs
+    resI = translateValue translate ctx resXs.nextId idx
+    uid = resI.nextId
+    xsVar = "__ai_xs_" <> show uid
+    iVar = "__ai_i_" <> show uid
+    okVar = "__ai_ok_" <> show uid
+    valVar = "__ai_v_" <> show uid
+    oldKey = localId ident level
+    nextCtx = ctx
+      { nullableMaybeVars = Map.insert oldKey (FlaggedMaybe { flagVar: okVar, valVar })
+          ctx.nullableMaybeVars
+      , scalarRecordVars =
+          Map.insert oldKey (Map.insert "value0" valVar Map.empty) ctx.scalarRecordVars
+      , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
+      }
+    resBody = translate nextCtx (uid + 1) body
+    inBounds = PhpBinOp "&&"
+      (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
+      (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ PhpVar xsVar ]))
+    setupStmts =
+      [ PhpAssign xsVar resXs.expr
+      , PhpAssign iVar resI.expr
+      , PhpAssign okVar inBounds
+      , PhpAssign valVar
+          (PhpTernary (PhpVar okVar) (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)) PhpNull)
+      ]
+  in
+    { stmts: resXs.stmts <> resI.stmts <> setupStmts <> resBody.stmts
+    , expr: resBody.expr
+    , nextId: resBody.nextId
+    }
+
+matchArrayIndex :: TcoExpr -> Maybe { xs :: TcoExpr, idx :: TcoExpr }
+matchArrayIndex e = case peelMaybe e of
+  UncurriedApp fn [ justE, nothingE, xs, idx ]
+    | Var (Qualified (Just (ModuleName "Data.Array")) (Ident "indexImpl")) <- peelMaybe fn
+    , isMaybeJust justE
+    , isMaybeNothing nothingE -> Just { xs, idx }
+  App fn args
+    | Var (Qualified (Just (ModuleName "Data.Array")) (Ident "index")) <- peelMaybe fn
+    , [ xs, idx ] <- toArray args -> Just { xs, idx }
+  _ -> Nothing
 
 emitCharToEnumLet
   :: Translate

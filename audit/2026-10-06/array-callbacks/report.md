@@ -1,4 +1,4 @@
-# R14 — Spécialisation intégrée des parcours FFI d’Array
+# R14 : Spécialisation intégrée des parcours FFI d’Array
 
 Le 6 octobre 2026. **ArrayOps isolé : 98–100 → 13,7–13,8 µs**, soit
 **×7,22 / −86,14 %** avec les deux spécialisations. Les variantes sont régénérées
@@ -120,7 +120,7 @@ Le cache est testé sur les 306 modules réels :
 | Octets des deux FFI changés | 93 | 213 | Témoin |
 | Octets Array seuls changés | 93 | 213 | Fold seul |
 | Sources originales rétablies | 306 | 0 | Combiné |
-| Sans cache | — | 306 | Combiné |
+| Sans cache | - | 306 | Combiné |
 
 Les mutations ajoutent une ligne vide à mtime conservé : la sémantique FFI est
 identique, mais le contrat exact doit être retiré. Chaque état redonne les 307

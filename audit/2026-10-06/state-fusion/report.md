@@ -1,4 +1,4 @@
-# R14 — Intégration des chaînes State immédiatement exécutées
+# R14 : Intégration des chaînes State immédiatement exécutées
 
 Le 6 octobre 2026. **Passe `StateFusion` intégrée au générateur**, après
 `ThunkFusion` et avant `EnumRegions`. Les comparaisons utilisent du PHP

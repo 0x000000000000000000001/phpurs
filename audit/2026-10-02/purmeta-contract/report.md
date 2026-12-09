@@ -1,4 +1,4 @@
-# B2 — Contrat de stockage et invalidation des `.purmeta`
+# B2 : Contrat de stockage et invalidation des `.purmeta`
 
 ## Contrat explicité
 

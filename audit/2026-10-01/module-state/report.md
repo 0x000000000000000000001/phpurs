@@ -1,4 +1,4 @@
-# B1 — Sauvegarde et restauration de l'état de module
+# B1 : Sauvegarde et restauration de l'état de module
 
 Base PHPurs : `6c1f89a44cb8550bfae3b0e62c43b28dfc6bb944`. PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`, sans modification dans ce lot. Validation du 2 octobre 2026, dans la continuité des campagnes B1 du 1er octobre.
 

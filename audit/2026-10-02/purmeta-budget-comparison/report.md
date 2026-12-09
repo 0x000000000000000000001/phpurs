@@ -1,4 +1,4 @@
-# B2 — Comparer les budgets LRU
+# B2 : Comparer les budgets LRU
 
 ## Protocole et critères
 

@@ -1,4 +1,4 @@
-# ADR-005 — English docs, French working backlog
+# ADR-005: English docs, French working backlog
 
 - Status: accepted
 - Date: 2026-10-31

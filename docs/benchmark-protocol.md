@@ -7,7 +7,7 @@ regressions without flaking on shared runners.
 Official baselines live in
 [`altbak.pub`](https://github.com/0x000000000000000000001/altbak.pub#php).
 Every optimization motivated by `altbak.pub` must be a **general,
-semantics-preserving pass** backed by generalized regression tests—never a
+semantics-preserving pass** backed by generalized regression tests, never a
 narrow pattern match tailored to a single benchmark.
 
 ## Two distinct measurements
@@ -68,7 +68,7 @@ microbenchmark assertions (`±5%` would flake constantly). Instead, CI runs a
 two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
 `altbak.pub` revision recorded in [`bootstrap-sources.json`](../bootstrap-sources.json):
 
-- **Layer 1 — Deterministic invariants (0% timing noise, blocking):**
+- **Layer 1 (Deterministic invariants, 0% timing noise, blocking):**
   - Clean zero-`purs` compilation of `AppAll` (143 benchmarks) in Release
     (`--profile-build`) and `--dev`.
   - `--profile-build` status `completed`, zero failed/cancelled spans, zero
@@ -78,7 +78,7 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
     in `Test.StateMonad` and `Test.LazyEvaluation`, `php -l` syntax checks).
   - Exact oracle validation for all **143 / 143** benchmarks via
     `altbak.pub/bin/benchmark/validate.py`.
-- **Layer 2 — Runner-calibrated anti-explosion caps (blocking):**
+- **Layer 2 (Runner-calibrated anti-explosion caps, blocking):**
   - Calibrates the runner with a deterministic pure PHP JIT loop (`M4 Pro`
     reference `26.1 ms`, clamped `scale ∈ [1.0, 4.0]`).
   - **Compile ceilings:** Release `<= 90 s`, `--dev <= 60 s`, single-module

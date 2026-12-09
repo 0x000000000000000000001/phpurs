@@ -1,4 +1,4 @@
-# B4 — accumulation linéaire des opérandes
+# B4 : accumulation linéaire des opérandes
 
 Date : 3 octobre 2026. Troisième micro-étape B4.
 
@@ -114,10 +114,10 @@ Les temps de processus excluent les vérifications d'empreintes du script.
 
 | Essai | Processus, s | Traduction totale, s | Traduction du module ciblé, ms | Pic RSS, KiB |
 | --- | ---: | ---: | ---: | ---: |
-| 1 — témoin | 48,318 | 6,672 | 42,635 | 3 779 440 |
-| 2 — linéaire | 49,535 | 6,824 | 34,477 | 3 742 432 |
-| 3 — linéaire | 52,860 | 7,137 | 34,825 | 3 723 536 |
-| 4 — témoin | 51,792 | 7,087 | 43,962 | 3 800 688 |
+| 1 (témoin) | 48,318 | 6,672 | 42,635 | 3 779 440 |
+| 2 (linéaire) | 49,535 | 6,824 | 34,477 | 3 742 432 |
+| 3 (linéaire) | 52,860 | 7,137 | 34,825 | 3 723 536 |
+| 4 (témoin) | 51,792 | 7,087 | 43,962 | 3 800 688 |
 
 Les quatre builds terminent les **2 684 modules** et conservent **5 372 fichiers
 identiques**, dont les **2 686 PHP** avec leurs mtimes anciennes et **zéro

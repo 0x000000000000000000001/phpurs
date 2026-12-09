@@ -1,4 +1,4 @@
-# R6 — Clés de singletons nullaires
+# R6 : Clés de singletons nullaires
 
 Le 20 octobre 2026. La collision de clé entre modules est **corrigée et
 testée**. La réutilisation du singleton par `CtorSaturated` a été mesurée mais

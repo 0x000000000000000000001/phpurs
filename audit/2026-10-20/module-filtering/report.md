@@ -1,4 +1,4 @@
-# R7 — Filtrage des modules avant optimisation
+# R7 : Filtrage des modules avant optimisation
 
 Le 20 octobre 2026. Après lecture des CoreFn, `Main` sélectionne désormais
 l’union des fermetures d’imports des racines `main` avant `buildModules`. Seuls
@@ -10,7 +10,7 @@ la traduction, l’impression et l’écriture.
 | Mesure | Contrôle (tous) | Filtré | Réduction |
 | --- | ---: | ---: | ---: |
 | Modules optimisés | 306 | **108** | 198 |
-| Fichiers PHP | 307 | **109** | — |
+| Fichiers PHP | 307 | **109** | - |
 | Octets PHP | 5 789 010 | **1 766 903** | **69,48 %** |
 | Backend total | 3 823,0 ms | **1 775,4 ms** | **53,56 %** |
 | `optimize` | 1 286,7 ms | **363,9 ms** | 71,72 % |

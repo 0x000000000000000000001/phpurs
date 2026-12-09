@@ -1,4 +1,4 @@
-# R7 — Fermeture des bundles à main explicite
+# R7 : Fermeture des bundles à main explicite
 
 Le 20 octobre 2026. Un bundle `--main App` contient désormais la **même
 fermeture réelle** que `App/main.mod.php` : **108 modules**, dans le même ordre. Le

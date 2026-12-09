@@ -15,6 +15,7 @@ import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.TastPass.LetRecLift.Support
   ( Binder
   , LiftState
@@ -77,8 +78,8 @@ tryLiftMutual liftExpr goLvl bindsArr binds recBody =
           in
             if
               not distinctFvLevels
-                || A.length rawFvs > 6
-                || A.length rawFvs + maxArity > 8
+                || A.length rawFvs > Budget.letRecLiftMaxFvs
+                || A.length rawFvs + maxArity > Budget.letRecLiftMaxParams
                 || shadowed then
               descendLetRec liftExpr goLvl binds recBody
             else

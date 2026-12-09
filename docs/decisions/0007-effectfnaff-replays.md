@@ -1,4 +1,4 @@
-# ADR-007 — EffectFnAff values replay
+# ADR-007: EffectFnAff values replay
 
 - Status: accepted
 - Date: 2026-10-31

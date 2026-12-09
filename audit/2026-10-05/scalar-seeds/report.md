@@ -1,4 +1,4 @@
-# R14 — Seeds lisant une capture scalaire pure
+# R14 : Seeds lisant une capture scalaire pure
 
 Le 5 octobre 2026. Micro-étape intégrée dans
 [`ThunkFusion.purs`](../../../src/Phpurs/ThunkFusion.purs), après la

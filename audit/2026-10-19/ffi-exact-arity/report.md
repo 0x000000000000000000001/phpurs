@@ -1,4 +1,4 @@
-# R1 — Extension FFI mesurée puis refusée
+# R1 : Extension FFI mesurée puis refusée
 
 Le 19 octobre 2026. Le corps exact a été étendu aux wrappers FFI scalaires de
 `GenNativeForeign.purs`, puis comparé sur le même TAST de benchmarks. **Aucun
@@ -14,7 +14,7 @@ construit `$__fn`, teste l'application partielle et cherche l'export dans
 `$ffi_...`. Un corps exact supprime cette prologue et garde la recherche
 d'export, les contrôles d'arguments et le contrôle de retour.
 
-## Expérience A — wrapper déléguant au corps exact
+## Expérience A : wrapper déléguant au corps exact
 
 Le wrapper public appelait `name__phpurs_exact`. Les appels inter-modules
 continuaient à utiliser le wrapper, qui ajoutait alors un appel de fonction
@@ -29,7 +29,7 @@ La suite complète passait de 68,76 à 70,75 ms. La régression d'ArrayOps
 (**+15,6 %**) est nette : le wrapper délégué coûte plus que la prologue qu'il
 évite.
 
-## Expérience B — wrapper original et table exacte globale
+## Expérience B : wrapper original et table exacte globale
 
 Pour corriger A, le wrapper a conservé son corps d'origine et une table
 `globalKey -> nom exact` a été accumulée entre modules. Les appels directs
@@ -44,7 +44,7 @@ restaient inchangés.
 | ArrayOps isolé | 13,52 µs | 13,62 µs |
 | StateMonad isolé | 2,717 µs | 2,749 µs |
 | RBTree isolé | 55 995 µs | 56 500 µs |
-| Fichiers PHP modifiés | — | 74 |
+| Fichiers PHP modifiés | - | 74 |
 | Corps exacts | 0 | 144 |
 | Octets PHP | 7 430 597 | 7 473 186 |
 

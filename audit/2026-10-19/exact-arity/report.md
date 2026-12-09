@@ -1,4 +1,4 @@
-# R1 — Premier corps natif à arité exacte
+# R1 : Premier corps natif à arité exacte
 
 Le 19 octobre 2026. **Intégré et mesuré sur le TAST des benchmarks.** Les
 fonctions natives à signature scalaire monomorphe reçoivent un corps privé à
@@ -60,7 +60,7 @@ Comparaison de deux exécutables figés sur les mêmes **306 CoreFn** :
 | --- | ---: | ---: |
 | Fichiers PHP | 307 | 307 |
 | Corps exacts | 0 | 47 |
-| Modules modifiés | — | 22 |
+| Modules modifiés | - | 22 |
 | Octets PHP | 7 423 151 | 7 430 597 |
 | Fib (médiane) | 1,527 µs | 1,120 µs |
 | Ackermann (médiane) | 48,523 µs | 44,942 µs |

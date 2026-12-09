@@ -94,81 +94,81 @@ in `Phpurs.CodeGen.Pipeline`. Every numeric safety valve lives in
 
 ### Stage 1: TAST optimization passes (`runTastPasses`)
 
-1. **`Phpurs.TastPass.PartialBindings`** — reuses partial applications inside
+1. **`Phpurs.TastPass.PartialBindings`**: reuses partial applications inside
    closed, immediately consumed chains.
-2. **`Phpurs.TastPass.ThunkFusion`** — fuses immediately forced `Unit -> Int`
+2. **`Phpurs.TastPass.ThunkFusion`**: fuses immediately forced `Unit -> Int`
    chains into scalar TCO workers (with negative-depth fallback guards).
-3. **`Phpurs.TastPass.StateFusion`** — executes proven `State` chains directly in
+3. **`Phpurs.TastPass.StateFusion`**: executes proven `State` chains directly in
    private scalar loops (with dynamic-depth guards).
-4. **`Phpurs.TastPass.CallbackSpecialization`** — specializes proven same-module
+4. **`Phpurs.TastPass.CallbackSpecialization`**: specializes proven same-module
    list folds for native binary `Int` callbacks.
-5. **`Phpurs.TastPass.ArrayCallbacks`** — specializes contracted FFI `Array`
+5. **`Phpurs.TastPass.ArrayCallbacks`**: specializes contracted FFI `Array`
    folds and filters and prepares private PHP worker templates.
-6. **`Phpurs.TastPass.EnumRegions`** — proves closed local ADT regions and
+6. **`Phpurs.TastPass.EnumRegions`**: proves closed local ADT regions and
    produces private scalar, nullable, and packed-array layout metadata.
-7. **`Phpurs.TastPass.GenericDeforest`** — compiles `Data.Generic.Rep`
+7. **`Phpurs.TastPass.GenericDeforest`**: compiles `Data.Generic.Rep`
    `genericEq`, `genericCompare`, and `genericShow` directly into `OpIsTag`
    dispatch and field operations with zero intermediate `Inl`/`Inr`/`Product`
    allocations.
-8. **`Phpurs.TastPass.Simplify`** — performs general `NeutralExpr` simplifications
+8. **`Phpurs.TastPass.Simplify`**: performs general `NeutralExpr` simplifications
    (beta-reduction, `Branch`-`App` commutation, single-call lambda inlining,
    `Ord` deforestation, record/constructor `Let` elimination, `Effect.Ref`/ST
    lowering, `Data.Lazy` fusion, and saturated `LetRec` uncurrying; up to 3
    fixed-point rounds).
-9. **`Phpurs.TastPass.LetRecLift`** — unwraps top-level `LetRec`s, eta-expands
+9. **`Phpurs.TastPass.LetRecLift`**: unwraps top-level `LetRec`s, eta-expands
    closure-returning wrappers, hoists single-property reads out of recursive
    workers, and lifts non-escaping singleton and mutual (2–6 binding) local
    `LetRec` groups to private module-level workers.
-10. **`Phpurs.TastPass.Simplify` (conditional second pass)** — runs only when
+10. **`Phpurs.TastPass.Simplify` (conditional second pass)**: runs only when
     `LetRecLift` introduced at least one lifted worker, flattening top-level
     abstractions and simplifying the newly lifted bindings.
 
 ### Stage 2: TCO analysis and lowering (`Phpurs.CodeGen.*`)
 
-11. **`Phpurs.CodeGen.Declarations.translateConstructors`** — emits `final class`
+11. **`Phpurs.CodeGen.Declarations.translateConstructors`**: emits `final class`
     constructor definitions (with class-constant `TAG` and nullary `$instance`
     singletons; private constructors omit public tags and redundant property type
     checks).
-12. **`Phpurs.CodeGen.Bindings.analyzeBindings`** — runs PBO TCO analysis and
+12. **`Phpurs.CodeGen.Bindings.analyzeBindings`**: runs PBO TCO analysis and
     orders recursive binding groups so safe initializers precede recursive calls.
-13. **`Phpurs.CodeGen.Declarations.translateBindingGroup` / `Phpurs.CodeGen.Expr`**
-    — lowers declarations, expressions, intrinsics, Effect-TCO, and pure/effect/array
+13. **`Phpurs.CodeGen.Declarations.translateBindingGroup` / `Phpurs.CodeGen.Expr`**:
+    lowers declarations, expressions, intrinsics, Effect-TCO, and pure/effect/array
     loops into `PhpDecl`s. **`Phpurs.PhpPass.CompactLoops`** runs here while
     emitting eligible top-level recursive pure functions.
-14. **Internal signature stripping (`stripInternalSignature`)** — removes redundant
+14. **Internal signature stripping (`stripInternalSignature`)**: removes redundant
     scalar PHP parameter/return checks on proven private workers before terminal
     inlining, while preserving signatures on `StateFusion` depth guards and
     `CallbackSpecialization` copies.
 
 ### Stage 3: Post-lowering PHP AST passes (`runPhpPasses`)
 
-15. **`Phpurs.PhpPass.TailInline`** — simplifies terminal control flow and
+15. **`Phpurs.PhpPass.TailInline`**: simplifies terminal control flow and
     inlines eligible leaf bodies at bounded call sites.
-16. **Private-worker hiding (`hidePrivateWorker`)** — converts private workers
+16. **Private-worker hiding (`hidePrivateWorker`)**: converts private workers
     from `PhpNativeFunction` to `PhpPrivateFunction` (no `$GLOBALS` export).
-17. **`Phpurs.PhpPass.NullableConstructors`** — lowers proven private empty
+17. **`Phpurs.PhpPass.NullableConstructors`**: lowers proven private empty
     constructors from `EnumRegions` to `null`.
-18. **`Phpurs.PhpPass.CopyCleanup`** — removes redundant local copies using
+18. **`Phpurs.PhpPass.CopyCleanup`**: removes redundant local copies using
     private-region worker and constructor metadata.
-19. **`Phpurs.PhpPass.ArrayRefs`** — promotes owned packed-array worker
+19. **`Phpurs.PhpPass.ArrayRefs`**: promotes owned packed-array worker
     parameters to PHP `&` references and rewrites eligible node rebuilds in place.
-20. **`Phpurs.PhpPass.HoistCafs`** — lazily floats closed pure subexpressions
+20. **`Phpurs.PhpPass.HoistCafs`**: lazily floats closed pure subexpressions
     (CAFs) out of value-taking functions and TCO loops into per-call or static
     slots (never out of 0-arg `Effect` thunks).
-21. **`Phpurs.PhpPass.TcoRecordOpt`** — scalarizes non-escaping TCO record-literal
+21. **`Phpurs.PhpPass.TcoRecordOpt`**: scalarizes non-escaping TCO record-literal
     accumulators and applies unique-ownership single-clone in-place updates for
     TCO record updates.
-22. **`Phpurs.PhpPass.StringCursor`** — introduces an ASCII-guarded integer offset
+22. **`Phpurs.PhpPass.StringCursor`**: introduces an ASCII-guarded integer offset
     cursor (`$__sc_off`) for TCO loops consuming a `String` via
     `Data.String.CodeUnits`, with an untouched UTF-16 fallback loop.
-23. **`Phpurs.PhpPass.OrdSpec`** — specializes polymorphic `Ord` workers and
+23. **`Phpurs.PhpPass.OrdSpec`**: specializes polymorphic `Ord` workers and
     composite `Ord` closures for canonical primitive comparators (`ordInt`,
     `ordString`, `ordChar`, `ordBoolean`) and primitive pairs behind a single
     pointer-identity guard.
-24. **`Phpurs.PhpPass.ReturnUnbox`** — unboxes 2–4 field product returns of
+24. **`Phpurs.PhpPass.ReturnUnbox`**: unboxes 2–4 field product returns of
     intra-module workers via `&` out-parameters (`__phpurs_unboxed`) at
     non-escaping call sites.
-25. **Array worker emission** — contracted `ArrayCallbacks` private `foreach`
+25. **Array worker emission**: contracted `ArrayCallbacks` private `foreach`
     worker templates are appended *after* `runPhpPasses` so ownership and inlining
     passes never misinterpret raw template bodies; their arities are merged into
     `PhpFile.arities` before printing.

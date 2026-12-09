@@ -1,4 +1,4 @@
-# ADR-006 — Cache keys include the preceding module stream
+# ADR-006: Cache keys include the preceding module stream
 
 - Status: accepted
 - Date: 2026-10-31

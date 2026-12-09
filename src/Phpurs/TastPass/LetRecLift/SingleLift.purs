@@ -12,6 +12,7 @@ import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.TastPass.LetRecLift.PropHoist (hoistSinglePropFvs)
 import Phpurs.TastPass.LetRecLift.Support
   ( Binder
@@ -114,8 +115,8 @@ liftSingletonWorker liftExpr isUncurried goLvl goIdent binds qs goBodyProp recBo
   in
     if
       not distinctFvLevels
-        || A.length rawFvs > 6
-        || A.length rawFvs + arity > 8
+        || A.length rawFvs > Budget.letRecLiftMaxFvs
+        || A.length rawFvs + arity > Budget.letRecLiftMaxParams
         || anyCallShadows goLvl fvLevelSet goBodyProp
         || anyCallShadows goLvl fvLevelSet recBody then
       descendLetRec liftExpr goLvl binds recBody

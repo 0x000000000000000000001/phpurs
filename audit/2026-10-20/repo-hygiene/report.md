@@ -1,4 +1,4 @@
-# Hygiène du dépôt — artefacts et paquet npm
+# Hygiène du dépôt : artefacts et paquet npm
 
 Le 20 octobre 2026. Inventaire sans suppression d’artefacts.
 

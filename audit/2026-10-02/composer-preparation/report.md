@@ -1,4 +1,4 @@
-# Nettoyage PHPurs et préparation Composer — 2 octobre 2026
+# Nettoyage PHPurs et préparation Composer (2 octobre 2026)
 
 ## Nettoyage
 

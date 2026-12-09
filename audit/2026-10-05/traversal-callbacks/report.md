@@ -1,4 +1,4 @@
-# R14 — Potentiel de spécialisation des callbacks de parcours
+# R14 : Potentiel de spécialisation des callbacks de parcours
 
 Le 5 octobre 2026. **Mesures terminées sur des copies du PHP généré.** Le coût
 dominant trouvé est l'application partielle répétée de l'addition : un appel
@@ -101,9 +101,9 @@ array-add / array-filter / array-filter / array-add / témoin** pour ArrayOps.
 
 | Variante | Médianes des deux processus | Réduction de la médiane |
 | --- | ---: | ---: |
-| ListOps témoin | 154,490 / 156,392 µs | — |
+| ListOps témoin | 154,490 / 156,392 µs | - |
 | ListOps, addition saturée | 68,764 / 69,636 µs | 55,48 % |
-| ArrayOps témoin | 103,313 / 100,499 µs | — |
+| ArrayOps témoin | 103,313 / 100,499 µs | - |
 | ArrayOps, addition saturée | 18,402 / 18,136 µs | 82,07 % |
 | ArrayOps, prédicat spécialisé seul | 94,513 / 95,177 µs | 6,93 % |
 

@@ -1,4 +1,4 @@
-# R7 — Préambule runtime sélectif
+# R7 : Préambule runtime sélectif
 
 Le 20 octobre 2026. Le préambule était copié intégralement dans chacun des
 **306 modules** : il pesait **8 159 octets**, dont **4 693 octets** de classes
@@ -23,9 +23,9 @@ et déclarations générées), avant l'ajout du préambule. Une mention de
 | Mesure | Avant | Après |
 | --- | ---: | ---: |
 | Fichiers PHP | 307 | 307 |
-| Modules modifiés | — | 306 |
+| Modules modifiés | - | 306 |
 | Octets PHP | 7 431 336 | **5 787 194** |
-| Réduction | — | **−22,12 %** |
+| Réduction | - | **−22,12 %** |
 
 Après l'étape bundle, l'entrée explicite liste 108 modules et le total actif est
 **5 789 010 octets** (−22,10 %).

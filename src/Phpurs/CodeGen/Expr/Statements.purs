@@ -18,7 +18,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple)
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
-import Phpurs.CodeGen.Effects (executeIfOpaque)
+import Phpurs.CodeGen.Effects (executeIfOpaque, isBranchOrFail)
 import Phpurs.CodeGen.Expr.LetRec as LetRec
 import Phpurs.CodeGen.Expr.MaybeDeforest (tryTranslateNullableMaybeLet)
 import Phpurs.CodeGen.Expr.Support
@@ -198,9 +198,14 @@ translateEffectDefer translate ctx nextId tcoExpr e =
     useVars = closureCaptures ctx tcoExpr
   in
     { stmts: []
-    , expr: PhpFunction useVars [] "" (res.stmts <> [ PhpReturn res.expr ])
+    , expr: PhpFunction useVars [] "" (res.stmts <> [ PhpReturn (effectBodyExpr e res) ])
     , nextId: res.nextId
     }
+
+effectArmExpr :: TranslationContext -> TcoExpr -> TranslationResult -> PhpExpr
+effectArmExpr ctx body resBody =
+  if not ctx.inEffectBlock || isBranchOrFail body then resBody.expr
+  else effectBodyExpr body resBody
 
 translateBranch
   :: Translate
@@ -212,6 +217,7 @@ translateBranch
 translateBranch translate ctx nextId pairs def =
   let
     resDef = translate ctx nextId def
+    defExpr = effectArmExpr ctx def resDef
     tmpVar = "__t" <> show resDef.nextId
     labelName = "end_branch_" <> show resDef.nextId
     accPairs = foldl
@@ -219,15 +225,16 @@ translateBranch translate ctx nextId pairs def =
           let
             resCond = translateValue translate ctx acc.nextId condExpr
             resBody = translate ctx resCond.nextId bodyExpr
+            armExpr = effectArmExpr ctx bodyExpr resBody
             ifNode = PhpIf resCond.expr
-              (resBody.stmts <> [ PhpAssign tmpVar resBody.expr, PhpGoto labelName ])
+              (resBody.stmts <> [ PhpAssign tmpVar armExpr, PhpGoto labelName ])
               []
           in
             { stmts: acc.stmts <> resCond.stmts <> [ ifNode ], nextId: resBody.nextId }
       )
       { stmts: [], nextId: resDef.nextId + 1 }
       (toArray pairs)
-    finalDef = resDef.stmts <> [ PhpAssign tmpVar resDef.expr, PhpLabel labelName ]
+    finalDef = resDef.stmts <> [ PhpAssign tmpVar defExpr, PhpLabel labelName ]
   in
     case extractMatch tmpVar accPairs.stmts finalDef of
       Just matchExpr -> { stmts: [], expr: matchExpr, nextId: accPairs.nextId }

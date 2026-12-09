@@ -1,4 +1,4 @@
-# ADR-004 — Budgets are safety valves
+# ADR-004: Budgets are safety valves
 
 - Status: accepted
 - Date: 2026-10-31

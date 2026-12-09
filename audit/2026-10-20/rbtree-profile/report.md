@@ -1,4 +1,4 @@
-# RBTree — profil après R4/R7
+# RBTree : profil après R4/R7
 
 Le 20 octobre 2026. Profil de la sortie active (R4, runtime partagé), sans
 modification du générateur. Xdebug n’est pas installé dans PHP 8.5.4 ; le profil

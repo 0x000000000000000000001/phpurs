@@ -1,4 +1,4 @@
-# B1 — Activation du cache dans la CLI
+# B1 : Activation du cache dans la CLI
 
 Base de départ PHPurs : `890652a9675f8ab8a3b368364ea338c0c6e5fb7b`. PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`, sans changement dans ce lot. Le bundle exécuté et le bundle final ont la même SHA-256 : `64f7207f64900580743da73315576718ee22197094ae9dc39036ab2c1c7d0306`.
 

@@ -96,10 +96,10 @@ représentations ; comptage des constructions explicites :
 
 | Variante | ms (meilleur) | constructions | mémoire |
 | --- | ---: | ---: | ---: |
-| A — objets, fonctionnel (actuel) | 148,0 | 2 483 948 | 14 MiB |
-| B — objets, mutation du nœud visité | 53,2 | 399 934 | 14 MiB |
-| C — tableaux, paramètres par référence | 62,7 | 399 934 | 22 MiB |
-| D — tableaux, passage par valeur | 120,4 | 2 483 948 | 22 MiB |
+| A : objets, fonctionnel (actuel) | 148,0 | 2 483 948 | 14 MiB |
+| B : objets, mutation du nœud visité | 53,2 | 399 934 | 14 MiB |
+| C : tableaux, paramètres par référence | 62,7 | 399 934 | 22 MiB |
+| D : tableaux, passage par valeur | 120,4 | 2 483 948 | 22 MiB |
 
 C est le point clé : le copy-on-write des tableaux combiné à des paramètres
 par référence donne des mises à jour en place (même nombre de constructions
@@ -139,7 +139,7 @@ Points d'insertion relevés dans `phpurs/src/Phpurs/CodeGen.purs` :
   représentés en tableaux.
 
 Périmètre initial recommandé : layouts privés « produit nulifiable » (un
-constructeur à champs, éventuellement un constructeur vide) — c'est le cas de
+constructeur à champs, éventuellement un constructeur vide) ; c'est le cas de
 `Tree` (E nulifié + T) et de l'essentiel des ADT scalaires des bancs ; les
 sommes privées non nulifiables restent en classes dans un premier temps.
 Banc de régression : RBTree (résultat 22), fixture CopyCleanup (racines
@@ -172,8 +172,8 @@ objets stable). Le diff est conservé dans `stage1-arrays.patch`.
 Piste : la variante JIT-stable du micro-banc passe ses valeurs **par
 référence** ; la corruption n'apparaît que dans la variante générée
 by-value. L'étape 2 (paramètres by-ref) pourrait être nécessaire à la fois
-pour la performance et pour la stabilité JIT — à vérifier par un reproducer
-minimal avant toute republication.
+pour la performance et pour la stabilité JIT (à vérifier par un reproducer
+minimal avant toute republication).
 
 ## Reproducer JIT : conclusion (faux positif)
 
@@ -219,7 +219,7 @@ font partie), soit des **motifs de déplacement** reconnus :
 1. paramètre by-ref de la fonction courante → possédé ;
 2. `index` d'un paramètre possédé → possédé ;
 3. registre de boucle TCO : assigné depuis un porteur en tête de boucle,
-   aucune lecture après l'appel, porteur réécrit avec le résultat — la valeur
+   aucune lecture après l'appel, porteur réécrit avec le résultat ; la valeur
    est consommée ; on peut passer le porteur et libérer le registre
    (`unset`) avant l'appel pour retomber à refcount 1.
 
@@ -260,7 +260,7 @@ build objets, elle, passe le même harnais (campagnes publiées).
 
 Lecture : la variante tableaux+by-ref du micro-banc (C) est stable sous JIT,
 donc l'étape 2 pourrait à la fois apporter le ×2 et changer la forme de code
-qui déclenche le bug — mais ce n'est pas acquis. Prérequis avant toute
+qui déclenche le bug, mais ce n'est pas acquis. Prérequis avant toute
 republication : un build tableaux+by-ref qui passe le warm-up natif.
 
 État : compilateur restauré (représentation objets), tests codegen verts,
@@ -304,7 +304,7 @@ JIT** dans le contexte du harnais qui déclenche le bug PHP. Piste de
 mitigation/validation : la variante by-ref (étape 2) change la forme des
 traces ; à rejouer sous `--test RBTree`.
 
-## Expérience : TCO neutralisé — le crash persiste
+## Expérience : TCO neutralisé (le crash persiste)
 
 Stage 1 + `TailInline.optimize` court-circuité (bundle `3fc332ef`), test
 RBTree isolé : **toujours `zend_mm_heap corrupted`** au warm-up sous JIT
@@ -314,10 +314,10 @@ Bilan des hypothèses testées :
 
 | Facteur | Verdict |
 | --- | --- |
-| `json_encode` / instrumentation externe | non — le crash est natif |
-| mémoire (`memory_limit`) | non — floconneux, pas corrélé |
-| boucle TCO (`goto`) | non — persiste sans TCO |
-| JIT tracing 1255 | **oui** — sans JIT et en 1205, le même code passe |
+| `json_encode` / instrumentation externe | non (le crash est natif) |
+| mémoire (`memory_limit`) | non (floconneux, pas corrélé) |
+| boucle TCO (`goto`) | non (persiste sans TCO) |
+| JIT tracing 1255 | **oui** (sans JIT et en 1205, le même code passe) |
 | représentation tableaux | **impliquée** (objets passent en 1255, tableaux non) |
 
 Le déclencheur est donc l'interaction **représentation en tableaux × tracing
@@ -326,7 +326,7 @@ Candidats restants : passer à la variante by-ref (micro-banc C stable en
 1255), réduire la forme (par ex. éviter `null` dans les tableaux), ou
 documenter le bug PHP avec le build isolé comme reproducer.
 
-## Expérience : sentinelle `[]` (sans `null`) — le crash persiste
+## Expérience : sentinelle `[]` sans `null` (le crash persiste)
 
 Stage 1 + `NullableConstructors` avec tableau vide `[]` au lieu de `null`
 (bundle `178e3239`) : RBTree isolé crashe **encore** au warm-up en 1255.

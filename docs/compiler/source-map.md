@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (190 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (191 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -11,7 +11,7 @@ Generated from module headers by `npm run docs:source-map` (190 modules across 1
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 5 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 40 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 41 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 41 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
@@ -117,6 +117,7 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.Simplify.DataElim`](../../src/Phpurs/TastPass/Simplify/DataElim.purs) | Direct projection and non-escaping `Let` scalar replacement for record literals and saturated ADT constructors. |
 | [`Phpurs.TastPass.Simplify.Effects`](../../src/Phpurs/TastPass/Simplify/Effects.purs) | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls directly into `PrimEffect` nodes. |
 | [`Phpurs.TastPass.Simplify.Inline`](../../src/Phpurs/TastPass/Simplify/Inline.purs) | Call-site inlining of `const`, pattern-guard failure thunks, known local partial applications, and saturated `LetRec` uncurrying. |
+| [`Phpurs.TastPass.Simplify.JoinPoint`](../../src/Phpurs/TastPass/Simplify/JoinPoint.purs) | Bounded beta-reduction of small non-recursive local join-point lambdas (for example PBO pattern-match join closures called in 2..3 branches). |
 | [`Phpurs.TastPass.Simplify.Lazy`](../../src/Phpurs/TastPass/Simplify/Lazy.purs) | `Data.Lazy` force/defer lowering and single-use lazy `Let` fusion. |
 | [`Phpurs.TastPass.Simplify.OrdDeforest`](../../src/Phpurs/TastPass/Simplify/OrdDeforest.purs) | Deforestation of primitive `Data.Ord.ord*Impl` comparisons tested solely via `OpIsTag Data.Ordering.{LT,EQ,GT}`. |
 | [`Phpurs.TastPass.Simplify.Scope`](../../src/Phpurs/TastPass/Simplify/Scope.purs) | Lexical scope queries, capture-avoiding traversals and binder freshening shared across TAST simplification rules. |

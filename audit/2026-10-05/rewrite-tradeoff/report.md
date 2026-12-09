@@ -1,4 +1,4 @@
-# B4 — comparaison des limites de réécriture
+# B4 : comparaison des limites de réécriture
 
 Date : 5 octobre 2026. Dernière micro-étape B4.
 

@@ -1,4 +1,4 @@
-# Clôture du cleanup — maintenabilité
+# Clôture du cleanup : maintenabilité
 
 Le 20 octobre 2026. État consolidé du chantier, sans travail de performance.
 

@@ -112,6 +112,9 @@ isNonCallableExpr knownSafe = case _ of
   PhpUnaryOp _ _ -> true
   PhpInstanceOf _ _ -> true
   PhpTernary _ t f -> isNonCallableExpr knownSafe t && isNonCallableExpr knownSafe f
+  PhpMatch _ arms def ->
+    Array.all (\a -> isNonCallableExpr knownSafe a.body) arms
+      && isNonCallableExpr knownSafe def
   PhpRaw s -> not (isNothing (String.stripSuffix (Pattern "::$instance") s))
   PhpVar v -> Set.member v knownSafe
   _ -> false

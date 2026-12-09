@@ -1,4 +1,4 @@
-# R8 — Conversion de la racine à la sortie de buildThunks
+# R8 : Conversion de la racine à la sortie de buildThunks
 
 **L'expérience conserve le gain des captures compactes et le contrat public testé. Elle n'est pas encore intégrée au compilateur.** Sur la copie PHP avec conversion de chaque racine, LazyEvaluation prend **46,028–46,349 ms en isolation**, contre **87,350–88,710 ms** pour le témoin. Les quatorze résultats passent ; le total mesuré est **321,164–324,011 ms**, contre **352,631–363,984 ms** avec R9 seul, soit environ **8,1–11,8 % de temps en moins** dans les deux ordres.
 

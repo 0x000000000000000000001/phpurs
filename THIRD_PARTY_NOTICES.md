@@ -93,7 +93,7 @@ SOFTWARE.
 
 ## PureScript compiler & core library packages
 
-- **PureScript compiler fork (optional TAST / Nix builds):** BSD-3-Clause —
+- **PureScript compiler fork (optional TAST / Nix builds):** BSD-3-Clause.
   Copyright (c) 2013-2017 Phil Freeman, (c) 2014-2017 Gary Burgess, and
   contributors (<https://github.com/purescript/purescript>).
 - **Core PureScript packages** (`prelude`, `arrays`, `bifunctors`, `console`,
@@ -101,5 +101,5 @@ SOFTWARE.
   `foreign`, `foreign-object`, `integers`, `lists`, `maybe`, `newtype`,
   `node-*`, `numbers`, `ordered-collections`, `partial`, `refs`, `strings`,
   `tailrec`, `transformers`, `tuples`, `unfoldable`, `unsafe-coerce`, etc.):
-  MIT / BSD-3-Clause / Apache-2.0 — see `spago.lock` for exact versions and
-  upstream repositories.
+  MIT / BSD-3-Clause / Apache-2.0 (see `spago.lock` for exact versions and
+  upstream repositories).

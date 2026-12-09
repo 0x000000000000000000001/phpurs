@@ -23,6 +23,10 @@ module Phpurs.Budget
   , inlineCaller
   , inputNodes
   , int32SafeMulBound
+  , joinPointMaxNodes
+  , joinPointMaxUses
+  , letRecLiftMaxFvs
+  , letRecLiftMaxParams
   , levelBound
   , moduleBindings
   , proofNodes
@@ -171,3 +175,17 @@ simplifyDepth = 64
 -- | Polling cadence in milliseconds for foreground `--watch` file checks.
 watchPollIntervalMs :: Int
 watchPollIntervalMs = 150
+
+-- | Maximum free variables and total arity for lambda-lifting local `LetRec` workers.
+letRecLiftMaxFvs :: Int
+letRecLiftMaxFvs = 8
+
+letRecLiftMaxParams :: Int
+letRecLiftMaxParams = 16
+
+-- | Bounds for beta-reducing non-recursive local join-point lambdas in `Simplify`.
+joinPointMaxUses :: Int
+joinPointMaxUses = 3
+
+joinPointMaxNodes :: Int
+joinPointMaxNodes = 48

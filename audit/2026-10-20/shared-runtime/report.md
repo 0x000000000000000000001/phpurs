@@ -1,4 +1,4 @@
-# R7 — Runtime partagé qualifié
+# R7 : Runtime partagé qualifié
 
 Le 20 octobre 2026. Intégré : les helpers recopiés par namespace sont déplacés
 dans un `runtime.php` global unique, appelé avec des noms qualifiés `\phpurs_*`.

@@ -105,4 +105,4 @@ Runtime and optional toolchain reference:
 | Composer | Only for external PHP packages | `2.x` | Required when using Amp/Revolt or third-party Composer dependencies |
 | Spago | Only for registry dependencies | `1.x` | `spago fetch` populates `.spago/` and `spago.lock` |
 | Node.js | **No** (optional JS host only) | `20+` / `22+` | Needed only for `npm install phpurs` or developing `phpurs` itself |
-| `purs` | **No** | — | Embedded `mu` compiles `.purs` directly; upstream `purs` is only for IDE/LSP |
+| `purs` | **No** | - | Embedded `mu` compiles `.purs` directly; upstream `purs` is only for IDE/LSP |

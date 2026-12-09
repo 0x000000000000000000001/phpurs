@@ -1,4 +1,4 @@
-# R7 — DCE des bindings annulée
+# R7 : DCE des bindings annulée
 
 Le 20 octobre 2026. Sur les 108 modules retenus, **574 fonctions globales** ne
 sont référencées ni par `$GLOBALS`, ni par un appel direct dans le PHP généré ;

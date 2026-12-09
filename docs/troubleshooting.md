@@ -61,7 +61,7 @@ See [Module cache](cache.md) for how cache invalidation works.
 
 **Cause:** A highly polymorphic or deeply recursive module hit the default `--rewrite-limit 10000` safety budget.
 
-**Fix:** Raise `--rewrite-limit 25000` and inspect which module triggered the limit — see [Optimizer diagnostics](optimizer-diagnostics.md).
+**Fix:** Raise `--rewrite-limit 25000` and inspect which module triggered the limit (see [Optimizer diagnostics](optimizer-diagnostics.md)).
 
 ## `Native compiler not found; falling back to JS host`
 

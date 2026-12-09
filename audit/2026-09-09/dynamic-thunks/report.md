@@ -1,4 +1,4 @@
-# R14 — Fusion des thunks à profondeur dynamique
+# R14 : Fusion des thunks à profondeur dynamique
 
 Le 9 septembre 2026. Extension intégrée dans `src/Phpurs/ThunkFusion.purs`, validée avec `altbak.pub-phpurs/bin/php/run -c`.
 

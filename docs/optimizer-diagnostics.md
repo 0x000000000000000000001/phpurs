@@ -45,7 +45,7 @@ arguments are supported.
 
 PHPurs forwards this value to PBO's `rewriteLimit` builder option, which caps
 rewrite iterations per top-level binding. Exhausting the guard throws
-`<Module>.<binding>: Possible infinite optimization loop.`—a low limit can
+`<Module>.<binding>: Possible infinite optimization loop.`; a low limit can
 reject a terminating optimization rather than returning a partially optimized
 binding. It is not an AST-node budget, total rewrite counter, or wall-clock
 timeout.
@@ -73,12 +73,12 @@ tradeoffs.
 
 ## Validation
 
-- `tests/codegen/direct/ast-metrics.mjs` — all syntax forms, nested children,
+- `tests/codegen/direct/ast-metrics.mjs`: all syntax forms, nested children,
   type-metadata exclusion, shared occurrences, recursive groups, and deep/wide
   worklists.
-- `tests/codegen/cli/build-profile.mjs` — exact optimized counts across modular,
+- `tests/codegen/cli/build-profile.mjs`: exact optimized counts across modular,
   bundle, and bundle-only modes.
-- `tests/codegen/cli/rewrite-limit.mjs` — CLI validation, precedence, grouped
+- `tests/codegen/cli/rewrite-limit.mjs`: CLI validation, precedence, grouped
   arguments, cache partitioning, equivalent spellings, and low-limit failure.
-- [AST metrics and rewrite-limit audit](../audit/2026-10-03/ast-rewrite-limit/report.md)
-  — full-corpus comparison with diagnostics enabled.
+- [AST metrics and rewrite-limit audit](../audit/2026-10-03/ast-rewrite-limit/report.md):
+  full-corpus comparison with diagnostics enabled.

@@ -1,7 +1,7 @@
 # Writing Idiomatic PHP FFI
 
 Implement a PureScript `foreign import` with ordinary PHP `function` or `const`
-declarations in a `.php` file beside its `.purs` module — with **no `$exports`
+declarations in a `.php` file beside its `.purs` module, with **no `$exports`
 boilerplate**, no manual currying, no `Effect` thunks, and no manual
 `$onError`/`$onSuccess`/canceler closures for `EffectFnAff`.
 
@@ -92,7 +92,7 @@ Notice what disappeared compared to a legacy `$exports[...]` fragment:
 - No `$runAsync` helper or manual `$onError`/`$onSuccess`/`$cancel` boilerplate.
 - No manual `\Amp\async(...)`: Amp v3 APIs suspend the Revolt Fiber started by `phpurs` transparently.
 - No manual `(object) [...]` cast: returning a plain PHP associative array for a PureScript `Record` (even inside `EffectFnAff`!) is adapted automatically.
-- `extractTitle` is an ordinary private PHP helper function — no `$extractTitle = static function (...) use (...)`.
+- `extractTitle` is an ordinary private PHP helper function, with no `$extractTitle = static function (...) use (...)`.
 
 ## Async operations and cancellation
 

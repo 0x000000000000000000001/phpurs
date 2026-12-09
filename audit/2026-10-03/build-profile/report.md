@@ -1,4 +1,4 @@
-# B4 — première étape : profil des phases et logs optionnels
+# B4 (première étape) : profil des phases et logs optionnels
 
 ## Changement
 

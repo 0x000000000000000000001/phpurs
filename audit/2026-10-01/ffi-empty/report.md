@@ -1,4 +1,4 @@
-# B3 — Éviter les recherches FFI des modules sans foreign
+# B3 : Éviter les recherches FFI des modules sans foreign
 
 Référence : commit PHPurs `de27407`, après le cleanup Composer. Comparaison avec la garde `Map.isEmpty backendMod.foreign` ajoutée dans `Main`, le 1er octobre 2026.
 

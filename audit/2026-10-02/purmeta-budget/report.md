@@ -1,4 +1,4 @@
-# B2 — Configurer le budget LRU depuis PHPurs
+# B2 : Configurer le budget LRU depuis PHPurs
 
 Base PHPurs : `7398caf734d3ee2b28434bb6d002f9cd0ff73380`. Base PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`, avec l'instrumentation du lot précédent.
 

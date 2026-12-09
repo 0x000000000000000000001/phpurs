@@ -66,19 +66,19 @@ to their `.purs` wrapper:
 
 Host FFI error paths and parity are exercised by:
 
-- `tests/codegen/cli/cache-key.mjs` and `tests/codegen/cli/cache-cli.mjs` — cache
+- `tests/codegen/cli/cache-key.mjs` and `tests/codegen/cli/cache-cli.mjs`: cache
   keys, manifests, corrupt cache recovery, and cleanup;
-- `tests/codegen/cli/build-profile.mjs` — phase spans, cancellation, and failure
+- `tests/codegen/cli/build-profile.mjs`: phase spans, cancellation, and failure
   propagation;
-- `tests/codegen/cli/purmeta-budget.mjs` and `tests/codegen/cli/rewrite-limit.mjs`
-  — numeric CLI option parsing and restoration;
-- `tests/codegen/cli/composer-merge.mjs` — malformed and missing Composer
+- `tests/codegen/cli/purmeta-budget.mjs` and `tests/codegen/cli/rewrite-limit.mjs`:
+  numeric CLI option parsing and restoration;
+- `tests/codegen/cli/composer-merge.mjs`: malformed and missing Composer
   manifests;
-- `tests/codegen/ffi/missing-ffi.mjs` and `tests/codegen/ffi/runtime-preamble.mjs`
-  — FFI export errors and shared runtime checks;
-- `tests/codegen/direct/free-vars.mjs` and `tests/codegen/direct/pipeline.mjs` —
+- `tests/codegen/ffi/missing-ffi.mjs` and `tests/codegen/ffi/runtime-preamble.mjs`:
+  FFI export errors and shared runtime checks;
+- `tests/codegen/direct/free-vars.mjs` and `tests/codegen/direct/pipeline.mjs`:
   memoization and pass identity helpers;
-- `node tools/check/check-output-identity.mjs hosts` — byte-for-byte parity
+- `node tools/check/check-output-identity.mjs hosts`: byte-for-byte parity
   between the `.js` and `.go` host implementations.
 
 Every new compiler host FFI module must provide matching `.js` and `.go`

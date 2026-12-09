@@ -1,4 +1,4 @@
-# R2 — Inventaire des formes explicitement uncurried
+# R2 : Inventaire des formes explicitement uncurried
 
 Le 19 octobre 2026. **Aucune des charges nommées par R2 ne contient de
 `UncurriedAbs` ou `UncurriedEffectAbs`.** L'étape n'a donc pas été implémentée :

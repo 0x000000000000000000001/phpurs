@@ -1,4 +1,4 @@
-# B3 — Racines partagées et candidats FFI dédupliqués
+# B3 : Racines partagées et candidats FFI dédupliqués
 
 Référence : checkout PHPurs après le [lot sans foreign](../ffi-empty/report.md), sur le commit `de27407`. La référence inclut sa garde non commitée ; son bundle est identifié ci-dessous. Comparaison du 1er octobre 2026.
 

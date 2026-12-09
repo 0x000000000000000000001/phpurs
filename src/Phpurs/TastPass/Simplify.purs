@@ -47,6 +47,7 @@ import Phpurs.TastPass.Simplify.Inline
   , tryInlinePgFailLet
   , tryUncurrySaturatedLetRec
   )
+import Phpurs.TastPass.Simplify.JoinPoint (tryInlineJoinPointLet)
 import Phpurs.TastPass.Simplify.Lazy (tryFuseLazyLet, tryLowerForceDefer)
 import Phpurs.TastPass.Simplify.OrdDeforest (matchOrdImpl, ordTagOf, tryDeforestOrdLet)
 import Phpurs.TastPass.Simplify.Scope (countLevel, freeLevels, maxLevel, renameLevel)
@@ -272,9 +273,11 @@ stepLetRewrites ctx fuel ident lvl val body =
                 Just fusedLazy -> simplify ctx (fuel - 1) fusedLazy
                 Nothing -> case tryInlineSingleCallLet lvl val body of
                   Just inlined -> simplify ctx (fuel - 1) inlined
-                  Nothing -> case tryCommuteLetBranch ident lvl val body of
-                    Just commuted -> simplify ctx (fuel - 1) commuted
-                    Nothing -> NeutralExpr (Let ident lvl val body)
+                  Nothing -> case tryInlineJoinPointLet lvl val body of
+                    Just inlinedJoin -> simplify ctx (fuel - 1) inlinedJoin
+                    Nothing -> case tryCommuteLetBranch ident lvl val body of
+                      Just commuted -> simplify ctx (fuel - 1) commuted
+                      Nothing -> NeutralExpr (Let ident lvl val body)
 
 stepEffectBind
   :: SimplifyCtx

@@ -118,7 +118,7 @@ translateEffectLoopBinding ctx identifier expr fn effBody =
       , effectLoop: true
       }
     result = translateExpr
-      (ctx { loops = [ loop ], isTail = true, inEffectBlock = true })
+      (ctx { loops = [ loop ], isTail = true, inEffectBlock = true, inEffectTail = true })
       0
       effBody
     types = extractFuncType expr
@@ -246,15 +246,20 @@ matchEffectDeferBody e@(TcoExpr _ syntax) = case syntax of
   _ -> Nothing
 
 hasSelfEffectTailCall :: String -> Int -> TcoExpr -> Boolean
-hasSelfEffectTailCall targetIdent arity = go false
+hasSelfEffectTailCall targetIdent arity = go
   where
-  go inBindCont e@(TcoExpr _ syntax) = case syntax of
-    Typed _ inner -> go inBindCont inner
-    Syn.TypeApp inner _ -> go inBindCont inner
-    Let _ _ _ body -> go inBindCont body
-    EffectBind _ _ _ cont -> go true cont
-    Branch pairs def -> any (\(Pair _ b) -> go inBindCont b) pairs || go inBindCont def
-    App _ _ | inBindCont ->
+  go e@(TcoExpr _ syntax) = case syntax of
+    Typed _ inner -> go inner
+    Syn.TypeApp inner _ -> go inner
+    Let _ _ _ body -> go body
+    EffectBind _ _ _ cont -> go cont
+    Branch pairs def -> any (\(Pair _ b) -> go b) pairs || go def
+    App _ _ ->
+      let
+        Tuple head args = flattenAppExpr e
+      in
+        Array.length args == arity && isTargetVar head
+    UncurriedApp _ _ ->
       let
         Tuple head args = flattenAppExpr e
       in
@@ -269,6 +274,11 @@ hasSelfEffectTailCall targetIdent arity = go false
         Tuple h earlier = flattenAppExpr fn
       in
         Tuple h (earlier <> NEA.toArray args)
+    UncurriedApp fn args ->
+      let
+        Tuple h earlier = flattenAppExpr fn
+      in
+        Tuple h (earlier <> args)
     _ -> Tuple e []
 
   isTargetVar (TcoExpr _ s) = case s of

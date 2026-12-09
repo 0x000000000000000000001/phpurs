@@ -1,4 +1,4 @@
-# R5 — Potentiel de fusion des mises à jour de records
+# R5 : Potentiel de fusion des mises à jour de records
 
 Le 19 octobre 2026. **Mesure sur copie, pas encore intégrée au générateur.**
 Remplacer les trois `clone` + affectations de `Test.Records` par une construction

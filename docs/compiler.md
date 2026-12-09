@@ -1,7 +1,7 @@
 # Working on the compiler
 
-`phpurs` is written in PureScript and runs on two hosts—the native Go binary
-(`bin/phpurs-native`) and the Node.js bundle (`bin/phpurs.js`)—both embedding
+`phpurs` is written in PureScript and runs on two hosts, the native Go binary
+(`bin/phpurs-native`) and the Node.js bundle (`bin/phpurs.js`), both embedding
 `mu`, `purescript-backend-optimizer` (PBO), and typed PHP 8.4+ code generation.
 
 This page is the navigation hub for compiler internals. Detailed contracts live
@@ -19,10 +19,10 @@ in `docs/compiler/`:
 
 Related references:
 
-- [Backend architecture](architecture.md) — high-level domain layers and invariants.
-- [Compiler host FFI boundaries](ffi-boundaries.md) — JS/Go host primitives.
-- [Conventions](conventions.md) — zero-debt size limits, layer rules, and budgets.
-- [Development](development.md) — toolchain setup, runners, and refactor rules.
+- [Backend architecture](architecture.md): high-level domain layers and invariants.
+- [Compiler host FFI boundaries](ffi-boundaries.md): JS/Go host primitives.
+- [Conventions](conventions.md): zero-debt size limits, layer rules, and budgets.
+- [Development](development.md): toolchain setup, runners, and refactor rules.
 
 ## Build and run
 

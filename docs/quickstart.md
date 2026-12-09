@@ -5,7 +5,7 @@ Compile and run PureScript on **PHP 8.4+** with zero Node.js and zero `purs`.
 ## Prerequisites
 
 - **PHP 8.4+** (`php -v`; PHP 8.5 with Zend OPcache JIT gives the best runtime throughput)
-- **Composer** (optional — only needed when using external PHP libraries or `Aff` with Revolt/Amp)
+- **Composer** (optional, only needed when using external PHP libraries or `Aff` with Revolt/Amp)
 
 ## 1. Install `phpurs`
 
@@ -39,10 +39,10 @@ phpurs --main Main --bundle-only && php output/Main/main.bundle.php
 
 `phpurs init` generates a zero-dependency project:
 
-- `spago.yaml` — package configuration
-- `src/Main.purs` — PureScript ADT + tail-recursive `fib` + foreign imports
-- `src/Main.php` — ordinary PHP 8 functions (no `$exports` boilerplate)
-- `.gitignore` — ignores `output/` and `vendor/`
+- `spago.yaml`: package configuration
+- `src/Main.purs`: PureScript ADT + tail-recursive `fib` + foreign imports
+- `src/Main.php`: ordinary PHP 8 functions (no `$exports` boilerplate)
+- `.gitignore`: ignores `output/` and `vendor/`
 
 ## 3. Add PureScript libraries (`phpurs-*` ports)
 
@@ -108,6 +108,6 @@ Generated entrypoints automatically require `vendor/autoload.php` and call `\Rev
 
 ## Next steps
 
-- [Writing Idiomatic PHP FFI](ffi-idiomatic.md) — call PHP libraries and write async `EffectFnAff` functions with `Amp\Cancellation`
-- [CLI reference](cli.md) — all compiler flags and output modes
-- [Examples](../examples/README.md) — runnable `hello-world` and `hello-ffi` apps
+- [Writing Idiomatic PHP FFI](ffi-idiomatic.md): call PHP libraries and write async `EffectFnAff` functions with `Amp\Cancellation`
+- [CLI reference](cli.md): all compiler flags and output modes
+- [Examples](../examples/README.md): runnable `hello-world` and `hello-ffi` apps

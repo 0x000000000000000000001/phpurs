@@ -1,4 +1,4 @@
-# ADR-002 — FFI stays an inline PHP fragment
+# ADR-002: FFI stays an inline PHP fragment
 
 - Status: accepted
 - Date: 2026-10-31

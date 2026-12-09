@@ -1,4 +1,4 @@
-# ADR-003 — The PHP runtime ABI is versioned
+# ADR-003: The PHP runtime ABI is versioned
 
 - Status: accepted
 - Date: 2026-10-31

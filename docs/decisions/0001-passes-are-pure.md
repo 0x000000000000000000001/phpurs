@@ -1,4 +1,4 @@
-# ADR-001 — Passes are pure module rewrites
+# ADR-001: Passes are pure module rewrites
 
 - Status: accepted
 - Date: 2026-10-31

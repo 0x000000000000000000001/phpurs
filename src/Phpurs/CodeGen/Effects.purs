@@ -2,6 +2,7 @@
 -- | executed through the runtime effect helper.
 module Phpurs.CodeGen.Effects
   ( isAllEffectBranch
+  , isBranchOrFail
   , isEffectLoopCall
   , isEffectNode
   , executeIfOpaque
@@ -128,7 +129,17 @@ isAllEffectBranch (TcoExpr _ syntax) = case syntax of
       Array.all (\b -> isFail b || isEff b) branches && Array.any isEff branches
   _ -> false
 
+isBranchOrFail :: TcoExpr -> Boolean
+isBranchOrFail (TcoExpr _ syntax) = case syntax of
+  Branch _ _ -> true
+  Fail _ -> true
+  Let _ _ _ b -> isBranchOrFail b
+  LetRec _ _ b -> isBranchOrFail b
+  Typed _ b -> isBranchOrFail b
+  Syn.TypeApp b _ -> isBranchOrFail b
+  _ -> false
+
 executeIfOpaque :: TcoExpr -> PhpExpr -> PhpExpr
 executeIfOpaque expr phpExpr =
-  if isEffectNode expr || isAllEffectBranch expr then phpExpr
+  if isEffectNode expr || isBranchOrFail expr then phpExpr
   else PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect) [ phpExpr ]

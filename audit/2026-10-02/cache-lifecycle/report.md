@@ -1,4 +1,4 @@
-# B1 — Suppressions de modules et changements de main
+# B1 : Suppressions de modules et changements de main
 
 Base PHPurs : `7d473e72b18b32c665d85ea96daff1bfbad7ef1e`. PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`. Le bundle de ce lot porte la SHA-256 `940845b08dafb804d24f4456cfb78f4654c3be355b692d1d07ccf3ffef045a6b`.
 

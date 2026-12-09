@@ -18,6 +18,7 @@ import Phpurs.TastPass.LetRecLift.Support
   , LetFrame
   , PureFrame(..)
   , allCallsSaturated
+  , collectFlatApps
   , extractCheapLetFrames
   , flattenAbs
   , isCheapPure
@@ -174,28 +175,45 @@ tryFloatBranchEffectDefer body =
       Branch pairs def
         | all (\(Pair c _) -> isPureBranchCond c) pairs ->
             case
-              traverse (\(Pair c rhs) -> Pair c <$> decomposeEff rhs) (NEA.toArray pairs),
-              decomposeEff def
+              traverse (\(Pair c rhs) -> Tuple c <$> decomposeEffArm rhs) (NEA.toArray pairs),
+              decomposeEffArm def
               of
-              Just newPairsArr, Just newDef ->
-                case NEA.fromArray newPairsArr of
-                  Just nePairs ->
-                    Just
-                      ( rewrapLetFrames outerFrames
-                          (NeutralExpr (EffectDefer (NeutralExpr (Branch nePairs newDef))))
-                      )
-                  Nothing -> Nothing
+              Just pairArms, Just defArm
+                | defArm.explicit || any (\(Tuple _ a) -> a.explicit) pairArms ->
+                    case NEA.fromArray (map (\(Tuple c a) -> Pair c a.expr) pairArms) of
+                      Just nePairs ->
+                        Just
+                          ( rewrapLetFrames outerFrames
+                              (NeutralExpr (EffectDefer (NeutralExpr (Branch nePairs defArm.expr))))
+                          )
+                      Nothing -> Nothing
               _, _ -> Nothing
       _ -> Nothing
+
+decomposeEffArm :: NeutralExpr -> Maybe { explicit :: Boolean, expr :: NeutralExpr }
+decomposeEffArm br =
+  let
+    Tuple brFrames brInner = extractCheapLetFrames br
+  in
+    case peel brInner of
+      EffectDefer eff -> Just { explicit: true, expr: rewrapLetFrames brFrames eff }
+      _ | isEffectBranchNode brInner ->
+        Just { explicit: true, expr: rewrapLetFrames brFrames brInner }
+      _ | isPureEffectCall brInner ->
+        Just { explicit: false, expr: rewrapLetFrames brFrames brInner }
+      _ -> Nothing
+
+isPureEffectCall :: NeutralExpr -> Boolean
+isPureEffectCall e =
+  let
+    Tuple head args = collectFlatApps e
+  in
+    not (A.null args) && isCallableRef head && all isPureBranchCond args
   where
-  decomposeEff br =
-    let
-      Tuple brFrames brInner = extractCheapLetFrames br
-    in
-      case peel brInner of
-        EffectDefer eff -> Just (rewrapLetFrames brFrames eff)
-        _ | isEffectBranchNode brInner -> Just (rewrapLetFrames brFrames brInner)
-        _ -> Nothing
+  isCallableRef h = case peel h of
+    Var _ -> true
+    Local _ _ -> true
+    _ -> false
 
 isEffectBranchNode :: NeutralExpr -> Boolean
 isEffectBranchNode e = case peel e of

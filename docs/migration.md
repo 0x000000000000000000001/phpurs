@@ -34,11 +34,11 @@ If you maintain both JS and PHP targets in the same repository, keep a dedicated
 
 Place `<Module>.php` right beside `<Module>.purs` and `<Module>.js`. Both targets coexist cleanly in the same folder:
 
-- `src/Util/Crypto/Hash.purs` — shared PureScript signatures
-- `src/Util/Crypto/Hash.js` — Node.js / browser implementation
-- `src/Util/Crypto/Hash.php` — idiomatic PHP 8 implementation
+- `src/Util/Crypto/Hash.purs`: shared PureScript signatures
+- `src/Util/Crypto/Hash.js`: Node.js / browser implementation
+- `src/Util/Crypto/Hash.php`: idiomatic PHP 8 implementation
 
-Use the same `foreign import` signatures on both targets. For async operations, `Effect.Aff.Compat.EffectFnAff` maps to JavaScript callbacks on JS and to native Revolt Fibers (`\phpurs_aff`) on PHP — see [Writing Idiomatic PHP FFI](ffi-idiomatic.md).
+Use the same `foreign import` signatures on both targets. For async operations, `Effect.Aff.Compat.EffectFnAff` maps to JavaScript callbacks on JS and to native Revolt Fibers (`\phpurs_aff`) on PHP (see [Writing Idiomatic PHP FFI](ffi-idiomatic.md)).
 
 ### 4. Wire Composer dependencies
 

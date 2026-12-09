@@ -36,18 +36,18 @@ locate it; see [tests](docs/development.md#tests)).
 
 ## Repository layout
 
-- `src/Main.purs` and `src/Main/` — CLI orchestration, inputs, selection,
+- `src/Main.purs` and `src/Main/`: CLI orchestration, inputs, selection,
   preparation, generation, watch mode, and output finalization.
-- `src/Phpurs/{Budget,RuntimeNames}.purs` — shared leaf budgets and runtime names.
-- `src/Phpurs/{PhpAst,Frontend,Foreign,TastPass,CodeGen,PhpPass,Printer,Build}/`
-  — the eight compiler domain layers (see [`docs/compiler/source-map.md`](docs/compiler/source-map.md)).
-- `tests/codegen/{direct,cli,ffi}/` — pass/AST, CLI/cache, and FFI test suites.
-- `tests/golden/` — byte-for-byte printed PHP snapshots.
-- `tests/passing/` and `tests/tast/` — PureScript language fixtures and TAST
+- `src/Phpurs/{Budget,RuntimeNames}.purs`: shared leaf budgets and runtime names.
+- `src/Phpurs/{PhpAst,Frontend,Foreign,TastPass,CodeGen,PhpPass,Printer,Build}/`:
+  the eight compiler domain layers (see [`docs/compiler/source-map.md`](docs/compiler/source-map.md)).
+- `tests/codegen/{direct,cli,ffi}/`: pass/AST, CLI/cache, and FFI test suites.
+- `tests/golden/`: byte-for-byte printed PHP snapshots.
+- `tests/passing/` and `tests/tast/`: PureScript language fixtures and TAST
   fork integration smoke tests.
-- `docs/` — user, architecture, and maintainer documentation (`docs/decisions/`
+- `docs/`: user, architecture, and maintainer documentation (`docs/decisions/`
   holds ADRs).
-- [`tools/`](tools/README.md) — `build/`, `check/`, `docs/`, and `test/` scripts.
+- [`tools/`](tools/README.md): `build/`, `check/`, `docs/`, and `test/` scripts.
 
 ## Common recipes
 

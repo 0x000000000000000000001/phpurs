@@ -1,4 +1,4 @@
-# R14 — Spécialisation intégrée des callbacks de folds TAST
+# R14 : Spécialisation intégrée des callbacks de folds TAST
 
 Le 6 octobre 2026. **ListOps isolé : 146–148 → 65,8–66,2 µs**, soit environ
 **2,23× plus rapide / −55,18 %**. `Phpurs.CallbackSpecialization` spécialise les folds de liste
@@ -133,7 +133,7 @@ FFI adjacente choisie explicitement :
 | Consommateur changé, FFI restauré du cache | 99 | 207 | Spécialisé |
 | Un octet FFI ajouté, mtime conservé | 13 | 293 | Générique |
 | Octets FFI originaux rétablis | 306 | 0 | Spécialisé |
-| Sans cache | — | 306 | Spécialisé |
+| Sans cache | - | 306 | Spécialisé |
 
 Chaque état redonne les **307 PHP** du témoin attendu et exécute ListOps avec la
 valeur `202950`. Le changement FFI est une ligne vide : sa sémantique est identique,

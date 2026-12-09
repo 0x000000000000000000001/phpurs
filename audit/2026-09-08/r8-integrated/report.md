@@ -1,4 +1,4 @@
-# R8 — Captures compactes intégrées aux boucles éligibles
+# R8 : Captures compactes intégrées aux boucles éligibles
 
 **La première transformation générique est intégrée dans PHPurs et le PHP actif a été régénéré.** LazyEvaluation prend **49,540–49,886 ms dans les quatorze benchmarks**, contre **104,907–105,704 ms** lorsque cette seule passe est désactivée. Le total mesuré est **327,679–331,761 ms**, contre **372,677–399,379 ms** pour le témoin. `altbak.pub-phpurs/bin/php/run -c` passe également, avec un relevé ponctuel de **327,37 ms**.
 

@@ -1,4 +1,4 @@
-# B1 — Trois états de recompilation du backend
+# B1 : Trois états de recompilation du backend
 
 Référence PHPurs : checkout propre au commit `3471ae4c13de854018a7ff8a0819a84de8162a3f`, après le [lot des écritures conditionnelles](../write-if-changed/report.md). PBO : `0f41544464ec0f42e6cb0dd77b206852813f904f`. Le bundle mesuré porte l'empreinte SHA-256 `9d0f3b08f089e5d07565ac357ca7764c0b2a453a9e3373cf3db1ee3637af13ca`.
 

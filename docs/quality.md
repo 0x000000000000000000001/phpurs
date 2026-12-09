@@ -37,8 +37,8 @@ Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-proc
 | Suite | Coverage | Total runtime | Ratio vs `purs` JS | Ratio vs hand-written PHP | Ratio vs C (`-O3`) |
 | --- | --- | --- | --- | --- | --- |
 | **Stable** (core + library + diagnostics) | **106 / 106** | **191.18 ms** | **0.76×** (`G/JS = 0.93×`, `1.31×` faster than V8) | **0.59×** (`1.70×` faster than `324.45 ms`) | **8.19×** (`G/C = 68.13×`) |
-| **WIP** (40 newly added macro benchmarks) | **40 / 40** | **226.67 ms** | **3.23×** (`G/JS = 3.67×`) | — | **167.10×** (`G/C = 244.30×`) |
-| **Full suite** | **146 / 146** | **417.85 ms** | **1.30×** (`G/JS = 1.35×`) | — | **16.93×** (`G/C = 96.67×`) |
+| **WIP** (40 newly added macro benchmarks) | **40 / 40** | **226.67 ms** | **3.23×** (`G/JS = 3.67×`) | - | **167.10×** (`G/C = 244.30×`) |
+| **Full suite** | **146 / 146** | **417.85 ms** | **1.30×** (`G/JS = 1.35×`) | - | **16.93×** (`G/C = 96.67×`) |
 
 Every single one of the **146 / 146** benchmarks validates its exact oracle.
 All optimizations are general, semantics-preserving compiler passes or library

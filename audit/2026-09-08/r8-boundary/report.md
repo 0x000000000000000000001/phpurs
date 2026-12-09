@@ -1,4 +1,4 @@
-# R8 — Contrat des fonctions aux frontières FFI
+# R8 : Contrat des fonctions aux frontières FFI
 
 La fixture `tests/passing/FunctionFFIBoundary` passe en **PHP 8.5.4 et en JavaScript** avec le compilateur actuel. Elle conserve une même fonction capturant un entier, l'appelle directement, la place dans un record, la transmet à la vraie bibliothèque `Foreign`, la récupère depuis `Foreign` et la fait conserver/invoquer plusieurs fois par une FFI. Les résultats, captures et tags sont vérifiés. Deux fonctions capturent des graines différentes pour détecter un mélange des captures.
 

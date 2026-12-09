@@ -1,4 +1,4 @@
-# R14 — Potentiel des chaînes State immédiatement exécutées
+# R14 : Potentiel des chaînes State immédiatement exécutées
 
 Le 5 octobre 2026. **Étape de mesure terminée ; prototypes sur copies de PHP.**
 Le trajet State isolé passe de **500–512 µs** à **1,15–1,17 µs**, pour les mêmes
@@ -67,7 +67,7 @@ Les temps ci-dessous sont ramenés à une action, avec ses 20 chaînes de 60 pas
 
 | Variante | Médianes des deux processus isolés | Réduction de leur médiane |
 | --- | ---: | ---: |
-| Témoin | 500,442 / 511,587 µs | — |
+| Témoin | 500,442 / 511,587 µs | - |
 | Direct, records conservés | 135,856 / 137,129 µs | 73,03 % |
 | Projection scalaire | 1,153 / 1,166 µs | 99,77 % |
 

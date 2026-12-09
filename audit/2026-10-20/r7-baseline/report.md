@@ -1,4 +1,4 @@
-# R7 — Baseline benchmark après intégration
+# R7 : Baseline benchmark après intégration
 
 Le 20 octobre 2026. Campagne PHP pure à trois processus validés sur la sortie
 R7 courante (108 modules, `runtime.php` partagé, 110 fichiers PHP,
@@ -49,7 +49,7 @@ Aucun autre test ne montre de régression large. Le runtime partagé est conserv
 
 R8 est déjà intégré (voir le [bilan du 8 septembre](../../2026-09-08/r8-integrated/report.md)) :
 il n'y a pas de nouvelle passe de captures à inventer ici. La prochaine piste
-ouverte du backlog est **R3 — éliminer les enveloppes Effect avec une
+ouverte du backlog est **R3 : éliminer les enveloppes Effect avec une
 information explicite**.
 
 Artefacts : campagne et JSON de contrôle dans ce dossier.

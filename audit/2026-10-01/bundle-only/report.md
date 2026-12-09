@@ -1,4 +1,4 @@
-# B3 — Émission bundle seul
+# B3 : Émission bundle seul
 
 Référence : checkout PHPurs après le [lot des chemins](../package-paths/report.md), sur le commit `de27407` avec les lots précédents non commités. Le bundle de référence est identifié ci-dessous. Comparaison du 1er octobre 2026.
 

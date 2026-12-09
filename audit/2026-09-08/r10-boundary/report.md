@@ -1,4 +1,4 @@
-# R10 — Couleurs internes et ADT publics conservés
+# R10 : Couleurs internes et ADT publics conservés
 
 **La fixture et le prototype passent.** Une copie de RBTree conservant les fonctions et ADT publics donne **253–261 ms au total**, contre **304–310 ms** pour le témoin contemporain. **Ce résultat n'est pas intégré dans PHPurs.** Les adaptateurs textuels de cet audit devront être remplacés par une transformation des AST du générateur.
 

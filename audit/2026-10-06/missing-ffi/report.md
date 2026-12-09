@@ -1,4 +1,4 @@
-# M1 — Erreurs explicites pour les FFI absentes
+# M1 : Erreurs explicites pour les FFI absentes
 
 ## Résultat
 

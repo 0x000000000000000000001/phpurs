@@ -1,4 +1,4 @@
-# B3 — Contrat d'émission et collecte Composer
+# B3 : Contrat d'émission et collecte Composer
 
 Référence : commit PHPurs `a84133d`. Comparaison avec le cleanup appliqué dans le checkout, le 1er octobre 2026.
 
@@ -27,7 +27,7 @@ Les deux générations terminent avec code 0 et sans erreur de décodage. Compar
 
 Empreintes SHA-256 :
 
-- Snapshot : `feabedeaed784719b9214cf675de982ee95c4beacb869b83a608df0b6a4e95c6` — hash du JSON compact des couples `[chemin relatif, SHA-256 du fichier]`, triés par chemin.
+- Snapshot : `feabedeaed784719b9214cf675de982ee95c4beacb869b83a608df0b6a4e95c6` (hash du JSON compact des couples `[chemin relatif, SHA-256 du fichier]`, triés par chemin).
 - Bundle du backend avant : `223f4ba4f29bc52e17bd2623455d713ec0e8244189c09cfc42ea8ec8960eec39`.
 - Bundle du backend après : `d483614dd897061b39ad998e8ad7160f46f7bb840d11d4b1aae4f75c79f62781`.
 

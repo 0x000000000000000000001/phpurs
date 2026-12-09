@@ -1,4 +1,4 @@
-# B4 — réutilisation de l'analyse des variables libres
+# B4 : réutilisation de l'analyse des variables libres
 
 Date : 3 octobre 2026. Quatrième micro-étape B4, après l'accumulateur linéaire.
 
@@ -126,10 +126,10 @@ mêmes mtimes anciennes. Node v24.8.0, `GOPURS_JOBS=1`, budget PBO par défaut
 
 | Essai | Processus, s | Traduction totale, s | CLI Registry, ms | Pic RSS, Kio |
 | --- | ---: | ---: | ---: | ---: |
-| 1 — avant | 50,662 | 6,824 | 181,669 | 3 716 400 |
-| 2 — après | 47,073 | 5,571 | 164,367 | 3 497 584 |
-| 3 — après | 47,203 | 5,470 | 152,880 | 3 787 776 |
-| 4 — avant | 48,068 | 6,578 | 180,789 | 3 698 112 |
+| 1 (avant) | 50,662 | 6,824 | 181,669 | 3 716 400 |
+| 2 (après) | 47,073 | 5,571 | 164,367 | 3 497 584 |
+| 3 (après) | 47,203 | 5,470 | 152,880 | 3 787 776 |
+| 4 (avant) | 48,068 | 6,578 | 180,789 | 3 698 112 |
 
 Les quatre builds terminent leurs **2 684 modules**, conservent **5 372 fichiers
 identiques** et les **2 686 mtimes PHP**, avec **zéro réécriture PHP**. Le manifeste

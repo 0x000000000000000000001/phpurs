@@ -1,4 +1,4 @@
-# R3 — Inventaire des enveloppes Effect
+# R3 : Inventaire des enveloppes Effect
 
 Le 20 octobre 2026. Inventaire de la sortie R7 active : 108 modules, 110
 fichiers PHP, `runtime.php` partagé.

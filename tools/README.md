@@ -4,7 +4,7 @@ Maintenance, build, verification, documentation, and test scripts for `phpurs`,
 grouped by role. Most entry points are exposed as `npm run` scripts in
 [`package.json`](../package.json).
 
-## [`build/`](build/) — Compiler builds and cleanup
+## [`build/`](build/): Compiler builds and cleanup
 
 | Script | Command | Purpose |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`fetch-native-deps.mjs`](build/fetch-native-deps.mjs) | CI / manual | Fetch pinned `gopurs-*` Go support libraries from `gopurs/bootstrap-sources.json`. |
 | [`clean.mjs`](build/clean.mjs) | `npm run clean` | Remove generated build outputs and local caches (`--dry-run` previews targets). |
 
-## [`check/`](check/) — Static checks and parity gates
+## [`check/`](check/): Static checks and parity gates
 
 | File | Command | Purpose |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`conventions-baseline.json`](check/conventions-baseline.json) | Data | Authoritative maintainability debt baseline read by `check-conventions.mjs`. |
 | [`toolchain.json`](check/toolchain.json) | Data | Pinned local paths and Git revisions for `purescript-backend-optimizer` and `mu`. |
 
-## [`docs/`](docs/) — Generated documentation and release sync
+## [`docs/`](docs/): Generated documentation and release sync
 
 | Script | Command | Purpose |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`sync-docs.mjs`](docs/sync-docs.mjs) | `npm run sync:docs` / `check:docs` | Synchronize or verify the `package.json` version across compiler options, Nix flake, installer, README, and governance docs. |
 | [`gen-readme-charts.mjs`](docs/gen-readme-charts.mjs) | `node tools/docs/gen-readme-charts.mjs` | Regenerate the dark and light SVG benchmark charts under `docs/assets/`. |
 
-## [`test/`](test/) — Qualification, smoke, and benchmark runners
+## [`test/`](test/): Qualification, smoke, and benchmark runners
 
 | File | Command | Purpose |
 | --- | --- | --- |

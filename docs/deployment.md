@@ -5,7 +5,7 @@ major PHP runtime model. Because PureScript values are immutable and side
 effects are isolated inside `Effect`/`Aff`, choosing a deployment model comes
 down to how your PHP host manages process lifetime and I/O concurrency.
 
-## 1. Long-running async worker (Amp v3 / Revolt Fibers) — recommended for APIs & workers
+## 1. Long-running async worker (Amp v3 / Revolt Fibers, recommended for APIs & workers)
 
 This is the primary model for `Effect.Aff` applications (`amphp/http-server`,
 `amphp/postgres`, `amphp/http-client`, `thesis/amqp`):

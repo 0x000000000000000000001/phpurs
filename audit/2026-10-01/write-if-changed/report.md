@@ -1,4 +1,4 @@
-# B1 — Préserver les fichiers PHP identiques
+# B1 : Préserver les fichiers PHP identiques
 
 Référence : checkout PHPurs propre au commit `b2ec0bf1662119458c358a7350ab2e6fed2abfd3`, incluant le [lot bundle seul](../bundle-only/report.md). Validation du 1er octobre 2026.
 

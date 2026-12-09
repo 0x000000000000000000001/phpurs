@@ -1,4 +1,4 @@
-# R4 — Supprimer les copies de paramètres TCO
+# R4 : Supprimer les copies de paramètres TCO
 
 Le 20 octobre 2026. Intégré dans `CodeGen` et mesuré sur la sortie R7. Les
 boucles TCO bufferisées passent leurs paramètres par un temporaire

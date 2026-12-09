@@ -13,6 +13,7 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Main.Outputs`](../../src/Main/Outputs.purs) | Final PHP output emission: entrypoints, bundles, runtime, Composer and bounded cleanup of obsolete owned files. |
 | [`Main.Prepare`](../../src/Main/Prepare.purs) | Capture FFI inputs, resolve package roots, build callback evidence and prepare the persistent cache for one build. |
 | [`Main.Selection`](../../src/Main/Selection.purs) | Pure main selection and CoreFn import-closure helpers. |
+| [`Main.Watch`](../../src/Main/Watch.purs) | Explicit foreground `--watch` mode (zero background daemon). |
 | [`Phpurs.ArrayCallbacks`](../../src/Phpurs/ArrayCallbacks.purs) | Specialize only explicitly contracted FFI traversals. |
 | [`Phpurs.ArrayRefs`](../../src/Phpurs/ArrayRefs.purs) | Promote private worker parameters to PHP references when every call site |
 | [`Phpurs.ArrayRefs.Analysis`](../../src/Phpurs/ArrayRefs/Analysis.purs) | Aggregate entry points for call-site discovery, decisions and the fixpoint. |
@@ -67,6 +68,7 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.GenNativeForeign.Idiomatic`](../../src/Phpurs/GenNativeForeign/Idiomatic.purs) | Idiomatic PHP FFI bridge: maps ordinary PHP `function` / `const` files directly onto PureScript pure, `Effect`, `EffectFnAff`, and callback contracts. |
 | [`Phpurs.GenNativeForeign.PhpScan`](../../src/Phpurs/GenNativeForeign/PhpScan.purs) | Lightweight pure-PureScript scanner for PHP FFI source files. |
 | [`Phpurs.HoistCafs`](../../src/Phpurs/HoistCafs.purs) | Lazy hoisting of pure closed subexpressions (CAFs) out of value-taking functions and TCO loops. |
+| [`Phpurs.Host.Watch`](../../src/Phpurs/Host/Watch.purs) | Foreground source-file watcher for `--watch` (works on JS and Go hosts). |
 | [`Phpurs.LetRecLift`](../../src/Phpurs/LetRecLift.purs) | General `LetRec` unwrapping, top-level eta-expansion, single-property hoisting, and top-down singleton + mutual local lambda-lifting on `NeutralExpr`. |
 | [`Phpurs.Metrics`](../../src/Phpurs/Metrics.purs) | Measure named build phases and return the measured result. |
 | [`Phpurs.ModuleCache`](../../src/Phpurs/ModuleCache.purs) | Optional, versioned storage. |

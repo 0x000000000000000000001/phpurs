@@ -1,7 +1,7 @@
 <?php
 $exports['opaque'] = function($value) { return $value; };
 $exports['inspectColor'] = function(\Main\Main_Red|\Main\Main_Blue $color) {
-    return $color instanceof \Main\Main_Red && $color->tag === 'Red';
+    return $color instanceof \Main\Main_Red && \phpurs_variant_tag($color) === 'Red';
 };
 $exports['inspectBox'] = function($box) {
     $chain = $box->chain;
@@ -17,5 +17,5 @@ $exports['retainColor'] = function(\Closure $fn) {
 };
 $exports['recalledColor'] = function() {
     $color = $GLOBALS['internal_enum_fixture_callback'](null);
-    return $color instanceof \Main\Main_Red && $color->tag === 'Red';
+    return $color instanceof \Main\Main_Red && \phpurs_variant_tag($color) === 'Red';
 };

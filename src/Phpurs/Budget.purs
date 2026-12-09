@@ -36,6 +36,7 @@ module Phpurs.Budget
   , successorNodes
   , workerLimit
   , typeMemoCapacity
+  , watchPollIntervalMs
   ) where
 
 -- | Binding groups a pass may inspect in a module.
@@ -166,3 +167,7 @@ int32SafeMulBound = 4194304
 -- | Maximum simplification recursion depth per binding in `Phpurs.Simplify`.
 simplifyDepth :: Int
 simplifyDepth = 64
+
+-- | Polling cadence in milliseconds for foreground `--watch` file checks.
+watchPollIntervalMs :: Int
+watchPollIntervalMs = 150

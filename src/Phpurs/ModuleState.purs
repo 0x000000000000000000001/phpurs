@@ -7,6 +7,7 @@ module Phpurs.ModuleState
   , renderModuleState
   , TranslatedModule
   , translateModuleState
+  , translateDevModuleState
   , translateModuleStateWithCallbacks
   , translateModuleStateWithContracts
   , printModuleState
@@ -31,8 +32,7 @@ import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Node.FS.Aff as FS
 import Phpurs.BuildProfile as Profile
-import Phpurs.Printer.Runtime as Runtime
-import Phpurs.CodeGen (translateWithStats)
+import Phpurs.CodeGen (translateDev, translateWithStats)
 import Phpurs.CodeGen.Pipeline (PassStats)
 import Phpurs.ForeignTraversals (Traversals)
 import Phpurs.GenNativeForeign (genForeignModule)
@@ -40,6 +40,7 @@ import Phpurs.NativeCallbacks (Callbacks)
 import Phpurs.OutputManifest (OutputKind(..), OutputTracker, newOutputTracker, writeOutput)
 import Phpurs.PhpAst (PhpFile)
 import Phpurs.Printer (printPhpFile)
+import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
@@ -85,6 +86,30 @@ type TranslatedModule =
 translateModuleState
   :: Array (Array String) -> String -> Map String Int -> BackendModule -> TranslatedModule
 translateModuleState = translateModuleStateWithCallbacks Set.empty
+
+translateDevModuleState
+  :: Array (Array String)
+  -> String
+  -> Map String Int
+  -> BackendModule
+  -> TranslatedModule
+translateDevModuleState imports foreignSource currentArities backend =
+  let
+    translated = translateDev imports backend
+    phpFile = translated.file
+    foreignModule = genForeignModule
+      { moduleName: backend.name, bindings: backend.foreign, source: foreignSource }
+    arities = Map.union foreignModule.arities phpFile.arities
+    allArities = Map.union arities currentArities
+  in
+    { backend
+    , phpFile
+    , foreignCode: foreignModule.code
+    , foreignErrors: foreignModule.errors
+    , arities
+    , allArities
+    , passStats: translated.passStats
+    }
 
 translateModuleStateWithCallbacks
   :: Callbacks

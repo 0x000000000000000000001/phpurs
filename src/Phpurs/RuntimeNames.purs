@@ -1,6 +1,7 @@
 -- | Canonical names of the generated PHP runtime helpers.
 module Phpurs.RuntimeNames
-  ( aff
+  ( adaptFn
+  , aff
   , affCallback
   , affMap
   , cancelTokenClass
@@ -88,6 +89,10 @@ promiseMap = "phpurs_promise_map"
 -- | Map the value produced by an Effect thunk.
 effectMap :: String
 effectMap = "phpurs_effect_map"
+
+-- | Adapt a foreign-returned PHP Closure to phpurs's dual curried/multi-arg ABI.
+adaptFn :: String
+adaptFn = "phpurs_adapt_fn"
 
 -- | Cooperative cancellation token shared by EffectFnAff helpers and idiomatic FFI.
 cancelTokenClass :: String

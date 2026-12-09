@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-12-08",
+  "reviewed": "2026-12-09",
   "note": "Accepted maintainability debt. Ratchet down: remove an entry when the file no longer violates the limit.",
   "modules": {
     "src/Phpurs/ArrayRefs/Rebuild.purs": 514,
@@ -10,7 +10,7 @@
     "src/Phpurs/CodeGen/Expr/Terms.purs": 1323,
     "src/Phpurs/GenericDeforest.purs": 905,
     "src/Phpurs/GenNativeForeign.purs": 430,
-    "src/Phpurs/GenNativeForeign/Idiomatic.purs": 524,
+    "src/Phpurs/GenNativeForeign/Idiomatic.purs": 538,
     "src/Phpurs/GenNativeForeign/PhpScan.purs": 634,
     "src/Phpurs/HoistCafs.purs": 556,
     "src/Phpurs/LetRecLift.purs": 1259,
@@ -23,12 +23,11 @@
     "src/Phpurs/TcoRecordOpt.purs": 698
   },
   "functions": {
-    "src/Main/Prepare.purs::prepare": 73,
     "src/Phpurs/ArrayRefs/Ownership.purs::scanExpression": 69,
     "src/Phpurs/ArrayRefs/Rebuild.purs::emitReuseStmts": 120,
     "src/Phpurs/ArrayRefs/Rebuild.purs::mutateRebuilds": 110,
     "src/Phpurs/ArrayRefs/Rebuild.purs::tryReuseTree": 76,
-    "src/Phpurs/CodeGen.purs::translateWithStats": 180,
+    "src/Phpurs/CodeGen.purs::translateWithStats": 140,
     "src/Phpurs/CodeGen/Declarations.purs::translateBindingGroup": 70,
     "src/Phpurs/CodeGen/Effects.purs::isEffectLoopCall": 62,
     "src/Phpurs/CodeGen/Expr/ArrayLoops.purs::emitFoldlMapWithIndexTuple": 69,

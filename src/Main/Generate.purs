@@ -24,14 +24,16 @@ import Phpurs.Metrics as Metrics
 import Phpurs.ModuleState
   ( publishModuleStateWithProfile
   , printModuleState
+  , translateDevModuleState
   , translateModuleStateWithContracts
   , supportsEmission
   )
 import Phpurs.PurmetaBudget as PurmetaBudget
 import Phpurs.PurmetaProfile (withProfile)
-import PureScript.Backend.Optimizer.Builder (buildModules)
+import PureScript.Backend.Optimizer.Builder (buildModulesWithObservationAndProfile)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
+import PureScript.Backend.Optimizer.Semantics (OptimizationProfile(..))
 import PureScript.Backend.Optimizer.Semantics.Foreign (coreForeignSemantics)
 
 type Context =
@@ -72,10 +74,13 @@ emitModule { profile, options, prepared } (Module coreFnMod) backendMod = do
     foreignSource = fromMaybe "" (Map.lookup backendMod.name prepared.foreignSources)
   currentArities <- liftEffect $ Ref.read prepared.refs.globalAritiesRef
   translated <- liftEffect $ Profile.measurePure profile "translate" modNameStr \_ ->
-    translateModuleStateWithContracts prepared.nativeCallbacks prepared.traversals importsArray
-      foreignSource
-      currentArities
-      backendMod
+    if options.devMode then
+      translateDevModuleState importsArray foreignSource currentArities backendMod
+    else
+      translateModuleStateWithContracts prepared.nativeCallbacks prepared.traversals importsArray
+        foreignSource
+        currentArities
+        backendMod
   when (not (Array.null translated.foreignErrors)) $
     throwError (error (String.joinWith "\n" translated.foreignErrors))
   state <- liftEffect $ Profile.measurePure profile "print" modNameStr \_ ->
@@ -85,11 +90,16 @@ emitModule { profile, options, prepared } (Module coreFnMod) backendMod = do
 
 generate :: Profile.Profile -> Options -> Prepared -> List (Module Ann) -> Aff Unit
 generate profile options prepared modules = do
-  let context = { profile, options, prepared }
-  Metrics.measure "optimize + emit" \_ ->
+  let
+    context = { profile, options, prepared }
+    optProfile = if options.devMode then Dev else Release
+  Metrics.measureWith options.quiet "optimize + emit" \_ ->
     PurmetaBudget.withBudget options.purmetaBudget
       $ withProfile options.profilePurmeta
-      $ buildModules
+      $ buildModulesWithObservationAndProfile
+          optProfile
+          Nothing
+          (\_ _ _ -> pure unit)
           { directives: prepared.directives
           , rewriteLimit: options.rewriteLimit
           , analyzeCustom: \_ _ -> Nothing

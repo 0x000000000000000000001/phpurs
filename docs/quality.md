@@ -1,37 +1,75 @@
-# Quality record (`v0.1.1`)
+# Quality record (`v1.0.0`)
 
-Verification evidence, benchmark baseline, and test coverage for `phpurs` `v0.1.1`.
+Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.0.0`.
 
-## Compiler and codegen test suite
+See [Publication scope](publication-scope.md) for SemVer `1.x` compatibility
+commitments, [Benchmark protocol](benchmark-protocol.md) for measurement rules,
+and [Release procedure](release.md) for publication gates.
 
-Every change is verified by `npm run check`:
+## Compiler, language, and ecosystem test gates
+
+Every commit on `main` and every pull request runs the full blocking CI matrix
+(`.github/workflows/check.yml`):
 
 | Gate | Command | Scope |
 | --- | --- | --- |
+| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.3.0` + `altbak.pub` + 32 `phpurs-*` libs), and `flake.lock` |
+| Version sync | `node tools/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
-| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports |
-| Source map | `npm run check:source-map` | 100+ compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
+| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports (105 modules, 0 errors, 0 warnings) |
+| Source map | `npm run check:source-map` | All 105 compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
 | Documentation | `npm run check:docs` | All Markdown links, heading anchors, and language consistency |
 | Shell scripts | `npm run check:shell` | `bash -n` and `shellcheck -x` across `install.sh`, `bin/*`, `tools/*.sh` |
 | Golden corpus | `npm run test:golden` | 13 byte-for-byte PHP snapshots across 12 cases (ADT, TCO, records, arrays, branches, nullable, FFI, runtime, entrypoints, bundle) |
-| Codegen & FFI tests | `npm run test:codegen` | 192+ tests executing generated PHP under real PHP 8.4/8.5 (typed AST passes, property tests, module cache, CLI options/`init`, idiomatic & legacy FFI, bundle + modular parity) |
-| Release smoke | `npm run test:smoke` | Native binary `--version`, `--help`, `install.sh --from-file`, `phpurs init`, modular + bundle execution, idiomatic PHP FFI |
+| Codegen & FFI tests | `npm run test:codegen` | 195 tests executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
+| JS == Native parity | `node tools/check-output-identity.mjs hosts` | Byte-for-byte identical PHP & JSON output between `bin/phpurs.js` and `bin/phpurs-native` across `hello-world`, `hello-ffi`, and `task-list-api` (Release, `--dev`, `--bundle`) |
+| HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
+| Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
+| Sibling library suites | `npm run test:libraries` | **11 / 11** `phpurs-*` test suites (`console`, `enums`, `partial`, `record`, `refs`, `st`, `strings-extra`, `unfoldable`, `unsafe-coerce`, `nullable`, `simple-json`) in modular + bundle + JIT |
+| Benchmark & compile guardrails | `npm run test:bench-guard` | 2-layer CI guardrail on pinned `altbak.pub` `AppAll` (**143 / 143** exact oracles, `--profile-build` invariants, structural codegen sentinels, calibrated compile & runtime anti-explosion caps) |
+| Nix reproducibility | `nix flake check` / `nix build` | Blocking flake check, package build, and devShell on Linux CI |
+| Multi-OS release smoke | `npm run test:smoke` | Native binaries on `linux-amd64`, `linux-arm64`, `darwin-arm64` + `install.sh --from-file` + SHA-256 + GitHub build provenance attestations |
 
-## Benchmark baseline (`altbak.pub`, 106 Stable)
+## Runtime benchmark baseline (`altbak.pub`, 146/146 validated)
 
-Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process clean idle medians, archived in `altbak.pub` ([`2026-12-08-phpurs-wave12-full106.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-08-phpurs-wave12-full106.json)):
+Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process clean idle medians, archived in `altbak.pub` ([`2026-12-09-phpurs-v1-full146.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-full146.json)):
 
-| Metric | Value | Notes |
-| --- | --- | --- |
-| Status | **106 / 106 measured Stable** (`n=106/146` in `altbak.pub`) | Every measured core & library benchmark passes output & hash verification; 40 newly added macro benchmarks are currently WIP |
-| Total runtime (106 tests) | **192.99 ms** | Core+Lib 103 tests: `90.49 ms`; Diagnostics 3 suites: `102.50 ms` |
-| Total ratio vs `purs` JS | **0.77×** (`1.30×` faster than V8) | Geometric mean `G/JS = 0.91×`, median `Q₂/JS = 1.38×`, mean `μ/JS = 1.82×`, worst `Q₄/JS = 7.41×` |
-| Total ratio vs hand-written imperative PHP | **0.59×** (`1.68×` faster) | Hand-written imperative PHP FFI total: `324.45 ms` |
-| Total ratio vs C (`-O3`) | **8.27×** | Median `Q₂/C = 40.60×`, geometric mean `G/C = 66.86×` |
+| Suite | Coverage | Total runtime | Ratio vs `purs` JS | Ratio vs hand-written PHP | Ratio vs C (`-O3`) |
+| --- | --- | --- | --- | --- | --- |
+| **Stable** (core + library + diagnostics) | **106 / 106** | **191.18 ms** | **0.76×** (`G/JS = 0.93×`, `1.31×` faster than V8) | **0.59×** (`1.70×` faster than `324.45 ms`) | **8.19×** (`G/C = 68.13×`) |
+| **WIP** (40 newly added macro benchmarks) | **40 / 40** | **226.67 ms** | **3.23×** (`G/JS = 3.67×`) | — | **167.10×** (`G/C = 244.30×`) |
+| **Full suite** | **146 / 146** | **417.85 ms** | **1.30×** (`G/JS = 1.35×`) | — | **16.93×** (`G/C = 96.67×`) |
 
-All optimizations are general, semantics-preserving compiler passes or library improvements (unboxed loops, `tailRec`/`tailRecM` lowering, array/list pipeline deforestation, record scalarization, zero-cost ADT tags, fast ASCII string paths, monomorphic unboxed FFI calls) covered by generalized regression tests.
+Every single one of the **146 / 146** benchmarks validates its exact oracle.
+All optimizations are general, semantics-preserving compiler passes or library
+improvements (unboxed loops, `tailRec`/`tailRecM` lowering, array/list pipeline
+deforestation, record scalarization, zero-cost ADT tags, fast ASCII string
+paths, monomorphic unboxed FFI calls, zero-overhead dual-ABI FFI closure
+preservation) covered by generalized regression tests.
+
+## Cold compilation baseline (`altbak.pub`, 12 projects)
+
+Measured end-to-end (`mu` frontend + PBO + PHP codegen + emit, `--no-cache`,
+fresh `output/` per run, median of 3 interleaved rounds after 1 warmup, **1,075
+emitted files verified byte-exact** between JS host and Native Go host),
+archived in [`2026-12-09-phpurs-v1-compile.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-compile.json):
+
+| Host / Profile | 10 `phpurs-*` libs total | All 12 projects total (`+ App + AppAll`) | Median `Q₂/JS` | Geometric mean `G/JS` |
+| --- | --- | --- | --- | --- |
+| `phpurs` JS host (Node.js V8) | `14.66 s` | `23.72 s` | `1.00×` | `1.00×` |
+| `phpurs` Native Go host (Release) | `11.80 s` (`0.80×`) | `24.59 s` (`1.04×`) | **`0.50×`** | **`0.69×`** |
+| `phpurs` Native Go host (`--dev`) | **`10.08 s`** (`0.69×`) | **`17.79 s`** (`0.75×`) | **`0.44×`** | **`0.58×`** |
 
 ## Real-world validation
 
-- **56 sibling `phpurs-*` library ports** (`prelude`, `effect`, `console`, `aff`, `arrays`, `strings`, `foldable-traversable`, `refs`, `exceptions`, `datetime`, `simple-json`, `yoga-json`, …) built and exercised with PHPUnit / PureScript test suites.
-- **Real production application (`b8x`, 2,711 modules):** 27 idiomatic PHP 8 FFI modules (`amphp/postgres`, `amphp/http-client`, `thesis/amqp`, `aws/aws-sdk-php`, `paragonie/paseto`, `symfony/uid`, `symfony/mailer`, Revolt timers/signals, HTML/JSON/config) compiled with `phpurs-native` in both modular and `--bundle` modes and validated by 7 standalone PHP FFI suites and integration tests.
+- **32 pinned public `phpurs-*` libraries** (`bootstrap-sources.json`) plus 56
+  ecosystem ports built and exercised across PureScript and PHP test suites.
+- **Complete runnable HTTP + SQLite service (`examples/task-list-api`):** pure
+  PureScript domain & routing + idiomatic PHP 8 PDO SQLite WAL + raw TCP HTTP
+  server + graceful `SIGINT`/`SIGTERM` shutdown.
+- **Real production application (`b8x`, 2,711 modules):** 27 idiomatic PHP 8 FFI
+  modules (`amphp/postgres`, `amphp/http-client`, `thesis/amqp`,
+  `aws/aws-sdk-php`, `paragonie/paseto`, `symfony/uid`, `symfony/mailer`, Revolt
+  timers/signals, HTML/JSON/config) compiled with `phpurs-native` in both
+  modular and `--bundle` modes and validated by 7 standalone PHP FFI suites and
+  integration tests.

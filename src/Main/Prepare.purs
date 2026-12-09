@@ -26,7 +26,7 @@ import Node.Process as Process
 import Phpurs.BuildCache as BuildCache
 import Phpurs.BuildInputs (LoadedInputs, captureForeign)
 import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (Toolchain, fingerprintBytes)
+import Phpurs.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
 import Phpurs.ForeignTraversals as ForeignTraversals
 import Phpurs.ModuleCache (CacheHooks)
 import Phpurs.ModuleState (BuildRefs, Emission, newBuildRefs)
@@ -44,10 +44,12 @@ type Config =
   , finalModules :: List (Module Ann)
   , loaded :: LoadedInputs
   , override :: Maybe CacheHooks
+  , memoryCache :: Maybe BuildCache.MemoryCache
   , toolchain :: Maybe Toolchain
   , emission :: Emission
   , outputDir :: String
   , rewriteLimit :: Int
+  , devMode :: Boolean
   , noCache :: Boolean
   }
 
@@ -87,14 +89,14 @@ prepare config = do
     -- Use the same captured source/signature as codegen and cache identity.
     -- Reconstruct this evidence even when its module will be a cache hit.
     nativeCallbacks =
-      if config.loaded.cacheable then Set.unions
+      if config.loaded.cacheable && not config.devMode then Set.unions
         ( map
             (\c -> NativeCallbacks.fromForeign c.core.name c.core.foreign c.ffi.source)
             captures
         )
       else Set.empty
     traversals =
-      if config.loaded.cacheable then Set.unions
+      if config.loaded.cacheable && not config.devMode then Set.unions
         ( map
             (\c -> ForeignTraversals.fromForeign c.core.name c.core.foreign c.ffi.source)
             captures
@@ -116,22 +118,33 @@ prepare config = do
           )
           captures
   cache <- Profile.measureAff config.profile "cache.plan" "" \_ ->
-    case config.override, config.toolchain of
-      Just hooks, _ -> pure { hooks, report: pure unit }
-      _, Just identity | not config.noCache -> liftEffect $ BuildCache.prepareCache
-        { toolchain: identity
-        , options:
-            { cwd
-            , outputDir: config.outputDir
-            , ffiRoots: packagePaths.ffiRoots
-            , emitModules: config.emission.emitModules
-            , emitBundle: config.emission.emitBundle
-            , mainModule: config.args.mbMainModule
-            , autoloadPath: config.args.mbAutoloadPath
-            , rewriteLimit: config.rewriteLimit
-            }
-        , directives: fingerprintBytes (Bytes.fromString defaultDirectives UTF8)
-        }
-        inputs
-      _, _ -> pure BuildCache.disabled
+    prepareCacheSession config cwd packagePaths inputs
   pure { refs, directives, packagePaths, foreignSources, nativeCallbacks, traversals, cache }
+
+prepareCacheSession
+  :: Config
+  -> String
+  -> PackagePaths
+  -> Either String (Array ModuleInput)
+  -> Aff BuildCache.CacheSession
+prepareCacheSession config cwd packagePaths inputs =
+  case config.override, config.toolchain of
+    Just hooks, _ -> pure { hooks, report: pure unit }
+    _, Just identity | not config.noCache -> liftEffect $ BuildCache.prepareCacheWithMemory
+      config.memoryCache
+      { toolchain: identity
+      , options:
+          { cwd
+          , outputDir: config.outputDir
+          , ffiRoots: packagePaths.ffiRoots
+          , emitModules: config.emission.emitModules
+          , emitBundle: config.emission.emitBundle
+          , mainModule: config.args.mbMainModule
+          , autoloadPath: config.args.mbAutoloadPath
+          , rewriteLimit: config.rewriteLimit
+          , devMode: config.devMode
+          }
+      , directives: fingerprintBytes (Bytes.fromString defaultDirectives UTF8)
+      }
+      inputs
+    _, _ -> pure BuildCache.disabled

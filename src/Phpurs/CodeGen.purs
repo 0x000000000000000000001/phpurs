@@ -4,6 +4,7 @@ module Phpurs.CodeGen
   ( module Phpurs.CodeGen.Context
   , module Expr
   , translate
+  , translateDev
   , translateWithCallbacks
   , translateWithContracts
   , translateWithStats
@@ -12,9 +13,11 @@ module Phpurs.CodeGen
 import Prelude
 
 import Data.Array as Array
+import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
+import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
@@ -45,7 +48,7 @@ import Phpurs.NativeCallbacks (Callbacks)
 import Phpurs.NullableConstructors as Nullable
 import Phpurs.OrdSpec as OrdSpec
 import Phpurs.PartialBindings as PartialBindings
-import Phpurs.PhpAst (PhpExpr(..), PhpFile, directExactArityOffset, exactSuffix)
+import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile, directExactArityOffset, exactSuffix)
 import Phpurs.PhpAst.Names (safeFuncName, safeName)
 import Phpurs.PhpAst.Traversal (containsClosure)
 import Phpurs.ReturnUnbox as ReturnUnbox
@@ -71,6 +74,73 @@ translateWithContracts
   :: Callbacks -> Traversals -> Array (Array String) -> BackendModule -> PhpFile
 translateWithContracts callbacks traversals imports input =
   (translateWithStats callbacks traversals imports input).file
+
+-- | Fast development translation: skips optional whole-module optimization passes
+-- | while preserving constructor lowering, TCO, arity metadata and FFI semantics.
+translateDev
+  :: Array (Array String)
+  -> BackendModule
+  -> { file :: PhpFile, passStats :: Pipeline.PassStats }
+translateDev imports mod =
+  let
+    modNameStr = String.replaceAll (Pattern ".") (Replacement "_") (unwrap mod.name)
+    modPrefix = modNameStr <> "_"
+    rawDecls = translateConstructors modPrefix Set.empty mod.dataDecls
+    tcoBindings = analyzeBindings mod
+    decls = Array.concatMap (translateBindingGroup modNameStr true) tcoBindings
+    arities = computeDeclArities Set.empty decls
+  in
+    { file:
+        { namespace: String.split (Pattern ".") (unwrap mod.name)
+        , rawDecls
+        , decls
+        , imports
+        , arities
+        }
+    , passStats: { proved: 0, refusedBudget: 0, refusedProof: 0, unchanged: 0 }
+    }
+
+computeDeclArities :: Set String -> Array PhpDecl -> Map String Int
+computeDeclArities privateNames ds =
+  let
+    declared = Array.mapMaybe
+      ( \d -> case d.expression of
+          PhpNativeFunction name _ _ _ -> Just (safeFuncName name)
+          PhpUncurriedFunction name _ _ _ -> Just (safeFuncName name)
+          PhpPrivateFunction name _ _ _ -> Just (safeFuncName name)
+          PhpCompactLoop name _ _ _ -> Just (safeFuncName name)
+          _ -> Nothing
+      )
+      ds
+    entry d = case d.expression of
+      PhpNativeFunction name args _ body | Array.length args > 0 ->
+        let
+          n = Array.length args
+          isPriv = Set.member d.identifier privateNames
+          exact = not isPriv && not (Array.elem (safeFuncName name <> exactSuffix) declared)
+        in
+          Just
+            ( Tuple (safeName d.identifier)
+                ( if exact then n
+                  else if isPriv && not (containsClosure body) then
+                    -(n) - directExactArityOffset
+                  else -(n) - 1
+                )
+            )
+      PhpUncurriedFunction _ args _ _ | Array.length args > 0 ->
+        Just (Tuple (safeName d.identifier) (-(Array.length args) - directExactArityOffset))
+      PhpPrivateFunction _ args _ body | Array.length args > 0 ->
+        Just
+          ( Tuple (safeName d.identifier)
+              ( if not (containsClosure body) then -(Array.length args) - directExactArityOffset
+                else -(Array.length args) - 1
+              )
+          )
+      PhpCompactLoop _ args _ _ | Array.length args > 0 ->
+        Just (Tuple (safeName d.identifier) (-(Array.length args) - 1))
+      _ -> Nothing
+  in
+    Map.fromFoldable (Array.mapMaybe entry ds)
 
 translateWithStats
   :: Callbacks
@@ -111,47 +181,7 @@ translateWithStats callbacks traversals imports input =
           , lifted.privateNames
           ]
       )
-    declArities ds =
-      let
-        declared = Array.mapMaybe
-          ( \d -> case d.expression of
-              PhpNativeFunction name _ _ _ -> Just (safeFuncName name)
-              PhpUncurriedFunction name _ _ _ -> Just (safeFuncName name)
-              PhpPrivateFunction name _ _ _ -> Just (safeFuncName name)
-              PhpCompactLoop name _ _ _ -> Just (safeFuncName name)
-              _ -> Nothing
-          )
-          ds
-        entry d = case d.expression of
-          PhpNativeFunction name args _ body | Array.length args > 0 ->
-            let
-              n = Array.length args
-              isPriv = Set.member d.identifier privateNames
-              exact = not isPriv
-                && not (Array.elem (safeFuncName name <> exactSuffix) declared)
-            in
-              Just
-                ( Tuple (safeName d.identifier)
-                    ( if exact then n
-                      else if isPriv && not (containsClosure body) then
-                        -(n) - directExactArityOffset
-                      else -(n) - 1
-                    )
-                )
-          PhpUncurriedFunction _ args _ _ | Array.length args > 0 ->
-            Just (Tuple (safeName d.identifier) (-(Array.length args) - directExactArityOffset))
-          PhpPrivateFunction _ args _ body | Array.length args > 0 ->
-            Just
-              ( Tuple (safeName d.identifier)
-                  ( if not (containsClosure body) then -(Array.length args) - directExactArityOffset
-                    else -(Array.length args) - 1
-                  )
-              )
-          PhpCompactLoop _ args _ _ | Array.length args > 0 ->
-            Just (Tuple (safeName d.identifier) (-(Array.length args) - 1))
-          _ -> Nothing
-      in
-        Map.fromFoldable (Array.mapMaybe entry ds)
+    declArities = computeDeclArities privateNames
     moduleArities = declArities decls
     checkedSignatures = Set.map (\ident -> modPrefix <> unwrap ident)
       (Set.union stateFusion.checkedDepths specialized.privateNames)

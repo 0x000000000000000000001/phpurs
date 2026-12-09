@@ -39,6 +39,7 @@ const context = () => ({
     mainModule: new Just('App.Main'),
     autoloadPath: Nothing.value,
     rewriteLimit: 10000,
+    devMode: false,
   },
   directives: fingerprint('Shared.value always'),
 });
@@ -116,6 +117,7 @@ test('cache keys: toolchain, host, initial directives and every effective option
     mainModule: Nothing.value,
     autoloadPath: new Just('vendor/autoload.php'),
     rewriteLimit: 9999,
+    devMode: true,
   };
   for (const [group, changes] of [
     ['toolchain', toolchainChanges],

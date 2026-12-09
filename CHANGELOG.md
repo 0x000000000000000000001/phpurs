@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-12-09
+
+First production-ready `1.0.0` release of `phpurs` under Semantic Versioning 2.0.0.
+
+### Added
+
+- **Fast development workflow (`--dev`, `--release`, `--watch`, `-q`/`--quiet`):**
+  - `--dev` skips heavy optimization passes in PBO and PHP codegen for fast edit-compile-run loops (isolated cache keys from `--release`).
+  - `--watch` runs a foreground file watcher on both Node.js and the native Go binary with an in-RAM `ModuleState` cache for millisecond incremental rebuilds and clean `SIGINT`/`SIGTERM` exit.
+  - `-q`/`--quiet` suppresses informational timing logs while preserving diagnostics.
+- **Complete runnable HTTP + SQLite example & production PHP guide:**
+  - `examples/task-list-api`: zero-Spago-dep HTTP JSON API backed by PHP 8 PDO SQLite (WAL mode, prepared statements), idiomatic PHP 8 FFI, graceful `SIGINT`/`SIGTERM` shutdown, and end-to-end tests (`modular + JIT`, `bundle-only + JIT`, `--dev`).
+  - `docs/deployment.md` covering Amp/Revolt long-running workers, PHP-FPM shared-nothing, FrankenPHP/RoadRunner worker mode, OPcache JIT, and worker-hygiene regression tests (`tests/codegen/ffi/prod-runtime-models.mjs`).
+- **Full qualification & CI benchmark guardrails:**
+  - Autonomous zero-`purs` passing-fixtures runner (`tools/run-passing.mjs`, **319/319** active fixtures across Release modular + bundle + JIT and `--dev`, sharded across 4 CI jobs).
+  - Byte-for-byte JS host == Native Go host output identity verifier (`tools/check-output-identity.mjs`) wired into CI and multi-OS release gates.
+  - Pinned toolchain & library manifest (`bootstrap-sources.json` pinning `purs-tast`, `pbo`, `mu`, `gopurs 1.3.0`, `altbak.pub`, and 32 public `phpurs-*` libraries), parallel fetcher (`tools/fetch-phpurs-libs.mjs`), and sibling library test runner (`tools/run-library-tests.mjs`, 11/11 suites).
+  - Two-layer CI benchmark & compile-time guardrail (`tools/ci-benchmark-guard.mjs`) running `altbak.pub` `AppAll` (**143/143** exact oracles, `--profile-build` deterministic invariants, structural codegen sentinels, and runner-calibrated compile/runtime anti-explosion ceilings with GitHub Step Summaries).
+  - `1.0` governance & reproducibility docs (`docs/publication-scope.md`, `docs/release.md`, `docs/benchmark-protocol.md`, `docs/nix.md`) and version-sync checker (`tools/sync-docs.mjs`).
+- **Full `146/146` benchmark coverage & cold compilation benchmarks (`altbak.pub`):**
+  - Published **106/106 Stable (`191.18 ms`, `0.76× /JS`, `G/JS = 0.93×`, `8.19× /C`, `1.70×` faster than hand-written imperative PHP)** + **40/40 WIP macros (`226.67 ms`)** = **146/146 validated (`417.85 ms`, `1.30× /JS`)**.
+  - Published 12-project cold end-to-end compilation benchmarks (`phpurs` JS vs Native Go Release vs Native Go `--dev`: `0.50×` median /JS in Release, `0.44×` median /JS in `--dev`, 1,075 emitted files verified byte-exact).
+
+### Fixed
+
+- **Foreign-returned multi-argument callbacks & dual-ABI closure identity:** added `phpurs_adapt_fn` (with `WeakMap` cache and static expected arity) so foreign-returned curried or uncurried PHP closures satisfy `phpurs`'s dual curried/multi-arg ABI while preserving exact `===` closure identity and zero wrapper overhead for dual-ABI closures such as `Data.Ord.ordIntImpl`.
+- **Deterministic JSON serialization on native Go host:** switched `ComposerMerge.go` and `OutputManifest.go` to typed Go structs so `output/composer.json` and `output/.phpurs-outputs.json` match the JS host byte-for-byte.
+
 ## [0.1.1] - 2026-12-08
 
 ### Changed

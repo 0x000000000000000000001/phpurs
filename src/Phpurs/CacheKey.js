@@ -45,6 +45,7 @@ export const planKeysImpl =
         o.mainModule,
         o.autoloadPath,
         o.rewriteLimit,
+        Boolean(o.devMode),
       ],
       directives,
       modules.map((input) => input.name),

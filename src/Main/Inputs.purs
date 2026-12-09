@@ -30,7 +30,7 @@ useMuFrontend options =
     else not <$> MuHost.hasCorefnOutput options.outputDir
 
 loadMuInputs :: Options -> Aff LoadedInputs
-loadMuInputs options = Metrics.measure "mu frontend" \_ -> do
+loadMuInputs options = Metrics.measureWith options.quiet "mu frontend" \_ -> do
   res <- runMuFrontend
     { workspaceDir: "."
     , spagoMode: options.spagoMode || Array.null options.sources
@@ -45,7 +45,7 @@ loadMuInputs options = Metrics.measure "mu frontend" \_ -> do
     , strictWarnings: options.strictWarnings
     , mainModule: Nothing
     , pruneToMain: false
-    , quiet: false
+    , quiet: options.quiet
     }
   let
     fingerprints = Map.fromFoldable $
@@ -57,4 +57,5 @@ load :: Profile.Profile -> Options -> Aff LoadedInputs
 load profile options = do
   useMu <- liftEffect $ useMuFrontend options
   if useMu then loadMuInputs options
-  else Metrics.measure "load TAST + sort" \_ -> loadInputsWithProfile profile options.outputDir
+  else Metrics.measureWith options.quiet "load TAST + sort" \_ ->
+    loadInputsWithProfile profile options.outputDir

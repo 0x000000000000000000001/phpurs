@@ -1,0 +1,4 @@
+/output/
+*.db
+*.db-shm
+*.db-wal

@@ -17,7 +17,7 @@ import Prelude
 import Data.Array as Array
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
@@ -34,6 +34,7 @@ type ForeignSignature = { args :: Array ExprType, ret :: ExprType }
 -- | Boundary adaptation derived from the foreign import type.
 data Conversion
   = ConvertDirect String
+  | ConvertAdaptFn Int
   | ConvertEffect Conversion
   | ConvertPromise Conversion
   | ConvertAff Conversion
@@ -68,11 +69,23 @@ conversionFor ty = case stripForAll ty of
     | fqn == [ "Effect", "Effect" ] -> ConvertEffect <$> conversionFor inner
     | fqn == [ "Promise", "Internal", "Promise" ] -> ConvertPromise <$> conversionFor inner
     | fqn == [ "Effect", "Aff", "Compat", "EffectFnAff" ] -> ConvertAff <$> conversionFor inner
+  Func _ _ ->
+    let
+      flat = flattenFuncType ty
+      arity = Array.length flat.args
+      retNeedsConvert = isJust (conversionFor flat.ret)
+    in
+      if arity >= 2 || retNeedsConvert then
+        Just (ConvertAdaptFn (if retNeedsConvert then 0 else arity))
+      else
+        Nothing
   _ -> Nothing
 
 applyConversion :: Conversion -> String -> String
 applyConversion conversion expr = case conversion of
   ConvertDirect helper -> "\\" <> helper <> "(" <> expr <> ")"
+  ConvertAdaptFn 0 -> "\\" <> RuntimeNames.adaptFn <> "(" <> expr <> ")"
+  ConvertAdaptFn arity -> "\\" <> RuntimeNames.adaptFn <> "(" <> expr <> ", " <> show arity <> ")"
   ConvertEffect inner -> "\\" <> RuntimeNames.effectMap <> "(" <> expr <> ", "
     <> conversionCallable inner
     <> ")"
@@ -86,6 +99,7 @@ applyConversion conversion expr = case conversion of
 conversionCallable :: Conversion -> String
 conversionCallable conversion = case conversion of
   ConvertDirect helper -> "'" <> helper <> "'"
+  ConvertAdaptFn 0 -> "'" <> RuntimeNames.adaptFn <> "'"
   _ -> "function($__value) { return " <> applyConversion conversion "$__value" <> "; }"
 
 adaptReturn :: ExprType -> String -> String

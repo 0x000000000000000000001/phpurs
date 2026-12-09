@@ -24,6 +24,7 @@ replaceNames text =
     # String.replaceAll (Pattern "__PROMISE_MAP__") (Replacement Names.promiseMap)
     # String.replaceAll (Pattern "__PROMISE__") (Replacement Names.promise)
     # String.replaceAll (Pattern "__EFFECT_MAP__") (Replacement Names.effectMap)
+    # String.replaceAll (Pattern "__ADAPT_FN__") (Replacement Names.adaptFn)
 
 -- | Global helpers shared by every module. Generated calls use the fully
 -- | qualified names (`\phpurs_*`); the runtime itself is emitted once.
@@ -76,6 +77,7 @@ rootHelpers =
 sharedRuntime :: String
 sharedRuntime = rootHelpers <> curryFallback <> effectHelpers <> referenceHelpers
   <> conversionHelpers
+  <> adaptFnHelper
   <> promiseHelpers
   <> ffiHelpers
 
@@ -260,6 +262,57 @@ conversionHelpers =
       $value = \is_callable($effect) ? $effect(...$args) : $effect;
       return $map($value);
     };
+  }
+}
+"""
+    )
+
+adaptFnHelper :: String
+adaptFnHelper =
+  replaceNames
+    ( """if (!\function_exists('__ADAPT_FN__')) {
+  function __ADAPT_FN__($fn, int $arity = 0) {
+    if (!($fn instanceof \Closure)) { return $fn; }
+    static $cache = null;
+    $cache ??= new \WeakMap();
+    $cached = $cache[$fn] ?? null;
+    if ($cached !== null && isset($cached[$arity])) { return $cached[$arity]; }
+    $ref = new \ReflectionFunction($fn);
+    $n = $ref->isVariadic() ? 0 : $ref->getNumberOfParameters();
+    $req = $ref->isVariadic() ? 0 : $ref->getNumberOfRequiredParameters();
+    if ($ref->isVariadic() || $n <= 0 || ($arity > 0 && $n >= $arity && $req <= 1)) {
+      $entry = $cached ?? [];
+      $entry[$arity] = $fn;
+      $cache[$fn] = $entry;
+      return $fn;
+    }
+    $adapted = static function(...$args) use ($fn, $n, $req) {
+      $argc = \count($args);
+      if ($argc === 0) { return $fn(); }
+      if ($argc < $req) { return __CURRY__($fn, $args, $req); }
+      if ($argc <= $n) {
+        $res = $fn(...$args);
+        return $res instanceof \Closure ? __ADAPT_FN__($res) : $res;
+      }
+      $res = $fn(...\array_slice($args, 0, $n));
+      $rest = \array_slice($args, $n);
+      while ($rest !== [] && $res instanceof \Closure) {
+        $rref = new \ReflectionFunction($res);
+        $rn = $rref->isVariadic() ? \count($rest) : $rref->getNumberOfParameters();
+        if ($rn <= 0 || \count($rest) <= $rn) {
+          $res = $res(...$rest);
+          $rest = [];
+        } else {
+          $res = $res(...\array_slice($rest, 0, $rn));
+          $rest = \array_slice($rest, $rn);
+        }
+      }
+      return $res instanceof \Closure ? __ADAPT_FN__($res) : $res;
+    };
+    $entry = $cached ?? [];
+    $entry[$arity] = $adapted;
+    $cache[$fn] = $entry;
+    return $adapted;
   }
 }
 """

@@ -110,6 +110,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite
           coverage: none
 
       - name: Check pull request title
@@ -153,6 +154,10 @@ jobs:
         if: matrix.php == '8.4'
         run: npm run check:docs
 
+      - name: Check version sync across docs and packaging
+        if: matrix.php == '8.4'
+        run: node tools/sync-docs.mjs --check
+
       - name: Check shell
         if: matrix.php == '8.4'
         run: npm run check:shell
@@ -171,6 +176,9 @@ jobs:
       - name: Smoke test CLI, install.sh, init, idiomatic FFI and examples (PHP ${{ matrix.php }})
         run: npm run test:smoke -- --bin bin/phpurs.js
 
+      - name: End-to-end test examples/task-list-api (PHP ${{ matrix.php }})
+        run: node examples/task-list-api/test.mjs --bin bin/phpurs.js
+
       - name: Upload codegen failure log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -188,6 +196,275 @@ jobs:
         if: matrix.php == '8.4'
         continue-on-error: true
         run: npm run test:tast-smoke
+
+  native-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: phpurs/phpurs
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
+      - name: Checkout pinned PBO and mu
+        run: |
+          pbo_rev="$(node -p "require('./bootstrap-sources.json').compiler.pbo.rev")"
+          mu_rev="$(node -p "require('./bootstrap-sources.json').compiler.mu.rev")"
+          git clone --depth 1 https://github.com/0x000000000000000000001/purescript-backend-optimizer.git ../../purescript-backend-optimizer
+          git -C ../../purescript-backend-optimizer fetch --depth 1 origin "$pbo_rev"
+          git -C ../../purescript-backend-optimizer checkout -q FETCH_HEAD
+          git clone --depth 1 https://github.com/0x000000000000000000001/mu.git ../../mu
+          git -C ../../mu fetch --depth 1 origin "$mu_rev"
+          git -C ../../mu checkout -q FETCH_HEAD
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phpurs/phpurs/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '^1.24.0'
+          cache: false
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite
+          coverage: none
+
+      - name: Cache Spago global state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spago-nodejs
+            ~/.cache/spago
+          key: spago-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/spago.lock') }}
+
+      - name: Install Node dependencies and build JS host
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install pinned gopurs native binary and support libraries
+        run: |
+          gopurs_ver=$(node -p "require('./bootstrap-sources.json').nativeHost.gopurs.version")
+          gopurs_rev=$(node -p "require('./bootstrap-sources.json').nativeHost.gopurs.rev")
+          curl -fsSL "https://raw.githubusercontent.com/0x000000000000000000001/gopurs/${gopurs_rev}/install.sh" \
+            | GOPURS_VERSION="${gopurs_ver}" GOPURS_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          mkdir -p "$RUNNER_TEMP/gopurs-src"
+          git -C "$RUNNER_TEMP/gopurs-src" init -q
+          git -C "$RUNNER_TEMP/gopurs-src" remote add origin https://github.com/0x000000000000000000001/gopurs.git
+          git -C "$RUNNER_TEMP/gopurs-src" fetch --depth 1 origin "${gopurs_rev}"
+          git -C "$RUNNER_TEMP/gopurs-src" checkout -q FETCH_HEAD
+          node tools/fetch-native-deps.mjs \
+            --manifest "$RUNNER_TEMP/gopurs-src/bootstrap-sources.json" \
+            --dest "$RUNNER_TEMP/gopurs-libs"
+
+      - name: Build phpurs-native
+        env:
+          GOPURS_BIN: ${{ runner.temp }}/bin/gopurs
+          GOPURS_LIBRARY_ROOT: ${{ runner.temp }}/gopurs-libs
+          PHPURS_GOPROXY: https://proxy.golang.org,direct
+        run: bash tools/build-native.sh
+
+      - name: Verify JS == Native byte-for-byte output identity
+        run: |
+          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --bundle
+          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-world --dev
+          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/hello-ffi --bundle
+          node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native bin/phpurs-native --project examples/task-list-api --bundle
+
+      - name: Smoke test native binary and task-list-api
+        run: |
+          npm run test:smoke -- --bin bin/phpurs-native
+          node examples/task-list-api/test.mjs --bin bin/phpurs-native
+
+      - name: Upload phpurs-native artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: phpurs-native-linux-amd64
+          path: phpurs/phpurs/bin/phpurs-native
+          retention-days: 1
+
+  passing-fixtures:
+    needs: native-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: phpurs/phpurs
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phpurs/phpurs/package-lock.json
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite
+          coverage: none
+
+      - name: Download phpurs-native
+        uses: actions/download-artifact@v4
+        with:
+          name: phpurs-native-linux-amd64
+          path: phpurs/phpurs/bin
+
+      - name: Cache Spago global state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spago-nodejs
+            ~/.cache/spago
+          key: spago-passing-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/bootstrap-sources.json') }}
+
+      - name: Install Node dependencies and fetch pinned core phpurs-* libraries
+        run: |
+          chmod +x bin/phpurs-native
+          npm ci
+          node tools/fetch-phpurs-libs.mjs --only core --dest ..
+
+      - name: Run passing fixtures shard ${{ matrix.shard }}/4 (Release modular + bundle + JIT)
+        run: node tools/run-passing.mjs --bin bin/phpurs-native --mode both --jit --shard ${{ matrix.shard }}/4
+
+      - name: Run passing fixtures shard ${{ matrix.shard }}/4 (--dev modular)
+        run: node tools/run-passing.mjs --bin bin/phpurs-native --dev --mode modular --shard ${{ matrix.shard }}/4
+
+  library-tests:
+    needs: native-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: phpurs/phpurs
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phpurs/phpurs/package-lock.json
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite
+          coverage: none
+
+      - name: Download phpurs-native
+        uses: actions/download-artifact@v4
+        with:
+          name: phpurs-native-linux-amd64
+          path: phpurs/phpurs/bin
+
+      - name: Cache Spago global state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spago-nodejs
+            ~/.cache/spago
+          key: spago-libs-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/bootstrap-sources.json') }}
+
+      - name: Install Node dependencies and fetch pinned phpurs-* libraries
+        run: |
+          chmod +x bin/phpurs-native
+          npm ci
+          node tools/fetch-phpurs-libs.mjs --dest ..
+
+      - name: Run sibling phpurs-* library test suites (modular + bundle + JIT)
+        run: node tools/run-library-tests.mjs --bin bin/phpurs-native --jit
+
+  benchmark-guard:
+    needs: native-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: phpurs/phpurs
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+        with:
+          path: phpurs/phpurs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phpurs/phpurs/package-lock.json
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite
+          coverage: none
+
+      - name: Download phpurs-native
+        uses: actions/download-artifact@v4
+        with:
+          name: phpurs-native-linux-amd64
+          path: phpurs/phpurs/bin
+
+      - name: Cache Spago global state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spago-nodejs
+            ~/.cache/spago
+          key: spago-bench-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/bootstrap-sources.json') }}
+
+      - name: Fetch pinned altbak.pub and phpurs-* libraries
+        run: |
+          chmod +x bin/phpurs-native
+          npm ci
+          altbak_url="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.url")"
+          altbak_rev="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.rev")"
+          mkdir -p ../../altbak.pub
+          git -C ../../altbak.pub init -q
+          git -C ../../altbak.pub remote add origin "$altbak_url"
+          git -C ../../altbak.pub fetch --depth 1 origin "$altbak_rev"
+          git -C ../../altbak.pub checkout -q FETCH_HEAD
+          node tools/fetch-phpurs-libs.mjs --dest ..
+
+      - name: Run altbak.pub compile & runtime guardrails (143/143 oracles)
+        run: node tools/ci-benchmark-guard.mjs --bin bin/phpurs-native --altbak ../../altbak.pub --lib-root .. --json bench-guard.json
+
+      - name: Upload benchmark guardrail report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-guard-report
+          path: phpurs/phpurs/bench-guard.json
+          retention-days: 7
 
   nix:
     runs-on: ubuntu-latest

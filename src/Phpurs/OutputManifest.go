@@ -178,9 +178,13 @@ func FinalizeOutputs(tracker *OutputTracker, outputDir string, emission PhpursEm
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
-	payload, err := json.MarshalIndent(map[string]any{
-		"version": 1,
-		"files":   files,
+	type manifestOut struct {
+		Version int                   `json:"version"`
+		Files   []phpursManifestEntry `json:"files"`
+	}
+	payload, err := json.MarshalIndent(manifestOut{
+		Version: 1,
+		Files:   files,
 	}, "", "  ")
 	if err != nil {
 		panic(err)

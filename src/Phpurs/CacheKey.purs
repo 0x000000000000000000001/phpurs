@@ -60,6 +60,7 @@ type BuildOptions =
   , mainModule :: Maybe String
   , autoloadPath :: Maybe String
   , rewriteLimit :: Int
+  , devMode :: Boolean
   }
 
 type BuildContext =
@@ -92,6 +93,7 @@ type OptionsImpl =
   , mainModule :: Nullable String
   , autoloadPath :: Nullable String
   , rewriteLimit :: Int
+  , devMode :: Boolean
   }
 
 type ForeignImpl =

@@ -53,9 +53,9 @@ const THEMES = {
 const CHARTS = [
   {
     id: 'bench-runtime',
-    caption: '106 tests',
+    caption: '106 stable tests',
     ariaLabel:
-      'Runtime comparison (106 benchmarks): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
+      'Runtime comparison (106 stable benchmarks): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'ms',
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
@@ -63,14 +63,14 @@ const CHARTS = [
       { label: 'C -O3', value: 23.33, color: 'green', bold: false },
       { label: 'JS FFI', value: 62.86, color: 'lime', bold: false },
       { label: 'backend-es', value: 166.18, color: 'lime', bold: false },
-      { label: 'phpurs', value: 192.99, color: 'yellow', bold: true },
+      { label: 'phpurs', value: 191.18, color: 'yellow', bold: true },
       { label: 'purs JS', value: 250.63, color: 'orange', bold: false },
       { label: 'PHP FFI (imp.)', value: 324.45, color: 'red', bold: false },
     ],
   },
   {
     id: 'bench-runtime-ratio-c',
-    caption: '106 tests',
+    caption: '106 stable tests',
     ariaLabel:
       'Runtime comparison ratio vs C (-O3): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
@@ -83,14 +83,14 @@ const CHARTS = [
       { label: 'C -O3', value: 1.0, display: '1.00x', color: 'green', bold: false },
       { label: 'JS FFI', value: 2.69, display: '2.69x', color: 'lime', bold: false },
       { label: 'backend-es', value: 7.12, display: '7.12x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 8.27, display: '8.27x', color: 'yellow', bold: true },
+      { label: 'phpurs', value: 8.19, display: '8.19x', color: 'yellow', bold: true },
       { label: 'purs JS', value: 10.74, display: '10.74x', color: 'orange', bold: false },
       { label: 'PHP FFI (imp.)', value: 13.91, display: '13.91x', color: 'red', bold: false },
     ],
   },
   {
     id: 'bench-runtime-ratio-js',
-    caption: '106 tests',
+    caption: '106 stable tests',
     ariaLabel:
       'Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
     unit: 'x',
@@ -103,9 +103,40 @@ const CHARTS = [
       { label: 'C -O3', value: 0.093, display: '0.093x', color: 'green', bold: false },
       { label: 'JS FFI', value: 0.25, display: '0.25x', color: 'lime', bold: false },
       { label: 'backend-es', value: 0.66, display: '0.66x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 0.77, display: '0.77x', color: 'yellow', bold: true },
+      { label: 'phpurs', value: 0.76, display: '0.76x', color: 'yellow', bold: true },
       { label: 'purs JS', value: 1.0, display: '1.00x', color: 'orange', bold: false },
       { label: 'PHP FFI (imp.)', value: 1.29, display: '1.29x', color: 'red', bold: false },
+    ],
+  },
+  {
+    id: 'bench-compile',
+    caption: '12 projects (cold)',
+    ariaLabel:
+      'Cold end-to-end compilation time across 12 projects: phpurs native --dev vs JS host vs native Release (lower is better)',
+    unit: 's',
+    maxVal: 30,
+    ticks: [0, 6, 12, 18, 24, 30],
+    rows: [
+      { label: 'phpurs Go --dev', value: 17.79, color: 'green', bold: true },
+      { label: 'phpurs JS host', value: 23.72, color: 'yellow', bold: false },
+      { label: 'phpurs Go Release', value: 24.59, color: 'lime', bold: false },
+    ],
+  },
+  {
+    id: 'bench-compile-ratio-js',
+    caption: '12 projects (median Q₂)',
+    ariaLabel:
+      'Cold end-to-end compilation median ratio vs JS host across 12 projects (lower is better)',
+    unit: 'x',
+    title: 'Median /JS',
+    refValue: 1,
+    refLabel: '1× JS',
+    maxVal: 1.2,
+    ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
+    rows: [
+      { label: 'phpurs Go --dev', value: 0.44, display: '0.44x', color: 'green', bold: true },
+      { label: 'phpurs Go Release', value: 0.5, display: '0.50x', color: 'lime', bold: true },
+      { label: 'phpurs JS host', value: 1.0, display: '1.00x', color: 'orange', bold: false },
     ],
   },
 ];

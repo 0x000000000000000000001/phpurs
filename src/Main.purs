@@ -5,6 +5,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
@@ -13,6 +14,7 @@ import Effect.Aff (Aff, runAff_, throwError)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (error, message)
+import Effect.Ref as Ref
 import Main.Generate as Generate
 import Main.Init as Init
 import Main.Inputs as Inputs
@@ -20,8 +22,12 @@ import Main.Options as Options
 import Main.Outputs as Outputs
 import Main.Prepare as Prepare
 import Main.Selection as Selection
+import Main.Watch as Watch
+import Node.Buffer.Immutable as Bytes
+import Node.Encoding (Encoding(..))
+import Phpurs.BuildCache as BuildCache
 import Phpurs.BuildProfile as Profile
-import Phpurs.CacheKey (Toolchain)
+import Phpurs.CacheKey (Toolchain, fingerprintBytes)
 import Phpurs.Metrics as Metrics
 import Phpurs.ModuleCache (CacheHooks)
 
@@ -38,6 +44,25 @@ mainWithToolchain toolchain = run (Just toolchain) Nothing
 
 foreign import cliArgs :: Effect (Array String)
 foreign import exitFailure :: Effect Unit
+foreign import nativeHostIdentity :: Effect String
+
+resolveToolchain :: Maybe Toolchain -> Boolean -> Effect (Maybe Toolchain)
+resolveToolchain (Just tc) _ = pure (Just tc)
+resolveToolchain Nothing true = pure Nothing
+resolveToolchain Nothing false = do
+  raw <- nativeHostIdentity
+  pure case String.split (Pattern "|") raw of
+    [ backendHex, runtimeVersion, platform, arch ] | backendHex /= "" ->
+      Just
+        { phpursVersion: Options.phpursVersion
+        , pboVersion: "native-go"
+        , backend: fingerprintBytes (Bytes.fromString backendHex UTF8)
+        , nodeVersion: runtimeVersion
+        , v8Version: "go-native"
+        , platform
+        , arch
+        }
+    _ -> Nothing
 
 run :: Maybe Toolchain -> Maybe CacheHooks -> Effect Unit
 run toolchain override = do
@@ -53,10 +78,23 @@ run toolchain override = do
   else case Array.uncons argsRaw of
     Just { head: "init", tail } ->
       Init.runInit exitFailure tail
-    _ ->
-      runAff_ onComplete $ Metrics.measure "backend total" \_ ->
-        Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
-          compile toolchain override expandedArgs profile
+    _ -> case Options.parseOptions expandedArgs of
+      Left err -> do
+        Console.error ("[phpurs] error: " <> err)
+        exitFailure
+      Right options -> do
+        effectiveToolchain <- resolveToolchain toolchain options.noCache
+        memoryCache <-
+          if options.watchMode && not options.noCache then Just <$> Ref.new Map.empty
+          else pure Nothing
+        let
+          runBuild =
+            Metrics.measureWith options.quiet "backend total" \_ ->
+              Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
+                compile effectiveToolchain override memoryCache options profile
+        runAff_ onComplete $
+          if options.watchMode then Watch.runWatch options runBuild
+          else runBuild
   where
   onComplete = case _ of
     Right _ -> pure unit
@@ -64,18 +102,21 @@ run toolchain override = do
       Console.error ("[phpurs] error: " <> message err)
       exitFailure
 
-compile :: Maybe Toolchain -> Maybe CacheHooks -> Array String -> Profile.Profile -> Aff Unit
-compile toolchain override arguments profile = do
-  options <- case Options.parseOptions arguments of
-    Left message -> throwError $ error message
-    Right parsed -> pure parsed
+compile
+  :: Maybe Toolchain
+  -> Maybe CacheHooks
+  -> Maybe BuildCache.MemoryCache
+  -> Options.Options
+  -> Profile.Profile
+  -> Aff Unit
+compile toolchain override memoryCache options profile = do
   loaded <- Inputs.load profile options
   let allModulesArray = Array.fromFoldable loaded.modules
   targetMainModules <- case Selection.selectTargetMains options.args.mbMainModule allModulesArray of
-    Left message -> throwError $ error message
+    Left msg -> throwError $ error msg
     Right mains -> pure mains
   let finalModules = Selection.selectModules targetMainModules loaded.modules
-  prepared <- Metrics.measure "prepare" \_ ->
+  prepared <- Metrics.measureWith options.quiet "prepare" \_ ->
     Prepare.prepare
       { profile
       , args: options.args
@@ -83,14 +124,16 @@ compile toolchain override arguments profile = do
       , finalModules
       , loaded
       , override
+      , memoryCache
       , toolchain
       , emission: options.emission
       , outputDir: options.outputDir
       , rewriteLimit: options.rewriteLimit
+      , devMode: options.devMode
       , noCache: options.noCache
       }
   Generate.generate profile options prepared finalModules
-  Metrics.measure "finalize" \_ ->
+  Metrics.measureWith options.quiet "finalize" \_ ->
     Outputs.finalize
       { profile
       , refs: prepared.refs
@@ -104,4 +147,4 @@ compile toolchain override arguments profile = do
       , composerRoots: prepared.packagePaths.composerRoots
       , cacheable: loaded.cacheable
       }
-  liftEffect prepared.cache.report
+  when (not options.quiet) $ liftEffect prepared.cache.report

@@ -1,5 +1,5 @@
 -- | Measure named build phases and return the measured result.
-module Phpurs.Metrics (measure) where
+module Phpurs.Metrics (measure, measureWith) where
 
 import Prelude
 
@@ -16,7 +16,10 @@ foreign import now :: Effect Number
 -- Delay construction of the action until after the first clock read.
 -- Nested phases are included in the outer total; they are not additive to it.
 measure :: forall a. String -> (Unit -> Aff a) -> Aff a
-measure label action = do
+measure = measureWith false
+
+measureWith :: forall a. Boolean -> String -> (Unit -> Aff a) -> Aff a
+measureWith quiet label action = do
   started <- liftEffect now
   result <- attempt (pure unit >>= action)
   ended <- liftEffect now
@@ -24,8 +27,11 @@ measure label action = do
     status = case result of
       Left _ -> " (failed)"
       Right _ -> ""
-  liftEffect $ Console.error $ "[phpurs] " <> label <> ": "
-    <> show (Int.round (ended - started))
-    <> " ms"
-    <> status
+  when (not quiet)
+    $ liftEffect
+    $ Console.error
+    $ "[phpurs] " <> label <> ": "
+        <> show (Int.round (ended - started))
+        <> " ms"
+        <> status
   either throwError pure result

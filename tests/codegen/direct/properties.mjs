@@ -106,6 +106,7 @@ test('property: cache keys are deterministic and sensitive', () => {
       mainModule: Nothing.value,
       autoloadPath: Nothing.value,
       rewriteLimit: 10000,
+      devMode: false,
     },
     directives: fingerprintBytes(Buffer.from('directives')),
   });

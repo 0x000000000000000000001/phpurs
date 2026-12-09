@@ -30,6 +30,9 @@ Creates a zero-dependency starter project (`spago.yaml`, `src/Main.purs`, `src/M
 | `--output <dir>` | `output` | Directory for emitted PHP modules, `runtime.php`, `composer.json`, and build caches. |
 | `--bundle` | off | Emit both modular PHP files and a single-file `output/<Module>/main.bundle.php`. |
 | `--bundle-only` | off | Emit only `output/<Module>/main.bundle.php` without per-module PHP files. |
+| `--dev` | off | Fast development profile: skips cross-module PBO inlining and optional PHP optimization passes while keeping TCO and separate incremental caches. Mutually exclusive with `--release`. |
+| `--release` | on (default) | Optimized release profile. Mutually exclusive with `--dev`. |
+| `--watch` | off | Foreground watch mode (zero daemon): watches `.purs`, `.php` FFI, and manifests, rebuilds incrementally on change, and exits `0` on `Ctrl+C`/`SIGTERM`. |
 | `--autoload-path <path>` | auto (`vendor/autoload.php`) | Composer `autoload.php` path required at the start of generated entrypoints. |
 | `--ffi <dir>` | none | Additional directory searched for `<Module>.php` FFI files. |
 
@@ -59,7 +62,8 @@ When `spago.yaml` exists in the current directory and `--from-corefn` is not set
 | `--purmeta-cache-mib <int>` | unbounded | Cap the PBO `.purmeta` cache budget in MiB. |
 | `--profile-build` | off | Emit structured phase timing JSON (see [Build profile](build-profile.md)). |
 | `--profile-purmeta` | off | Report PBO `.purmeta` cache hit/miss statistics (see [Purmeta profile](purmeta-profile.md)). |
-| `--verbose` | off | Print per-module codegen diagnostics. |
+| `--verbose` | off | Print per-module codegen diagnostics. Mutually exclusive with `-q`/`--quiet`. |
+| `-q`, `--quiet` | off | Suppress progress and timing diagnostics on stderr (errors, warnings, and `--json-errors` remain). |
 | `-v`, `-V`, `--version` | — | Print `phpurs <version>` and exit. |
 | `-h`, `--help` | — | Print usage summary and exit. |
 

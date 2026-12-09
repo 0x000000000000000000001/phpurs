@@ -9,7 +9,7 @@ module Main.Options
 import Prelude
 
 import Data.Array as Array
-import Data.Either (Either)
+import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
@@ -21,6 +21,9 @@ import PureScript.Backend.Optimizer.App (CLIArgs, parseCLIArgs)
 type Options =
   { args :: CLIArgs
   , verbose :: Boolean
+  , quiet :: Boolean
+  , devMode :: Boolean
+  , watchMode :: Boolean
   , emission :: Emission
   , outputDir :: String
   , purmetaBudget :: Maybe Number
@@ -57,7 +60,7 @@ collectOptionValues flag args = go 0 []
         Nothing -> acc
 
 phpursVersion :: String
-phpursVersion = "0.1.1"
+phpursVersion = "1.0.0"
 
 usageText :: String
 usageText =
@@ -70,6 +73,7 @@ usageText =
     , ""
     , "Quick examples:"
     , "  phpurs init hello && cd hello && phpurs --main Main && php output/Main/main.mod.php"
+    , "  phpurs --dev --watch --main Main                     # Fast incremental dev loop"
     , "  phpurs --main Main --bundle-only && php output/Main/main.bundle.php"
     , "  phpurs --main Main --autoload-path vendor/autoload.php"
     , ""
@@ -77,6 +81,9 @@ usageText =
     , "  --main <Module>           Entry module name (default: Main)"
     , "  --output <dir>            Output / cache directory (default: output)"
     , "  --ffi <dir>               Additional PHP FFI search directory"
+    , "  --dev                     Fast development profile (skips expensive optimizations)"
+    , "  --release                 Optimized release profile (default)"
+    , "  --watch                   Foreground watch mode: rebuild incrementally on changes"
     , "  --bundle                  Also emit a single-file main.bundle.php"
     , "  --bundle-only             Emit only main.bundle.php without modular PHP files"
     , "  --autoload-path <path>    Composer autoload.php path for generated entrypoints"
@@ -96,6 +103,7 @@ usageText =
     , "  --censor-codes <csv>      Comma-separated warning codes to silence"
     , "  --json-errors             Emit diagnostics as JSON"
     , "  --verbose                 Print per-module codegen diagnostics"
+    , "  -q, --quiet               Suppress progress and timing output on stderr"
     , "  -v, -V, --version         Print version and exit"
     , "  -h, --help                Show this help message"
     , ""
@@ -108,6 +116,19 @@ parseOptions cliArgs = do
   rewriteLimit <- RewriteLimit.parseLimit cliArgs
   let
     args = parseCLIArgs cliArgs
+    devMode = Array.elem "--dev" cliArgs
+    releaseMode = Array.elem "--release" cliArgs
+    watchMode = Array.elem "--watch" cliArgs
+    verbose = Array.elem "--verbose" cliArgs
+    quiet = Array.elem "--quiet" cliArgs || Array.elem "-q" cliArgs
+    fromCorefn = Array.elem "--from-corefn" cliArgs
+  when (devMode && releaseMode) $
+    Left "Choose either --dev or --release, not both."
+  when (verbose && quiet) $
+    Left "Choose either --verbose or --quiet, not both."
+  when (watchMode && fromCorefn) $
+    Left "--watch requires PureScript sources (--spago or --sources), not --from-corefn."
+  let
     bundleOnly = Array.elem "--bundle-only" cliArgs
     emitBundle = args.bundle || bundleOnly
     emitModules = not bundleOnly
@@ -121,7 +142,10 @@ parseOptions cliArgs = do
         (collectOptionValues "--censor-codes" cliArgs)
   pure
     { args
-    , verbose: Array.elem "--verbose" cliArgs
+    , verbose
+    , quiet
+    , devMode
+    , watchMode
     , emission: { emitModules, emitBundle }
     , outputDir: case Array.head (collectOptionValues "--output" cliArgs) of
         Just dir -> dir
@@ -134,7 +158,7 @@ parseOptions cliArgs = do
     , spagoTest
     , spagoPackage
     , sources
-    , fromCorefn: Array.elem "--from-corefn" cliArgs
+    , fromCorefn
     , emitTcorefn: Array.elem "--emit-tcorefn" cliArgs
     , forceBuild: Array.elem "--force" cliArgs
     , strictWarnings: Array.elem "--strict" cliArgs

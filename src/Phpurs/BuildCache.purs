@@ -1,9 +1,16 @@
 -- | Connect a complete captured key plan to the optional module-state store.
-module Phpurs.BuildCache (CacheSession, disabled, prepareCache) where
+module Phpurs.BuildCache
+  ( CacheSession
+  , MemoryCache
+  , disabled
+  , prepareCache
+  , prepareCacheWithMemory
+  ) where
 
 import Prelude
 
 import Data.Either (Either(..))
+import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
@@ -11,17 +18,26 @@ import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
+import Effect.Ref (Ref)
 import Effect.Ref as Ref
-import Phpurs.CacheKey (BuildContext, ModuleInput, planKeys)
+import Phpurs.CacheKey (BuildContext, Fingerprint, ModuleInput, fingerprintString, planKeys)
 import Phpurs.ModuleCache (CacheHooks, loadModuleState, saveModuleState)
+import Phpurs.ModuleState (Emission, ModuleState, supportsEmission)
+import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
 type CacheSession = { hooks :: CacheHooks, report :: Effect Unit }
+
+type MemoryCache = Ref (Map String ModuleState)
 
 disabled :: CacheSession
 disabled = { hooks: { load: \_ -> pure Nothing, store: \_ -> pure unit }, report: pure unit }
 
 prepareCache :: BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
-prepareCache context inputs = case inputs >>= planKeys context of
+prepareCache = prepareCacheWithMemory Nothing
+
+prepareCacheWithMemory
+  :: Maybe MemoryCache -> BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
+prepareCacheWithMemory mbMem context inputs = case inputs >>= planKeys context of
   Left reason -> do
     Console.error $ "[phpurs] cache disabled: " <> reason
     pure disabled
@@ -35,7 +51,7 @@ prepareCache context inputs = case inputs >>= planKeys context of
       load name = liftEffect do
         result <- case Map.lookup (unwrap name) keys of
           Nothing -> pure Nothing
-          Just key -> loadModuleState { directory, key, moduleName: name, emission }
+          Just key -> loadEntry mbMem directory emission key name
         Ref.modify_
           ( \c -> case result of
               Just _ -> c { hits = c.hits + 1 }
@@ -46,7 +62,7 @@ prepareCache context inputs = case inputs >>= planKeys context of
       store state = liftEffect case Map.lookup (unwrap state.backend.name) keys of
         Nothing -> pure unit
         Just key -> do
-          saved <- saveModuleState directory key state
+          saved <- storeEntry mbMem directory key state
           when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
       report = do
         c <- Ref.read counts
@@ -55,3 +71,38 @@ prepareCache context inputs = case inputs >>= planKeys context of
           <> show c.stores
           <> " stores"
     pure { hooks: { load, store }, report }
+
+loadEntry
+  :: Maybe MemoryCache
+  -> String
+  -> Emission
+  -> Fingerprint
+  -> ModuleName
+  -> Effect (Maybe ModuleState)
+loadEntry mbMem directory emission key moduleName = do
+  let keyStr = fingerprintString key
+  memHit <- case mbMem of
+    Nothing -> pure Nothing
+    Just ref -> do
+      entries <- Ref.read ref
+      pure case Map.lookup keyStr entries of
+        Just st | supportsEmission emission st -> Just st
+        _ -> Nothing
+  case memHit of
+    Just st -> pure (Just st)
+    Nothing -> do
+      diskHit <- loadModuleState { directory, key, moduleName, emission }
+      case diskHit, mbMem of
+        Just st, Just ref -> Ref.modify_ (Map.insert keyStr st) ref *> pure (Just st)
+        _, _ -> pure diskHit
+
+storeEntry :: Maybe MemoryCache -> String -> Fingerprint -> ModuleState -> Effect Boolean
+storeEntry mbMem directory key state = do
+  let keyStr = fingerprintString key
+  case mbMem of
+    Nothing -> pure unit
+    Just ref -> Ref.modify_ (Map.insert keyStr state) ref
+  saved <- saveModuleState directory key state
+  pure case mbMem of
+    Just _ -> true
+    Nothing -> saved

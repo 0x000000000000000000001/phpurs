@@ -22,6 +22,7 @@ type PhpursToolchain struct {
 type PhpursOptionsImpl struct {
 	AutoloadPath gopurs_runtime.Value
 	Cwd          string
+	DevMode      bool
 	EmitBundle   bool
 	EmitModules  bool
 	FfiRoots     []string
@@ -119,7 +120,7 @@ func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx Php
 	contextKey := phpursCKHash(
 		"context",
 		[]any{t.PhpursVersion, t.PboVersion, t.Backend, t.NodeVersion, t.V8Version, t.Platform, t.Arch},
-		[]any{o.Cwd, o.OutputDir, o.FfiRoots, o.EmitModules, o.EmitBundle, phpursCKNullableStr(o.MainModule), phpursCKNullableStr(o.AutoloadPath), o.RewriteLimit},
+		[]any{o.Cwd, o.OutputDir, o.FfiRoots, o.EmitModules, o.EmitBundle, phpursCKNullableStr(o.MainModule), phpursCKNullableStr(o.AutoloadPath), o.RewriteLimit, o.DevMode},
 		ctx.Directives,
 		modNames,
 	)

@@ -209,6 +209,7 @@ function fixture(root, emission) {
       mainModule: Nothing.value,
       autoloadPath: Nothing.value,
       rewriteLimit: 10000,
+      devMode: false,
     },
     directives: fingerprint(defaultDirectives),
   };

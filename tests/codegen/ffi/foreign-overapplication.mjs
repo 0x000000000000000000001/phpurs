@@ -16,6 +16,16 @@ const b = new T.TypeVar('b');
 const c = new T.TypeVar('c');
 const record = new T.Record(new T.Row([new Tuple('value', int)], Nothing.value));
 const effect = new T.ADT('Effect.Effect', ['Effect', 'Effect'], [record]);
+const effectCurriedFn = new T.ADT(
+  'Effect.Effect',
+  ['Effect', 'Effect'],
+  [new T.Func([int], new T.Func([int], int))],
+);
+const effectUncurriedFn = new T.ADT(
+  'Effect.Effect',
+  ['Effect', 'Effect'],
+  [new T.Func([int, int], int)],
+);
 const promise = new T.ADT('Promise.Internal.Promise', ['Promise', 'Internal', 'Promise'], [record]);
 const compose = new T.ForAll(
   ['a', 'b', 'c'],
@@ -28,6 +38,9 @@ const bindings = fromFoldable(T.ordIdent)(foldableArray)(
     ['any', new T.Func([int], T.Any.value)],
     ['anyFunction', new T.Func([int], T.Any.value)],
     ['effect', new T.Func([int], effect)],
+    ['curriedCallback', effectCurriedFn],
+    ['uncurriedCallback', effectUncurriedFn],
+    ['dualAbiCallback', new T.Func([int], new T.Func([int], new T.Func([int], int)))],
     ['promise', new T.Func([int], promise)],
   ].map(([name, type]) => new Tuple(name, new Just(type))),
 );
@@ -51,6 +64,27 @@ $exports['effect'] = function($value) {
     $GLOBALS['effect_runs']++;
     return ['value' => $value];
   };
+};
+$exports['curriedCallback'] = function() {
+  return function($a) {
+    return function($b) use ($a) { return $a * 10 + $b; };
+  };
+};
+$exports['uncurriedCallback'] = function() {
+  return function($a, $b) { return $a * 10 + $b; };
+};
+$exports['dualAbiCallback'] = function($scale) {
+  static $cached = null;
+  if ($cached === null) {
+    $cached = static function($a, $b = null) use ($scale) {
+      if (\\func_num_args() < 2) {
+        return static function($b) use ($scale, $a) { return $a * $scale + $b; };
+      }
+      return $a * $scale + $b;
+    };
+    $GLOBALS['dual_abi_raw'] = $cached;
+  }
+  return $cached;
 };
 $exports['promise'] = function($value) {
   $GLOBALS['promise_calls']++;
@@ -149,5 +183,17 @@ test('foreign function results preserve record, Any, Effect and Promise adaptati
   }, null);
   check($captured instanceof \\stdClass && $captured->value === 42, 'Promise payload adapted');
   check($GLOBALS['promise_calls'] === 1, 'Promise FFI invoked once');
+  $curried = $GLOBALS['Foreign_Apply_curriedCallback']();
+  check($curried instanceof \\Closure, 'curried FFI callback retains Closure contract');
+  check($curried(4, 2) === 42, 'curried FFI callback handles multi-arg calls');
+  check($curried(4)(2) === 42, 'curried FFI callback handles staged curried calls');
+  $uncurried = $GLOBALS['Foreign_Apply_uncurriedCallback']();
+  check($uncurried instanceof \\Closure, 'uncurried FFI callback retains Closure contract');
+  check($uncurried(4, 2) === 42, 'uncurried FFI callback handles multi-arg calls');
+  check($uncurried(4)(2) === 42, 'uncurried FFI callback handles partial curried calls');
+  $dual = $GLOBALS['Foreign_Apply_dualAbiCallback'](10);
+  check($dual === $GLOBALS['dual_abi_raw'], 'dual-ABI FFI closure preserves exact Closure identity without wrapper');
+  check($dual(4, 2) === 42, 'dual-ABI FFI closure handles multi-arg calls');
+  check($dual(4)(2) === 42, 'dual-ABI FFI closure handles curried calls');
   `);
 });

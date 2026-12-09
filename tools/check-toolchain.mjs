@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/toolchain.json'), 'utf8'));
+const bootstrap = JSON.parse(fs.readFileSync(path.join(root, 'bootstrap-sources.json'), 'utf8'));
 const spago = fs.readFileSync(path.join(root, 'spago.yaml'), 'utf8');
 const flake = fs.readFileSync(path.join(root, 'flake.nix'), 'utf8');
 const flakeLock = JSON.parse(fs.readFileSync(path.join(root, 'flake.lock'), 'utf8'));
@@ -50,6 +51,15 @@ for (const [name, dependency] of Object.entries(config)) {
   if (ciRevisions.get(dependency.repository) !== dependency.revision) {
     errors.push(`.github/workflows/check.yml must pin ${name} to the reviewed toolchain revision`);
   }
+  if (bootstrap.compiler?.[name]?.rev !== dependency.revision) {
+    errors.push(`bootstrap-sources.json must pin compiler.${name} to ${dependency.revision}`);
+  }
+}
+const pursTastLocked = flakeLock.nodes['purs-tast']?.locked?.rev;
+if (pursTastLocked && bootstrap.compiler?.pursTast?.rev !== pursTastLocked) {
+  errors.push(
+    `bootstrap-sources.json compiler.pursTast.rev must match flake.lock (${pursTastLocked})`,
+  );
 }
 if (errors.length > 0) {
   for (const error of errors) console.error(`toolchain: ${error}`);

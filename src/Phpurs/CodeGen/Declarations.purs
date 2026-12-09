@@ -74,70 +74,12 @@ translateConstructors modPrefix privateConstructors dataDecls =
     )
     dataDecls
 
+type ExtractedFn = { args :: Array String, body :: TcoExpr, fvs :: Array String }
+
 translateBindingGroup :: String -> Boolean -> AnalyzedBindingGroup -> Array PhpDecl
 translateBindingGroup moduleName allowDirect group = case group.bindings of
   [ Tuple (Ident name) expr ] | group.recursive ->
-    let
-      identifier = moduleName <> "_" <> name
-      ctx = (initialContext moduleName)
-        { allowDirect = allowDirect, recursiveVars = [ identifier ] }
-    in
-      case extractUncurriedAbs expr of
-        Just fn ->
-          case matchEffectDeferBody fn.body of
-            Just effBody
-              | not (isDirectUncurriedAbs expr)
-              , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
-                  let
-                    loop =
-                      { ident: identifier
-                      , params: fn.args
-                      , varPrefix: "__tco_var_" <> identifier <> "_"
-                      , labelName: "tco_loop_" <> identifier
-                      , direct: allowDirect && not (containsNestedLoop effBody)
-                      , effectLoop: true
-                      }
-                    result = translateExpr
-                      (ctx { loops = [ loop ], isTail = true, inEffectBlock = true })
-                      0
-                      effBody
-                    types = extractFuncType expr
-                    params = zipArgsWithTypes fn.args types
-                    returnType = getRetType (Array.length fn.args) types
-                    thunkBody = wrapLoopBody loop result
-                    thunk = PhpFunction fn.args [] "" thunkBody
-                  in
-                    [ { identifier
-                      , expression: PhpNativeFunction identifier params returnType
-                          [ PhpReturn thunk ]
-                      }
-                    ]
-            _ ->
-              let
-                loop =
-                  { ident: identifier
-                  , params: fn.args
-                  , varPrefix: "__tco_var_" <> identifier <> "_"
-                  , labelName: "tco_loop_" <> identifier
-                  , direct: allowDirect && not (containsNestedLoop fn.body)
-                  , effectLoop: false
-                  }
-                result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
-                types = extractFuncType expr
-                params = zipArgsWithTypes fn.args types
-                returnType = getRetType (Array.length fn.args) types
-                body = wrapLoopBody loop result
-              in
-                [ { identifier
-                  , expression:
-                      if isDirectUncurriedAbs expr then
-                        PhpUncurriedFunction identifier params returnType body
-                      else
-                        CompactLoops.optimize loop.labelName types
-                          (PhpNativeFunction identifier params returnType body)
-                  }
-                ]
-        Nothing -> translateBinding ctx identifier expr
+    translateRecursiveBinding moduleName allowDirect name expr
   _ -> Array.concatMap
     ( \(Tuple (Ident name) expr) -> translateBinding
         ((initialContext moduleName) { allowDirect = allowDirect })
@@ -146,27 +88,83 @@ translateBindingGroup moduleName allowDirect group = case group.bindings of
     )
     group.bindings
 
+translateRecursiveBinding :: String -> Boolean -> String -> TcoExpr -> Array PhpDecl
+translateRecursiveBinding moduleName allowDirect name expr =
+  let
+    identifier = moduleName <> "_" <> name
+    ctx = (initialContext moduleName)
+      { allowDirect = allowDirect, recursiveVars = [ identifier ] }
+  in
+    case extractUncurriedAbs expr of
+      Just fn ->
+        case matchEffectDeferBody fn.body of
+          Just effBody
+            | not (isDirectUncurriedAbs expr)
+            , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
+                translateEffectLoopBinding ctx identifier expr fn effBody
+          _ -> translatePureLoopBinding ctx identifier expr fn
+      Nothing -> translateBinding ctx identifier expr
+
+translateEffectLoopBinding
+  :: TranslationContext -> String -> TcoExpr -> ExtractedFn -> TcoExpr -> Array PhpDecl
+translateEffectLoopBinding ctx identifier expr fn effBody =
+  let
+    loop =
+      { ident: identifier
+      , params: fn.args
+      , varPrefix: "__tco_var_" <> identifier <> "_"
+      , labelName: "tco_loop_" <> identifier
+      , direct: ctx.allowDirect && not (containsNestedLoop effBody)
+      , effectLoop: true
+      }
+    result = translateExpr
+      (ctx { loops = [ loop ], isTail = true, inEffectBlock = true })
+      0
+      effBody
+    types = extractFuncType expr
+    params = zipArgsWithTypes fn.args types
+    returnType = getRetType (Array.length fn.args) types
+    thunkBody = wrapLoopBody loop result
+    thunk = PhpFunction fn.args [] "" thunkBody
+  in
+    [ { identifier
+      , expression: PhpNativeFunction identifier params returnType [ PhpReturn thunk ]
+      }
+    ]
+
+translatePureLoopBinding :: TranslationContext -> String -> TcoExpr -> ExtractedFn -> Array PhpDecl
+translatePureLoopBinding ctx identifier expr fn =
+  let
+    loop =
+      { ident: identifier
+      , params: fn.args
+      , varPrefix: "__tco_var_" <> identifier <> "_"
+      , labelName: "tco_loop_" <> identifier
+      , direct: ctx.allowDirect && not (containsNestedLoop fn.body)
+      , effectLoop: false
+      }
+    result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
+    types = extractFuncType expr
+    params = zipArgsWithTypes fn.args types
+    returnType = getRetType (Array.length fn.args) types
+    body = wrapLoopBody loop result
+  in
+    [ { identifier
+      , expression:
+          if isDirectUncurriedAbs expr then
+            PhpUncurriedFunction identifier params returnType body
+          else
+            CompactLoops.optimize loop.labelName types
+              (PhpNativeFunction identifier params returnType body)
+      }
+    ]
+
 -- | A lambda becomes a native function. A function-valued expression is first
 -- | initialized once, then exposed through a forwarding wrapper of its remaining
 -- | arity. Plain values need only the global initialization.
 translateBinding :: TranslationContext -> String -> TcoExpr -> Array PhpDecl
 translateBinding ctx identifier expr = case extractCtorDef expr of
-  Just ctor | not (Array.null ctor.fields) ->
-    let
-      safeCtorName = String.replaceAll (Pattern "'") (Replacement "_prime_") ctor.name
-      absClass = "\\" <> String.replaceAll (Pattern "_") (Replacement "\\") ctx.moduleName <> "\\"
-        <> ctx.moduleName
-        <> "_"
-        <> safeCtorName
-      types = extractFuncType expr
-      params = zipArgsWithTypes ctor.fields types
-      returnType = getRetType (Array.length ctor.fields) types
-    in
-      [ { identifier
-        , expression: PhpNativeFunction identifier params returnType
-            [ PhpReturn (PhpNew absClass (map PhpVar ctor.fields)) ]
-        }
-      ]
+  Just ctor | not (Array.null ctor.fields) -> translateCtorBinding ctx identifier expr ctor
   _ -> case extractUncurriedAbs expr of
     Just fn ->
       let
@@ -184,28 +182,54 @@ translateBinding ctx identifier expr = case extractCtorDef expr of
                 (result.stmts <> [ PhpReturn result.expr ])
           }
         ]
-    Nothing ->
+    Nothing -> translateValueBinding ctx identifier expr
+
+translateCtorBinding
+  :: TranslationContext
+  -> String
+  -> TcoExpr
+  -> { name :: String, fields :: Array String }
+  -> Array PhpDecl
+translateCtorBinding ctx identifier expr ctor =
+  let
+    safeCtorName = String.replaceAll (Pattern "'") (Replacement "_prime_") ctor.name
+    absClass = "\\" <> String.replaceAll (Pattern "_") (Replacement "\\") ctx.moduleName <> "\\"
+      <> ctx.moduleName
+      <> "_"
+      <> safeCtorName
+    types = extractFuncType expr
+    params = zipArgsWithTypes ctor.fields types
+    returnType = getRetType (Array.length ctor.fields) types
+  in
+    [ { identifier
+      , expression: PhpNativeFunction identifier params returnType
+          [ PhpReturn (PhpNew absClass (map PhpVar ctor.fields)) ]
+      }
+    ]
+
+translateValueBinding :: TranslationContext -> String -> TcoExpr -> Array PhpDecl
+translateValueBinding ctx identifier expr =
+  let
+    result = translateExpr ctx 0 expr
+    value = wrapInStmts [] result.stmts result.expr
+    arity = remainingArity expr
+  in
+    if arity > 0 then
       let
-        result = translateExpr ctx 0 expr
-        value = wrapInStmts [] result.stmts result.expr
-        arity = remainingArity expr
+        closureName = identifier <> "_closure"
+        args = Array.mapWithIndex (\index _ -> "v_" <> show index) (Array.replicate arity unit)
+        call = PhpCall (PhpGlobalVar Nothing closureName) (map PhpVar args)
+        types = extractFuncType expr
+        params = zipArgsWithTypes args types
+        returnType = getRetType arity types
       in
-        if arity > 0 then
-          let
-            closureName = identifier <> "_closure"
-            args = Array.mapWithIndex (\index _ -> "v_" <> show index) (Array.replicate arity unit)
-            call = PhpCall (PhpGlobalVar Nothing closureName) (map PhpVar args)
-            types = extractFuncType expr
-            params = zipArgsWithTypes args types
-            returnType = getRetType arity types
-          in
-            [ { identifier: closureName, expression: PhpGlobalAssign closureName value }
-            , { identifier
-              , expression: PhpNativeFunction identifier params returnType [ PhpReturn call ]
-              }
-            ]
-        else
-          [ { identifier, expression: PhpGlobalAssign identifier value } ]
+        [ { identifier: closureName, expression: PhpGlobalAssign closureName value }
+        , { identifier
+          , expression: PhpNativeFunction identifier params returnType [ PhpReturn call ]
+          }
+        ]
+    else
+      [ { identifier, expression: PhpGlobalAssign identifier value } ]
 
 extractCtorDef :: TcoExpr -> Maybe { name :: String, fields :: Array String }
 extractCtorDef (TcoExpr _ syntax) = case syntax of

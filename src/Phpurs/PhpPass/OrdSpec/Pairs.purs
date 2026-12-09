@@ -1,0 +1,224 @@
+-- | Phase C closure-level `Ord` dictionary specialization (including
+-- | lexicographic primitive pair comparators) and native/pair ordering
+-- | condition synthesis for `Phpurs.PhpPass.OrdSpec`.
+module Phpurs.PhpPass.OrdSpec.Pairs
+  ( modeOrdCond
+  , modeOrdCondNeg
+  , specializeClosureOrd
+  ) where
+
+import Prelude
+
+import Data.Array as A
+import Data.Foldable (all, any)
+import Data.Maybe (Maybe(..))
+import Data.Set (Set)
+import Data.Set as Set
+import Data.String as String
+import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Traversal (children, mapChildren)
+import Phpurs.PhpPass.OrdSpec.Support
+  ( OrdMode(..)
+  , isAssignedInStmts
+  , isCapturedInStmts
+  , isPureRepeatable
+  , mentionsVarInExpr
+  , mentionsVarInStmts
+  , nativeCmpCheckExpr
+  , ordEQ
+  , ordGT
+  , ordLT
+  , pairCmpSlot
+  )
+
+-- | Phase C: specialize closures capturing 1 or 2 `Ord` dictionaries whose
+-- | sole usage inside the closure is `(($dict)->{'compare'})($a, $b)` on pure
+-- | repeatable operands. Dispatched once when the closure is created.
+specializeClosureOrd :: PhpExpr -> PhpExpr
+specializeClosureOrd expr = case expr of
+  PhpFunction caps args ret body -> specializeFnClosure caps args ret
+    (map specializeClosureOrd body)
+  other -> mapChildren specializeClosureOrd other
+
+specializeFnClosure
+  :: Array String
+  -> Array { name :: String, type_ :: String }
+  -> String
+  -> Array PhpExpr
+  -> PhpExpr
+specializeFnClosure caps args ret body0
+  | A.null args || A.null caps = PhpFunction caps args ret body0
+  | otherwise =
+      let
+        paramNames = Set.fromFoldable (map _.name args)
+        specDicts = A.filter
+          ( \c ->
+              String.take 1 c /= "&"
+                && not (Set.member c paramNames)
+                && not (isAssignedInStmts c body0)
+                && not (isCapturedInStmts c body0)
+                && mentionsVarInStmts c body0
+                && onlyUsedAsPureDictCompare c body0
+          )
+          caps
+      in
+        if A.length specDicts >= 1 && A.length specDicts <= 2 then
+          let
+            specSet = Set.fromFoldable specDicts
+            fastCaps = A.filter (\c -> not (Set.member c specSet)) caps
+            fastBody = map (rewriteDictCompareCalls specSet) body0
+            guards = map (\d -> nativeCmpCheckExpr (PhpRecordAccess (PhpVar d) "compare")) specDicts
+            cond = case guards of
+              [ g0 ] -> g0
+              [ g0, g1 ] -> PhpBinOp "&&" g0 g1
+              _ -> PhpBoolean false
+            fastFn = PhpFunction fastCaps args ret fastBody
+            taggedFastFn = case args of
+              [ xArg, yArg ]
+                | A.null fastCaps
+                , A.length specDicts == 2
+                , isLexicographicPairBody xArg.name yArg.name fastBody ->
+                    PhpBinOp "??=" (PhpGlobalSlot pairCmpSlot) fastFn
+              _ -> fastFn
+          in
+            PhpTernary cond taggedFastFn (PhpFunction caps args ret body0)
+        else PhpFunction caps args ret body0
+
+matchDictCompareCall :: String -> PhpExpr -> Maybe { a :: PhpExpr, b :: PhpExpr }
+matchDictCompareCall dictVar expr = case expr of
+  PhpCall fn [ a, b ] | isDictCompare fn -> Just { a, b }
+  PhpCall (PhpCall fn [ a ]) [ b ] | isDictCompare fn -> Just { a, b }
+  _ -> Nothing
+  where
+  isDictCompare = case _ of
+    PhpRecordAccess (PhpVar v) "compare" -> v == dictVar
+    PhpPropertyAccess (PhpVar v) "compare" -> v == dictVar
+    _ -> false
+
+onlyUsedAsPureDictCompare :: String -> Array PhpExpr -> Boolean
+onlyUsedAsPureDictCompare dictVar = all go
+  where
+  go expr = case expr of
+    PhpVar v -> v /= dictVar
+    PhpFunction caps _ _ body ->
+      not (any (\c -> c == dictVar || c == ("&" <> dictVar)) caps) && all go body
+    PhpCompactFunction caps _ _ body ->
+      not (any (\c -> c == dictVar || c == ("&" <> dictVar)) caps) && all go body
+    PhpCall _ _ | Just { a, b } <- matchDictCompareCall dictVar expr ->
+      isPureRepeatable a && isPureRepeatable b
+        && not (mentionsVarInExpr dictVar a)
+        && not (mentionsVarInExpr dictVar b)
+    other -> all go (children other)
+
+rewriteDictCompareCalls :: Set String -> PhpExpr -> PhpExpr
+rewriteDictCompareCalls specSet = go
+  where
+  go expr = case expr of
+    PhpCall _ _ | Just { a, b } <- matchAnyDictCompare expr ->
+      let
+        a' = go a
+        b' = go b
+      in
+        PhpTernary (PhpBinOp "<" a' b') (PhpRaw (ordLT <> "::$instance"))
+          ( PhpTernary (PhpBinOp "===" a' b') (PhpRaw (ordEQ <> "::$instance"))
+              (PhpRaw (ordGT <> "::$instance"))
+          )
+    other -> mapChildren go other
+
+  matchAnyDictCompare expr = case expr of
+    PhpCall fn [ a, b ] | isSpecDictCompare fn -> Just { a, b }
+    PhpCall (PhpCall fn [ a ]) [ b ] | isSpecDictCompare fn -> Just { a, b }
+    _ -> Nothing
+
+  isSpecDictCompare = case _ of
+    PhpRecordAccess (PhpVar v) "compare" -> Set.member v specSet
+    PhpPropertyAccess (PhpVar v) "compare" -> Set.member v specSet
+    _ -> false
+
+isLexicographicPairBody :: String -> String -> Array PhpExpr -> Boolean
+isLexicographicPairBody xVar yVar = case _ of
+  [ PhpAssign cmp0 rhs0
+  , PhpAssign tVar PhpNull
+  , PhpIf (PhpInstanceOf (PhpVar cmp0') eqCls)
+      [ PhpAssign tVar1 rhs1, PhpGoto lbl ]
+      []
+  , PhpAssign tVar2 (PhpVar cmp0'')
+  , PhpLabel lbl'
+  , PhpReturn (PhpVar tVar3)
+  ] ->
+    cmp0' == cmp0
+      && cmp0'' == cmp0
+      && eqCls == ordEQ
+      && tVar1 == tVar
+      && tVar2 == tVar
+      && tVar3 == tVar
+      && lbl' == lbl
+      && isPrimCmpTernary (PhpPropertyAccess (PhpVar xVar) "value0")
+        (PhpPropertyAccess (PhpVar yVar) "value0")
+        rhs0
+      && isPrimCmpTernary (PhpPropertyAccess (PhpVar xVar) "value1")
+        (PhpPropertyAccess (PhpVar yVar) "value1")
+        rhs1
+  _ -> false
+  where
+  isPrimCmpTernary a b = case _ of
+    PhpTernary (PhpBinOp "<" a1 b1) (PhpRaw lt)
+      (PhpTernary (PhpBinOp "===" a2 b2) (PhpRaw eq) (PhpRaw gt)) ->
+      a1 == a && b1 == b && a2 == a && b2 == b
+        && lt == (ordLT <> "::$instance")
+        && eq == (ordEQ <> "::$instance")
+        && gt == (ordGT <> "::$instance")
+    _ -> false
+
+modeOrdCond
+  :: OrdMode
+  -> Set String
+  -> String
+  -> PhpExpr
+  -> PhpExpr
+  -> Maybe { a0 :: PhpExpr, b0 :: PhpExpr }
+  -> PhpExpr
+modeOrdCond OrdPrim excluded cls a b _ = nativeOrdCond excluded cls a b
+modeOrdCond OrdPair excluded cls a b mbPair0 =
+  let
+    a0 = case mbPair0 of
+      Just p -> p.a0
+      Nothing -> PhpPropertyAccess a "value0"
+    b0 = case mbPair0 of
+      Just p -> p.b0
+      Nothing -> PhpPropertyAccess b "value0"
+    a1 = PhpPropertyAccess a "value1"
+    b1 = PhpPropertyAccess b "value1"
+  in
+    if cls == ordLT then
+      PhpBinOp "||" (PhpBinOp "<" a0 b0) (PhpBinOp "&&" (PhpBinOp "===" a0 b0) (PhpBinOp "<" a1 b1))
+    else if cls == ordEQ then
+      PhpBinOp "&&" (PhpBinOp "===" a0 b0) (PhpBinOp "===" a1 b1)
+    else if Set.member ordLT excluded then
+      PhpBinOp "||" (PhpBinOp "!==" a0 b0) (PhpBinOp "!==" a1 b1)
+    else
+      PhpBinOp "||"
+        (PhpBinOp "&&" (PhpBinOp "!==" a0 b0) (PhpUnaryOp "!" (PhpBinOp "<" a0 b0)))
+        ( PhpBinOp "&&" (PhpBinOp "===" a0 b0)
+            (PhpBinOp "&&" (PhpBinOp "!==" a1 b1) (PhpUnaryOp "!" (PhpBinOp "<" a1 b1)))
+        )
+
+modeOrdCondNeg :: OrdMode -> String -> PhpExpr -> PhpExpr -> PhpExpr
+modeOrdCondNeg OrdPrim cls a b = nativeOrdCondNeg cls a b
+modeOrdCondNeg OrdPair cls a b =
+  PhpUnaryOp "!" (modeOrdCond OrdPair Set.empty cls a b Nothing)
+
+-- | Exact native PHP equivalents of `($x < $y ? LT : ($x === $y ? EQ : GT))`,
+-- | preserving bit-identical behavior even on PHP numeric strings (`"01"` vs `"1"`).
+nativeOrdCond :: Set String -> String -> PhpExpr -> PhpExpr -> PhpExpr
+nativeOrdCond excluded cls a b
+  | cls == ordLT = PhpBinOp "<" a b
+  | cls == ordEQ = PhpBinOp "===" a b
+  | Set.member ordLT excluded = PhpBinOp "!==" a b
+  | otherwise = PhpBinOp "&&" (PhpBinOp "!==" a b) (PhpUnaryOp "!" (PhpBinOp "<" a b))
+
+nativeOrdCondNeg :: String -> PhpExpr -> PhpExpr -> PhpExpr
+nativeOrdCondNeg cls a b
+  | cls == ordGT = PhpBinOp "||" (PhpBinOp "<" a b) (PhpBinOp "===" a b)
+  | cls == ordLT = PhpUnaryOp "!" (PhpBinOp "<" a b)
+  | otherwise = PhpBinOp "!==" a b

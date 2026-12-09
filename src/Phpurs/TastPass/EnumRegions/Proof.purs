@@ -7,6 +7,7 @@ import Prelude
 import Control.Monad.State (get, modify_)
 import Control.Monad.Trans.Class (lift)
 import Data.Array as A
+import Data.Array.NonEmpty (NonEmptyArray)
 import Data.Array.NonEmpty as NEA
 import Data.Foldable (all, traverse_)
 import Data.Map (Map)
@@ -120,82 +121,128 @@ infer ctx env freeScalar expected (NeutralExpr syntax) = do
   state <- get
   requireCheck (state.depth < Budget.inferDepth)
   modify_ (\v -> v { depth = v.depth + 1 })
-  ty <- case syntax of
-    Typed ty inner -> do
-      valueType ctx ty
-      result <- infer ctx env freeScalar (Just ty) inner
-      requireCheck (result == ty)
-      pure ty
-    Syn.TypeApp inner _ -> infer ctx env freeScalar expected inner
-    Local _ level -> case Map.lookup level env of
-      Just ty -> pure ty
-      Nothing -> do
-        ty <- lift expected
-        requireCheck (freeScalar && scalar ty)
-        pure ty
-    Lit (LitInt _) -> pure Int
-    Lit (LitNumber _) -> pure Number
-    Lit (LitString _) -> pure String
-    Lit (LitChar _) -> pure Char
-    Lit (LitBoolean _) -> pure Boolean
-    Var q -> do
-      c <- constructor ctx q
-      requireCheck (A.null c.fields)
-      pure c.type_
-    CtorSaturated q _ _ _ fields -> do
-      c <- constructor ctx q
-      checkArgs c.fields (map snd fields)
-      pure c.type_
-    Accessor value (GetCtorField q _ _ _ _ index) -> do
-      c <- constructor ctx q
-      checkAs c.type_ value
-      lift (A.index c.fields index)
-    App fn args -> call fn (NEA.toArray args)
-    UncurriedApp fn args -> call fn args
-    Let _ level value body -> do
-      ty <- infer ctx env freeScalar Nothing value
-      infer ctx (Map.insert level ty env) freeScalar expected body
-    Branch branches fallback -> do
-      let Pair cond first = NEA.head branches
-      checkAs Boolean cond
-      result <- infer ctx env freeScalar expected first
-      traverse_ (\(Pair c b) -> checkAs Boolean c *> checkAs result b)
-        (A.drop 1 (NEA.toArray branches))
-      checkAs result fallback
-      pure result
-    PrimOp (Op1 (OpIsTag q) value) -> do
-      c <- constructor ctx q
-      checkAs c.type_ value
-      pure Boolean
-    PrimOp (Op1 op value) -> case op of
-      OpBooleanNot -> checkAs Boolean value $> Boolean
-      OpIntBitNot -> checkAs Int value $> Int
-      OpIntNegate -> checkAs Int value $> Int
-      OpNumberNegate -> checkAs Number value $> Number
-      _ -> lift Nothing
-    PrimOp (Op2 op left right) -> do
-      Tuple arg result <- lift (binaryTypes op)
-      checkAs arg left
-      checkAs arg right
-      pure result
-    Fail _ -> lift expected
-    _ -> lift Nothing
+  ty <- inferSyntax ctx env freeScalar expected syntax
   traverse_ (\wanted -> requireCheck (wanted == ty)) expected
   modify_ (\v -> v { depth = v.depth - 1 })
   pure ty
-  where
-  checkAs ty expr = do
-    result <- infer ctx env freeScalar (Just ty) expr
+
+inferSyntax
+  :: Context
+  -> Map Level ExprType
+  -> Boolean
+  -> Maybe ExprType
+  -> BackendSyntax NeutralExpr
+  -> Check ExprType
+inferSyntax ctx env freeScalar expected = case _ of
+  Typed ty inner -> do
+    valueType ctx ty
+    result <- infer ctx env freeScalar (Just ty) inner
     requireCheck (result == ty)
-  checkArgs types args = do
-    requireCheck (A.length types == A.length args)
-    traverse_ (\(Tuple ty expr) -> checkAs ty expr) (A.zip types args)
-  call fn args = case peel fn of
-    Var q -> do
-      sig <- worker ctx q
-      checkArgs sig.args args
-      pure sig.ret
+    pure ty
+  Syn.TypeApp inner _ -> infer ctx env freeScalar expected inner
+  Local _ level -> case Map.lookup level env of
+    Just ty -> pure ty
+    Nothing -> do
+      ty <- lift expected
+      requireCheck (freeScalar && scalar ty)
+      pure ty
+  Lit (LitInt _) -> pure Int
+  Lit (LitNumber _) -> pure Number
+  Lit (LitString _) -> pure String
+  Lit (LitChar _) -> pure Char
+  Lit (LitBoolean _) -> pure Boolean
+  Var q -> do
+    c <- constructor ctx q
+    requireCheck (A.null c.fields)
+    pure c.type_
+  CtorSaturated q _ _ _ fields -> do
+    c <- constructor ctx q
+    checkArgs ctx env freeScalar c.fields (map snd fields)
+    pure c.type_
+  Accessor value (GetCtorField q _ _ _ _ index) -> do
+    c <- constructor ctx q
+    checkAs ctx env freeScalar c.type_ value
+    lift (A.index c.fields index)
+  App fn args -> inferCall ctx env freeScalar fn (NEA.toArray args)
+  UncurriedApp fn args -> inferCall ctx env freeScalar fn args
+  Let _ level value body -> do
+    ty <- infer ctx env freeScalar Nothing value
+    infer ctx (Map.insert level ty env) freeScalar expected body
+  Branch branches fallback -> inferBranch ctx env freeScalar expected branches fallback
+  PrimOp op -> inferPrimOp ctx env freeScalar op
+  Fail _ -> lift expected
+  _ -> lift Nothing
+
+checkAs :: Context -> Map Level ExprType -> Boolean -> ExprType -> NeutralExpr -> Check Unit
+checkAs ctx env freeScalar ty expr = do
+  result <- infer ctx env freeScalar (Just ty) expr
+  requireCheck (result == ty)
+
+checkArgs
+  :: Context
+  -> Map Level ExprType
+  -> Boolean
+  -> Array ExprType
+  -> Array NeutralExpr
+  -> Check Unit
+checkArgs ctx env freeScalar types args = do
+  requireCheck (A.length types == A.length args)
+  traverse_ (\(Tuple ty expr) -> checkAs ctx env freeScalar ty expr) (A.zip types args)
+
+inferCall
+  :: Context
+  -> Map Level ExprType
+  -> Boolean
+  -> NeutralExpr
+  -> Array NeutralExpr
+  -> Check ExprType
+inferCall ctx env freeScalar fn args = case peel fn of
+  Var q -> do
+    sig <- worker ctx q
+    checkArgs ctx env freeScalar sig.args args
+    pure sig.ret
+  _ -> lift Nothing
+
+inferBranch
+  :: Context
+  -> Map Level ExprType
+  -> Boolean
+  -> Maybe ExprType
+  -> NonEmptyArray (Pair NeutralExpr)
+  -> NeutralExpr
+  -> Check ExprType
+inferBranch ctx env freeScalar expected branches fallback = do
+  let Pair cond first = NEA.head branches
+  checkAs ctx env freeScalar Boolean cond
+  result <- infer ctx env freeScalar expected first
+  traverse_
+    (\(Pair c b) -> checkAs ctx env freeScalar Boolean c *> checkAs ctx env freeScalar result b)
+    (A.drop 1 (NEA.toArray branches))
+  checkAs ctx env freeScalar result fallback
+  pure result
+
+inferPrimOp
+  :: Context
+  -> Map Level ExprType
+  -> Boolean
+  -> BackendOperator NeutralExpr
+  -> Check ExprType
+inferPrimOp ctx env freeScalar = case _ of
+  Op1 (OpIsTag q) value -> do
+    c <- constructor ctx q
+    checkAs ctx env freeScalar c.type_ value
+    pure Boolean
+  Op1 op value -> case op of
+    OpBooleanNot -> checkAs ctx env freeScalar Boolean value $> Boolean
+    OpIntBitNot -> checkAs ctx env freeScalar Int value $> Int
+    OpIntNegate -> checkAs ctx env freeScalar Int value $> Int
+    OpNumberNegate -> checkAs ctx env freeScalar Number value $> Number
     _ -> lift Nothing
+  Op2 op left right -> do
+    Tuple arg result <- lift (binaryTypes op)
+    checkAs ctx env freeScalar arg left
+    checkAs ctx env freeScalar arg right
+    pure result
 
 binaryTypes :: BackendOperator2 -> Maybe (Tuple ExprType ExprType)
 binaryTypes = case _ of

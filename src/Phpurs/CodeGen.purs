@@ -25,7 +25,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpPass.ArrayRefs as ArrayRefs
 import Phpurs.TastPass.ArrayCallbacks as ArrayCallbacks
 import Phpurs.TastPass.CallbackSpecialization as CallbackSpecialization
-import Phpurs.CodeGen.Bindings (analyzeBindings)
+import Phpurs.CodeGen.Bindings (AnalyzedBindingGroup, analyzeBindings)
 import Phpurs.CodeGen.Context
   ( LoopContext
   , TranslatedValues
@@ -142,6 +142,27 @@ computeDeclArities privateNames ds =
   in
     Map.fromFoldable (Array.mapMaybe entry ds)
 
+type TastPipelineResult =
+  { mod :: BackendModule
+  , privateNames :: Set Ident
+  , checkedNames :: Set Ident
+  , regionPrivateNames :: Set Ident
+  , privateConstructors :: Set String
+  , nullableConstructors :: Map String Boolean
+  , arrayLayouts :: Set String
+  , arrayWorkers :: Array PhpDecl
+  , arrayArities :: Map String Int
+  , passStats :: Pipeline.PassStats
+  }
+
+type PhpPassMeta =
+  { privateNames :: Set String
+  , regionWorkers :: Set String
+  , privateClasses :: Set String
+  , nullableClasses :: Map String Boolean
+  , arrayParams :: Map String (Set Int)
+  }
+
 translateWithStats
   :: Callbacks
   -> Traversals
@@ -149,6 +170,47 @@ translateWithStats
   -> BackendModule
   -> { file :: PhpFile, passStats :: Pipeline.PassStats }
 translateWithStats callbacks traversals imports input =
+  let
+    tast = runTastPasses callbacks traversals input
+    rawModName = unwrap tast.mod.name
+    modNameStr = String.replaceAll (Pattern ".") (Replacement "_") rawModName
+    modPrefix = modNameStr <> "_"
+    rawDecls = translateConstructors modPrefix tast.privateConstructors tast.mod.dataDecls
+    tcoBindings = analyzeBindings tast.mod
+    decls = Array.concatMap
+      (translateBindingGroup modNameStr (Set.isEmpty tast.privateConstructors))
+      tcoBindings
+    privateNames = Set.map (\ident -> modPrefix <> unwrap ident) tast.privateNames
+    declArities = computeDeclArities privateNames
+    checkedSignatures = Set.map (\ident -> modPrefix <> unwrap ident) tast.checkedNames
+    privateClasses = Set.map (qualifyCtorName rawModName modPrefix) tast.privateConstructors
+    nullableClasses = Map.fromFoldable
+      ( map
+          (\(Tuple name empty) -> Tuple (qualifyCtorName rawModName modPrefix name) empty)
+          (Map.toUnfoldable tast.nullableConstructors :: Array (Tuple String Boolean))
+      )
+    phpFile =
+      { namespace: String.split (Pattern ".") rawModName
+      , rawDecls
+      , decls: map (stripInternalSignature privateNames checkedSignatures) decls
+      , imports
+      , arities: Map.union tast.arrayArities (declArities decls)
+      }
+    meta =
+      { privateNames
+      , regionWorkers: Set.map (\ident -> modPrefix <> unwrap ident) tast.regionPrivateNames
+      , privateClasses
+      , nullableClasses
+      , arrayParams: collectArrayParams modPrefix privateNames tast.arrayLayouts tcoBindings
+      }
+    hoisted = runPhpPasses meta phpFile
+    finalDecls = hoisted.decls <> tast.arrayWorkers
+    finalArities = Map.union (declArities finalDecls) tast.arrayArities
+  in
+    { file: hoisted { decls = finalDecls, arities = finalArities }, passStats: tast.passStats }
+
+runTastPasses :: Callbacks -> Traversals -> BackendModule -> TastPipelineResult
+runTastPasses callbacks traversals input =
   let
     partialBindings = PartialBindings.optimize input
     fusion = ThunkFusion.optimize partialBindings.module_
@@ -162,111 +224,14 @@ translateWithStats callbacks traversals imports input =
     mod =
       if Set.isEmpty lifted.privateNames then lifted.module_
       else Simplify.optimize lifted.module_
-    modNameStr = String.replaceAll (Pattern ".") (Replacement "_") (unwrap mod.name)
-    modPrefix = modNameStr <> "_"
-
-    rawDecls = translateConstructors modPrefix regions.privateConstructors mod.dataDecls
-
-    tcoBindings = analyzeBindings mod
-    decls = Array.concatMap
-      (translateBindingGroup modNameStr (Set.isEmpty regions.privateConstructors))
-      tcoBindings
-    privateNames = Set.map (\ident -> modPrefix <> unwrap ident)
-      ( Set.unions
-          [ regions.privateNames
-          , fusion.privateNames
-          , stateFusion.privateNames
-          , specialized.privateNames
-          , partialBindings.privateNames
-          , lifted.privateNames
-          ]
-      )
-    declArities = computeDeclArities privateNames
-    moduleArities = declArities decls
-    checkedSignatures = Set.map (\ident -> modPrefix <> unwrap ident)
-      (Set.union stateFusion.checkedDepths specialized.privateNames)
-    isArrayType = case _ of
-      ADT name _ _ -> Set.member name regions.arrayLayouts
-      _ -> false
-    -- Private workers whose parameters hold packed arrays; ArrayRefs promotes
-    -- them to references where every call site can hand over ownership.
-    arrayParams = Map.fromFoldable
-      ( Array.mapMaybe
-          ( \(Tuple (Ident name) expr) ->
-              if Set.member (modPrefix <> name) privateNames then
-                case extractFuncType expr of
-                  Just { fArgs } ->
-                    let
-                      idxs = Array.mapMaybe identity
-                        ( Array.mapWithIndex (\i ty -> if isArrayType ty then Just i else Nothing)
-                            fArgs
-                        )
-                    in
-                      if Array.null idxs then Nothing
-                      else Just (Tuple (modPrefix <> name) (Set.fromFoldable idxs))
-                  Nothing -> Nothing
-              else Nothing
-          )
-          (Array.concatMap _.bindings tcoBindings)
-      )
-    regionWorkers = Set.map (\ident -> modPrefix <> unwrap ident) regions.privateNames
-    privateClasses = Set.map
-      ( \name ->
-          "\\" <> String.replaceAll (Pattern ".") (Replacement "\\") (unwrap mod.name) <> "\\"
-            <> modPrefix
-            <> String.replaceAll (Pattern "'") (Replacement "_prime_") name
-      )
-      regions.privateConstructors
-    nullableClasses = Map.fromFoldable
-      ( map
-          ( \(Tuple name empty) ->
-              Tuple
-                ( "\\" <> String.replaceAll (Pattern ".") (Replacement "\\") (unwrap mod.name)
-                    <> "\\"
-                    <> modPrefix
-                    <> String.replaceAll (Pattern "'") (Replacement "_prime_") name
-                )
-                empty
-          )
-          (Map.toUnfoldable regions.nullableConstructors :: Array (Tuple String Boolean))
-      )
-    -- Every private call is proven saturated and its arguments are checked on
-    -- the typed AST. Avoid adding dynamic scalar coercions that would prevent
-    -- the existing terminal inliner from simplifying these internal workers.
-    -- State guards preserve the original builder's Int depth check. Their
-    -- result is deliberately untyped, just like the original record field.
-    -- Callback-specialized copies also retain the original fold signature.
-    internalSignatures d =
-      if Set.member d.identifier privateNames && not (Set.member d.identifier checkedSignatures) then
-        case d.expression of
-          PhpNativeFunction name args _ body -> d
-            { expression = PhpNativeFunction name (map (\a -> a { type_ = "" }) args) "" body }
-          _ -> d
-      else d
-    hideWorker d =
-      if Set.member d.identifier privateNames then case d.expression of
-        PhpNativeFunction name args ret body -> d
-          { expression = PhpPrivateFunction name args ret body }
-        _ -> d
-      else d
-    -- Keep the pass order explicit: later passes consume the forms and private
-    -- layout proofs established by the earlier ones.
-    phpFile =
-      { namespace: String.split (Pattern ".") (unwrap mod.name)
-      , rawDecls
-      , decls: map internalSignatures decls
-      , imports
-      , arities: Map.union arrays.arities moduleArities
-      }
-    inlined = TailInline.optimize phpFile
-    privateWorkers = inlined { decls = map hideWorker inlined.decls }
-    nullable = Nullable.lower nullableClasses privateWorkers
-    cleaned = CopyCleanup.optimize { workers: regionWorkers, constructors: privateClasses } nullable
-    nonNullPrivateClasses = Set.filter (\c -> Map.lookup c nullableClasses /= Just true)
-      privateClasses
-    owned = ArrayRefs.optimize arrayParams nonNullPrivateClasses cleaned
-    hoisted = ReturnUnbox.optimize
-      (OrdSpec.optimize (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned))))
+    privateNames = Set.unions
+      [ regions.privateNames
+      , fusion.privateNames
+      , stateFusion.privateNames
+      , specialized.privateNames
+      , partialBindings.privateNames
+      , lifted.privateNames
+      ]
     passStats = Pipeline.aggregate
       [ { name: "PartialBindings", changed: not (Pipeline.refEq input partialBindings.module_) }
       , { name: "ThunkFusion"
@@ -279,7 +244,90 @@ translateWithStats callbacks traversals imports input =
       , { name: "ArrayCallbacks", changed: not (Pipeline.refEq specialized.module_ arrays.module_) }
       , { name: "EnumRegions", changed: not (Pipeline.refEq arrays.module_ regions.module_) }
       ]
-    finalDecls = hoisted.decls <> arrays.workers
-    finalArities = Map.union (declArities finalDecls) arrays.arities
   in
-    { file: hoisted { decls = finalDecls, arities = finalArities }, passStats }
+    { mod
+    , privateNames
+    , checkedNames: Set.union stateFusion.checkedDepths specialized.privateNames
+    , regionPrivateNames: regions.privateNames
+    , privateConstructors: regions.privateConstructors
+    , nullableConstructors: regions.nullableConstructors
+    , arrayLayouts: regions.arrayLayouts
+    , arrayWorkers: arrays.workers
+    , arrayArities: arrays.arities
+    , passStats
+    }
+
+-- | Private workers whose parameters hold packed arrays; ArrayRefs promotes
+-- | them to references where every call site can hand over ownership.
+collectArrayParams
+  :: String -> Set String -> Set String -> Array AnalyzedBindingGroup -> Map String (Set Int)
+collectArrayParams modPrefix privateNames arrayLayouts tcoBindings =
+  Map.fromFoldable
+    ( Array.mapMaybe
+        ( \(Tuple (Ident name) expr) ->
+            if Set.member (modPrefix <> name) privateNames then
+              case extractFuncType expr of
+                Just { fArgs } ->
+                  let
+                    idxs = Array.mapMaybe identity
+                      ( Array.mapWithIndex
+                          (\i ty -> if isArrayType ty then Just i else Nothing)
+                          fArgs
+                      )
+                  in
+                    if Array.null idxs then Nothing
+                    else Just (Tuple (modPrefix <> name) (Set.fromFoldable idxs))
+                Nothing -> Nothing
+            else Nothing
+        )
+        (Array.concatMap _.bindings tcoBindings)
+    )
+  where
+  isArrayType = case _ of
+    ADT name _ _ -> Set.member name arrayLayouts
+    _ -> false
+
+qualifyCtorName :: String -> String -> String -> String
+qualifyCtorName rawModName modPrefix name =
+  "\\" <> String.replaceAll (Pattern ".") (Replacement "\\") rawModName <> "\\"
+    <> modPrefix
+    <> String.replaceAll (Pattern "'") (Replacement "_prime_") name
+
+-- | Every private call is proven saturated and its arguments are checked on the
+-- | typed AST. Avoid adding dynamic scalar coercions that would prevent the
+-- | terminal inliner from simplifying internal workers, except on state-depth
+-- | guards and callback-specialized copies which retain their signatures.
+stripInternalSignature :: Set String -> Set String -> PhpDecl -> PhpDecl
+stripInternalSignature privateNames checkedSignatures d =
+  if Set.member d.identifier privateNames && not (Set.member d.identifier checkedSignatures) then
+    case d.expression of
+      PhpNativeFunction name args _ body -> d
+        { expression = PhpNativeFunction name (map (\a -> a { type_ = "" }) args) "" body }
+      _ -> d
+  else d
+
+hidePrivateWorker :: Set String -> PhpDecl -> PhpDecl
+hidePrivateWorker privateNames d =
+  if Set.member d.identifier privateNames then case d.expression of
+    PhpNativeFunction name args ret body -> d
+      { expression = PhpPrivateFunction name args ret body }
+    _ -> d
+  else d
+
+-- | Keep the pass order explicit: later passes consume the forms and private
+-- | layout proofs established by the earlier ones.
+runPhpPasses :: PhpPassMeta -> PhpFile -> PhpFile
+runPhpPasses meta phpFile =
+  let
+    inlined = TailInline.optimize phpFile
+    privateWorkers = inlined { decls = map (hidePrivateWorker meta.privateNames) inlined.decls }
+    nullable = Nullable.lower meta.nullableClasses privateWorkers
+    cleaned = CopyCleanup.optimize
+      { workers: meta.regionWorkers, constructors: meta.privateClasses }
+      nullable
+    nonNullPrivateClasses = Set.filter (\c -> Map.lookup c meta.nullableClasses /= Just true)
+      meta.privateClasses
+    owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
+  in
+    ReturnUnbox.optimize
+      (OrdSpec.optimize (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize owned))))

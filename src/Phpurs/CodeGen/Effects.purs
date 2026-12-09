@@ -43,9 +43,9 @@ isEffectNode expr@(TcoExpr _ syntax) = case syntax of
 isEffectLoopCall :: TcoExpr -> Boolean
 isEffectLoopCall expr =
   let
-    Tuple head args = flattenCall expr
+    Tuple head args = flattenEffectCall expr
   in
-    case peel head of
+    case peelEffect head of
       Var (Qualified (Just (ModuleName modName)) (Ident name)) ->
         case modName, name, Array.length args of
           "Effect", "forE", 3 -> true
@@ -71,38 +71,43 @@ isEffectLoopCall expr =
       Accessor dict (GetProp "tailRecM") | Array.length args == 2 ->
         isEffectOrStMonadRec dict
       _ -> false
-  where
-  isEffectOrStMonadRec d = case peel d of
-    Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "monadRecEffect")) -> true
-    Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadRecST")) -> true
-    _ -> false
 
-  isFoldableArray d = case peel d of
-    Var (Qualified (Just (ModuleName "Data.Foldable")) (Ident "foldableArray")) -> true
-    _ -> false
+isEffectOrStMonadRec :: TcoExpr -> Boolean
+isEffectOrStMonadRec d = case peelEffect d of
+  Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "monadRecEffect")) -> true
+  Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadRecST")) -> true
+  _ -> false
 
-  isEffectOrStMonad d = case peel d of
-    Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
-    Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
-    _ -> false
+isFoldableArray :: TcoExpr -> Boolean
+isFoldableArray d = case peelEffect d of
+  Var (Qualified (Just (ModuleName "Data.Foldable")) (Ident "foldableArray")) -> true
+  _ -> false
 
-  peel (TcoExpr _ s) = case s of
-    Typed _ inner -> peel inner
-    Syn.TypeApp inner _ -> peel inner
-    other -> other
+isEffectOrStMonad :: TcoExpr -> Boolean
+isEffectOrStMonad d = case peelEffect d of
+  Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
+  Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
+  _ -> false
 
-  flattenCall e = case peel e of
-    App fn as ->
-      let
-        Tuple innerFn innerArgs = flattenCall fn
-      in
-        Tuple innerFn (innerArgs <> NEA.toArray as)
-    UncurriedApp fn as ->
-      let
-        Tuple innerFn innerArgs = flattenCall fn
-      in
-        Tuple innerFn (innerArgs <> as)
-    _ -> Tuple e []
+peelEffect :: TcoExpr -> BackendSyntax TcoExpr
+peelEffect (TcoExpr _ s) = case s of
+  Typed _ inner -> peelEffect inner
+  Syn.TypeApp inner _ -> peelEffect inner
+  other -> other
+
+flattenEffectCall :: TcoExpr -> Tuple TcoExpr (Array TcoExpr)
+flattenEffectCall e = case peelEffect e of
+  App fn as ->
+    let
+      Tuple innerFn innerArgs = flattenEffectCall fn
+    in
+      Tuple innerFn (innerArgs <> NEA.toArray as)
+  UncurriedApp fn as ->
+    let
+      Tuple innerFn innerArgs = flattenEffectCall fn
+    in
+      Tuple innerFn (innerArgs <> as)
+  _ -> Tuple e []
 
 isAllEffectBranch :: TcoExpr -> Boolean
 isAllEffectBranch (TcoExpr _ syntax) = case syntax of

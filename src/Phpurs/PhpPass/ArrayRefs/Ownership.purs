@@ -95,24 +95,10 @@ isOwnerVar ctx e = case e of
 
 scanExpression :: OwnershipContext -> ScanState -> PhpExpr -> ScanState
 scanExpression ctx st e = case e of
-  PhpVar v
-    | v == ctx.owner -> st { bad = true }
-    | otherwise -> case Map.lookup v st.slots of
-        Just field | Set.member allFields st.mutated || Set.member field st.mutated -> st
-          { bad = true }
-        _ -> st
-  PhpPropertyAccess base _
-    | isOwnerVar ctx base -> st
-    | usesVar ctx.owner base -> st { bad = true }
-    | otherwise -> scanExpression ctx st base
-  PhpRecordAccess base _
-    | isOwnerVar ctx base -> st
-    | usesVar ctx.owner base -> st { bad = true }
-    | otherwise -> scanExpression ctx st base
-  PhpArrayIndex base idx
-    | isOwnerVar ctx base -> st
-    | usesVar ctx.owner base -> st { bad = true }
-    | otherwise -> scanExpression ctx (scanRead ctx st idx) base
+  PhpVar v -> scanVar ctx st v
+  PhpPropertyAccess base _ -> scanBaseAccess ctx st base
+  PhpRecordAccess base _ -> scanBaseAccess ctx st base
+  PhpArrayIndex base idx -> scanArrayIndex ctx st base idx
   PhpBinOp _ l r -> scanRead ctx (scanRead ctx st l) r
   PhpUnaryOp _ value -> scanRead ctx st value
   PhpNamedCall _ args -> A.foldl (\acc arg -> scanRead ctx acc arg) st args
@@ -128,41 +114,84 @@ scanExpression ctx st e = case e of
     if usesVar ctx.owner lhs || usesVar ctx.owner rhs then st { bad = true }
     else scanExpression ctx st rhs
   PhpReturn v -> scanReturn ctx st v
-  PhpNew cls args ->
-    if Set.member cls ctx.privateClasses then A.foldl (scanConstructionArg ctx) st args
-    else if A.any (usesVar ctx.owner) args then st { bad = true }
-    else A.foldl (scanExpression ctx) st args
+  PhpNew cls args -> scanNew ctx st cls args
   PhpDirectCall name args -> scanCall ctx st name args
   PhpCall _ _ -> scanCallExpr ctx st e
-  PhpArray es ->
-    if A.any (usesVar ctx.owner) es then st { bad = true }
-    else A.foldl (scanExpression ctx) st es
-  PhpAssocArray items ->
-    if A.any (\item -> usesVar ctx.owner item.value) items then st { bad = true }
-    else A.foldl (\acc item -> scanExpression ctx acc item.value) st items
+  PhpArray es -> scanExprList ctx st es
+  PhpAssocArray items -> scanAssocItems ctx st items
   PhpFunction captures _ _ body -> scanClosure ctx st captures body
   PhpCompactFunction captures _ _ body -> scanClosure ctx st captures body
-  PhpClone v ->
-    if usesVar ctx.owner v then st { bad = true }
-    else scanExpression ctx st v
-  PhpGlobalAssign _ v ->
-    if usesVar ctx.owner v then st { bad = true }
-    else scanExpression ctx st v
+  PhpClone v -> scanNoOwnerExpr ctx st v
+  PhpGlobalAssign _ v -> scanNoOwnerExpr ctx st v
   PhpThrow v -> scanExpression ctx st v
-  PhpMatch s cases d ->
-    let
-      st1 = scanRead ctx st s
-      st2 = A.foldl (\acc c -> scanExpression ctx acc c.body) st1 cases
-    in
-      scanExpression ctx st2 d
-  PhpRaw raw ->
-    let
-      mentionsOwner = String.contains (String.Pattern ("$" <> ctx.owner)) raw
-      mentionsSlot = A.any (\(Tuple name _) -> String.contains (String.Pattern ("$" <> name)) raw)
-        (Map.toUnfoldable st.slots :: Array (Tuple String Int))
-    in
-      if mentionsOwner || mentionsSlot then st { bad = true } else st
+  PhpMatch s cases d -> scanMatch ctx st s cases d
+  PhpRaw raw -> scanRaw ctx st raw
   _ -> st
+
+scanVar :: OwnershipContext -> ScanState -> String -> ScanState
+scanVar ctx st v
+  | v == ctx.owner = st { bad = true }
+  | otherwise = case Map.lookup v st.slots of
+      Just field | Set.member allFields st.mutated || Set.member field st.mutated ->
+        st { bad = true }
+      _ -> st
+
+scanBaseAccess :: OwnershipContext -> ScanState -> PhpExpr -> ScanState
+scanBaseAccess ctx st base
+  | isOwnerVar ctx base = st
+  | usesVar ctx.owner base = st { bad = true }
+  | otherwise = scanExpression ctx st base
+
+scanArrayIndex :: OwnershipContext -> ScanState -> PhpExpr -> PhpExpr -> ScanState
+scanArrayIndex ctx st base idx
+  | isOwnerVar ctx base = st
+  | usesVar ctx.owner base = st { bad = true }
+  | otherwise = scanExpression ctx (scanRead ctx st idx) base
+
+scanNew :: OwnershipContext -> ScanState -> String -> Array PhpExpr -> ScanState
+scanNew ctx st cls args
+  | Set.member cls ctx.privateClasses = A.foldl (scanConstructionArg ctx) st args
+  | A.any (usesVar ctx.owner) args = st { bad = true }
+  | otherwise = A.foldl (scanExpression ctx) st args
+
+scanExprList :: OwnershipContext -> ScanState -> Array PhpExpr -> ScanState
+scanExprList ctx st es =
+  if A.any (usesVar ctx.owner) es then st { bad = true }
+  else A.foldl (scanExpression ctx) st es
+
+scanAssocItems
+  :: OwnershipContext -> ScanState -> Array { key :: String, value :: PhpExpr } -> ScanState
+scanAssocItems ctx st items =
+  if A.any (\item -> usesVar ctx.owner item.value) items then st { bad = true }
+  else A.foldl (\acc item -> scanExpression ctx acc item.value) st items
+
+scanNoOwnerExpr :: OwnershipContext -> ScanState -> PhpExpr -> ScanState
+scanNoOwnerExpr ctx st v =
+  if usesVar ctx.owner v then st { bad = true }
+  else scanExpression ctx st v
+
+scanMatch
+  :: OwnershipContext
+  -> ScanState
+  -> PhpExpr
+  -> Array { val :: PhpExpr, body :: PhpExpr }
+  -> PhpExpr
+  -> ScanState
+scanMatch ctx st s cases d =
+  let
+    st1 = scanRead ctx st s
+    st2 = A.foldl (\acc c -> scanExpression ctx acc c.body) st1 cases
+  in
+    scanExpression ctx st2 d
+
+scanRaw :: OwnershipContext -> ScanState -> String -> ScanState
+scanRaw ctx st raw =
+  let
+    mentionsOwner = String.contains (String.Pattern ("$" <> ctx.owner)) raw
+    mentionsSlot = A.any (\(Tuple name _) -> String.contains (String.Pattern ("$" <> name)) raw)
+      (Map.toUnfoldable st.slots :: Array (Tuple String Int))
+  in
+    if mentionsOwner || mentionsSlot then st { bad = true } else st
 
 scanSwitch
   :: OwnershipContext

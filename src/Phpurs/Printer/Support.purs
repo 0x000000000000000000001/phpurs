@@ -45,84 +45,90 @@ allReturnsNonCallable :: Array String -> Array PhpExpr -> Boolean
 allReturnsNonCallable paramNames stmts =
   let
     params = Set.fromFoldable paramNames
-
-    collectAssigns :: Array PhpExpr -> Array (Tuple String PhpExpr)
-    collectAssigns = concatMap go
-      where
-      go = case _ of
-        PhpAssign v rhs -> [ Tuple v rhs ]
-        PhpIf _ t e -> collectAssigns t <> collectAssigns e
-        PhpWhile _ b -> collectAssigns b
-        PhpTryCatch t _ c -> collectAssigns t <> collectAssigns c
-        PhpSwitch _ cases def ->
-          concatMap (\c -> collectAssigns c.stmts) cases <> maybeAssigns def
-        _ -> []
-      maybeAssigns = case _ of
-        Just xs -> collectAssigns xs
-        Nothing -> []
-
-    collectReturns :: Array PhpExpr -> Array PhpExpr
-    collectReturns = concatMap go
-      where
-      go = case _ of
-        PhpReturn e -> [ e ]
-        PhpIf _ t e -> collectReturns t <> collectReturns e
-        PhpWhile _ b -> collectReturns b
-        PhpTryCatch t _ c -> collectReturns t <> collectReturns c
-        PhpSwitch _ cases def ->
-          concatMap (\c -> collectReturns c.stmts) cases <> maybeRets def
-        _ -> []
-      maybeRets = case _ of
-        Just xs -> collectReturns xs
-        Nothing -> []
-    assigns = collectAssigns stmts
-    assignMap = foldl
-      ( \acc (Tuple v rhs) ->
-          case Map.lookup v acc of
-            Just prev -> Map.insert v (Array.snoc prev rhs) acc
-            Nothing -> Map.insert v [ rhs ] acc
-      )
-      Map.empty
-      assigns
-
-    isNonCallableExpr :: Set.Set String -> PhpExpr -> Boolean
-    isNonCallableExpr knownSafe = case _ of
-      PhpInt _ -> true
-      PhpNumber _ -> true
-      PhpString _ -> true
-      PhpBoolean _ -> true
-      PhpNull -> true
-      PhpNew _ _ -> true
-      PhpClone _ -> true
-      PhpAssocArray _ -> true
-      PhpArray _ -> true
-      PhpBinOp _ _ _ -> true
-      PhpUnaryOp _ _ -> true
-      PhpInstanceOf _ _ -> true
-      PhpTernary _ t f -> isNonCallableExpr knownSafe t && isNonCallableExpr knownSafe f
-      PhpRaw s ->
-        not (isNothing (String.stripSuffix (Pattern "::$instance") s))
-      PhpVar v -> Set.member v knownSafe
-      _ -> false
-
-    stepSafe :: Set.Set String -> Set.Set String
-    stepSafe cur = foldl
-      ( \acc (Tuple v rhss) ->
-          if Set.member v params || Set.member v acc then acc
-          else if Array.all (isNonCallableExpr cur) rhss then Set.insert v acc
-          else acc
-      )
-      cur
-      (Map.toUnfoldable assignMap :: Array (Tuple String (Array PhpExpr)))
+    assignEntries =
+      Map.toUnfoldable (buildAssignMap (collectAssigns stmts))
+        :: Array (Tuple String (Array PhpExpr))
     fixSafe cur =
       let
-        next = stepSafe cur
+        next = stepSafeVars params assignEntries cur
       in
         if next == cur then cur else fixSafe next
     safeVars = fixSafe Set.empty
     rets = collectReturns stmts
   in
     not (Array.null rets) && Array.all (isNonCallableExpr safeVars) rets
+
+collectAssigns :: Array PhpExpr -> Array (Tuple String PhpExpr)
+collectAssigns = concatMap go
+  where
+  go = case _ of
+    PhpAssign v rhs -> [ Tuple v rhs ]
+    PhpIf _ t e -> collectAssigns t <> collectAssigns e
+    PhpWhile _ b -> collectAssigns b
+    PhpTryCatch t _ c -> collectAssigns t <> collectAssigns c
+    PhpSwitch _ cases def ->
+      concatMap (\c -> collectAssigns c.stmts) cases <> maybeAssigns def
+    _ -> []
+  maybeAssigns = case _ of
+    Just xs -> collectAssigns xs
+    Nothing -> []
+
+collectReturns :: Array PhpExpr -> Array PhpExpr
+collectReturns = concatMap go
+  where
+  go = case _ of
+    PhpReturn e -> [ e ]
+    PhpIf _ t e -> collectReturns t <> collectReturns e
+    PhpWhile _ b -> collectReturns b
+    PhpTryCatch t _ c -> collectReturns t <> collectReturns c
+    PhpSwitch _ cases def ->
+      concatMap (\c -> collectReturns c.stmts) cases <> maybeRets def
+    _ -> []
+  maybeRets = case _ of
+    Just xs -> collectReturns xs
+    Nothing -> []
+
+buildAssignMap :: Array (Tuple String PhpExpr) -> Map.Map String (Array PhpExpr)
+buildAssignMap = foldl
+  ( \acc (Tuple v rhs) ->
+      case Map.lookup v acc of
+        Just prev -> Map.insert v (Array.snoc prev rhs) acc
+        Nothing -> Map.insert v [ rhs ] acc
+  )
+  Map.empty
+
+isNonCallableExpr :: Set.Set String -> PhpExpr -> Boolean
+isNonCallableExpr knownSafe = case _ of
+  PhpInt _ -> true
+  PhpNumber _ -> true
+  PhpString _ -> true
+  PhpBoolean _ -> true
+  PhpNull -> true
+  PhpNew _ _ -> true
+  PhpClone _ -> true
+  PhpAssocArray _ -> true
+  PhpArray _ -> true
+  PhpBinOp _ _ _ -> true
+  PhpUnaryOp _ _ -> true
+  PhpInstanceOf _ _ -> true
+  PhpTernary _ t f -> isNonCallableExpr knownSafe t && isNonCallableExpr knownSafe f
+  PhpRaw s -> not (isNothing (String.stripSuffix (Pattern "::$instance") s))
+  PhpVar v -> Set.member v knownSafe
+  _ -> false
+
+stepSafeVars
+  :: Set.Set String
+  -> Array (Tuple String (Array PhpExpr))
+  -> Set.Set String
+  -> Set.Set String
+stepSafeVars params assignEntries cur = foldl
+  ( \acc (Tuple v rhss) ->
+      if Set.member v params || Set.member v acc then acc
+      else if Array.all (isNonCallableExpr cur) rhss then Set.insert v acc
+      else acc
+  )
+  cur
+  assignEntries
 
 flattenUnaryCalls :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
 flattenUnaryCalls (PhpCall fn args) | length args == 1 =
@@ -227,72 +233,80 @@ resolveContinues str = foldl replaceLevel withoutMarkers (Array.range 1 15)
     (Replacement ("continue " <> show (depth + 1) <> ";"))
     rendered
 
+type NativeCallTarget =
+  { funcName :: String
+  , arity :: Int
+  , hasExact :: Boolean
+  , splitExcess :: Boolean
+  }
+
+resolveNativeTarget :: PrinterContext -> PhpExpr -> Int -> Maybe NativeCallTarget
+resolveNativeTarget ctx flatFn argCount = case flatFn of
+  PhpGlobalVar mbMod ident ->
+    let
+      fullName = globalIdentifier mbMod ident
+      idStr = safeName fullName
+      funcName = nativeName mbMod ident
+    in
+      case Map.lookup idStr ctx.arities of
+        Just rawArity
+          | rawArity > 0 && argCount >= rawArity ->
+              let
+                isExact = Set.member idStr ctx.exacts
+              in
+                Just { funcName, arity: rawArity, hasExact: isExact, splitExcess: isExact }
+          | rawArity <= -directExactArityOffset
+              && argCount >= (-(rawArity) - directExactArityOffset) ->
+              Just
+                { funcName
+                , arity: -(rawArity) - directExactArityOffset
+                , hasExact: false
+                , splitExcess: true
+                }
+          | rawArity < foreignValueArity
+              && rawArity > -directExactArityOffset
+              && argCount >= (-(rawArity) - 1) ->
+              Just { funcName, arity: -(rawArity) - 1, hasExact: false, splitExcess: false }
+        _ -> Nothing
+  _ -> Nothing
+
+printNativeCall :: (PhpExpr -> String) -> NativeCallTarget -> Array PhpExpr -> String
+printNativeCall render { funcName, arity, hasExact, splitExcess } flatArgs =
+  if splitExcess then
+    let
+      directArgs = Array.take arity flatArgs
+      remainingArgs = Array.drop arity flatArgs
+      callStr = funcName <> (if hasExact then exactSuffix else "") <> "("
+        <> joinWith ", " (map render directArgs)
+        <> ")"
+    in
+      if length remainingArgs > 0 then
+        "(" <> callStr <> ")(" <> joinWith ", " (map render remainingArgs) <> ")"
+      else
+        callStr
+  else
+    funcName <> "(" <> joinWith ", " (map render flatArgs) <> ")"
+
+printDynamicCall :: PrinterContext -> (PhpExpr -> String) -> PhpExpr -> Array PhpExpr -> String
+printDynamicCall ctx render callee args = case callee of
+  PhpGlobalVar mbMod ident ->
+    "(" <> printGlobal ctx.arities mbMod ident <> ")("
+      <> joinWith ", " (map render args)
+      <> ")"
+  PhpRaw raw -> raw <> "(" <> joinWith ", " (map render args) <> ")"
+  abs -> "(" <> render abs <> ")(" <> joinWith ", " (map render args) <> ")"
+
 printCall :: PrinterContext -> (PhpExpr -> String) -> PhpExpr -> String
 printCall ctx render expr =
   let
     Tuple flatFn flatArgs = flattenCalls expr
-    nativeTarget = case flatFn of
-      PhpGlobalVar mbMod ident ->
-        let
-          fullName = globalIdentifier mbMod ident
-          idStr = safeName fullName
-          funcName = nativeName mbMod ident
-        in
-          case Map.lookup idStr ctx.arities of
-            Just rawArity
-              | rawArity > 0 && length flatArgs >= rawArity ->
-                  let
-                    isExact = Set.member idStr ctx.exacts
-                  in
-                    Just { funcName, arity: rawArity, hasExact: isExact, splitExcess: isExact }
-              | rawArity <= -directExactArityOffset
-                  && length flatArgs >= (-(rawArity) - directExactArityOffset) ->
-                  Just
-                    { funcName
-                    , arity: -(rawArity) - directExactArityOffset
-                    , hasExact: false
-                    , splitExcess: true
-                    }
-              | rawArity < foreignValueArity
-                  && rawArity > -directExactArityOffset
-                  && length flatArgs >= (-(rawArity) - 1) ->
-                  Just { funcName, arity: -(rawArity) - 1, hasExact: false, splitExcess: false }
-            _ -> Nothing
-      _ -> Nothing
   in
-    case nativeTarget of
-      Just { funcName, arity, hasExact, splitExcess } ->
-        if splitExcess then
-          let
-            directArgs = Array.take arity flatArgs
-            remainingArgs = Array.drop arity flatArgs
-            callStr = funcName <> (if hasExact then exactSuffix else "") <> "("
-              <> joinWith ", " (map render directArgs)
-              <> ")"
-          in
-            if length remainingArgs > 0 then
-              "(" <> callStr <> ")(" <> joinWith ", " (map render remainingArgs) <> ")"
-            else
-              callStr
-        else
-          funcName <> "(" <> joinWith ", " (map render flatArgs) <> ")"
+    case resolveNativeTarget ctx flatFn (length flatArgs) of
+      Just target -> printNativeCall render target flatArgs
       Nothing ->
         if length flatArgs > 0 then
-          case flatFn of
-            PhpGlobalVar mbMod ident ->
-              "(" <> printGlobal ctx.arities mbMod ident <> ")("
-                <> joinWith ", " (map render flatArgs)
-                <> ")"
-            PhpRaw raw -> raw <> "(" <> joinWith ", " (map render flatArgs) <> ")"
-            abs -> "(" <> render abs <> ")(" <> joinWith ", " (map render flatArgs) <> ")"
+          printDynamicCall ctx render flatFn flatArgs
         else
           case expr of
-            PhpCall (PhpGlobalVar mbMod ident) args ->
-              "(" <> printGlobal ctx.arities mbMod ident <> ")("
-                <> joinWith ", " (map render args)
-                <> ")"
-            PhpCall (PhpRaw raw) args -> raw <> "(" <> joinWith ", " (map render args) <> ")"
-            PhpCall abs args -> "(" <> render abs <> ")("
-              <> joinWith ", " (map render args)
-              <> ")"
+            PhpCall callee args -> printDynamicCall ctx render callee args
             _ -> "/* ERROR: Impossible PhpCall match */"

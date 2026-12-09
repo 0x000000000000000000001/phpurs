@@ -25,7 +25,7 @@ import Phpurs.PhpPass.NullableConstructors as Nullable
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr (peel, signature)
 import Phpurs.TastPass.Protocol (privateName, scanGroupsWithin)
-import PureScript.Backend.Optimizer.Convert (BackendModule)
+import PureScript.Backend.Optimizer.Convert (BackendBindingGroup, BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( ConstructorType(..)
   , DataDecl
@@ -198,25 +198,107 @@ wideData d =
 withinRegion :: NeutralExpr -> Boolean
 withinRegion e = regionNodeCount (Budget.regionNodes + 1) e <= Budget.regionNodes
 
-optimize
+type OptimizeResult =
+  { module_ :: BackendModule
+  , privateNames :: Set Ident
+  , privateConstructors :: Set String
+  , nullableConstructors :: Map String Boolean
+  , arrayLayouts :: Set String
+  }
+
+emptyResult :: BackendModule -> OptimizeResult
+emptyResult mod =
+  { module_: mod
+  , privateNames: Set.empty
+  , privateConstructors: Set.empty
+  , nullableConstructors: Map.empty
+  , arrayLayouts: Set.empty
+  }
+
+copyWorkers
+  :: Context
+  -> String
+  -> ScanState
+  -> BackendModule
+  -> Array (BackendBindingGroup Ident NeutralExpr)
+copyWorkers ctx prefix selected mod = A.mapMaybe copyGroup mod.bindings
+  where
+  renamed = privateName prefix
+  copyGroup g =
+    let
+      bs = A.mapMaybe
+        ( \(Tuple k e) ->
+            if Set.member k selected.workers then Just
+              (Tuple (renamed k) (rewrite ctx prefix selected e))
+            else Nothing
+        )
+        g.bindings
+    in
+      if A.null bs then Nothing else Just (g { bindings = bs })
+
+copyLayouts :: Context -> String -> ScanState -> BackendModule -> Array DataDecl
+copyLayouts ctx prefix selected mod = A.mapMaybe copyDecl mod.dataDecls
+  where
+  copyDecl d
+    | Set.member (unwrap mod.name <> "." <> d.name) selected.layouts && not (isEnum d) =
+        Just
+          ( d
+              { name = prefix <> d.name
+              , constructors = map
+                  ( \c -> c
+                      { name = prefix <> c.name
+                      , fields = map (renameType ctx prefix selected) c.fields
+                      }
+                  )
+                  d.constructors
+              }
+          )
+    | otherwise = Nothing
+
+assembleResult
   :: BackendModule
-  -> { module_ :: BackendModule
-     , privateNames :: Set Ident
-     , privateConstructors :: Set String
-     , nullableConstructors :: Map String Boolean
-     , arrayLayouts :: Set String
-     }
+  -> Context
+  -> String
+  -> Array (BackendBindingGroup Ident NeutralExpr)
+  -> ScanState
+  -> OptimizeResult
+assembleResult mod ctx prefix bindings selected =
+  { module_: mod { bindings = bindings <> copies, dataDecls = mod.dataDecls <> layouts }
+  , privateNames: Set.map (privateName prefix) selected.workers
+  , privateConstructors: Set.fromFoldable
+      (A.concatMap (map _.name <<< _.constructors) layouts)
+  -- These names belong only to copied layouts whose complete uses passed
+  -- infer. The public layouts and arbitrary PHP values are never tagged.
+  , nullableConstructors: Map.fromFoldable
+      ( A.concatMap
+          ( \d -> case Nullable.layout d of
+              Just l -> [ Tuple l.empty true, Tuple l.boxed false ]
+              Nothing -> []
+          )
+          layouts
+      )
+  , arrayLayouts
+  }
+  where
+  copies = copyWorkers ctx prefix selected mod
+  layouts = copyLayouts ctx prefix selected mod
+  -- Private nullable-product layouts (objects). Their full names let
+  -- CodeGen identify the worker parameters that may be updated in place.
+  arrayLayouts = Set.fromFoldable
+    ( A.mapMaybe
+        ( \d -> case Nullable.layout d of
+            Just _ -> Just (unwrap mod.name <> "." <> d.name)
+            Nothing -> Nothing
+        )
+        layouts
+    )
+
+optimize :: BackendModule -> OptimizeResult
 optimize mod
   | not (A.any compactLayout mod.dataDecls)
       || A.length mod.dataDecls > Budget.regionDataDecls
       || A.length mod.bindings > Budget.moduleBindings
-      || A.any wideData mod.dataDecls =
-      { module_: mod
-      , privateNames: Set.empty
-      , privateConstructors: Set.empty
-      , nullableConstructors: Map.empty
-      , arrayLayouts: Set.empty
-      }
+      || A.any wideData mod.dataDecls = emptyResult mod
   | otherwise =
       let
         ctx = context mod
@@ -229,63 +311,5 @@ optimize mod
           , layouts: Set.empty
           , copied: 0
           }
-        renamed = privateName prefix
-        copies = A.mapMaybe
-          ( \g ->
-              let
-                bs = A.mapMaybe
-                  ( \(Tuple k e) ->
-                      if Set.member k selected.workers then Just
-                        (Tuple (renamed k) (rewrite ctx prefix selected e))
-                      else Nothing
-                  )
-                  g.bindings
-              in
-                if A.null bs then Nothing else Just (g { bindings = bs })
-          )
-          mod.bindings
-        layouts = A.mapMaybe
-          ( \d ->
-              if Set.member (unwrap mod.name <> "." <> d.name) selected.layouts && not (isEnum d) then
-                Just
-                  ( d
-                      { name = prefix <> d.name
-                      , constructors = map
-                          ( \c -> c
-                              { name = prefix <> c.name
-                              , fields = map (renameType ctx prefix selected) c.fields
-                              }
-                          )
-                          d.constructors
-                      }
-                  )
-              else Nothing
-          )
-          mod.dataDecls
-        -- Private nullable-product layouts (objects). Their full names let
-        -- CodeGen identify the worker parameters that may be updated in place.
-        arrayLayouts = Set.fromFoldable
-          ( A.mapMaybe
-              ( \d -> case Nullable.layout d of
-                  Just _ -> Just (unwrap mod.name <> "." <> d.name)
-                  Nothing -> Nothing
-              )
-              layouts
-          )
       in
-        { module_: mod { bindings = bindings <> copies, dataDecls = mod.dataDecls <> layouts }
-        , privateNames: Set.map renamed selected.workers
-        , privateConstructors: Set.fromFoldable
-            (A.concatMap (map _.name <<< _.constructors) layouts)
-        -- These names belong only to copied layouts whose complete uses passed
-        -- infer. The public layouts and arbitrary PHP values are never tagged.
-        , nullableConstructors: Map.fromFoldable
-            ( A.concatMap
-                ( \d -> case Nullable.layout d of
-                    Just l -> [ Tuple l.empty true, Tuple l.boxed false ]
-                    Nothing -> []
-                )
-                layouts
-            )
-        , arrayLayouts
-        }
+        assembleResult mod ctx prefix bindings selected

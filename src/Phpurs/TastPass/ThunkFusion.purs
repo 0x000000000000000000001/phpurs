@@ -166,6 +166,60 @@ makeGuard builder worker = typed (Func [ Int, Int ] Int) $ NeutralExpr $ Abs
 
 type ScanState = { fuel :: Int, workers :: Set Ident, guards :: Set Ident }
 
+type Candidate = { ident :: Ident, count :: NeutralExpr, seed :: NeutralExpr, dynamic :: Boolean }
+
+matchCandidate
+  :: ModuleName -> Map Ident Step -> Locals -> BackendSyntax NeutralExpr -> Maybe Candidate
+matchCandidate moduleName builders available = case _ of
+  App fn args -> case peel fn, NEA.toArray args of
+    Var (Qualified (Just mn) ident), [ count, initial, input ] | mn == moduleName -> do
+      _ <- Map.lookup ident builders
+      require (hasType Int count && pureUnit input)
+      dynamic <- case integer count of
+        Just depth -> false <$ require (depth >= 0)
+        -- Only read an already evaluated local. Expressions and foreign
+        -- calls require a separate evaluation-order/purity proof.
+        Nothing -> case peel count of
+          Local _ _ -> Just true
+          _ -> Nothing
+      seed <- seedValue available initial
+      pure { ident, count, seed, dynamic }
+    _, _ -> Nothing
+  _ -> Nothing
+
+descendSyntax
+  :: ModuleName
+  -> String
+  -> String
+  -> Map Ident Step
+  -> Locals
+  -> BackendSyntax NeutralExpr
+  -> State ScanState NeutralExpr
+descendSyntax moduleName prefix guardPrefix builders available syntax =
+  NeutralExpr <$> case syntax of
+    Abs args body -> Abs args <$> recur (Set.union available (Set.fromFoldable args)) body
+    UncurriedAbs args body -> UncurriedAbs args <$> recur
+      (Set.union available (Set.fromFoldable args))
+      body
+    UncurriedEffectAbs args body -> UncurriedEffectAbs args <$> recur
+      (Set.union available (Set.fromFoldable args))
+      body
+    Let ident level value body -> Let ident level <$> recur available value <*> recur
+      (Set.insert (Tuple ident level) available)
+      body
+    EffectBind ident level value body -> EffectBind ident level <$> recur available value <*>
+      recur (Set.insert (Tuple ident level) available) body
+    LetRec level bindings body ->
+      let
+        outside = foldl (\s (Tuple ident _) -> Set.delete (Tuple (Just ident) level) s)
+          available
+          bindings
+      in
+        LetRec level <$> traverse (traverse (recur outside)) bindings <*> recur outside body
+    _ -> traverse (recur available) syntax
+  where
+  recur = scan moduleName prefix guardPrefix builders
+
 scan
   :: ModuleName
   -> String
@@ -179,7 +233,7 @@ scan moduleName prefix guardPrefix builders available expr@(NeutralExpr syntax) 
   if state.fuel <= 0 then pure expr
   else do
     modify_ (\s -> s { fuel = s.fuel - 1 })
-    case candidate of
+    case matchCandidate moduleName builders available syntax of
       Just { ident, count, seed, dynamic }
         | Set.member ident state.workers || Set.size state.workers < workerBudget -> do
             modify_
@@ -196,46 +250,7 @@ scan moduleName prefix guardPrefix builders available expr@(NeutralExpr syntax) 
                       seed
                   )
               )
-      _ -> NeutralExpr <$> case syntax of
-        Abs args body -> Abs args <$> recur (Set.union available (Set.fromFoldable args)) body
-        UncurriedAbs args body -> UncurriedAbs args <$> recur
-          (Set.union available (Set.fromFoldable args))
-          body
-        UncurriedEffectAbs args body -> UncurriedEffectAbs args <$> recur
-          (Set.union available (Set.fromFoldable args))
-          body
-        Let ident level value body -> Let ident level <$> recur available value <*> recur
-          (Set.insert (Tuple ident level) available)
-          body
-        EffectBind ident level value body -> EffectBind ident level <$> recur available value <*>
-          recur (Set.insert (Tuple ident level) available) body
-        LetRec level bindings body ->
-          let
-            outside = foldl (\s (Tuple ident _) -> Set.delete (Tuple (Just ident) level) s)
-              available
-              bindings
-          in
-            LetRec level <$> traverse (traverse (recur outside)) bindings <*> recur outside body
-        _ -> traverse (recur available) syntax
-  where
-  recur = scan moduleName prefix guardPrefix builders
-
-  candidate = case syntax of
-    App fn args -> case peel fn, NEA.toArray args of
-      Var (Qualified (Just mn) ident), [ count, initial, input ] | mn == moduleName -> do
-        _ <- Map.lookup ident builders
-        require (hasType Int count && pureUnit input)
-        dynamic <- case integer count of
-          Just depth -> false <$ require (depth >= 0)
-          -- Only read an already evaluated local. Expressions and foreign
-          -- calls require a separate evaluation-order/purity proof.
-          Nothing -> case peel count of
-            Local _ _ -> Just true
-            _ -> Nothing
-        seed <- seedValue available initial
-        pure { ident, count, seed, dynamic }
-      _, _ -> Nothing
-    _ -> Nothing
+      _ -> descendSyntax moduleName prefix guardPrefix builders available syntax
 
 freshPrefix :: BackendModule -> String
 freshPrefix = freshPrefixFor "__phpurs_fuse_"

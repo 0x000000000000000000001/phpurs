@@ -65,67 +65,85 @@ optimize loopLabel (Just signature) original@(PhpNativeFunction name args ret bo
   , Array.length (Array.concatMap nodes body) <= Budget.compactBodyNodes =
       let
         ns = Array.concatMap nodes body
+      in
         -- Propagate through local copies, phi slots and captures until fixed point.
         -- The cap is conservative: failure to converge keeps the original code.
-        mentions = mentionsTracked
-        rewrite tracked =
-          let
-            tainted = mentions tracked
-            isTracked v = Array.elem v tracked
-            -- A candidate captures the previous function by value; its body may
-            -- invoke it but cannot inspect, return or pass that function onwards.
-            candidate fn = case fn of
-              PhpFunction caps params _ stmts ->
-                Array.length params == 1 && any isTracked caps
-                  && all (\v -> String.take 1 v /= "&") caps
-                  && all (\a -> not (isTracked a.name)) params
-                  && all (safeInner tracked) stmts
-              _ -> false
-            safeValue = case _ of
-              PhpVar v | isTracked v -> true
-              fn@(PhpFunction _ _ _ _) | tainted fn -> candidate fn
-              e -> not (tainted e) && safeOuter e
-            safeOuter = case _ of
-              PhpAssign _ e -> safeValue e
-              PhpReturn e -> safeValue e
-              PhpIf c t e -> clean c && all safeOuter t && all safeOuter e
-              PhpSwitch s cs d -> clean s
-                && all (\c -> all clean c.matchCases && all safeOuter c.stmts) cs
-                && all safeOuter (fromMaybe [] d)
-              PhpGoto _ -> true
-              PhpLabel _ -> true
-              PhpNull -> true
-              PhpRaw "null" -> true
-              e -> clean e
-            clean e = not (tainted e) && safeInner [] e
-            -- Requiring a back edge ensures this pass is confined to loop code.
-            hasLoop = any
-              ( case _ of
-                  PhpGoto l -> l == loopLabel
-                  _ -> false
-              )
-              ns
-            count = Array.length $ Array.filter candidate $ Array.concatMap localChildren ns
-            convert = case _ of
-              fn@(PhpFunction caps params r stmts) | candidate fn -> PhpCompactFunction caps params
-                r
-                stmts
-              e -> e
-            go = map
-              ( case _ of
-                  PhpAssign v e -> PhpAssign v (convert e)
-                  PhpReturn e -> PhpReturn (convert e)
-                  e -> mapBranches go e
-              )
-          in
-            if hasLoop && count > 0 && all safeOuter body then PhpCompactLoop name args ret
-              (go body)
-            else original
-      in
         case closeTracked ns Budget.compactCaptures [ seed ] of
-          Just tracked -> rewrite tracked
+          Just tracked -> rewriteLoop loopLabel original name args ret body ns tracked
           Nothing -> original
 optimize _ _ original = original
+
+rewriteLoop
+  :: String
+  -> PhpExpr
+  -> String
+  -> Array { name :: String, type_ :: String }
+  -> String
+  -> Array PhpExpr
+  -> Array PhpExpr
+  -> Array String
+  -> PhpExpr
+rewriteLoop loopLabel original name args ret body ns tracked =
+  let
+    -- Requiring a back edge ensures this pass is confined to loop code.
+    hasLoop = any
+      ( case _ of
+          PhpGoto l -> l == loopLabel
+          _ -> false
+      )
+      ns
+    count = Array.length $ Array.filter (isCandidate tracked) $ Array.concatMap localChildren ns
+  in
+    if hasLoop && count > 0 && all (isSafeOuter tracked) body then
+      PhpCompactLoop name args ret (rewriteBody tracked body)
+    else original
+
+-- A candidate captures the previous function by value; its body may
+-- invoke it but cannot inspect, return or pass that function onwards.
+isCandidate :: Array String -> PhpExpr -> Boolean
+isCandidate tracked = case _ of
+  PhpFunction caps params _ stmts ->
+    Array.length params == 1 && any isTracked caps
+      && all (\v -> String.take 1 v /= "&") caps
+      && all (\a -> not (isTracked a.name)) params
+      && all (safeInner tracked) stmts
+  _ -> false
+  where
+  isTracked v = Array.elem v tracked
+
+isSafeValue :: Array String -> PhpExpr -> Boolean
+isSafeValue tracked = case _ of
+  PhpVar v | Array.elem v tracked -> true
+  fn@(PhpFunction _ _ _ _) | mentionsTracked tracked fn -> isCandidate tracked fn
+  e -> not (mentionsTracked tracked e) && isSafeOuter tracked e
+
+isSafeOuter :: Array String -> PhpExpr -> Boolean
+isSafeOuter tracked = case _ of
+  PhpAssign _ e -> isSafeValue tracked e
+  PhpReturn e -> isSafeValue tracked e
+  PhpIf c t e -> clean c && all (isSafeOuter tracked) t && all (isSafeOuter tracked) e
+  PhpSwitch s cs d -> clean s
+    && all (\c -> all clean c.matchCases && all (isSafeOuter tracked) c.stmts) cs
+    && all (isSafeOuter tracked) (fromMaybe [] d)
+  PhpGoto _ -> true
+  PhpLabel _ -> true
+  PhpNull -> true
+  PhpRaw "null" -> true
+  e -> clean e
+  where
+  clean e = not (mentionsTracked tracked e) && safeInner [] e
+
+convertCandidate :: Array String -> PhpExpr -> PhpExpr
+convertCandidate tracked = case _ of
+  fn@(PhpFunction caps params r stmts) | isCandidate tracked fn ->
+    PhpCompactFunction caps params r stmts
+  e -> e
+
+rewriteBody :: Array String -> Array PhpExpr -> Array PhpExpr
+rewriteBody tracked = map case _ of
+  PhpAssign v e -> PhpAssign v (convertCandidate tracked e)
+  PhpReturn e -> PhpReturn (convertCandidate tracked e)
+  e -> mapBranches (rewriteBody tracked) e
 
 -- All raw code and nested closures are excluded from a compact capture body.
 -- Passing tainted values to a call is forbidden even when the target is known.

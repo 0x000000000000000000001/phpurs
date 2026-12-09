@@ -152,34 +152,51 @@ proveSuccessor ctx name expr = do
           case forced.args of
             [ inner ] -> require (localCall accLevel [ level fn.binder, level value.binder ] inner)
             _ -> Nothing
-          let
-            fresh = Tuple (Just (Ident "bound")) (Level (1 + foldl max 0 (map unwrap levels)))
-            acc = ref chain (Tuple accName accLevel)
-          bound <- makeApp unary acc [ ref unary fn.binder ]
-          invoke <- makeApp Int (ref unary fresh) [ ref Int value.binder ]
-          result <- makeApp Int (ref unary fn.binder) [ invoke ]
-          let
-            successor = lambda chain fn.binder
-              ( typed unary
-                  ( NeutralExpr
-                      ( Let (Just (Ident "bound")) (level fresh) bound
-                          (lambda unary value.binder result)
-                      )
-                  )
-              )
-            zero = lambda chain fn.binder (lambda unary value.binder (ref Int value.binder))
-            body = lambda privateType outer.binder
-              ( typed chain
-                  ( NeutralExpr
-                      ( Branch
-                          (NEA.singleton (Pair condition zero))
-                          (typed chain (NeutralExpr (Let accName accLevel recurse successor)))
-                      )
-                  )
-              )
-          pure { body, dependencies: Set.singleton name }
+          buildSuccessorBody name outer.binder condition accName accLevel recurse fn.binder
+            value.binder
+            levels
         _ -> Nothing
     _ -> Nothing
+
+buildSuccessorBody
+  :: Ident
+  -> Binder
+  -> NeutralExpr
+  -> Maybe Ident
+  -> Level
+  -> NeutralExpr
+  -> Binder
+  -> Binder
+  -> Array Level
+  -> Maybe Producer
+buildSuccessorBody name outerBinder condition accName accLevel recurse fnBinder valueBinder levels =
+  do
+    let
+      fresh = Tuple (Just (Ident "bound")) (Level (1 + foldl max 0 (map unwrap levels)))
+      acc = ref chain (Tuple accName accLevel)
+    bound <- makeApp unary acc [ ref unary fnBinder ]
+    invoke <- makeApp Int (ref unary fresh) [ ref Int valueBinder ]
+    result <- makeApp Int (ref unary fnBinder) [ invoke ]
+    let
+      successor = lambda chain fnBinder
+        ( typed unary
+            ( NeutralExpr
+                ( Let (Just (Ident "bound")) (level fresh) bound
+                    (lambda unary valueBinder result)
+                )
+            )
+        )
+      zero = lambda chain fnBinder (lambda unary valueBinder (ref Int valueBinder))
+      body = lambda privateType outerBinder
+        ( typed chain
+            ( NeutralExpr
+                ( Branch
+                    (NEA.singleton (Pair condition zero))
+                    (typed chain (NeutralExpr (Let accName accLevel recurse successor)))
+                )
+            )
+        )
+    pure { body, dependencies: Set.singleton name }
 
 -- Closed composition of two already proved chain factories. Calls, captures,
 -- operand order and allocation of the composition closures stay in place.

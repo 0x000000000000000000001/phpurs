@@ -1,0 +1,176 @@
+-- | Lower `Control.Semigroupoid.composeImpl` applications into direct calls
+-- | and single-argument lambdas.
+module Phpurs.TastPass.Simplify.Compose (tryLowerCompose) where
+
+import Prelude
+
+import Data.Array as A
+import Data.Array.NonEmpty as NEA
+import Data.Foldable (foldl)
+import Data.Maybe (Maybe(..))
+import Data.Newtype (unwrap)
+import Data.String.CodeUnits as SCU
+import Data.Tuple (Tuple(..))
+import Phpurs.TastPass.Simplify.Scope (maxLevel)
+import Phpurs.TastPass.Simplify.Support (collectFlatApps, peel, rewrapLetFrames)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
+
+tryLowerCompose :: NeutralExpr -> Maybe NeutralExpr
+tryLowerCompose expr =
+  let
+    Tuple head allArgs = collectFlatApps expr
+  in
+    case peel head of
+      Var (Qualified (Just (ModuleName "Control.Semigroupoid")) (Ident "composeImpl")) ->
+        case A.length allArgs of
+          n | n >= 3, [ f, g, x ] <- A.take 3 allArgs ->
+            let
+              inner = NeutralExpr (App g (NEA.singleton x))
+              applied = NeutralExpr (App f (NEA.singleton inner))
+            in
+              case NEA.fromArray (A.drop 3 allArgs) of
+                Just rest -> Just (NeutralExpr (App applied rest))
+                Nothing -> Just applied
+          2 | [ f, g ] <- allArgs -> lowerComposeBinary f g
+          _ -> Nothing
+      _ -> Nothing
+
+lowerComposeBinary :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+lowerComposeBinary f g
+  | isIdentityAbs f = Just g
+  | isIdentityAbs g = Just f
+  | otherwise = case peel f of
+      Abs params fBody | [ Tuple mbP pLvl ] <- NEA.toArray params ->
+        Just (lowerComposeAbs f g mbP pLvl fBody)
+      _ | isSimpleCallee f && isSimpleCallee g ->
+        let
+          xLvl = Level (max (maxLevel f) (maxLevel g) + 1)
+          xBinder = Tuple (Just (Ident "__cmp_x")) xLvl
+          xRef = NeutralExpr (Local (Just (Ident "__cmp_x")) xLvl)
+        in
+          Just
+            ( NeutralExpr
+                ( Abs (NEA.singleton xBinder)
+                    (NeutralExpr (App f (NEA.singleton (NeutralExpr (App g (NEA.singleton xRef))))))
+                )
+            )
+      _ -> lowerComposeCtorApp f g
+
+lowerComposeAbs
+  :: NeutralExpr -> NeutralExpr -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr
+lowerComposeAbs f g mbP pLvl fBody =
+  let
+    xLvl = Level (max (maxLevel f) (maxLevel g) + 1)
+    xBinder = Tuple (Just (Ident "__cmp_x")) xLvl
+    xRef = NeutralExpr (Local (Just (Ident "__cmp_x")) xLvl)
+  in
+    if isImmediateValue g then
+      NeutralExpr
+        ( Abs (NEA.singleton xBinder)
+            (NeutralExpr (Let mbP pLvl (NeutralExpr (App g (NEA.singleton xRef))) fBody))
+        )
+    else
+      let
+        gLvl = Level (unwrap xLvl + 1)
+        gRef = NeutralExpr (Local (Just (Ident "__cmp_g")) gLvl)
+      in
+        NeutralExpr
+          ( Let (Just (Ident "__cmp_g")) gLvl g
+              ( NeutralExpr
+                  ( Abs (NEA.singleton xBinder)
+                      ( NeutralExpr
+                          (Let mbP pLvl (NeutralExpr (App gRef (NEA.singleton xRef))) fBody)
+                      )
+                  )
+              )
+          )
+
+lowerComposeCtorApp :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+lowerComposeCtorApp f g =
+  let
+    Tuple fHead fArgs = collectFlatApps f
+  in
+    if not (A.null fArgs) && A.length fArgs <= 4 && isPureCtorHead fHead fArgs then
+      let
+        base0 = max (maxLevel f) (maxLevel g) + 1
+        bindArg acc arg =
+          if isSimpleCallee arg || isCheapLit arg then
+            { next: acc.next, frames: acc.frames, refs: A.snoc acc.refs arg }
+          else
+            let
+              lvl = Level acc.next
+              id = Just (Ident ("__cmp_a" <> show (A.length acc.frames)))
+            in
+              { next: acc.next + 1
+              , frames: A.snoc acc.frames { ident: id, level: lvl, value: arg }
+              , refs: A.snoc acc.refs (NeutralExpr (Local id lvl))
+              }
+        boundArgs = foldl bindArg { next: base0, frames: [], refs: [] } fArgs
+        gBound =
+          if isSimpleCallee g then
+            { next: boundArgs.next, frames: boundArgs.frames, ref: g }
+          else
+            let
+              gLvl = Level boundArgs.next
+              gId = Just (Ident "__cmp_g")
+            in
+              { next: boundArgs.next + 1
+              , frames: A.snoc boundArgs.frames { ident: gId, level: gLvl, value: g }
+              , ref: NeutralExpr (Local gId gLvl)
+              }
+        xLvl = Level gBound.next
+        xBinder = Tuple (Just (Ident "__cmp_x")) xLvl
+        xRef = NeutralExpr (Local (Just (Ident "__cmp_x")) xLvl)
+        innerCall = NeutralExpr (App gBound.ref (NEA.singleton xRef))
+      in
+        case NEA.fromArray (A.snoc boundArgs.refs innerCall) of
+          Just fullArgs ->
+            let
+              lam = NeutralExpr (Abs (NEA.singleton xBinder) (NeutralExpr (App fHead fullArgs)))
+            in
+              Just (rewrapLetFrames gBound.frames lam)
+          Nothing -> Nothing
+    else Nothing
+
+isIdentityAbs :: NeutralExpr -> Boolean
+isIdentityAbs e = case peel e of
+  Abs params body
+    | [ Tuple _ pLvl ] <- NEA.toArray params
+    , Local _ bLvl <- peel body
+    , bLvl == pLvl -> true
+  _ -> false
+
+isSimpleCallee :: NeutralExpr -> Boolean
+isSimpleCallee e = case peel e of
+  Local _ _ -> true
+  Var _ -> true
+  Abs params _ | A.length (NEA.toArray params) == 1 -> true
+  _ -> false
+
+isCheapLit :: NeutralExpr -> Boolean
+isCheapLit e = case peel e of
+  Lit (LitInt _) -> true
+  Lit (LitNumber _) -> true
+  Lit (LitString _) -> true
+  Lit (LitChar _) -> true
+  Lit (LitBoolean _) -> true
+  _ -> false
+
+isPureCtorHead :: NeutralExpr -> Array NeutralExpr -> Boolean
+isPureCtorHead h args = case peel h of
+  CtorDef _ _ _ fields -> A.length fields > A.length args
+  Var (Qualified (Just _) (Ident name)) -> case SCU.charAt 0 name of
+    Just c -> c >= 'A' && c <= 'Z'
+    Nothing -> false
+  _ -> false
+
+isImmediateValue :: NeutralExpr -> Boolean
+isImmediateValue e = case peel e of
+  Local _ _ -> true
+  Var _ -> true
+  Abs _ _ -> true
+  UncurriedAbs _ _ -> true
+  CtorDef _ _ _ _ -> true
+  _ -> false

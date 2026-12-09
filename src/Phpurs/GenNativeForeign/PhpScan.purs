@@ -9,6 +9,7 @@ module Phpurs.GenNativeForeign.PhpScan
   , PhpParamDecl
   , isIdiomaticPhp
   , parseIdiomaticPhp
+  , tryParseIdiomaticPhp
   , resolvePhpType
   ) where
 
@@ -16,9 +17,11 @@ import Prelude
 
 import Data.Array as Array
 import Data.Char (toCharCode)
+import Data.List (List(..))
+import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.String as String
 import Data.String.CodeUnits as CU
 import Data.String.Pattern (Pattern(..))
@@ -64,151 +67,161 @@ type Tok = { kind :: TokKind, start :: Int, end :: Int }
 
 type Span = { start :: Int, end :: Int }
 
-isIdentStart :: Char -> Boolean
-isIdentStart c =
-  c == '_'
-    || (c >= 'A' && c <= 'Z')
-    || (c >= 'a' && c <= 'z')
-    || toCharCode c >= Budget.asciiLimit
+foreign import rawLen :: String -> Int
+foreign import rawCodeAt :: String -> Int -> Int
+foreign import rawSlice :: String -> Int -> Int -> String
 
-isIdentChar :: Char -> Boolean
-isIdentChar c =
-  isIdentStart c || (c >= '0' && c <= '9')
+isIdentStart :: Int -> Boolean
+isIdentStart c = c == toCharCode '_' || (c >= toCharCode 'A' && c <= toCharCode 'Z')
+  || (c >= toCharCode 'a' && c <= toCharCode 'z')
+  || c >= Budget.asciiLimit
 
-charAtArr :: Array Char -> Int -> Maybe Char
-charAtArr = Array.index
+isIdentChar :: Int -> Boolean
+isIdentChar c = isIdentStart c || (c >= toCharCode '0' && c <= toCharCode '9')
+
+toArrayRev :: forall a. List a -> Array a
+toArrayRev = Array.reverse <<< Array.fromFoldable
+
+isSpace :: Int -> Boolean
+isSpace c = c == toCharCode ' ' || c == toCharCode '\t' || c == toCharCode '\n' || c == toCharCode
+  '\r'
+
+isSymChar :: Int -> Boolean
+isSymChar c = Array.elem c symCodes
+  where
+  symCodes = map toCharCode
+    [ '(', ')', '{', '}', '[', ']', ';', ',', '=', ':', '?', '|', '&', '\\' ]
 
 tokenize :: String -> Array Tok
-tokenize src = go 0 []
+tokenize src = toArrayRev (go 0 Nil)
   where
-  chars = CU.toCharArray src
-  len = Array.length chars
+  len = rawLen src
 
   go i acc
     | i >= len = acc
-    | otherwise = case charAtArr chars i of
-        Nothing -> acc
-        Just c
-          | isSpace c -> go (i + 1) acc
-          | c == '/' && charAtArr chars (i + 1) == Just '/' -> go (skipLine chars (i + 2)) acc
-          | c == '/' && charAtArr chars (i + 1) == Just '*' -> go (skipBlock chars (i + 2)) acc
-          | c == '#' && charAtArr chars (i + 1) == Just '[' ->
-              let
-                end = skipAttr chars (i + 2) 1
-              in
-                go end
-                  (Array.snoc acc { kind: TokAttr (CU.slice (i + 2) (end - 1) src), start: i, end })
-          | c == '#' -> go (skipLine chars (i + 1)) acc
-          | c == '\'' || c == '"' ->
-              let
-                end = skipQuoted chars c (i + 1)
-              in
-                go end (Array.snoc acc { kind: TokOther, start: i, end })
-          | c == '<' && charAtArr chars (i + 1) == Just '<' && charAtArr chars (i + 2) == Just '<' ->
-              let
-                end = skipHeredoc src chars (i + 3)
-              in
-                go end (Array.snoc acc { kind: TokOther, start: i, end })
-          | c == '<' && charAtArr chars (i + 1) == Just '?' -> go (skipOpenTag chars (i + 2)) acc
-          | c == '?' && charAtArr chars (i + 1) == Just '>' -> go (i + 2) acc
-          | c == '.' && charAtArr chars (i + 1) == Just '.' && charAtArr chars (i + 2) == Just '.' ->
-              go (i + 3) (Array.snoc acc { kind: TokSym "...", start: i, end: i + 3 })
-          | c == '$' && maybe false isIdentStart (charAtArr chars (i + 1)) ->
-              let
-                end = scanIdent chars (i + 2)
-              in
-                go end (Array.snoc acc { kind: TokVar (CU.slice i end src), start: i, end })
-          | isIdentStart c ->
-              let
-                end = scanIdent chars (i + 1)
-              in
-                go end (Array.snoc acc { kind: TokIdent (CU.slice i end src), start: i, end })
-          | isSymChar c ->
-              go (i + 1) (Array.snoc acc { kind: TokSym (CU.singleton c), start: i, end: i + 1 })
-          | otherwise -> go (i + 1) (Array.snoc acc { kind: TokOther, start: i, end: i + 1 })
+    | otherwise =
+        let
+          c = rawCodeAt src i
+        in
+          if isSpace c then go (i + 1) acc
+          else if c == toCharCode '/' && rawCodeAt src (i + 1) == toCharCode '/' then
+            go (skipLine src len (i + 2)) acc
+          else if c == toCharCode '/' && rawCodeAt src (i + 1) == toCharCode '*' then
+            go (skipBlock src len (i + 2)) acc
+          else if c == toCharCode '#' && rawCodeAt src (i + 1) == toCharCode '[' then
+            let
+              end = skipAttr src len (i + 2) 1
+            in
+              go end
+                (Cons { kind: TokAttr (rawSlice src (i + 2) (end - 1)), start: i, end } acc)
+          else if c == toCharCode '#' then go (skipLine src len (i + 1)) acc
+          else if c == toCharCode '\'' || c == toCharCode '"' then
+            let
+              end = skipQuoted src len c (i + 1)
+            in
+              go end (Cons { kind: TokOther, start: i, end } acc)
+          else if
+            c == toCharCode '<' && rawCodeAt src (i + 1) == toCharCode '<'
+              && rawCodeAt src (i + 2) == toCharCode '<' then
+            let
+              end = skipHeredoc src len (i + 3)
+            in
+              go end (Cons { kind: TokOther, start: i, end } acc)
+          else if c == toCharCode '<' && rawCodeAt src (i + 1) == toCharCode '?' then
+            go (skipOpenTag src (i + 2)) acc
+          else if c == toCharCode '?' && rawCodeAt src (i + 1) == toCharCode '>' then
+            go (i + 2) acc
+          else if
+            c == toCharCode '.' && rawCodeAt src (i + 1) == toCharCode '.'
+              && rawCodeAt src (i + 2) == toCharCode '.' then
+            go (i + 3) (Cons { kind: TokSym "...", start: i, end: i + 3 } acc)
+          else if c == toCharCode '$' && isIdentStart (rawCodeAt src (i + 1)) then
+            let
+              end = scanIdent src len (i + 2)
+            in
+              go end (Cons { kind: TokVar (rawSlice src i end), start: i, end } acc)
+          else if isIdentStart c then
+            let
+              end = scanIdent src len (i + 1)
+            in
+              go end (Cons { kind: TokIdent (rawSlice src i end), start: i, end } acc)
+          else if isSymChar c then
+            go (i + 1) (Cons { kind: TokSym (rawSlice src i (i + 1)), start: i, end: i + 1 } acc)
+          else go (i + 1) (Cons { kind: TokOther, start: i, end: i + 1 } acc)
 
-  maybe d f = case _ of
-    Nothing -> d
-    Just x -> f x
+scanIdent :: String -> Int -> Int -> Int
+scanIdent src len i
+  | i < len && isIdentChar (rawCodeAt src i) = scanIdent src len (i + 1)
+  | otherwise = i
 
-isSpace :: Char -> Boolean
-isSpace c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
-
-isSymChar :: Char -> Boolean
-isSymChar c = c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']'
-  || c == ';'
-  || c == ','
-  || c == '='
-  || c == ':'
-  || c == '?'
-  || c == '|'
-  || c == '&'
-  || c == '\\'
-
-scanIdent :: Array Char -> Int -> Int
-scanIdent chars i = case charAtArr chars i of
-  Just c | isIdentChar c -> scanIdent chars (i + 1)
-  _ -> i
-
-skipOpenTag :: Array Char -> Int -> Int
-skipOpenTag chars i =
+skipOpenTag :: String -> Int -> Int
+skipOpenTag src i =
   if
-    charAtArr chars i == Just 'p' && charAtArr chars (i + 1) == Just 'h' && charAtArr chars (i + 2)
-      == Just 'p' then i + 3
+    rawCodeAt src i == toCharCode 'p' && rawCodeAt src (i + 1) == toCharCode 'h'
+      && rawCodeAt src (i + 2) == toCharCode 'p' then i + 3
   else i
 
-skipLine :: Array Char -> Int -> Int
-skipLine chars i = case charAtArr chars i of
-  Nothing -> i
-  Just '\n' -> i + 1
-  _ -> skipLine chars (i + 1)
+skipLine :: String -> Int -> Int -> Int
+skipLine src len i
+  | i >= len = i
+  | rawCodeAt src i == toCharCode '\n' = i + 1
+  | otherwise = skipLine src len (i + 1)
 
-skipBlock :: Array Char -> Int -> Int
-skipBlock chars i = case charAtArr chars i of
-  Nothing -> i
-  Just '*' | charAtArr chars (i + 1) == Just '/' -> i + 2
-  _ -> skipBlock chars (i + 1)
+skipBlock :: String -> Int -> Int -> Int
+skipBlock src len i
+  | i >= len = i
+  | rawCodeAt src i == toCharCode '*' && rawCodeAt src (i + 1) == toCharCode '/' = i + 2
+  | otherwise = skipBlock src len (i + 1)
 
-skipQuoted :: Array Char -> Char -> Int -> Int
-skipQuoted chars quote i = case charAtArr chars i of
-  Nothing -> i
-  Just '\\' -> skipQuoted chars quote (i + 2)
-  Just c | c == quote -> i + 1
-  _ -> skipQuoted chars quote (i + 1)
+skipQuoted :: String -> Int -> Int -> Int -> Int
+skipQuoted src len quote i
+  | i >= len = i
+  | otherwise =
+      let
+        c = rawCodeAt src i
+      in
+        if c == toCharCode '\\' then skipQuoted src len quote (i + 2)
+        else if c == quote then i + 1
+        else skipQuoted src len quote (i + 1)
 
-skipAttr :: Array Char -> Int -> Int -> Int
-skipAttr chars i depth
-  | depth <= 0 = i
-  | otherwise = case charAtArr chars i of
-      Nothing -> i
-      Just '\'' -> skipAttr chars (skipQuoted chars '\'' (i + 1)) depth
-      Just '"' -> skipAttr chars (skipQuoted chars '"' (i + 1)) depth
-      Just '[' -> skipAttr chars (i + 1) (depth + 1)
-      Just ']' -> skipAttr chars (i + 1) (depth - 1)
-      _ -> skipAttr chars (i + 1) depth
+skipAttr :: String -> Int -> Int -> Int -> Int
+skipAttr src len i depth
+  | depth <= 0 || i >= len = i
+  | otherwise =
+      let
+        c = rawCodeAt src i
+      in
+        if c == toCharCode '\'' then skipAttr src len (skipQuoted src len c (i + 1)) depth
+        else if c == toCharCode '"' then skipAttr src len (skipQuoted src len c (i + 1)) depth
+        else if c == toCharCode '[' then skipAttr src len (i + 1) (depth + 1)
+        else if c == toCharCode ']' then skipAttr src len (i + 1) (depth - 1)
+        else skipAttr src len (i + 1) depth
 
-skipHeredoc :: String -> Array Char -> Int -> Int
-skipHeredoc src chars i =
+skipHeredoc :: String -> Int -> Int -> Int
+skipHeredoc src len i =
   let
-    j = skipSpacesInline chars i
-    isQuoted = charAtArr chars j == Just '\'' || charAtArr chars j == Just '"'
+    j = skipSpacesInline i
+    cj = rawCodeAt src j
+    isQuoted = cj == toCharCode '\'' || cj == toCharCode '"'
     k = if isQuoted then j + 1 else j
-    endId = scanIdent chars k
-    label = CU.slice k endId src
-    afterLine = skipLine chars endId
+    endId = scanIdent src len k
+    label = rawSlice src k endId
+    afterLine = skipLine src len endId
   in
     if label == "" then i
     else findClosing label afterLine
   where
-  skipSpacesInline cs idx = case charAtArr cs idx of
-    Just c | c == ' ' || c == '\t' -> skipSpacesInline cs (idx + 1)
-    _ -> idx
+  skipSpacesInline idx =
+    let
+      c = rawCodeAt src idx
+    in
+      if c == toCharCode ' ' || c == toCharCode '\t' then skipSpacesInline (idx + 1) else idx
   findClosing label idx =
-    if idx >= Array.length chars then idx
+    if idx >= len then idx
     else
       let
-        lineEnd = skipLine chars idx
-        trimmed = String.trim (CU.slice idx lineEnd src)
+        lineEnd = skipLine src len idx
+        trimmed = String.trim (rawSlice src idx lineEnd)
       in
         if trimmed == label || trimmed == label <> ";" then lineEnd
         else findClosing label lineEnd
@@ -216,13 +229,23 @@ skipHeredoc src chars i =
 -- | True when a PHP FFI file uses idiomatic top-level `function`/`const`
 -- | declarations rather than legacy `$exports[...]` or top-level `return [...]`.
 isIdiomaticPhp :: String -> Boolean
-isIdiomaticPhp src =
+isIdiomaticPhp = isJust <<< tryParseIdiomaticPhp
+
+-- | Single-pass idiomatic detection and parsing: returns `Just` when the PHP
+-- | FFI file uses idiomatic top-level `function`/`const` declarations without
+-- | legacy `$exports[...]` or top-level `return`.
+tryParseIdiomaticPhp :: String -> Maybe ParsedPhpFfi
+tryParseIdiomaticPhp src =
   let
     toks = tokenize src
   in
-    not (hasLegacyExports toks)
-      && not (hasTopLevelReturn toks)
-      && hasTopLevelDecl toks
+    if hasLegacyExports toks || hasTopLevelReturn toks then Nothing
+    else
+      let
+        extracted = extractDecls src toks
+      in
+        if Array.null extracted.functions && Array.null extracted.consts then Nothing
+        else Just (buildParsedPhp src extracted)
 
 hasLegacyExports :: Array Tok -> Boolean
 hasLegacyExports toks = go 0
@@ -256,13 +279,6 @@ hasTopLevelReturn toks = go 0 0 false
           TokIdent kw | String.toLower kw == "return" && isRootDepth depth inBracketNs -> true
           _ -> go (i + 1) depth inBracketNs
 
-hasTopLevelDecl :: Array Tok -> Boolean
-hasTopLevelDecl toks =
-  let
-    parsed = extractDecls "" toks
-  in
-    not (Array.null parsed.functions) || not (Array.null parsed.consts)
-
 isRootDepth :: Int -> Boolean -> Boolean
 isRootDepth depth inBracketNs = depth == 0 || (inBracketNs && depth == 1)
 
@@ -276,17 +292,15 @@ findNextBraceOrSemi toks i = case Array.index toks i of
 -- | Parse an idiomatic PHP FFI file: strip `<?php`, `declare(...)`, and
 -- | `namespace ...`, extract `use` aliases and top-level functions/constants.
 parseIdiomaticPhp :: String -> ParsedPhpFfi
-parseIdiomaticPhp src =
-  let
-    toks = tokenize src
-    extracted = extractDecls src toks
-    cleaned = stripPhpTags (stripSpans src extracted.stripSpans)
-  in
-    { body: String.trim cleaned
-    , useAliases: extracted.useAliases
-    , functions: extracted.functions
-    , consts: extracted.consts
-    }
+parseIdiomaticPhp src = buildParsedPhp src (extractDecls src (tokenize src))
+
+buildParsedPhp :: String -> Extracted -> ParsedPhpFfi
+buildParsedPhp src extracted =
+  { body: String.trim (stripPhpTags (stripSpans src extracted.stripSpans))
+  , useAliases: extracted.useAliases
+  , functions: extracted.functions
+  , consts: extracted.consts
+  }
 
 stripPhpTags :: String -> String
 stripPhpTags src =
@@ -305,17 +319,15 @@ stripPhpTags src =
 -- | Remove exact source spans (`declare(...)` / `namespace ...`) from `src`.
 stripSpans :: String -> Array Span -> String
 stripSpans src spans =
-  let
-    sorted = Array.sortWith _.start spans
-    step acc span =
-      if span.start < acc.cursor then acc { cursor = max acc.cursor span.end }
-      else
-        { cursor: span.end
-        , out: acc.out <> CU.slice acc.cursor span.start src
-        }
-    final = Array.foldl step { cursor: 0, out: "" } sorted
-  in
-    final.out <> CU.drop final.cursor src
+  if Array.null spans then src
+  else
+    let
+      step acc span =
+        if span.start < acc.cursor then acc { cursor = max acc.cursor span.end }
+        else { cursor: span.end, chunks: Cons (rawSlice src acc.cursor span.start) acc.chunks }
+      final = Array.foldl step { cursor: 0, chunks: Nil } (Array.sortWith _.start spans)
+    in
+      String.joinWith "" (toArrayRev (Cons (rawSlice src final.cursor (rawLen src)) final.chunks))
 
 type Extracted =
   { stripSpans :: Array Span
@@ -325,11 +337,18 @@ type Extracted =
   }
 
 extractDecls :: String -> Array Tok -> Extracted
-extractDecls src toks = go 0 0 false []
-  { stripSpans: [], useAliases: Map.empty, functions: [], consts: [] }
+extractDecls src toks =
+  let
+    res = go 0 0 false Nil { stripSpans: Nil, useAliases: Map.empty, functions: Nil, consts: Nil }
+  in
+    { stripSpans: toArrayRev res.stripSpans
+    , useAliases: res.useAliases
+    , functions: toArrayRev res.functions
+    , consts: toArrayRev res.consts
+    }
   where
   n = Array.length toks
-
+  endAt fallback idx = fromMaybe fallback (map _.end (Array.index toks idx))
   go i depth inBracketNs pendingAttrs acc
     | i >= n = acc
     | otherwise = case Array.index toks i of
@@ -337,73 +356,66 @@ extractDecls src toks = go 0 0 false []
         Just tok -> case tok.kind of
           TokAttr raw | isRootDepth depth inBracketNs ->
             go (i + 1) depth inBracketNs
-              (Array.snoc pendingAttrs { raw, span: { start: tok.start, end: tok.end } })
+              (Cons { raw, span: { start: tok.start, end: tok.end } } pendingAttrs)
               acc
           TokIdent kw | String.toLower kw == "declare" && depth == 0 ->
             case findSym toks (i + 1) ";" of
               Just endIdx ->
-                let
-                  endPos = maybe tok.end _.end (Array.index toks endIdx)
-                in
-                  go (endIdx + 1) depth inBracketNs []
-                    ( acc
-                        { stripSpans = Array.snoc acc.stripSpans { start: tok.start, end: endPos } }
-                    )
-              Nothing -> go (i + 1) depth inBracketNs [] acc
+                go (endIdx + 1) depth inBracketNs Nil
+                  ( acc
+                      { stripSpans = Cons { start: tok.start, end: endAt tok.end endIdx }
+                          acc.stripSpans
+                      }
+                  )
+              Nothing -> go (i + 1) depth inBracketNs Nil acc
           TokIdent kw | String.toLower kw == "namespace" && depth == 0 ->
             case findNextBraceOrSemi toks (i + 1) of
               Just (Tuple ";" endIdx) ->
-                let
-                  endPos = maybe tok.end _.end (Array.index toks endIdx)
-                in
-                  go (endIdx + 1) depth inBracketNs []
-                    ( acc
-                        { stripSpans = Array.snoc acc.stripSpans { start: tok.start, end: endPos } }
-                    )
+                go (endIdx + 1) depth inBracketNs Nil
+                  ( acc
+                      { stripSpans = Cons { start: tok.start, end: endAt tok.end endIdx }
+                          acc.stripSpans
+                      }
+                  )
               Just (Tuple "{" braceIdx) ->
                 let
-                  endPos = maybe tok.end _.end (Array.index toks braceIdx)
-                  closeIdx = findMatchingBrace toks (braceIdx + 1) 1
-                  closeSpan = case closeIdx >>= Array.index toks of
-                    Just ct -> [ { start: ct.start, end: ct.end } ]
-                    Nothing -> []
-                  newSpans = acc.stripSpans <> [ { start: tok.start, end: endPos } ] <> closeSpan
+                  withOpen = Cons { start: tok.start, end: endAt tok.end braceIdx } acc.stripSpans
+                  newSpans = case findMatchingBrace toks (braceIdx + 1) 1 >>= Array.index toks of
+                    Just ct -> Cons { start: ct.start, end: ct.end } withOpen
+                    Nothing -> withOpen
                 in
-                  go (braceIdx + 1) 1 true [] (acc { stripSpans = newSpans })
-              _ -> go (i + 1) depth inBracketNs [] acc
+                  go (braceIdx + 1) 1 true Nil (acc { stripSpans = newSpans })
+              _ -> go (i + 1) depth inBracketNs Nil acc
           TokIdent kw | String.toLower kw == "use" && isRootDepth depth inBracketNs ->
             let
               Tuple nextI aliases = parseUseStmt toks (i + 1)
             in
-              go nextI depth inBracketNs [] (acc { useAliases = Map.union aliases acc.useAliases })
+              go nextI depth inBracketNs Nil (acc { useAliases = Map.union aliases acc.useAliases })
           TokIdent kw | String.toLower kw == "function" && isRootDepth depth inBracketNs ->
-            case parseFunctionDecl src toks (i + 1) (map _.raw pendingAttrs) of
-              Just (Tuple nextI decl) ->
-                go nextI depth inBracketNs [] (acc { functions = Array.snoc acc.functions decl })
-              Nothing -> go (i + 1) depth inBracketNs [] acc
+            case parseFunctionDecl src toks (i + 1) (map _.raw (toArrayRev pendingAttrs)) of
+              Just (Tuple nextI decl) -> go nextI depth inBracketNs Nil
+                (acc { functions = Cons decl acc.functions })
+              Nothing -> go (i + 1) depth inBracketNs Nil acc
           TokIdent kw | String.toLower kw == "const" && isRootDepth depth inBracketNs ->
-            case parseConstDecl toks (i + 1) (map _.raw pendingAttrs) of
+            case parseConstDecl toks (i + 1) (map _.raw (toArrayRev pendingAttrs)) of
               Just (Tuple nextI decl) ->
-                go nextI depth inBracketNs []
+                go nextI depth inBracketNs Nil
                   ( acc
-                      { consts = Array.snoc acc.consts decl
-                      , stripSpans = acc.stripSpans <> map _.span pendingAttrs
+                      { consts = Cons decl acc.consts
+                      , stripSpans = List.foldl (\s a -> Cons a.span s) acc.stripSpans
+                          (List.reverse pendingAttrs)
                       }
                   )
-              Nothing -> go (i + 1) depth inBracketNs [] acc
-          TokSym "{" -> go (i + 1) (depth + 1) inBracketNs [] acc
+              Nothing -> go (i + 1) depth inBracketNs Nil acc
+          TokSym "{" -> go (i + 1) (depth + 1) inBracketNs Nil acc
           TokSym "}" ->
             let
               d' = max 0 (depth - 1)
             in
-              go (i + 1) d' (if d' == 0 then false else inBracketNs) [] acc
+              go (i + 1) d' (if d' == 0 then false else inBracketNs) Nil acc
           _ -> go (i + 1) depth inBracketNs
-            (if isRootDepth depth inBracketNs then [] else pendingAttrs)
+            (if isRootDepth depth inBracketNs then Nil else pendingAttrs)
             acc
-
-  maybe d f = case _ of
-    Nothing -> d
-    Just x -> f x
 
 findSym :: Array Tok -> Int -> String -> Maybe Int
 findSym toks i target = case Array.index toks i of
@@ -484,20 +496,22 @@ lastSegment path =
     fromMaybe path (Array.last parts)
 
 splitByComma :: Array Tok -> Array (Array Tok)
-splitByComma toks = go 0 0 [] []
+splitByComma toks = toArrayRev (go 0 0 Nil Nil)
   where
   n = Array.length toks
   go i depth cur acc
-    | i >= n = if Array.null cur then acc else Array.snoc acc cur
+    | i >= n = case cur of
+        Nil -> acc
+        _ -> Cons (toArrayRev cur) acc
     | otherwise = case Array.index toks i of
         Nothing -> acc
         Just t -> case t.kind of
-          TokSym "(" -> go (i + 1) (depth + 1) (Array.snoc cur t) acc
-          TokSym "[" -> go (i + 1) (depth + 1) (Array.snoc cur t) acc
-          TokSym ")" -> go (i + 1) (max 0 (depth - 1)) (Array.snoc cur t) acc
-          TokSym "]" -> go (i + 1) (max 0 (depth - 1)) (Array.snoc cur t) acc
-          TokSym "," | depth == 0 -> go (i + 1) 0 [] (Array.snoc acc cur)
-          _ -> go (i + 1) depth (Array.snoc cur t) acc
+          TokSym "(" -> go (i + 1) (depth + 1) (Cons t cur) acc
+          TokSym "[" -> go (i + 1) (depth + 1) (Cons t cur) acc
+          TokSym ")" -> go (i + 1) (max 0 (depth - 1)) (Cons t cur) acc
+          TokSym "]" -> go (i + 1) (max 0 (depth - 1)) (Cons t cur) acc
+          TokSym "," | depth == 0 -> go (i + 1) 0 Nil (Cons (toArrayRev cur) acc)
+          _ -> go (i + 1) depth (Cons t cur) acc
 
 parseFunctionDecl :: String -> Array Tok -> Int -> Array String -> Maybe (Tuple Int PhpFuncDecl)
 parseFunctionDecl src toks start attrs = do
@@ -536,15 +550,11 @@ parseReturnType :: String -> Array Tok -> Int -> Maybe (Tuple Int String)
 parseReturnType src toks start = case Array.index toks start of
   Just { kind: TokSym ":" } -> do
     brace <- findSym toks (start + 1) "{"
-    let s = maybe 0 _.start (Array.index toks (start + 1))
-    let e = maybe s _.start (Array.index toks brace)
-    pure (Tuple brace (String.trim (CU.slice s e src)))
+    let s = fromMaybe 0 (map _.start (Array.index toks (start + 1)))
+    let e = fromMaybe s (map _.start (Array.index toks brace))
+    pure (Tuple brace (String.trim (rawSlice src s e)))
   Just { kind: TokSym "{" } -> Just (Tuple start "")
   _ -> Nothing
-  where
-  maybe d f = case _ of
-    Nothing -> d
-    Just x -> f x
 
 parseParam :: String -> Array Tok -> PhpParamDecl
 parseParam src toks =
@@ -559,7 +569,7 @@ parseParam src toks =
     hasDefault = Array.any (\t -> t.kind == TokSym "=") after
     typeToks = Array.filter (\t -> t.kind /= TokSym "..." && t.kind /= TokSym "&") before
     rawType = case Array.head typeToks, Array.last typeToks of
-      Just first, Just last -> String.trim (CU.slice first.start last.end src)
+      Just first, Just last -> String.trim (rawSlice src first.start last.end)
       _, _ -> ""
   in
     { name, rawType, hasDefault, isVariadic }
@@ -586,30 +596,24 @@ parseExportAttr :: String -> Maybe String
 parseExportAttr raw =
   let
     lower = String.toLower raw
-    isExport =
-      CU.take 12 lower == "phpursexport" || CU.take 13 lower == "\\phpursexport"
-        || CU.take 6 lower == "export"
-        || CU.take 7 lower == "\\export"
+    isExport = CU.take 12 lower == "phpursexport" || CU.take 13 lower == "\\phpursexport"
+      || CU.take 6 lower == "export"
+      || CU.take 7 lower == "\\export"
   in
-    if not isExport then Nothing
-    else extractFirstQuoted raw
+    if isExport then extractFirstQuoted raw else Nothing
 
 extractFirstQuoted :: String -> Maybe String
-extractFirstQuoted s =
-  let
-    sq = String.indexOf (Pattern "'") s
-    dq = String.indexOf (Pattern "\"") s
-    pick quote idx =
-      let
-        rest = CU.drop (idx + 1) s
-      in
-        map (\end -> CU.take end rest) (String.indexOf (Pattern quote) rest)
-  in
-    case sq, dq of
-      Just i, Just j -> if i < j then pick "'" i else pick "\"" j
-      Just i, Nothing -> pick "'" i
-      Nothing, Just j -> pick "\"" j
-      Nothing, Nothing -> Nothing
+extractFirstQuoted s = case String.indexOf (Pattern "'") s, String.indexOf (Pattern "\"") s of
+  Just i, Just j -> if i < j then pick "'" i else pick "\"" j
+  Just i, Nothing -> pick "'" i
+  Nothing, Just j -> pick "\"" j
+  Nothing, Nothing -> Nothing
+  where
+  pick quote idx =
+    let
+      rest = CU.drop (idx + 1) s
+    in
+      map (\end -> CU.take end rest) (String.indexOf (Pattern quote) rest)
 
 -- | Resolve a PHP parameter typehint against the file's `use` aliases.
 resolvePhpType :: Map String String -> String -> String
@@ -619,16 +623,9 @@ resolvePhpType aliases raw =
     stripped = if CU.take 1 t == "?" then String.trim (CU.drop 1 t) else t
   in
     if CU.take 1 stripped == "\\" then CU.drop 1 stripped
-    else
-      let
-        parts = String.split (Pattern "\\") stripped
-      in
-        case Array.head parts of
-          Nothing -> ""
-          Just first -> case Map.lookup first aliases of
-            Just target ->
-              let
-                rest = Array.drop 1 parts
-              in
-                if Array.null rest then target else target <> "\\" <> String.joinWith "\\" rest
-            Nothing -> stripped
+    else case Array.uncons (String.split (Pattern "\\") stripped) of
+      Nothing -> ""
+      Just { head: first, tail: rest } -> case Map.lookup first aliases of
+        Just target ->
+          if Array.null rest then target else target <> "\\" <> String.joinWith "\\" rest
+        Nothing -> stripped

@@ -47,18 +47,18 @@ deforestation, record scalarization, zero-cost ADT tags, fast ASCII string
 paths, monomorphic unboxed FFI calls, zero-overhead dual-ABI FFI closure
 preservation) covered by generalized regression tests.
 
-## Cold compilation baseline (`altbak.pub`, 12 projects)
+## Cold compilation baseline (`altbak.pub`, 21 projects)
 
 Measured end-to-end (`mu` frontend + PBO + PHP codegen + emit, `--no-cache`,
-fresh `output/` per run, median of 3 interleaved rounds after 1 warmup, **1,075
+fresh `output/` per run, median of 3 interleaved rounds after 1 warmup, **2,283
 emitted files verified byte-exact** between JS host and Native Go host),
-archived in [`2026-12-09-phpurs-v1-compile.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-compile.json):
+archived in [`2026-12-09-phpurs-compile-opt.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-compile-opt.json):
 
-| Host / Profile | 10 `phpurs-*` libs total | All 12 projects total (`+ App + AppAll`) | Median `Q₂/JS` | Geometric mean `G/JS` |
+| Host / Profile | 19 `phpurs-*` libs total | All 21 projects total (`+ App + AppAll`) | Median `Q₂/JS` | Geometric mean `G/JS` |
 | --- | --- | --- | --- | --- |
-| `phpurs` JS host (Node.js V8) | `14.66 s` | `23.72 s` | `1.00×` | `1.00×` |
-| `phpurs` Native Go host (Release) | `11.80 s` (`0.80×`) | `24.59 s` (`1.04×`) | **`0.50×`** | **`0.69×`** |
-| `phpurs` Native Go host (`--dev`) | **`10.08 s`** (`0.69×`) | **`17.79 s`** (`0.75×`) | **`0.44×`** | **`0.58×`** |
+| `phpurs` JS host (Node.js V8) | `43.96 s` | `51.23 s` | `1.00×` | `1.00×` |
+| `phpurs` Native Go host (Release) | `8.30 s` (`0.19×`) | `9.74 s` (`0.19×`) | **`0.19×`** | **`0.19×`** |
+| `phpurs` Native Go host (`--dev`) | **`5.35 s`** (`0.12×`) | **`6.35 s`** (`0.12×`) | **`0.15×`** | **`0.14×`** |
 
 ## Real-world validation
 

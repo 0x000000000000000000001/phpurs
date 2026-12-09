@@ -20,13 +20,20 @@ import Data.Newtype (unwrap)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Bindings (extractUncurriedAbs)
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
+import Phpurs.CodeGen.Context
+  ( TranslationContext
+  , TranslationResult
+  , UnboxedMaybe(..)
+  , valueContext
+  )
 import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.EffectLoops
   ( discardEffectStmt
   , tryTranslateTailRecBind
   , tryTranslateTailRecLet
   )
+import Phpurs.CodeGen.Expr.STArrayEscape (onlyUsesMaybeTagAndVal)
+import Phpurs.CodeGen.Expr.STArrayIntrinsics (tryTranslateSTArrayEffectBind)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , captureVariable
@@ -90,6 +97,7 @@ translateLet translate ctx nextId ident level val body =
               { boundVars = newBound
               , nullableMaybeVars = Map.delete oldVarName ctx.nullableMaybeVars
               , scalarRecordVars = Map.delete oldVarName ctx.scalarRecordVars
+              , unboxedSTArrays = Map.delete oldVarName ctx.unboxedSTArrays
               }
             resBody = translate nextCtx (resVal.nextId + 1) body
           in
@@ -256,10 +264,10 @@ tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
         fbVar = "__ce_fb_" <> show uid
         oldKey = localId ident level
         nextCtx = ctx
-          { nullableMaybeVars = Map.insert oldKey { varName: chVar, nonNegative: false }
-              ctx.nullableMaybeVars
+          { nullableMaybeVars = Map.insert oldKey (NullableMaybe chVar) ctx.nullableMaybeVars
           , scalarRecordVars =
               Map.insert oldKey (Map.insert "value0" chVar Map.empty) ctx.scalarRecordVars
+          , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
           }
         resBody = translate nextCtx (uid + 1) body
         inAscii = PhpBinOp "&&" (PhpBinOp ">=" (PhpVar cVar) (PhpInt 0))
@@ -296,10 +304,12 @@ tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
             else resArgs.exprs
           varName = prefix <> show resArgs.nextId
           oldKey = localId ident level
+          unboxed = if nonNegative then NonNegMaybe varName else NullableMaybe varName
           nextCtx = ctx
-            { nullableMaybeVars = Map.insert oldKey { varName, nonNegative } ctx.nullableMaybeVars
+            { nullableMaybeVars = Map.insert oldKey unboxed ctx.nullableMaybeVars
             , scalarRecordVars =
                 Map.insert oldKey (Map.insert "value0" varName Map.empty) ctx.scalarRecordVars
+            , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
             }
           resBody = translate nextCtx (resArgs.nextId + 1) body
         in
@@ -368,33 +378,6 @@ tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
           _, _ -> Nothing
       _, _ -> Nothing
     _ -> Nothing
-
-  onlyUsesMaybeTagAndVal :: Maybe Ident -> Level -> TcoExpr -> Boolean
-  onlyUsesMaybeTagAndVal targetIdent target = go
-    where
-    go (TcoExpr _ syntax) = case syntax of
-      PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident tag))) subj)
-        | (tag == "Just" || tag == "Nothing")
-        , Local _ l <- peelT subj
-        , l == target -> true
-      Accessor subj (GetCtorField _ _ _ _ "value0" 0)
-        | Local _ l <- peelT subj
-        , l == target -> true
-      Local _ l -> l /= target
-      Let _ l v b -> go v && (l == target || go b)
-      EffectBind _ l v b -> go v && (l == target || go b)
-      Abs params b ->
-        Array.any (\(Tuple _ l) -> l == target) (toArray params)
-          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-      UncurriedAbs params b ->
-        Array.any (\(Tuple _ l) -> l == target) params
-          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-      UncurriedEffectAbs params b ->
-        Array.any (\(Tuple _ l) -> l == target) params
-          || (totalUsagesOf (TcoLocal targetIdent target) (tcoAnalysisOf b) == 0)
-      LetRec l binds b ->
-        l == target || (all (\(Tuple _ v) -> go v) (toArray binds) && go b)
-      other -> foldl (\acc child -> acc && go child) true other
 
 translateLetRec
   :: Translate
@@ -614,44 +597,59 @@ translateEffectBind
 translateEffectBind translate ctx nextId tcoExpr ident level val body =
   case tryTranslateTailRecBind translate ctx nextId tcoExpr of
     Just lowered -> lowered
-    Nothing ->
-      let
-        resVal = translate ((valueContext ctx) { inEffectBlock = true }) nextId val
-        valExpr = executeIfOpaque val resVal.expr
-      in
-        if totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 then
-          let
-            execStmt = discardEffectStmt val resVal.expr
-            resBody = translate (ctx { inEffectBlock = true, inEffectTail = true }) resVal.nextId
-              body
-            bodyExpr =
-              if endsWithGoto resBody.stmts then resBody.expr
-              else executeIfOpaque body resBody.expr
-          in
-            { stmts: resVal.stmts <> execStmt <> resBody.stmts
-            , expr: bodyExpr
-            , nextId: resBody.nextId
-            }
-        else
-          let
-            oldVarName = localId ident level
-            varName = oldVarName <> "_" <> show nextId
-            newBound = Map.insert oldVarName varName bound
-            resBody = translate
-              (ctx { boundVars = newBound, inEffectBlock = true, inEffectTail = true })
-              (resVal.nextId + 1)
-              body
-            bodyExpr =
-              if endsWithGoto resBody.stmts then resBody.expr
-              else executeIfOpaque body resBody.expr
-          in
-            { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
-            , expr: bodyExpr
-            , nextId: resBody.nextId
-            }
-  where
-  bound = ctx.boundVars
+    Nothing -> case tryTranslateSTArrayEffectBind translate ctx nextId ident level val body of
+      Just lowered -> lowered
+      Nothing -> translateDefaultEffectBind translate ctx nextId ident level val body
 
+translateDefaultEffectBind
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Maybe Ident
+  -> Level
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+translateDefaultEffectBind translate ctx nextId ident level val body =
+  let
+    resVal = translate ((valueContext ctx) { inEffectBlock = true }) nextId val
+    valExpr = executeIfOpaque val resVal.expr
+  in
+    if totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 then
+      let
+        execStmt = discardEffectStmt val resVal.expr
+        resBody = translate (ctx { inEffectBlock = true, inEffectTail = true }) resVal.nextId body
+        bodyExpr =
+          if endsWithGoto resBody.stmts then resBody.expr else executeIfOpaque body resBody.expr
+      in
+        { stmts: resVal.stmts <> execStmt <> resBody.stmts
+        , expr: bodyExpr
+        , nextId: resBody.nextId
+        }
+    else
+      let
+        oldVarName = localId ident level
+        varName = oldVarName <> "_" <> show nextId
+        resBody = translate
+          ( ctx
+              { boundVars = Map.insert oldVarName varName ctx.boundVars
+              , nullableMaybeVars = Map.delete oldVarName ctx.nullableMaybeVars
+              , scalarRecordVars = Map.delete oldVarName ctx.scalarRecordVars
+              , unboxedSTArrays = Map.delete oldVarName ctx.unboxedSTArrays
+              , inEffectBlock = true
+              , inEffectTail = true
+              }
+          )
+          (resVal.nextId + 1)
+          body
+        bodyExpr =
+          if endsWithGoto resBody.stmts then resBody.expr else executeIfOpaque body resBody.expr
+      in
+        { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
+        , expr: bodyExpr
+        , nextId: resBody.nextId
+        }
+  where
   endsWithGoto stmts = case Array.last stmts of
     Just (PhpGoto _) -> true
     _ -> false
@@ -674,7 +672,9 @@ translateEffectDefer
   -> TranslationResult
 translateEffectDefer translate ctx nextId tcoExpr e =
   let
-    res = translate ((valueContext ctx) { inEffectBlock = true }) nextId e
+    res = translate ((valueContext ctx) { inEffectBlock = true, unboxedSTArrays = Map.empty })
+      nextId
+      e
     useVars = closureCaptures ctx tcoExpr
   in
     { stmts: []

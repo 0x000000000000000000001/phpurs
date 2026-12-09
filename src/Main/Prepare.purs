@@ -129,7 +129,7 @@ prepareCacheSession
   -> Aff BuildCache.CacheSession
 prepareCacheSession config cwd packagePaths inputs =
   case config.override, config.toolchain of
-    Just hooks, _ -> pure { hooks, report: pure unit }
+    Just hooks, _ -> pure { hooks, sync: Nothing, report: pure unit }
     _, Just identity | not config.noCache -> liftEffect $ BuildCache.prepareCacheWithMemory
       config.memoryCache
       { toolchain: identity

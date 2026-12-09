@@ -80,6 +80,20 @@ export const endOptimization = (profile) => () => {
   finish(profile.optimization)('completed')();
   profile.optimization = null;
 };
+export const recordOptimization = (profile) => (name) => (elapsedMs) => () => {
+  if (profile === null) return;
+  const row = moduleRow(profile, name);
+  row.source = 'optimized';
+  const add = (phases) => {
+    const metric = (phases.optimize ??= empty());
+    metric.calls++;
+    metric.completed++;
+    metric.ms += elapsedMs;
+    metric.maxMs = Math.max(metric.maxMs, elapsedMs);
+  };
+  add(profile.phases);
+  add(row.phases);
+};
 export const restoredModule = (profile) => (name) => () => {
   if (profile !== null) moduleRow(profile, name).source = 'cache';
 };

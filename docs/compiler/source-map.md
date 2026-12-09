@@ -40,7 +40,11 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.CodeGen.Expr.EffectLoops`](../../src/Phpurs/CodeGen/Expr/EffectLoops.purs) | Direct PHP loop lowering for `Effect`/`ST` loop primitives (`forE`, `foreachE`, `whileE`, `untilE`, `ST.for`, `ST.foreach`, `ST.while`, `ST.run`, `unsafePerformEffect`) and `tailRecM` loops in `Effect`/`ST`. |
 | [`Phpurs.CodeGen.Expr.Prims`](../../src/Phpurs/CodeGen/Expr/Prims.purs) | Constructor, primitive-operator and effect rules for expression translation. |
 | [`Phpurs.CodeGen.Expr.PureLoops`](../../src/Phpurs/CodeGen/Expr/PureLoops.purs) | Direct PHP loop lowering for pure `Control.Monad.Rec.Class` loops (`tailRec`, `monadRecIdentity.tailRecM`, `monadRecEither.tailRecM`, `monadRecMaybe.tailRecM`), with general scalar replacement for non-escaping loop-state records. |
+| [`Phpurs.CodeGen.Expr.STArrayEscape`](../../src/Phpurs/CodeGen/Expr/STArrayEscape.purs) | Escape and usage analyses for `Data.Array.ST` unboxing and `EffectBind` `Maybe` deforestation. |
+| [`Phpurs.CodeGen.Expr.STArrayIntrinsics`](../../src/Phpurs/CodeGen/Expr/STArrayIntrinsics.purs) | Dispatch for `Data.Array.ST` operations, `EffectBind` `Maybe` deforestation (`popImpl`, `shiftImpl`, `peekImpl`), and local non-escaping `STArray` unboxing into plain PHP arrays. |
+| [`Phpurs.CodeGen.Expr.STArrayOps`](../../src/Phpurs/CodeGen/Expr/STArrayOps.purs) | Low-level PHP lowering for `Data.Array.ST` operations on both unboxed local arrays and boxed `(object)["value" => ...]` `STArray` handles. |
 | [`Phpurs.CodeGen.Expr.Statements`](../../src/Phpurs/CodeGen/Expr/Statements.purs) | Binding, effect and branch rules for expression translation. |
+| [`Phpurs.CodeGen.Expr.StringIntrinsics`](../../src/Phpurs/CodeGen/Expr/StringIntrinsics.purs) | Direct lowering for Data.String.{Regex, Common, CodePoints} intrinsics and algebraic fusion of `Data.Array.length (Data.String.Common.split ...)`. |
 | [`Phpurs.CodeGen.Expr.Support`](../../src/Phpurs/CodeGen/Expr/Support.purs) | Pure helpers and the shared operand walker for expression translation. |
 | [`Phpurs.CodeGen.Expr.Terms`](../../src/Phpurs/CodeGen/Expr/Terms.purs) | Expression-shaped translation rules: literals, variables, calls and closures. |
 | [`Phpurs.CodeGen.Expr.Update`](../../src/Phpurs/CodeGen/Expr/Update.purs) | Record-update fusion and the typed re-entry that selects it. |
@@ -81,6 +85,7 @@ hand; `npm run check:source-map` fails when this page is stale.
 | [`Phpurs.OrdSpec`](../../src/Phpurs/OrdSpec.purs) | General specialization of polymorphic `Ord` workers for the canonical primitive comparators (`ordInt`, `ordString`, `ordChar`, `ordBoolean`). |
 | [`Phpurs.OutputManifest`](../../src/Phpurs/OutputManifest.purs) | Track successfully emitted PHP, including restored modules, for bounded removal of obsolete compiler-owned outputs after successful finalization. |
 | [`Phpurs.PackagePaths`](../../src/Phpurs/PackagePaths.purs) | Resolve package roots once per build for PHP FFI lookup and Composer. |
+| [`Phpurs.Parallel`](../../src/Phpurs/Parallel.purs) | Host-backed parallelism primitives (Go goroutines on native, sequential on JS). |
 | [`Phpurs.PartialBindings`](../../src/Phpurs/PartialBindings.purs) | Reuse a closure binding inside a closed, immediately consumed chain. |
 | [`Phpurs.Pass`](../../src/Phpurs/Pass.purs) | Shared protocol for local optimization passes: a pure `BackendModule` rewrite that also reports the private names it introduced. |
 | [`Phpurs.PhpAst`](../../src/Phpurs/PhpAst.purs) | Defines the Abstract Syntax Tree (AST) representing PHP code. |

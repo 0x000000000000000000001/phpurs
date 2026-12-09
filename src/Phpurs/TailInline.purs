@@ -7,6 +7,7 @@ import Data.Array as Array
 import Data.Foldable (all, any, foldl, foldMap)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Set as Set
 import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
@@ -29,28 +30,27 @@ callerBudget = Budget.inlineCaller
 -- Candidates containing closures are excluded; callers' closures keep their
 -- own locals and returns. Only the name scans below explicitly enter them.
 
+assignVar :: PhpExpr -> Maybe String
+assignVar (PhpAssign v _) = Just v
+assignVar _ = Nothing
+
 optimize :: PhpFile -> PhpFile
-optimize file = file { decls = map optimizeDecl file.decls }
+optimize file =
+  if Map.isEmpty candidates then file else file { decls = map optimizeDecl file.decls }
   where
   modulePrefix = String.joinWith "_" file.namespace <> "_"
   noCheck t = t == "" || t == "mixed"
   candidates = Map.fromFoldable $ Array.mapMaybe
     ( \d -> case d.expression of
-        -- genNativeCurry annotates only the first parameter; subsequent parameters
-        -- stay untyped/optional for currying even when TAST supplies their types.
         PhpNativeFunction name args ret body
           | Just first <- Array.head args, noCheck first.type_ && noCheck ret ->
               let
                 terminal = simplifyReturns body
                 terminalNodes = Array.concatMap nodes terminal
-                locals = map _.name args <> Array.mapMaybe
-                  ( case _ of
-                      PhpAssign v _ -> Just v
-                      _ -> Nothing
-                  )
+                locals = Set.fromFoldable $ map _.name args <> Array.mapMaybe assignVar
                   terminalNodes
                 isLeaf = all leafNode terminalNodes && terminates terminal
-                  && all (flip Array.elem locals) (foldMap readNames terminal)
+                  && all (flip Set.member locals) (foldMap readNames terminal)
                 compact = if isLeaf then compactCopies terminal else terminal
                 ns = Array.concatMap nodes compact
               in

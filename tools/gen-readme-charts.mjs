@@ -110,23 +110,23 @@ const CHARTS = [
   },
   {
     id: 'bench-compile',
-    caption: '12 projects (cold)',
+    caption: '21 projects (cold)',
     ariaLabel:
-      'Cold end-to-end compilation time across 12 projects: phpurs native --dev vs JS host vs native Release (lower is better)',
+      'Cold end-to-end compilation time across 21 projects: phpurs native --dev vs native Release vs JS host (lower is better)',
     unit: 's',
-    maxVal: 30,
-    ticks: [0, 6, 12, 18, 24, 30],
+    maxVal: 60,
+    ticks: [0, 12, 24, 36, 48, 60],
     rows: [
-      { label: 'phpurs Go --dev', value: 17.79, color: 'green', bold: true },
-      { label: 'phpurs JS host', value: 23.72, color: 'yellow', bold: false },
-      { label: 'phpurs Go Release', value: 24.59, color: 'lime', bold: false },
+      { label: 'phpurs Go --dev', value: 6.35, color: 'green', bold: true },
+      { label: 'phpurs Go Release', value: 9.74, color: 'lime', bold: true },
+      { label: 'phpurs JS host', value: 51.23, color: 'orange', bold: false },
     ],
   },
   {
     id: 'bench-compile-ratio-js',
-    caption: '12 projects (median Q₂)',
+    caption: '21 projects (median Q₂)',
     ariaLabel:
-      'Cold end-to-end compilation median ratio vs JS host across 12 projects (lower is better)',
+      'Cold end-to-end compilation median ratio vs JS host across 21 projects (lower is better)',
     unit: 'x',
     title: 'Median /JS',
     refValue: 1,
@@ -134,8 +134,8 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs Go --dev', value: 0.44, display: '0.44x', color: 'green', bold: true },
-      { label: 'phpurs Go Release', value: 0.5, display: '0.50x', color: 'lime', bold: true },
+      { label: 'phpurs Go --dev', value: 0.15, display: '0.15x', color: 'green', bold: true },
+      { label: 'phpurs Go Release', value: 0.19, display: '0.19x', color: 'lime', bold: true },
       { label: 'phpurs JS host', value: 1.0, display: '1.00x', color: 'orange', bold: false },
     ],
   },

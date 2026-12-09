@@ -5,7 +5,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (isJust)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff)
@@ -43,8 +43,8 @@ loadMuInputs options = Metrics.measureWith options.quiet "mu frontend" \_ -> do
     , jsonErrors: options.jsonErrors
     , censorCodes: options.censorCodes
     , strictWarnings: options.strictWarnings
-    , mainModule: Nothing
-    , pruneToMain: false
+    , mainModule: options.args.mbMainModule
+    , pruneToMain: isJust options.args.mbMainModule && not options.emitTcorefn
     , quiet: options.quiet
     }
   let

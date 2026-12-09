@@ -3,6 +3,7 @@ package Phpurs_BuildProfile
 import (
 	"encoding/json"
 	"gopurs/output/gopurs_runtime"
+	"sync"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type Span struct {
 }
 
 type Profile struct {
+	mu           sync.Mutex
 	started      time.Time
 	active       map[*Span]struct{}
 	optimization *Span
@@ -81,43 +83,62 @@ func Begin(profile *Profile, label string, name string) *Span {
 		return nil
 	}
 	sp := &Span{profile: profile, label: label, name: name, started: time.Now()}
+	profile.mu.Lock()
 	profile.active[sp] = struct{}{}
+	profile.mu.Unlock()
 	return sp
+}
+
+func phpursAddMetric(phases map[string]*phpursPhaseMetric, label string, status string, elapsed float64) {
+	m, ok := phases[label]
+	if !ok {
+		m = &phpursPhaseMetric{}
+		phases[label] = m
+	}
+	m.Calls++
+	switch status {
+	case "completed":
+		m.Completed++
+	case "failed":
+		m.Failed++
+	case "cancelled":
+		m.Cancelled++
+	}
+	m.Ms += elapsed
+	if elapsed > m.MaxMs {
+		m.MaxMs = elapsed
+	}
 }
 
 func Finish(span *Span, status string) {
 	if span == nil {
 		return
 	}
-	if _, ok := span.profile.active[span]; !ok {
+	elapsed := float64(time.Since(span.started).Nanoseconds()) / 1e6
+	p := span.profile
+	p.mu.Lock()
+	if _, ok := p.active[span]; !ok {
+		p.mu.Unlock()
 		return
 	}
-	delete(span.profile.active, span)
-	elapsed := float64(time.Since(span.started).Nanoseconds()) / 1e6
-	add := func(phases map[string]*phpursPhaseMetric) {
-		m, ok := phases[span.label]
-		if !ok {
-			m = &phpursPhaseMetric{}
-			phases[span.label] = m
-		}
-		m.Calls++
-		switch status {
-		case "completed":
-			m.Completed++
-		case "failed":
-			m.Failed++
-		case "cancelled":
-			m.Cancelled++
-		}
-		m.Ms += elapsed
-		if elapsed > m.MaxMs {
-			m.MaxMs = elapsed
-		}
-	}
-	add(span.profile.phases)
+	delete(p.active, span)
+	phpursAddMetric(p.phases, span.label, status, elapsed)
 	if span.name != "" {
-		add(phpursModuleRowFor(span.profile, span.name).Phases)
+		phpursAddMetric(phpursModuleRowFor(p, span.name).Phases, span.label, status, elapsed)
 	}
+	p.mu.Unlock()
+}
+
+func RecordOptimization(profile *Profile, name string, elapsedMs float64) {
+	if profile == nil {
+		return
+	}
+	profile.mu.Lock()
+	row := phpursModuleRowFor(profile, name)
+	row.Source = "optimized"
+	phpursAddMetric(profile.phases, "optimize", "completed", elapsedMs)
+	phpursAddMetric(row.Phases, "optimize", "completed", elapsedMs)
+	profile.mu.Unlock()
 }
 
 func MeasurePure(profile *Profile, label string, name string, action gopurs_runtime.Value) func() gopurs_runtime.Value {
@@ -143,21 +164,31 @@ func BeginOptimization(profile *Profile, name string) {
 	if profile == nil {
 		return
 	}
+	profile.mu.Lock()
 	phpursModuleRowFor(profile, name).Source = "optimized"
-	profile.optimization = Begin(profile, "optimize", name)
+	profile.mu.Unlock()
+	sp := Begin(profile, "optimize", name)
+	profile.mu.Lock()
+	profile.optimization = sp
+	profile.mu.Unlock()
 }
 
 func EndOptimization(profile *Profile) {
 	if profile == nil {
 		return
 	}
-	Finish(profile.optimization, "completed")
+	profile.mu.Lock()
+	sp := profile.optimization
 	profile.optimization = nil
+	profile.mu.Unlock()
+	Finish(sp, "completed")
 }
 
 func RestoredModule(profile *Profile, name string) {
 	if profile != nil {
+		profile.mu.Lock()
 		phpursModuleRowFor(profile, name).Source = "cache"
+		profile.mu.Unlock()
 	}
 }
 
@@ -165,13 +196,16 @@ func ReportJson(profile *Profile, status string) string {
 	if profile == nil {
 		return "{}"
 	}
+	profile.mu.Lock()
 	activeCopy := make([]*Span, 0, len(profile.active))
 	for sp := range profile.active {
 		activeCopy = append(activeCopy, sp)
 	}
+	profile.mu.Unlock()
 	for _, sp := range activeCopy {
 		Finish(sp, status)
 	}
+	profile.mu.Lock()
 	mods := make([]*phpursModuleRow, 0, len(profile.moduleOrder))
 	for _, name := range profile.moduleOrder {
 		mods = append(mods, profile.modules[name])
@@ -184,5 +218,6 @@ func ReportJson(profile *Profile, status string) string {
 		"modules": mods,
 	}
 	b, _ := json.Marshal(out)
+	profile.mu.Unlock()
 	return string(b)
 }

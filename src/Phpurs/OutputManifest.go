@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -23,6 +24,7 @@ type phpursManifestEntry struct {
 }
 
 type OutputTracker struct {
+	mu      sync.Mutex
 	entries map[string]phpursManifestEntry
 }
 
@@ -140,7 +142,9 @@ func RememberOutput(tracker *OutputTracker, bundle bool, relative string, conten
 		Sha256: phpursShaHex([]byte(contents)),
 	}
 	if phpursValidManifestEntry(entry) {
+		tracker.mu.Lock()
 		tracker.entries[relative] = entry
+		tracker.mu.Unlock()
 	}
 }
 
@@ -154,10 +158,12 @@ func FinalizeOutputs(tracker *OutputTracker, outputDir string, emission PhpursEm
 	}
 	file := filepath.Join(root, phpursManifestName)
 	prevEntries, prevBytes := phpursPreviousOutputs(file)
+	tracker.mu.Lock()
 	next := make(map[string]phpursManifestEntry, len(tracker.entries)+len(prevEntries))
 	for k, v := range tracker.entries {
 		next[k] = v
 	}
+	tracker.mu.Unlock()
 	for _, entry := range prevEntries {
 		if _, exists := next[entry.Path]; exists {
 			continue

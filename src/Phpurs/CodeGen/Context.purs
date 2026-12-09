@@ -6,6 +6,7 @@ module Phpurs.CodeGen.Context
   , TranslationContext
   , TranslationResult
   , TranslatedValues
+  , UnboxedMaybe(..)
   , initialContext
   , valueContext
   ) where
@@ -13,6 +14,12 @@ module Phpurs.CodeGen.Context
 import Data.Map (Map)
 import Data.Map as Map
 import Phpurs.PhpAst (PhpExpr)
+
+-- | Representation of a deforested `Data.Maybe.Maybe` local variable.
+data UnboxedMaybe
+  = NullableMaybe String
+  | NonNegMaybe String
+  | FlaggedMaybe { flagVar :: String, valVar :: String }
 
 -- | Statements must execute before the result expression is consumed. `nextId`
 -- | is threaded through siblings so their live temporaries cannot collide.
@@ -37,7 +44,9 @@ type TranslationContext =
   , boundVars :: Map String String -- Optimizer local IDs -> renamed PHP locals.
   , scalarRecordVars :: Map String (Map String String) -- Local IDs -> prop -> scalar PHP local.
   -- Unboxed Maybe locals.
-  , nullableMaybeVars :: Map String { varName :: String, nonNegative :: Boolean }
+  , nullableMaybeVars :: Map String UnboxedMaybe
+  -- Non-escaping local STArray bindings stored directly as plain PHP arrays.
+  , unboxedSTArrays :: Map String String
   , loops :: Array LoopContext
   , isTail :: Boolean
   , inEffectBlock :: Boolean -- Already lowering an effect-executing body.
@@ -53,6 +62,7 @@ initialContext moduleName =
   , boundVars: Map.empty
   , scalarRecordVars: Map.empty
   , nullableMaybeVars: Map.empty
+  , unboxedSTArrays: Map.empty
   , loops: []
   , isTail: false
   , inEffectBlock: false

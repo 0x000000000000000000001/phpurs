@@ -18,7 +18,8 @@ import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
+import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
+import Phpurs.CodeGen.Expr.StringIntrinsics (tryTranslateSplitLength)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , translateValue
@@ -93,15 +94,18 @@ translatePrimOp translate ctx nextId op =
       | (tag == "Just" || tag == "Nothing")
       , Just localName <- peelNullableLocalName e
       , Just info <- Map.lookup localName ctx.nullableMaybeVars ->
+          { stmts: [], expr: unboxedMaybeTagCond (tag == "Just") info, nextId }
+    Op1 OpArrayLength e@(TcoExpr _ _) ->
+      case tryTranslateSplitLength translate ctx nextId e of
+        Just fused -> fused
+        Nothing ->
           let
-            cond =
-              if tag == "Just" then
-                if info.nonNegative then PhpBinOp ">=" (PhpVar info.varName) (PhpInt 0)
-                else PhpBinOp "!==" (PhpVar info.varName) PhpNull
-              else if info.nonNegative then PhpBinOp "<" (PhpVar info.varName) (PhpInt 0)
-              else PhpBinOp "===" (PhpVar info.varName) PhpNull
+            resE = translateValue translate ctx nextId e
           in
-            { stmts: [], expr: cond, nextId }
+            { stmts: resE.stmts
+            , expr: translateOperator1 OpArrayLength resE.expr
+            , nextId: resE.nextId
+            }
     Op1 op1 e@(TcoExpr _ _) ->
       let
         resE = translateValue translate ctx nextId e
@@ -135,6 +139,12 @@ translatePrimOp translate ctx nextId op =
           , expr: translateOperator2 op2 res1.expr res2.expr
           , nextId: res2.nextId
           }
+
+unboxedMaybeTagCond :: Boolean -> UnboxedMaybe -> PhpExpr
+unboxedMaybeTagCond isJust = case _ of
+  NonNegMaybe v -> PhpBinOp (if isJust then ">=" else "<") (PhpVar v) (PhpInt 0)
+  NullableMaybe v -> PhpBinOp (if isJust then "!==" else "===") (PhpVar v) PhpNull
+  FlaggedMaybe { flagVar } -> if isJust then PhpVar flagVar else PhpUnaryOp "!" (PhpVar flagVar)
 
 translatePrimEffect
   :: Translate -> TranslationContext -> Int -> BackendEffect TcoExpr -> TranslationResult

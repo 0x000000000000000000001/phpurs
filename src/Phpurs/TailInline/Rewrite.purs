@@ -10,18 +10,53 @@ import Prelude
 
 import Data.Array as Array
 import Data.Foldable (foldMap, foldr)
+import Data.List (List(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Set as Set
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (mapBlocks)
 import Phpurs.TailInline.Proof (capturedNames, nodes, readNames, returnLabels)
+
+collapsePairs :: Set.Set String -> Array PhpExpr -> Array PhpExpr
+collapsePairs captured xs' = Array.reverse (Array.fromFoldable (go 0 Nil))
+  where
+  len = Array.length xs'
+  go i acc
+    | i >= len = acc
+    | otherwise = case Array.index xs' i of
+        Nothing -> acc
+        Just (PhpAssign a v) -> case Array.index xs' (i + 1) of
+          Just (PhpReturn (PhpVar b)) | a == b && not (Set.member a captured) ->
+            go (i + 2) (Cons (PhpReturn v) acc)
+          _ -> go (i + 1) (Cons (PhpAssign a v) acc)
+        Just head -> go (i + 1) (Cons head acc)
+
+stripDeadAfterReturn :: Array PhpExpr -> Array PhpExpr
+stripDeadAfterReturn block = Array.reverse (Array.fromFoldable (go 0 Nil))
+  where
+  len = Array.length block
+  isLabel (PhpLabel _) = true
+  isLabel _ = false
+  skipToLabel i
+    | i >= len = len
+    | otherwise = case Array.index block i of
+        Just e | isLabel e -> i
+        _ -> skipToLabel (i + 1)
+  go i acc
+    | i >= len = acc
+    | otherwise = case Array.index block i of
+        Nothing -> acc
+        Just head@(PhpReturn _) -> go (skipToLabel (i + 1)) (Cons head acc)
+        Just head@(PhpThrow _) -> go (skipToLabel (i + 1)) (Cons head acc)
+        Just head -> go (i + 1) (Cons head acc)
 
 -- Thread only continuations that return one local. This turns generated result
 -- assignments/gotos into genuine tail positions without moving expressions.
 simplifyReturns :: Array PhpExpr -> Array PhpExpr
 simplifyReturns original = clean 4 (settle 16 original)
   where
-  captured = foldMap capturedNames original
+  captured = Set.fromFoldable (foldMap capturedNames original)
   settle 0 xs = xs
   settle n xs =
     let
@@ -30,14 +65,7 @@ simplifyReturns original = clean 4 (settle 16 original)
         Just v -> PhpReturn (PhpVar v)
         Nothing -> PhpGoto l
       jump e = e
-      go xs' = pairs (map (jump <<< mapBlocks go) xs')
-      pairs xs' = case Array.uncons xs' of
-        Just { head: PhpAssign a v, tail } -> case Array.uncons tail of
-          Just { head: PhpReturn (PhpVar b), tail: rest } | a == b && not (Array.elem a captured) ->
-            [ PhpReturn v ] <> pairs rest
-          _ -> [ PhpAssign a v ] <> pairs tail
-        Just { head, tail } -> [ head ] <> pairs tail
-        Nothing -> []
+      go xs' = collapsePairs captured (map (jump <<< mapBlocks go) xs')
       next = go xs
     in
       if next == xs then xs else settle (n - 1) next
@@ -46,28 +74,19 @@ simplifyReturns original = clean 4 (settle 16 original)
   clean n xs =
     let
       ns = Array.concatMap nodes xs
-      reads = foldMap readNames xs
-      jumps = Array.mapMaybe
+      reads = Set.fromFoldable (foldMap readNames xs)
+      jumps = Set.fromFoldable $ Array.mapMaybe
         ( case _ of
             PhpGoto l -> Just l
             _ -> Nothing
         )
         ns
       keep = case _ of
-        PhpAssign v PhpNull -> Array.elem v reads
-        PhpAssign v (PhpRaw "null") -> Array.elem v reads
-        PhpLabel l -> Array.elem l jumps
+        PhpAssign v PhpNull -> Set.member v reads
+        PhpAssign v (PhpRaw "null") -> Set.member v reads
+        PhpLabel l -> Set.member l jumps
         _ -> true
-      isLabel (PhpLabel _) = true
-      isLabel _ = false
-      dead block = case Array.uncons block of
-        Just { head: head@(PhpReturn _), tail } -> [ head ] <> dead
-          (Array.dropWhile (not <<< isLabel) tail)
-        Just { head: head@(PhpThrow _), tail } -> [ head ] <> dead
-          (Array.dropWhile (not <<< isLabel) tail)
-        Just { head, tail } -> [ head ] <> dead tail
-        Nothing -> []
-      go block = dead (map (mapBlocks go) (Array.filter keep block))
+      go block = stripDeadAfterReturn (map (mapBlocks go) (Array.filter keep block))
       next = go xs
     in
       if next == xs then xs else clean (n - 1) next

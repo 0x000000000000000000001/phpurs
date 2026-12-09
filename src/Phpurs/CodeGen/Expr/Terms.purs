@@ -30,6 +30,8 @@ import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.ArrayLoops (translateArrayLoopCall)
 import Phpurs.CodeGen.Expr.EffectLoops (translateEffectLoopCall)
 import Phpurs.CodeGen.Expr.PureLoops (translatePureRecCall)
+import Phpurs.CodeGen.Expr.STArrayIntrinsics (translateSTArrayEffectIntrinsic)
+import Phpurs.CodeGen.Expr.StringIntrinsics (translateStringIntrinsic)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures
@@ -297,71 +299,6 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
             { stmts: resArg.stmts
             , expr: PhpNamedCall "\\count" [ resArg.expr ]
             , nextId: resArg.nextId
-            }
-      "Data.String.Regex", "match", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
-        let
-          resR = translateValue translate ctx nextId rArg
-          br = bindSimple resR.nextId "__rx_r_" resR.expr
-          resS = translateValue translate ctx br.nextId sArg
-        in
-          Just
-            { stmts: resR.stmts <> br.stmts <> resS.stmts
-            , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_match" [ br.ref, resS.expr ]
-            , nextId: resS.nextId
-            }
-      "Data.String.Regex", "replace'", [ rArg, fArg, sArg ]
-        | ctx.moduleName /= "Data_String_Regex" ->
-            let
-              resR = translateValue translate ctx nextId rArg
-              br = bindSimple resR.nextId "__rx_r_" resR.expr
-              resF = translateValue translate ctx br.nextId fArg
-              bf = bindSimple resF.nextId "__rx_f_" resF.expr
-              resS = translateValue translate ctx bf.nextId sArg
-            in
-              Just
-                { stmts: resR.stmts <> br.stmts <> resF.stmts <> bf.stmts <> resS.stmts
-                , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_replace_by"
-                    [ br.ref, bf.ref, resS.expr ]
-                , nextId: resS.nextId
-                }
-      "Data.String.Regex", "replace", [ rArg, repArg, sArg ]
-        | ctx.moduleName /= "Data_String_Regex" ->
-            let
-              resR = translateValue translate ctx nextId rArg
-              br = bindSimple resR.nextId "__rx_r_" resR.expr
-              resRep = translateValue translate ctx br.nextId repArg
-              brep = bindSimple resRep.nextId "__rx_p_" resRep.expr
-              resS = translateValue translate ctx brep.nextId sArg
-            in
-              Just
-                { stmts: resR.stmts <> br.stmts <> resRep.stmts <> brep.stmts <> resS.stmts
-                , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_replace"
-                    [ br.ref, brep.ref, resS.expr ]
-                , nextId: resS.nextId
-                }
-      "Data.String.Regex", "test", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
-        let
-          resR = translateValue translate ctx nextId rArg
-          br = bindSimple resR.nextId "__rx_r_" resR.expr
-          resS = translateValue translate ctx br.nextId sArg
-        in
-          Just
-            { stmts: resR.stmts <> br.stmts <> resS.stmts
-            , expr: PhpBinOp "==="
-                (PhpNamedCall "\\preg_match" [ PhpRecordAccess br.ref "pcre", resS.expr ])
-                (PhpInt 1)
-            , nextId: resS.nextId
-            }
-      "Data.String.Regex", "search", [ rArg, sArg ] | ctx.moduleName /= "Data_String_Regex" ->
-        let
-          resR = translateValue translate ctx nextId rArg
-          br = bindSimple resR.nextId "__rx_r_" resR.expr
-          resS = translateValue translate ctx br.nextId sArg
-        in
-          Just
-            { stmts: resR.stmts <> br.stmts <> resS.stmts
-            , expr: PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_search" [ br.ref, resS.expr ]
-            , nextId: resS.nextId
             }
       "Data.Int", "toNumber", [ arg ] ->
         let
@@ -794,7 +731,7 @@ translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr
             , expr: PhpNamedCall phpFn [ resA.expr, resB.expr ]
             , nextId: resB.nextId
             }
-      _, _, _ -> Nothing
+      _, _, _ -> translateStringIntrinsic translate ctx nextId modName fnName flatArgs
   UncurriedApp innerFn [ lt, eq, gt ]
     | Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) <- peelExpr innerFn
     , isPrimOrdImpl name
@@ -1074,103 +1011,7 @@ translateUncurriedEffectIntrinsic
   -> TcoExpr
   -> Array TcoExpr
   -> Maybe TranslationResult
-translateUncurriedEffectIntrinsic translate ctx nextId fn args = case peelFn fn, args of
-  Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "peekImpl")), [ justE, nothingE, i, xs ]
-    | isMaybeJust justE && isMaybeNothing nothingE ->
-        let
-          resI = translateValue translate ctx nextId i
-          resXs = translateValue translate ctx resI.nextId xs
-          baseId = resXs.nextId
-          iVar = "__st_i_" <> show baseId
-          xsVar = "__st_a_" <> show baseId
-          arrExpr = PhpPropertyAccess (PhpVar xsVar) "value"
-          inBounds = PhpBinOp "&&"
-            (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-            (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ arrExpr ]))
-        in
-          Just
-            { stmts: resI.stmts <> resXs.stmts
-                <> [ PhpAssign iVar resI.expr, PhpAssign xsVar resXs.expr ]
-            , expr: PhpTernary inBounds
-                (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpArrayIndex arrExpr (PhpVar iVar) ])
-                (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
-            , nextId: baseId + 1
-            }
-  Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "pokeImpl")), [ i, val, xs ] ->
-    let
-      resI = translateValue translate ctx nextId i
-      resV = translateValue translate ctx resI.nextId val
-      resXs = translateValue translate ctx resV.nextId xs
-      baseId = resXs.nextId
-      iVar = "__st_i_" <> show baseId
-      xsVar = "__st_a_" <> show baseId
-      okVar = "__st_ok_" <> show baseId
-      arrExpr = PhpPropertyAccess (PhpVar xsVar) "value"
-      inBounds = PhpBinOp "&&"
-        (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-        (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ arrExpr ]))
-    in
-      Just
-        { stmts: resI.stmts <> resV.stmts <> resXs.stmts <>
-            [ PhpAssign iVar resI.expr
-            , PhpAssign xsVar resXs.expr
-            , PhpAssign okVar (PhpBoolean false)
-            , PhpIf inBounds
-                [ PhpAssignExpr (PhpRaw ("($" <> xsVar <> ")->{'value'}[$" <> iVar <> "]"))
-                    resV.expr
-                , PhpAssign okVar (PhpBoolean true)
-                ]
-                []
-            ]
-        , expr: PhpVar okVar
-        , nextId: baseId + 1
-        }
-  Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "pushImpl")), [ val, xs ] ->
-    let
-      resV = translateValue translate ctx nextId val
-      resXs = translateValue translate ctx resV.nextId xs
-      baseId = resXs.nextId
-      xsVar = "__st_a_" <> show baseId
-    in
-      Just
-        { stmts: resV.stmts <> resXs.stmts <>
-            [ PhpAssign xsVar resXs.expr
-            , PhpAssignExpr (PhpRaw ("($" <> xsVar <> ")->{'value'}[]")) resV.expr
-            ]
-        , expr: PhpNamedCall "\\count" [ PhpPropertyAccess (PhpVar xsVar) "value" ]
-        , nextId: baseId + 1
-        }
-  Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "lengthImpl")), [ xs ] ->
-    let
-      resXs = translateValue translate ctx nextId xs
-    in
-      Just
-        { stmts: resXs.stmts
-        , expr: PhpNamedCall "\\count" [ PhpPropertyAccess resXs.expr "value" ]
-        , nextId: resXs.nextId
-        }
-  Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "unsafeFreezeImpl")), [ xs ] ->
-    let
-      resXs = translateValue translate ctx nextId xs
-    in
-      Just
-        { stmts: resXs.stmts
-        , expr: PhpPropertyAccess resXs.expr "value"
-        , nextId: resXs.nextId
-        }
-  _, _ -> Nothing
-  where
-  peelFn (TcoExpr _ s) = case s of
-    Typed _ inner -> peelFn inner
-    TypeApp inner _ -> peelFn inner
-    other -> other
-  isMaybeJust e = case peelFn e of
-    Var (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) -> true
-    _ -> false
-  isMaybeNothing e = case peelFn e of
-    Var (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) -> true
-    CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) _ _ _ [] -> true
-    _ -> false
+translateUncurriedEffectIntrinsic = translateSTArrayEffectIntrinsic
 
 translateAbs
   :: Translate
@@ -1190,7 +1031,13 @@ translateAbs translate ctx nextId tcoExpr args body =
     bodyScalars = foldl (flip Map.delete) ctx.scalarRecordVars argsArray
 
     resBody = translate
-      ((valueContext ctx) { boundVars = bodyBound, scalarRecordVars = bodyScalars, isTail = true })
+      ( (valueContext ctx)
+          { boundVars = bodyBound
+          , scalarRecordVars = bodyScalars
+          , unboxedSTArrays = Map.empty
+          , isTail = true
+          }
+      )
       nextId
       innerBody
     types = extractFuncType tcoExpr
@@ -1230,7 +1077,13 @@ translateUncurriedAbs translate ctx nextId tcoExpr args body =
     bodyScalars = foldl (flip Map.delete) ctx.scalarRecordVars argsArray
 
     resBody = translate
-      ((valueContext ctx) { boundVars = bodyBound, scalarRecordVars = bodyScalars, isTail = true })
+      ( (valueContext ctx)
+          { boundVars = bodyBound
+          , scalarRecordVars = bodyScalars
+          , unboxedSTArrays = Map.empty
+          , isTail = true
+          }
+      )
       nextId
       body
     types = extractFuncType tcoExpr
@@ -1259,7 +1112,11 @@ translateUncurriedEffectAbs translate ctx nextId tcoExpr args body =
     bodyScalars = foldl (flip Map.delete) ctx.scalarRecordVars argsArray
     resBody = translate
       ( (valueContext ctx)
-          { boundVars = bodyBound, scalarRecordVars = bodyScalars, inEffectBlock = true }
+          { boundVars = bodyBound
+          , scalarRecordVars = bodyScalars
+          , unboxedSTArrays = Map.empty
+          , inEffectBlock = true
+          }
       )
       nextId
       body

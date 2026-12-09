@@ -22,7 +22,7 @@ import Phpurs.GenNativeForeign.Idiomatic
   , flattenFuncType
   , genIdiomaticForeign
   )
-import Phpurs.GenNativeForeign.PhpScan (isIdiomaticPhp, parseIdiomaticPhp)
+import Phpurs.GenNativeForeign.PhpScan (tryParseIdiomaticPhp)
 import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.RuntimeNames as RuntimeNames
 import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
@@ -49,9 +49,9 @@ genForeignModule
   :: { moduleName :: ModuleName, bindings :: Map Ident (Maybe ExprType), source :: String }
   -> ForeignModule
 genForeignModule args@{ moduleName: ModuleName name, bindings, source } =
-  if String.trim source /= "" && isIdiomaticPhp source then
-    genIdiomaticForeign { moduleName: args.moduleName, bindings, parsed: parseIdiomaticPhp source }
-  else genLegacyForeignModule name bindings source
+  case if String.trim source /= "" then tryParseIdiomaticPhp source else Nothing of
+    Just parsed -> genIdiomaticForeign { moduleName: args.moduleName, bindings, parsed }
+    Nothing -> genLegacyForeignModule name bindings source
 
 genLegacyForeignModule :: String -> Map Ident (Maybe ExprType) -> String -> ForeignModule
 genLegacyForeignModule name bindings source =

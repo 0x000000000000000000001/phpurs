@@ -4,17 +4,22 @@ module Main.Generate (generate) where
 import Prelude
 
 import Data.Array as Array
-import Data.List (List)
+import Data.Either (Either(..))
+import Data.Foldable (foldM, for_)
+import Data.List (List(..))
+import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
-import Effect.Aff (Aff, throwError)
+import Data.Tuple (Tuple(..))
+import Effect (Effect)
+import Effect.Aff (Aff, runAff_, throwError)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
-import Effect.Exception (error)
+import Effect.Exception (error, message)
 import Effect.Ref as Ref
 import Main.Options (Options)
 import Main.Prepare (Prepared)
@@ -22,15 +27,23 @@ import Phpurs.AstMetrics (countModuleNodes)
 import Phpurs.BuildProfile as Profile
 import Phpurs.Metrics as Metrics
 import Phpurs.ModuleState
-  ( publishModuleStateWithProfile
+  ( ModuleState
+  , TranslatedModule
+  , publishModuleStateWithProfile
   , printModuleState
   , translateDevModuleState
   , translateModuleStateWithContracts
   , supportsEmission
   )
+import Phpurs.OutputManifest (rememberOutput)
+import Phpurs.Parallel as Parallel
 import Phpurs.PurmetaBudget as PurmetaBudget
 import Phpurs.PurmetaProfile (withProfile)
-import PureScript.Backend.Optimizer.Builder (buildModulesWithObservationAndProfile)
+import PureScript.Backend.Optimizer.Builder
+  ( JobScheduler
+  , buildModulesParallelWithBindingLookupAndProfile
+  , buildModulesWithObservationAndProfile
+  )
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Semantics (OptimizationProfile(..))
@@ -41,6 +54,19 @@ type Context =
   , options :: Options
   , prepared :: Prepared
   }
+
+type SyncHooks =
+  { load :: ModuleName -> Effect (Maybe ModuleState)
+  , store :: ModuleState -> Effect Unit
+  }
+
+data PendingEntry
+  = PendingRestored ModuleState
+  | PendingFresh (Parallel.Future TranslatedModule)
+
+data ReadyEntry
+  = ReadyRestored ModuleState
+  | ReadyFresh TranslatedModule
 
 restoreModule :: Context -> ModuleName -> Aff (Maybe BackendModule)
 restoreModule { profile, options, prepared } moduleName = do
@@ -58,8 +84,25 @@ restoreModule { profile, options, prepared } moduleName = do
       liftEffect $ Profile.beginOptimization profile name
       pure Nothing
 
+translateBackend
+  :: Context -> Module Ann -> Map String Int -> BackendModule -> Effect TranslatedModule
+translateBackend { profile, options, prepared } (Module coreFnMod) currentArities backendMod = do
+  let
+    modNameStr = unwrap backendMod.name
+    importsArray = map (\i -> String.split (Pattern ".") (unwrap (importName i)))
+      coreFnMod.imports
+    foreignSource = fromMaybe "" (Map.lookup backendMod.name prepared.foreignSources)
+  Profile.measurePure profile "translate" modNameStr \_ ->
+    if options.devMode then
+      translateDevModuleState importsArray foreignSource currentArities backendMod
+    else
+      translateModuleStateWithContracts prepared.nativeCallbacks prepared.traversals importsArray
+        foreignSource
+        currentArities
+        backendMod
+
 emitModule :: Context -> Module Ann -> BackendModule -> Aff Unit
-emitModule { profile, options, prepared } (Module coreFnMod) backendMod = do
+emitModule context@{ profile, options, prepared } coreFnMod backendMod = do
   liftEffect $ Profile.endOptimization profile
   let modNameStr = unwrap backendMod.name
   when options.verbose $ Profile.measureAff profile "diagnostics" modNameStr \_ -> do
@@ -68,19 +111,8 @@ emitModule { profile, options, prepared } (Module coreFnMod) backendMod = do
       <> " (Total AST Nodes: "
       <> show totalNodes
       <> ")"
-  let
-    importsArray = map (\i -> String.split (Pattern ".") (unwrap (importName i)))
-      coreFnMod.imports
-    foreignSource = fromMaybe "" (Map.lookup backendMod.name prepared.foreignSources)
   currentArities <- liftEffect $ Ref.read prepared.refs.globalAritiesRef
-  translated <- liftEffect $ Profile.measurePure profile "translate" modNameStr \_ ->
-    if options.devMode then
-      translateDevModuleState importsArray foreignSource currentArities backendMod
-    else
-      translateModuleStateWithContracts prepared.nativeCallbacks prepared.traversals importsArray
-        foreignSource
-        currentArities
-        backendMod
+  translated <- liftEffect $ translateBackend context coreFnMod currentArities backendMod
   when (not (Array.null translated.foreignErrors)) $
     throwError (error (String.joinWith "\n" translated.foreignErrors))
   state <- liftEffect $ Profile.measurePure profile "print" modNameStr \_ ->
@@ -88,25 +120,205 @@ emitModule { profile, options, prepared } (Module coreFnMod) backendMod = do
   publishModuleStateWithProfile profile options.emission options.outputDir prepared.refs state
   Profile.measureAff profile "cache.store" modNameStr \_ -> prepared.cache.hooks.store state
 
+preloadRestored
+  :: Context
+  -> SyncHooks
+  -> List (Module Ann)
+  -> Effect { headers :: Map String BackendModule, states :: Map ModuleName ModuleState }
+preloadRestored { profile, options } syncHooks modules =
+  foldM step { headers: Map.empty, states: Map.empty } modules
+  where
+  step acc (Module m) = do
+    let name = unwrap m.name
+    restored <- Profile.measurePure profile "cache.load" name \_ -> unit
+    _ <- pure restored
+    mbState <- syncHooks.load m.name
+    case mbState of
+      Just st | st.backend.name == m.name && supportsEmission options.emission st -> do
+        Profile.restoredModule profile name
+        pure
+          { headers: Map.insert name st.backend acc.headers
+          , states: Map.insert m.name st acc.states
+          }
+      _ -> pure acc
+
+resolveCanonical
+  :: Array PendingEntry
+  -> Effect { entries :: Array ReadyEntry, arities :: Map String Int, errors :: Array String }
+resolveCanonical pending = do
+  init <- foldM step { rev: Nil, arities: Map.empty, errors: [] } pending
+  pure
+    { entries: Array.reverse (Array.fromFoldable init.rev)
+    , arities: init.arities
+    , errors: init.errors
+    }
+  where
+  step acc entry
+    | not (Array.null acc.errors) = pure acc
+    | otherwise = case entry of
+        PendingRestored st -> pure
+          { rev: Cons (ReadyRestored st) acc.rev
+          , arities: Map.union st.arities acc.arities
+          , errors: []
+          }
+        PendingFresh fut -> do
+          tr <- Parallel.awaitFuture fut
+          if not (Array.null tr.foreignErrors) then
+            pure (acc { errors = tr.foreignErrors })
+          else
+            let
+              allArities = Map.union tr.arities acc.arities
+            in
+              pure
+                { rev: Cons (ReadyFresh (tr { allArities = allArities })) acc.rev
+                , arities: allArities
+                , errors: []
+                }
+
+emitOneParallel :: Context -> ReadyEntry -> Effect { state :: ModuleState, isFresh :: Boolean }
+emitOneParallel { profile, options, prepared } entry = do
+  Tuple state isFresh <- case entry of
+    ReadyRestored st -> pure (Tuple st false)
+    ReadyFresh tr -> do
+      let modName = unwrap tr.backend.name
+      st <- Profile.measurePure profile "print" modName \_ ->
+        printModuleState options.emission tr
+      pure (Tuple st true)
+  let modName = unwrap state.backend.name
+  when options.emission.emitModules case state.modularPhp of
+    Just code -> do
+      let
+        dir = options.outputDir <> "/" <> modName
+        rel = modName <> "/index.php"
+      span <- Profile.begin profile "php.write" modName
+      Parallel.mkdirAndWriteIfChanged dir (dir <> "/index.php") code
+      rememberOutput prepared.refs.outputs false rel code
+      Profile.finish span "completed"
+    Nothing -> pure unit
+  pure { state, isFresh }
+
+finalizeParallel
+  :: Context
+  -> SyncHooks
+  -> Map String Int
+  -> Array { state :: ModuleState, isFresh :: Boolean }
+  -> Effect Unit
+finalizeParallel { options, prepared } syncHooks finalArities emitted = do
+  Ref.write finalArities prepared.refs.globalAritiesRef
+  when options.emission.emitBundle do
+    let
+      bundleMods = Array.mapMaybe
+        (\item -> map (\code -> { name: item.state.backend.name, code }) item.state.bundlePhp)
+        emitted
+      joined = String.joinWith "\n" (map _.code bundleMods)
+    when (not (Array.null bundleMods)) do
+      Ref.modify_ (\prev -> prev <> joined <> "\n") prepared.refs.bundleContentRef
+      Ref.modify_ (\prev -> prev <> bundleMods) prepared.refs.bundleModulesRef
+  for_ emitted \item -> when item.isFresh (syncHooks.store item.state)
+
+makeParallelScheduler
+  :: Context
+  -> Parallel.JobPool
+  -> Parallel.JobPool
+  -> Parallel.FutureMap TranslatedModule
+  -> JobScheduler Aff
+makeParallelScheduler context@{ profile } pboPool trPool trMap =
+  { fork: \task -> liftEffect $ Parallel.forkRaw pboPool $ runAff_
+      ( case _ of
+          Left err -> Parallel.failJob pboPool (message err)
+          Right job -> do
+            when (Profile.enabled profile && not job.cached) $
+              Profile.recordOptimization profile (unwrap job.backendMod.name) job.attemptMillis
+            when (not job.cached && Set.isEmpty job.pendingDeps) do
+              fut <- Parallel.spawnFuture trPool \_ ->
+                translateBackend context job.coreFnModule Map.empty job.backendMod
+              Parallel.putFuture trMap job.index fut
+            Parallel.completeJob pboPool job
+      )
+      (task unit)
+  , await: liftEffect $ Parallel.awaitJob pboPool
+  }
+
+generateParallel :: Int -> SyncHooks -> Context -> List (Module Ann) -> Aff Unit
+generateParallel jobs syncHooks context@{ options, prepared } modules = do
+  let optProfile = if options.devMode then Dev else Release
+  preloaded <- liftEffect $ preloadRestored context syncHooks modules
+  pboPool <- liftEffect $ Parallel.newJobPool jobs
+  trPool <- liftEffect $ Parallel.newJobPool jobs
+  trMap <- liftEffect Parallel.newFutureMap
+  pendingRef <- liftEffect $ Ref.new Nil
+  let
+    scheduler = makeParallelScheduler context pboPool trPool trMap
+    onReuse _ _ backendMod = liftEffect case Map.lookup backendMod.name preloaded.states of
+      Just st -> Ref.modify_ (Cons (PendingRestored st)) pendingRef
+      Nothing -> pure unit
+    onCodegen buildEnv coreFnMod backendMod _ = liftEffect do
+      when options.verbose do
+        Console.log $ "Generating PHP code for " <> unwrap backendMod.name
+          <> " (Total AST Nodes: "
+          <> show (countModuleNodes backendMod)
+          <> ")"
+      fut <- Parallel.takeOrSpawnFuture trPool trMap buildEnv.moduleIndex \_ ->
+        translateBackend context coreFnMod Map.empty backendMod
+      Ref.modify_ (Cons (PendingFresh fut)) pendingRef
+  buildModulesParallelWithBindingLookupAndProfile
+    optProfile
+    Nothing
+    preloaded.headers
+    Map.empty
+    pure
+    Nothing
+    Nothing
+    onReuse
+    { jobs, scheduler, onStats: Nothing }
+    { directives: prepared.directives
+    , rewriteLimit: options.rewriteLimit
+    , analyzeCustom: \_ _ -> Nothing
+    , foreignSemantics: coreForeignSemantics
+    , traceIdents: Set.empty
+    , onPrepareModule: \_ m -> pure m
+    , onSkipModule: \_ _ -> pure Nothing
+    , onCodegenModule: onCodegen
+    }
+    modules
+  emittedResult <- liftEffect do
+    pending <- Array.reverse <<< Array.fromFoldable <$> Ref.read pendingRef
+    resolved <- resolveCanonical pending
+    if not (Array.null resolved.errors) then
+      pure (Just (String.joinWith "\n" resolved.errors))
+    else do
+      emitted <- Parallel.parMapEffect jobs (emitOneParallel context) resolved.entries
+      finalizeParallel context syncHooks resolved.arities emitted
+      pure Nothing
+  case emittedResult of
+    Just errMsg -> throwError (error errMsg)
+    Nothing -> pure unit
+
+generateSequential :: Context -> List (Module Ann) -> Aff Unit
+generateSequential context@{ options, prepared } modules = do
+  let optProfile = if options.devMode then Dev else Release
+  buildModulesWithObservationAndProfile
+    optProfile
+    Nothing
+    (\_ _ _ -> pure unit)
+    { directives: prepared.directives
+    , rewriteLimit: options.rewriteLimit
+    , analyzeCustom: \_ _ -> Nothing
+    , foreignSemantics: coreForeignSemantics
+    , traceIdents: Set.empty
+    , onPrepareModule: \_ m -> pure m
+    , onSkipModule: \_ (Module m) -> restoreModule context m.name
+    , onCodegenModule: \_ core backend _ -> emitModule context core backend
+    }
+    modules
+
 generate :: Profile.Profile -> Options -> Prepared -> List (Module Ann) -> Aff Unit
 generate profile options prepared modules = do
-  let
-    context = { profile, options, prepared }
-    optProfile = if options.devMode then Dev else Release
+  let context = { profile, options, prepared }
+  jobs <- liftEffect Parallel.defaultJobs
   Metrics.measureWith options.quiet "optimize + emit" \_ ->
     PurmetaBudget.withBudget options.purmetaBudget
       $ withProfile options.profilePurmeta
-      $ buildModulesWithObservationAndProfile
-          optProfile
-          Nothing
-          (\_ _ _ -> pure unit)
-          { directives: prepared.directives
-          , rewriteLimit: options.rewriteLimit
-          , analyzeCustom: \_ _ -> Nothing
-          , foreignSemantics: coreForeignSemantics
-          , traceIdents: Set.empty
-          , onPrepareModule: \_ m -> pure m
-          , onSkipModule: \_ (Module m) -> restoreModule context m.name
-          , onCodegenModule: \_ core backend _ -> emitModule context core backend
-          }
-          modules
+      $ case jobs > 1, prepared.cache.sync of
+          true, Just syncHooks -> generateParallel jobs syncHooks context modules
+          _, _ -> generateSequential context modules

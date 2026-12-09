@@ -4,6 +4,7 @@ module Phpurs.OutputManifest
   ( OutputTracker
   , OutputKind(..)
   , newOutputTracker
+  , rememberOutput
   , writeOutput
   , finalizeOutputs
   ) where

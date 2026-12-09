@@ -490,14 +490,13 @@ isPureClosed isLoop = go
     PhpPrivateFunction _ _ _ _ -> false
     PhpGlobalAssign _ _ -> false
     PhpGlobalSlot _ -> false
-    PhpFunction caps args _ _ ->
-      -- Closed value-taking helper closure (e.g. reflectSymbol inside a dict record)
-      A.null caps && A.length args > 0
+    PhpFunction caps args _ _ -> A.null caps && A.length args > 0
     PhpGlobalVar mbMod ident -> isPureModuleRef mbMod ident
-    PhpCall fn args ->
-      calleeAllowed fn && go fn && all go args
+    PhpCall fn args -> calleeAllowed fn && go fn && all go args
     PhpNew _ args -> all go args
     PhpArray xs -> all go xs
+    PhpAssocArray [] -> false
+    PhpAssocArray [ { key: "value" } ] -> false
     PhpAssocArray xs -> all (\p -> go p.value) xs
     PhpPropertyAccess e _ -> go e
     PhpRecordAccess e _ -> go e

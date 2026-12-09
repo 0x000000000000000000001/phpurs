@@ -107,21 +107,21 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Cold compilation
 
-**2× faster median cold compile** with the standalone Go native binary (`0.50×` median /JS in Release, `0.44×` median /JS with `--dev`, **`17.79 s`** total vs `23.72 s` JS across 12 projects, with 100% byte-exact JS == Native output identity).
+**5.3× faster cold compile** with the standalone Go native binary (`0.19×` median /JS in Release, `0.15×` median /JS with `--dev`, **`9.74 s`** Release / **`6.35 s`** `--dev` vs `51.23 s` JS across 21 projects, with 100% byte-exact JS == Native output identity across all 2,283 emitted files).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-compile-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-compile-light.svg">
-  <img alt="Cold end-to-end compilation time across 12 projects: phpurs native --dev vs JS host vs native Release (lower is better)" src="docs/assets/bench-compile-light.svg">
+  <img alt="Cold end-to-end compilation time across 21 projects: phpurs native --dev vs native Release vs JS host (lower is better)" src="docs/assets/bench-compile-light.svg">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-compile-ratio-js-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-compile-ratio-js-light.svg">
-  <img alt="Cold end-to-end compilation median ratio vs JS host across 12 projects (lower is better)" src="docs/assets/bench-compile-ratio-js-light.svg">
+  <img alt="Cold end-to-end compilation median ratio vs JS host across 21 projects (lower is better)" src="docs/assets/bench-compile-ratio-js-light.svg">
 </picture>
 
-<sub>Source table: [PHP cold compilation benchmarks (12 projects)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
+<sub>Source table: [PHP cold compilation benchmarks (21 projects)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
 
 ## Why phpurs?
 

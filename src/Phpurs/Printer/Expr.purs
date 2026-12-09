@@ -74,9 +74,6 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
     noOverApp = not compactRoot
       && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
       && not (containsClosure stmts)
-    directStmts =
-      if Array.null stmts then ""
-      else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
 
     fnBody =
       "  $__num = \\func_num_args();\n"
@@ -93,7 +90,7 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
         <> ");\n"
         <> "  }\n"
         <>
-          ( if noOverApp then directStmts
+          ( if noOverApp then printDirectStatements ctx stmts
             else
               printCurryStatements ctx stmts
                 <> "  __end:\n"
@@ -152,9 +149,10 @@ genCurryWith ctx args retType captures stmts =
               args
           )
         nArgs = length args
-        noOverApp = (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
-          && not (containsClosure stmts)
-        smallInline2 = nArgs == 2 && isSmallNonLoopBody stmts
+        hasNested = containsClosure stmts
+        noOverApp = not hasNested
+          && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
+        smallInline2 = nArgs == 2 && not hasNested && isSmallNonLoopBody stmts
       in
         if nArgs == 1 then
           "function(" <> argStr <> ")" <> useClause <> " {\n"
@@ -164,7 +162,6 @@ genCurryWith ctx args retType captures stmts =
           case args of
             [ a0, a1 ] ->
               let
-                a0Name = safeName a0.name
                 a1Arg =
                   let
                     t =
@@ -177,13 +174,10 @@ genCurryWith ctx args retType captures stmts =
                   "function(" <> a1Arg <> ")" <> innerCaptures <> " {\n"
                     <> curryBody ctx noOverApp 1 stmts
                     <> "}"
-                directStmts =
-                  if Array.null stmts then ""
-                  else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
                 body2 =
                   if noOverApp then
                     "  if (\\func_num_args() < 2) {\n    return " <> innerFn <> ";\n  }\n"
-                      <> directStmts
+                      <> printDirectStatements ctx stmts
                   else
                     "  $__num = \\func_num_args();\n"
                       <> "  if ($__num < 2) {\n    return "
@@ -193,7 +187,6 @@ genCurryWith ctx args retType captures stmts =
                       <> "  __end:\n"
                       <>
                         "  return $__num > 2 ? $__res(...\\array_slice(\\func_get_args(), 2)) : $__res;\n"
-                _ = a0Name
               in
                 "function(" <> argStr <> ")" <> useClause <> " {\n" <> body2 <> "}"
             _ -> ""
@@ -422,9 +415,6 @@ curryBodyWithPartial :: PrinterContext -> Boolean -> Int -> Maybe String -> Arra
 curryBodyWithPartial ctx noOverApp nArgs mbPartial stmts =
   let
     nStr = show nArgs
-    directStmts =
-      if Array.null stmts then ""
-      else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
     underAppBody = case mbPartial of
       Just custom -> custom
       Nothing ->
@@ -441,7 +431,7 @@ curryBodyWithPartial ctx noOverApp nArgs mbPartial stmts =
             <> underAppBody
             <> "  }\n"
       )
-        <> directStmts
+        <> printDirectStatements ctx stmts
     else
       "  $__num = \\func_num_args();\n"
         <>
@@ -458,6 +448,11 @@ curryBodyWithPartial ctx noOverApp nArgs mbPartial stmts =
         <> " ? $__res(...\\array_slice(\\func_get_args(), "
         <> nStr
         <> ")) : $__res;\n"
+
+printDirectStatements :: PrinterContext -> Array PhpExpr -> String
+printDirectStatements ctx stmts =
+  if Array.null stmts then ""
+  else "  " <> joinWith ";\n  " (map (printExprWith ctx) stmts) <> ";\n"
 
 -- | Returns converge before the shared overapplication check. Rewriting stays
 -- | inside the current function; nested callable bodies keep their own returns.

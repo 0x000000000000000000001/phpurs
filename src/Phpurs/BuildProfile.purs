@@ -1,12 +1,17 @@
 -- | Invocation-local, observational timings. No process-global profiler state.
 module Phpurs.BuildProfile
   ( Profile
+  , Span
   , disabled
+  , enabled
+  , begin
+  , finish
   , withProfile
   , measureAff
   , measurePure
   , beginOptimization
   , endOptimization
+  , recordOptimization
   , restoredModule
   ) where
 
@@ -27,6 +32,7 @@ foreign import finish :: Span -> String -> Effect Unit
 foreign import reportJson :: Profile -> String -> Effect String
 foreign import beginOptimization :: Profile -> String -> Effect Unit
 foreign import endOptimization :: Profile -> Effect Unit
+foreign import recordOptimization :: Profile -> String -> Number -> Effect Unit
 foreign import restoredModule :: Profile -> String -> Effect Unit
 
 -- | The thunk keeps strict pure work inside the clock interval.

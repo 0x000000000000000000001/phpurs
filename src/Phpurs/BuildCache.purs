@@ -1,6 +1,7 @@
 -- | Connect a complete captured key plan to the optional module-state store.
 module Phpurs.BuildCache
   ( CacheSession
+  , SyncCacheHooks
   , MemoryCache
   , disabled
   , prepareCache
@@ -25,12 +26,25 @@ import Phpurs.ModuleCache (CacheHooks, loadModuleState, saveModuleState)
 import Phpurs.ModuleState (Emission, ModuleState, supportsEmission)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
-type CacheSession = { hooks :: CacheHooks, report :: Effect Unit }
+type SyncCacheHooks =
+  { load :: ModuleName -> Effect (Maybe ModuleState)
+  , store :: ModuleState -> Effect Unit
+  }
+
+type CacheSession =
+  { hooks :: CacheHooks
+  , sync :: Maybe SyncCacheHooks
+  , report :: Effect Unit
+  }
 
 type MemoryCache = Ref (Map String ModuleState)
 
 disabled :: CacheSession
-disabled = { hooks: { load: \_ -> pure Nothing, store: \_ -> pure unit }, report: pure unit }
+disabled =
+  { hooks: { load: \_ -> pure Nothing, store: \_ -> pure unit }
+  , sync: Just { load: \_ -> pure Nothing, store: \_ -> pure unit }
+  , report: pure unit
+  }
 
 prepareCache :: BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
 prepareCache = prepareCacheWithMemory Nothing
@@ -48,7 +62,7 @@ prepareCacheWithMemory mbMem context inputs = case inputs >>= planKeys context o
       directory = context.options.outputDir <> "/.phpurs-cache"
       emission =
         { emitModules: context.options.emitModules, emitBundle: context.options.emitBundle }
-      load name = liftEffect do
+      loadSync name = do
         result <- case Map.lookup (unwrap name) keys of
           Nothing -> pure Nothing
           Just key -> loadEntry mbMem directory emission key name
@@ -59,18 +73,20 @@ prepareCacheWithMemory mbMem context inputs = case inputs >>= planKeys context o
           )
           counts
         pure result
-      store state = liftEffect case Map.lookup (unwrap state.backend.name) keys of
+      storeSync state = case Map.lookup (unwrap state.backend.name) keys of
         Nothing -> pure unit
         Just key -> do
           saved <- storeEntry mbMem directory key state
           when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
+      load = liftEffect <<< loadSync
+      store = liftEffect <<< storeSync
       report = do
         c <- Ref.read counts
         Console.error $ "[phpurs] cache: " <> show c.hits <> " hits, " <> show c.misses
           <> " misses, "
           <> show c.stores
           <> " stores"
-    pure { hooks: { load, store }, report }
+    pure { hooks: { load, store }, sync: Just { load: loadSync, store: storeSync }, report }
 
 loadEntry
   :: Maybe MemoryCache

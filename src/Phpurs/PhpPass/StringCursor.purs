@@ -31,6 +31,7 @@ import Phpurs.PhpPass.StringCursor.Analyze
   , matchUnconsLoop
   , mentionsVar
   )
+import Phpurs.PhpPass.StringCursor.AsciiIndex (tryHoistAsciiIndex)
 import Phpurs.PhpPass.StringCursor.Rewrite (rewriteCursorStmts, suffixLabels)
 import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.Printer.Names (safeFuncName, safeName)
@@ -95,7 +96,9 @@ optimizeBody modKeyPrefix localUnaryFns args body = case A.uncons body of
             (\a -> if a.type_ == "&" then Nothing else Just a.name)
             args
         in
-          tryCursorOnParams modKeyPrefix localUnaryFns label paramNames body tail
+          case tryCursorOnParams modKeyPrefix localUnaryFns label paramNames body tail of
+            Just rewritten -> rewritten
+            Nothing -> tryHoistAsciiIndex paramNames body
   _ -> body
 
 tryCursorOnParams
@@ -105,13 +108,13 @@ tryCursorOnParams
   -> Array String
   -> Array PhpExpr
   -> Array PhpExpr
-  -> Array PhpExpr
+  -> Maybe (Array PhpExpr)
 tryCursorOnParams modKeyPrefix localUnaryFns label paramNames origBody tail =
   case A.uncons paramNames of
-    Nothing -> origBody
+    Nothing -> Nothing
     Just { head: p, tail: restParams } ->
       case tryCursorParam modKeyPrefix localUnaryFns label p origBody tail of
-        Just rewritten -> rewritten
+        Just rewritten -> Just rewritten
         Nothing -> tryCursorOnParams modKeyPrefix localUnaryFns label restParams origBody tail
 
 tryCursorParam

@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (196 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (198 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -11,9 +11,9 @@ Generated from module headers by `npm run docs:source-map` (196 modules across 1
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 5 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 41 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 42 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 46 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 47 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -103,6 +103,7 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.GenericDeforest.Show`](../../src/Phpurs/TastPass/GenericDeforest/Show.purs) | Deforest `Data.Show.Generic.genericShow` into direct constructor dispatch and string formatting without intermediate representation allocations. |
 | [`Phpurs.TastPass.GenericDeforest.Support`](../../src/Phpurs/TastPass/GenericDeforest/Support.purs) | Shared types, syntax helpers and dictionary hoisting for generic deforestation. |
 | [`Phpurs.TastPass.LetRecLift`](../../src/Phpurs/TastPass/LetRecLift.purs) | General `LetRec` unwrapping, top-level eta-expansion, single-property hoisting, and top-down singleton + mutual local lambda-lifting on `NeutralExpr`. |
+| [`Phpurs.TastPass.LetRecLift.DictLift`](../../src/Phpurs/TastPass/LetRecLift/DictLift.purs) | Top-level dictionary record method lifting on `NeutralExpr`. |
 | [`Phpurs.TastPass.LetRecLift.EtaExpand`](../../src/Phpurs/TastPass/LetRecLift/EtaExpand.purs) | Top-level `LetRec` unwrapping and eta-expansion across cheap pure bindings, pure `Abs`-only `LetRec` workers, and pure-condition branches. |
 | [`Phpurs.TastPass.LetRecLift.MutualLift`](../../src/Phpurs/TastPass/LetRecLift/MutualLift.purs) | Lambda-lifting for mutually recursive local `LetRec` binding groups of 2..6 saturated workers. |
 | [`Phpurs.TastPass.LetRecLift.PropHoist`](../../src/Phpurs/TastPass/LetRecLift/PropHoist.purs) | Hoist free variables accessed solely through a single constant record property out of a recursive worker before lifting or TCO lowering. |
@@ -232,6 +233,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.ReturnUnbox.UnboxBody`](../../src/Phpurs/PhpPass/ReturnUnbox/UnboxBody.purs) | Unboxed worker clone construction: rewrites product return paths into field-0 return + `&` out-parameter writes, strips now-dead CAF inits, and rewrites internal non-escaping call sites. |
 | [`Phpurs.PhpPass.StringCursor`](../../src/Phpurs/PhpPass/StringCursor.purs) | General PHP-AST string-slice cursor optimization for TCO loops consuming a `String` parameter exclusively via `Data.String.CodeUnits.{uncons, drop, countPrefix, length}`. |
 | [`Phpurs.PhpPass.StringCursor.Analyze`](../../src/Phpurs/PhpPass/StringCursor/Analyze.purs) | Loop-shape matching, staging analysis, and safety validation for `Phpurs.PhpPass.StringCursor`. |
+| [`Phpurs.PhpPass.StringCursor.AsciiIndex`](../../src/Phpurs/PhpPass/StringCursor/AsciiIndex.purs) | General ASCII fast-path hoisting for TCO loops indexing an invariant `String` parameter via `Data.String.CodeUnits.charAt` / `slice`. |
 | [`Phpurs.PhpPass.StringCursor.Rewrite`](../../src/Phpurs/PhpPass/StringCursor/Rewrite.purs) | Statement and expression rewriting for the ASCII fast-path loop emitted by `Phpurs.PhpPass.StringCursor`. |
 | [`Phpurs.PhpPass.TailInline`](../../src/Phpurs/PhpPass/TailInline.purs) | A single, bounded pass over native functions. |
 | [`Phpurs.PhpPass.TailInline.Proof`](../../src/Phpurs/PhpPass/TailInline/Proof.purs) | Pure predicates and name scans used by tail inlining. |

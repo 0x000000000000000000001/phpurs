@@ -200,10 +200,20 @@ rewrapThunkBody inlineMap decl rt =
           { expression = PhpNativeFunction name args ret
               [ PhpReturn (PhpFunction caps [] "" body) ]
           }
+      PhpNativeFunction name args ret [ PhpLabel l, PhpReturn (PhpFunction caps [] "" _) ] ->
+        decl
+          { expression = PhpNativeFunction name args ret
+              [ PhpLabel l, PhpReturn (PhpFunction caps [] "" body) ]
+          }
       PhpPrivateFunction name args ret [ PhpReturn (PhpFunction caps [] "" _) ] ->
         decl
           { expression = PhpPrivateFunction name args ret
               [ PhpReturn (PhpFunction caps [] "" body) ]
+          }
+      PhpPrivateFunction name args ret [ PhpLabel l, PhpReturn (PhpFunction caps [] "" _) ] ->
+        decl
+          { expression = PhpPrivateFunction name args ret
+              [ PhpLabel l, PhpReturn (PhpFunction caps [] "" body) ]
           }
       _ -> decl
 

@@ -124,17 +124,19 @@ translateOp2
   -> TranslationResult
 translateOp2 translate ctx nextId op2 e1 e2 =
   let
-    res1 = translateValue translate ctx nextId e1
-    -- `&&` and `||` short-circuit: preserve tail position on the RHS so
-    -- boolean-guarded self-recursion (`cond && go next`, `a || go b`)
-    -- compiles into a TCO loop without growing the PHP call stack.
+    -- `&&` and `||` short-circuit: preserve tail position on the rightmost
+    -- operand and flatten right-nested chains (`a && (b && tail)`) into one
+    -- left guard so boolean-guarded self-recursion compiles into a flat loop.
     rhsTail = isLogicalShortCircuit op2
       && ctx.isTail
       && not ctx.inEffectBlock
       && not (Array.null ctx.loops)
+    Tuple leftExpr rightExpr =
+      if rhsTail then flattenRightLogical op2 e1 e2 else Tuple e1 e2
+    res1 = translateValue translate ctx nextId leftExpr
     res2 =
-      if rhsTail then translate ctx res1.nextId e2
-      else translateValue translate ctx res1.nextId e2
+      if rhsTail then translate ctx res1.nextId rightExpr
+      else translateValue translate ctx res1.nextId rightExpr
     lazyRight = isLogicalShortCircuit op2 && not (Array.null res2.stmts)
   in
     if lazyRight then
@@ -162,6 +164,14 @@ translateOp2 translate ctx nextId op2 e1 e2 =
       , expr: translateOperator2 op2 res1.expr res2.expr
       , nextId: res2.nextId
       }
+
+flattenRightLogical :: BackendOperator2 -> TcoExpr -> TcoExpr -> Tuple TcoExpr TcoExpr
+flattenRightLogical op2 acc rhs@(TcoExpr ann syntax) = case syntax of
+  Syn.Typed _ inner -> flattenRightLogical op2 acc inner
+  Syn.TypeApp inner _ -> flattenRightLogical op2 acc inner
+  PrimOp (Op2 op2' l r) | op2' == op2 ->
+    flattenRightLogical op2 (TcoExpr ann (PrimOp (Op2 op2 acc l))) r
+  _ -> Tuple acc rhs
 
 unboxedMaybeTagCond :: Boolean -> UnboxedMaybe -> PhpExpr
 unboxedMaybeTagCond isJust = case _ of

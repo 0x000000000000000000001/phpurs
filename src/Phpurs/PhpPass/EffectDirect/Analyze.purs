@@ -77,8 +77,8 @@ checkThunk
   -> Maybe EffectTarget
 checkThunk isPrivate declId localName nsPath funcName args body =
   if A.any (\a -> a.type_ == "&") args then Nothing
-  else case body of
-    [ PhpReturn (PhpFunction captures [] "" innerBody) ] ->
+  else case extractThunkBody body of
+    Just { captures, innerBody } ->
       let
         paramSet = Set.fromFoldable (map _.name args)
         validCapture c = not (String.contains (Pattern "&") c) && Set.member c paramSet
@@ -97,7 +97,13 @@ checkThunk isPrivate declId localName nsPath funcName args body =
             , isPrivate
             }
         else Nothing
-    _ -> Nothing
+    Nothing -> Nothing
+
+extractThunkBody :: Array PhpExpr -> Maybe { captures :: Array String, innerBody :: Array PhpExpr }
+extractThunkBody = case _ of
+  [ PhpReturn (PhpFunction captures [] "" innerBody) ] -> Just { captures, innerBody }
+  [ PhpLabel _, PhpReturn (PhpFunction captures [] "" innerBody) ] -> Just { captures, innerBody }
+  _ -> Nothing
 
 -- | Identify compact, straight-line, non-recursive `__phpurs_eff` bodies
 -- | eligible for statement-level inlining at direct call sites.

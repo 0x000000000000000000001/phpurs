@@ -27,6 +27,7 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
+import Phpurs.TastPass.LetRecLift.DictLift (liftDictMethods)
 import Phpurs.TastPass.LetRecLift.EtaExpand
   ( floatBranchEffectDefer
   , tryEtaExpandTopLetRec
@@ -42,9 +43,10 @@ import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
 optimize :: BackendModule -> Result
-optimize mod =
+optimize inputMod =
   let
-    prefix = freshPrefixFor "__phpurs_lift_" mod
+    prefix = freshPrefixFor "__phpurs_lift_" inputMod
+    mod = liftDictMethods prefix inputMod
     initState =
       { modName: mod.name
       , prefix

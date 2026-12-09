@@ -117,3 +117,49 @@ if (\\Data\\String\\CodeUnits\\phpurs_cu_length($u2) !== 5 || \\Data\\String\\Co
     codeUnitsStub,
   );
 });
+
+test('StringCursor.AsciiIndex: hoists ASCII check for charAt-indexed TCO loops with UTF-8 fallback', () => {
+  const skipSpaces = new Tuple(
+    'skipSpaces',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('c'),
+        2,
+        app(v('charAt', 'Data.String.CodeUnits'), [loc(1), loc(0)]),
+        new S.Branch(
+          [
+            new S.Pair(
+              isTag('Just', 'Data.Maybe', loc(2, 'c')),
+              new S.Branch(
+                [
+                  new S.Pair(
+                    eqChar(justVal0(loc(2, 'c')), litStr(' ')),
+                    app(v('skipSpaces'), [loc(0), add(loc(1), lit(1))]),
+                  ),
+                ],
+                loc(1),
+              ),
+            ),
+          ],
+          loc(1),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([{ recursive: true, bindings: [skipSpaces] }]);
+  const sec = php.slice(php.indexOf('// Demo_skipSpaces'));
+  assert.match(sec, /\$__cu_asc_/, 'AsciiIndex hoists ASCII prefix check before loop label');
+  assert.match(sec, /\$__cu_len_/, 'AsciiIndex hoists strlen before loop label');
+
+  runPhpWithStubs(
+    php,
+    `
+if (\\Demo\\majDemo_skipmajSpaces('   abc', 0) !== 3) throw new \\Exception('ascii skipSpaces');
+if (\\Demo\\majDemo_skipmajSpaces('   ', 0) !== 3) throw new \\Exception('ascii all spaces');
+if (\\Demo\\majDemo_skipmajSpaces("  \\xC3\\xA9 ", 0) !== 2) throw new \\Exception('utf8 fallback skipSpaces');
+`,
+    codeUnitsStub,
+  );
+});

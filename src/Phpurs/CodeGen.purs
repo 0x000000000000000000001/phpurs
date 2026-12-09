@@ -330,8 +330,7 @@ runPhpPasses meta phpFile =
       meta.privateClasses
     owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
     directEff = EffectDirect.optimize owned
+    tcoRec = TcoRecordOpt.optimize directEff
   in
     ReturnUnbox.optimize
-      ( OrdSpec.optimize
-          (StringCursor.optimize (TcoRecordOpt.optimize (HoistCafs.optimize directEff)))
-      )
+      (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))

@@ -12,10 +12,13 @@ import {
   app,
   uapp,
   abs,
+  rec,
+  prop,
   add,
   subInt,
   lt,
   lte,
+  eqInt,
   render,
   runPhp,
 } from '../fixtures/tast-builders.mjs';
@@ -196,6 +199,53 @@ if (\\Demo\\majDemo_widemajLift(1, 2, 3, 4, 5) !== 44) throw new \\Exception('wi
 // effSkipLoop(5, 0): 5->+5, 4->+4, 3->+3, 2->+10, 1->+10 = 32
 $eff = \\Demo\\majDemo_effmajSkipmajLoop(5, 0);
 if ($eff() !== 32) throw new \\Exception('effSkipLoop');
+`,
+  );
+});
+
+test('LetRecLift.DictLift: lifts recursive dictionary record methods to direct functions', () => {
+  const recDict = new Tuple(
+    'recDict',
+    rec([
+      [
+        'step',
+        abs(
+          [0, 1],
+          new S.Branch(
+            [new S.Pair(lte(loc(0), lit(0)), loc(1))],
+            app(prop(v('recDict'), 'step'), [subInt(loc(0), lit(1)), add(loc(1), loc(0))]),
+          ),
+        ),
+      ],
+    ]),
+  );
+
+  const useDict = new Tuple('useDict', abs([0], app(prop(v('recDict'), 'step'), [loc(0), lit(0)])));
+
+  const php = render([
+    { recursive: true, bindings: [recDict] },
+    { recursive: false, bindings: [useDict] },
+  ]);
+
+  assert.match(php, /___phpurs_lift_\d+_dict_recmajDict_step__phpurs_exact/, 'dict method lifted');
+  assert.match(
+    php,
+    /tco_loop_Demo___phpurs_lift_\d+_dict_recDict_step/,
+    'lifted recursive method gets TCO',
+  );
+  const useSec = php.slice(php.indexOf('// Demo_useDict'));
+  assert.doesNotMatch(
+    useSec,
+    /->\{'step'\}/,
+    'intra-module caller uses direct function, not dict prop',
+  );
+
+  runPhp(
+    php,
+    `
+if (\\Demo\\majDemo_usemajDict(10) !== 55) throw new \\Exception('useDict');
+// External callers still access the dictionary property seamlessly.
+if (($GLOBALS['Demo_recDict']->step)(6, 0) !== 21) throw new \\Exception('external dict');
 `,
   );
 });

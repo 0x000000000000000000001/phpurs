@@ -87,10 +87,12 @@ export const parseArgs = (argv, rootDir) => {
 };
 
 export const loadBaseline = (altbakDir) => {
-  const baselinePath = path.join(
+  const wave14Path = path.join(
     altbakDir,
-    'docs/benchmark-results/2026-12-09-phpurs-v1-full146.json',
+    'docs/benchmark-results/2026-12-09-phpurs-wave14-full146.json',
   );
+  const v1Path = path.join(altbakDir, 'docs/benchmark-results/2026-12-09-phpurs-v1-full146.json');
+  const baselinePath = fs.existsSync(wave14Path) ? wave14Path : v1Path;
   const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
   const pure = data.core_library['php-pure'];
   const coreMap = new Map(pure.labels.map((l, i) => [l, pure.times_us[i]]));
@@ -221,6 +223,16 @@ export const checkCodegenSentinels = (outDir) => {
     name: 'Thunk fusion lowers Test.LazyEvaluation loop',
     ok: lazyLoops,
     detail: lazyLoops ? 'tco_loop_ present' : 'missing tco_loop_',
+  });
+
+  const stRef = readMod('Test.STRefWrite10000');
+  const stRefOk = /tco_eff_loop_/.test(stRef) && !/Control_Monad_Rec_Class_Loop/.test(stRef);
+  checks.push({
+    name: 'EffectLoops deforests PBO-inlined tailRecM in Test.STRefWrite10000',
+    ok: stRefOk,
+    detail: stRefOk
+      ? 'tco_eff_loop_ with zero Loop allocations'
+      : 'Loop allocation fallback detected',
   });
 
   // Syntax-check entrypoint + sentinel modules with `php -l`.

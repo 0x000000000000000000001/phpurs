@@ -92,7 +92,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Runtime
 
-**Faster than `purs` JS. 1.7× faster than hand-written imperative PHP.**
+**Faster than `purs` JS (`0.92x /JS`). Faster than hand-written imperative PHP (`1.11×`) and `7.3×` faster than hand-written FP PHP across all 146 benchmarks.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg">
@@ -112,7 +112,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
   <img alt="Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg">
 </picture>
 
-<sub>Source table: [N benchmarks](https://github.com/0x000000000000000000001/altbak.pub#php)<br>Related table: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/altbak.pub#extended-results)</sub>
+<sub>Source table: [146 benchmarks](https://github.com/0x000000000000000000001/altbak.pub#php)<br>Related table: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/altbak.pub#extended-results)</sub>
 
 ### Compilation
 
@@ -130,13 +130,13 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
   <img alt="Cold end-to-end compilation ratio vs JS host: phpurs Go native (--dev and release) vs JS host (lower is better)" src="docs/assets/bench-compile-ratio-js-light.svg">
 </picture>
 
-<sub>Source table: [N projects cold (vs JS host)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
+<sub>Source table: [21 projects cold (vs JS host)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
 
 ## Why phpurs?
 
 PHP powers a huge share of web backends and existing production infrastructure, and teams running on PHP shouldn't have to give up PureScript's type system or pay a runtime penalty. `phpurs` brings PureScript to fast, readable PHP 8.4+ without giving up iteration speed:
 
-- **Fast on PHP 8.5 JIT**: faster than `purs` JS and `1.7×` faster than hand-written imperative PHP.
+- **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.92x /JS`) and faster than hand-written PHP across all 146 benchmarks.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` runs cooperatively on `Revolt\EventLoop` and integrates directly with Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`).
 - **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and automatic Composer dependency merging.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.

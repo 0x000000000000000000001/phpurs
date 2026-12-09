@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generate dark and light SVG bar charts for phpurs README.md.
-// All numbers come from the official altbak.pub benchmark baselines (106/106 Stable tests).
+// All numbers come from the official altbak.pub benchmark baselines (146/146 Stable tests).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,12 +58,12 @@ const CHARTS = [
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
     rows: [
-      { label: 'C -O3', value: 23.33, color: 'green', bold: false },
-      { label: 'JS FFI', value: 62.86, color: 'lime', bold: false },
-      { label: 'backend-es', value: 166.18, color: 'lime', bold: false },
-      { label: 'phpurs', value: 191.18, color: 'yellow', bold: true },
-      { label: 'purs JS', value: 250.63, color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 324.45, color: 'red', bold: false },
+      { label: 'C -O3', value: 24.69, color: 'green', bold: false },
+      { label: 'JS FFI (106/146)', value: 62.86, color: 'lime', bold: false },
+      { label: 'backend-es (106/146)', value: 166.18, color: 'lime', bold: false },
+      { label: 'phpurs', value: 293.92, color: 'yellow', bold: true },
+      { label: 'purs JS', value: 320.8, color: 'orange', bold: false },
+      { label: 'PHP FFI (imp.)', value: 325.31, color: 'red', bold: false },
     ],
   },
   {
@@ -78,11 +78,11 @@ const CHARTS = [
     ticks: [0, 2, 4, 6, 8, 10, 12, 14, 16],
     rows: [
       { label: 'C -O3', value: 1.0, display: '1.00x', color: 'green', bold: false },
-      { label: 'JS FFI', value: 2.69, display: '2.69x', color: 'lime', bold: false },
-      { label: 'backend-es', value: 7.12, display: '7.12x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 8.19, display: '8.19x', color: 'yellow', bold: true },
-      { label: 'purs JS', value: 10.74, display: '10.74x', color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 13.91, display: '13.91x', color: 'red', bold: false },
+      { label: 'JS FFI (106/146)', value: 2.69, display: '2.69x', color: 'lime', bold: false },
+      { label: 'backend-es (106/146)', value: 7.12, display: '7.12x', color: 'lime', bold: false },
+      { label: 'phpurs', value: 11.91, display: '11.91x', color: 'yellow', bold: true },
+      { label: 'purs JS', value: 12.99, display: '12.99x', color: 'orange', bold: false },
+      { label: 'PHP FFI (imp.)', value: 13.18, display: '13.18x', color: 'red', bold: false },
     ],
   },
   {
@@ -93,15 +93,15 @@ const CHARTS = [
     title: 'Ratio /JS',
     refValue: 1,
     refLabel: '1× JS',
-    maxVal: 1.5,
-    ticks: [0, 0.3, 0.6, 0.9, 1.2, 1.5],
+    maxVal: 1.2,
+    ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'C -O3', value: 0.093, display: '0.093x', color: 'green', bold: false },
-      { label: 'JS FFI', value: 0.25, display: '0.25x', color: 'lime', bold: false },
-      { label: 'backend-es', value: 0.66, display: '0.66x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 0.76, display: '0.76x', color: 'yellow', bold: true },
+      { label: 'C -O3', value: 0.077, display: '0.077x', color: 'green', bold: false },
+      { label: 'JS FFI (106/146)', value: 0.25, display: '0.25x', color: 'lime', bold: false },
+      { label: 'backend-es (106/146)', value: 0.66, display: '0.66x', color: 'lime', bold: false },
+      { label: 'phpurs', value: 0.92, display: '0.92x', color: 'yellow', bold: true },
       { label: 'purs JS', value: 1.0, display: '1.00x', color: 'orange', bold: false },
-      { label: 'PHP FFI (imp.)', value: 1.29, display: '1.29x', color: 'red', bold: false },
+      { label: 'PHP FFI (imp.)', value: 1.01, display: '1.01x', color: 'red', bold: false },
     ],
   },
   {

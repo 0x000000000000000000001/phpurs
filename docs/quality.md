@@ -16,12 +16,12 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.3.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
 | Version sync | `node tools/docs/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
-| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports (105 modules, 0 errors, 0 warnings) |
-| Source map | `npm run check:source-map` | All 105 compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
+| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports (198 modules, 0 errors, 0 warnings) |
+| Source map | `npm run check:source-map` | All 198 compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
 | Documentation | `npm run check:docs` | All Markdown links, heading anchors, and language consistency |
 | Shell scripts | `npm run check:shell` | `bash -n` and `shellcheck -x` across `install.sh`, `bin/*`, `tools/*/*.sh` |
 | Golden corpus | `npm run test:golden` | 13 byte-for-byte PHP snapshots across 12 cases (ADT, TCO, records, arrays, branches, nullable, FFI, runtime, entrypoints, bundle) |
-| Codegen & FFI tests | `npm run test:codegen` | 195 tests executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
+| Codegen & FFI tests | `npm run test:codegen` | 214 tests executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
 | JS == Native parity | `node tools/check/check-output-identity.mjs hosts` | Byte-for-byte identical PHP & JSON output between `bin/phpurs.js` and `bin/phpurs-native` across `hello-world`, `hello-ffi`, and `task-list-api` (Release, `--dev`, `--bundle`) |
 | HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
 | Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
@@ -30,22 +30,25 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | Nix reproducibility | `nix flake check` / `nix build` | Blocking flake check, package build, and devShell on Linux CI |
 | Multi-OS release smoke | `npm run test:smoke` | Native binaries on `linux-amd64`, `linux-arm64`, `darwin-arm64` + `install.sh --from-file` + SHA-256 + GitHub build provenance attestations |
 
-## Runtime benchmark baseline (`altbak.pub`, 146/146 validated)
+## Runtime benchmark baseline (`altbak.pub`, 146/146 Stable)
 
-Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process clean idle medians, archived in `altbak.pub` ([`2026-12-09-phpurs-v1-full146.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-full146.json)):
+Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-09-phpurs-wave14-full146.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
 
-| Suite | Coverage | Total runtime | Ratio vs `purs` JS | Ratio vs hand-written PHP | Ratio vs C (`-O3`) |
-| --- | --- | --- | --- | --- | --- |
-| **Stable** (core + library + diagnostics) | **106 / 106** | **191.18 ms** | **0.76×** (`G/JS = 0.93×`, `1.31×` faster than V8) | **0.59×** (`1.70×` faster than `324.45 ms`) | **8.19×** (`G/C = 68.13×`) |
-| **WIP** (40 newly added macro benchmarks) | **40 / 40** | **226.67 ms** | **3.23×** (`G/JS = 3.67×`) | - | **167.10×** (`G/C = 244.30×`) |
-| **Full suite** | **146 / 146** | **417.85 ms** | **1.30×** (`G/JS = 1.35×`) | - | **16.93×** (`G/C = 96.67×`) |
+| Group | Coverage | `phpurs` | `PHP FFI (FP)` | `PHP FFI (imp.)` | `phpurs` vs `purs` JS | `phpurs` vs C (`-O3`) |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Core + Library + Diagnostics | 106 / 106 | 188.43 ms | 1999.98 ms | 306.92 ms | 0.75× | 8.08× |
+| Macro suite (40 benchmarks) | 40 / 40 | 105.49 ms | 139.74 ms | 18.39 ms | 1.50× | 77.77× |
+| **Full suite (all Stable)** | **146 / 146** | **293.92 ms** | **2139.73 ms** | **325.31 ms** | **0.92×** (`G/JS = 1.11×`) | **11.91×** (`G/C = 79.60×`) |
 
-Every single one of the **146 / 146** benchmarks validates its exact oracle.
+Every single one of the **146 / 146** benchmarks validates its exact oracle and is promoted to `Stable`.
+Across the full 146-benchmark suite, `phpurs` is `1.09×` faster than `purs` JS (`293.92 ms` vs `320.80 ms`), `1.11×` faster than hand-written imperative PHP (`325.31 ms`), and `7.28×` faster than hand-written functional PHP (`2139.73 ms`).
 All optimizations are general, semantics-preserving compiler passes or library
-improvements (unboxed loops, `tailRec`/`tailRecM` lowering, array/list pipeline
-deforestation, record scalarization, zero-cost ADT tags, fast ASCII string
-paths, monomorphic unboxed FFI calls, zero-overhead dual-ABI FFI closure
-preservation) covered by generalized regression tests.
+improvements (unboxed loops, `tailRec`/`tailRecM` lowering including PBO-inlined
+step bodies, `EffectDirect` companion calls and leaf inlining, `TcoRecordOpt`
+record scalarization, array/list pipeline deforestation, dictionary method
+lifting, chained CAF hoisting, zero-cost ADT tags, fast ASCII string paths,
+monomorphic unboxed FFI calls, zero-overhead dual-ABI FFI closure preservation)
+covered by generalized regression tests.
 
 ## Cold compilation baseline (`altbak.pub`, 21 projects)
 

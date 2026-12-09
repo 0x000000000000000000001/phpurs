@@ -342,7 +342,7 @@ jobs:
       - name: Install Node dependencies and fetch pinned core phpurs-* libraries
         run: |
           chmod +x bin/phpurs-native
-          npm ci
+          npm ci --ignore-scripts
           node tools/fetch-phpurs-libs.mjs --only core --dest ..
 
       - name: Run passing fixtures shard ${{ matrix.shard }}/4 (Release modular + bundle + JIT)
@@ -395,7 +395,7 @@ jobs:
       - name: Install Node dependencies and fetch pinned phpurs-* libraries
         run: |
           chmod +x bin/phpurs-native
-          npm ci
+          npm ci --ignore-scripts
           node tools/fetch-phpurs-libs.mjs --dest ..
 
       - name: Run sibling phpurs-* library test suites (modular + bundle + JIT)
@@ -445,7 +445,7 @@ jobs:
       - name: Fetch pinned altbak.pub and phpurs-* libraries
         run: |
           chmod +x bin/phpurs-native
-          npm ci
+          npm ci --ignore-scripts
           altbak_url="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.url")"
           altbak_rev="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.rev")"
           mkdir -p ../../altbak.pub

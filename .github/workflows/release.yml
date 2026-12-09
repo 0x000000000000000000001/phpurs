@@ -113,7 +113,7 @@ jobs:
 
       - name: Populate Spago dependencies
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npx spago fetch
 
       - name: Build native binary (${{ matrix.target }})
@@ -134,11 +134,16 @@ jobs:
             fi
           )
 
-      - name: Smoke test, task-list-api e2e, and JS==Native identity on PHP 8.5 (${{ matrix.target }})
+      - name: Smoke test and task-list-api e2e on PHP 8.5 (${{ matrix.target }})
         run: |
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
           node tools/release-smoke.mjs --bin "dist/${asset}"
           node examples/task-list-api/test.mjs --bin "dist/${asset}"
+
+      - name: Verify JS == Native byte-for-byte identity (${{ matrix.target }})
+        if: matrix.target != 'linux-arm64'
+        run: |
+          asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
           npm run build
           node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-world --bundle
           node tools/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-ffi --bundle

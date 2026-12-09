@@ -117,7 +117,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/purs-shim"
           printf '#!/bin/sh\necho 0.15.16\n' > "$RUNNER_TEMP/purs-shim/purs"
           chmod +x "$RUNNER_TEMP/purs-shim/purs"
-          PATH="$RUNNER_TEMP/purs-shim:$PATH" npx spago fetch
+          PATH="$RUNNER_TEMP/purs-shim:$PATH" ./node_modules/.bin/spago fetch
 
       - name: Build native binary (${{ matrix.target }})
         env:

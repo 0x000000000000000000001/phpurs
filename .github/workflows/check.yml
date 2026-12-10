@@ -68,7 +68,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-strings
-          ref: 8e8ab4724dd77eb29586d9ee7965e6b43850ea0e
+          ref: 1a5ce9ad80e11e2f756a8bbc3408a8b6f503918b
           path: phpurs/phpurs-strings
 
       - name: Checkout phpurs-integers

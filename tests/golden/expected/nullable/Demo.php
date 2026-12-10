@@ -20,14 +20,10 @@ $GLOBALS['Demo_Empty'] = \Demo\Demo_Empty::$instance;
 
 // Demo_make
 function majDemo_make__phpurs_exact(int $x0_0) {
-  $__t0 = null;
   if (($x0_0 > -1)) {
-$__t0 = new \Demo\Demo_Box($x0_0);
-goto end_branch_0;;
+return new \Demo\Demo_Box($x0_0);
 };
-  $__t0 = \Demo\Demo_Empty::$instance;
-  end_branch_0:;
-  return $__t0;
+  return \Demo\Demo_Empty::$instance;
 }
 function majDemo_make(int $x0_0) {
   $__num = \func_num_args();
@@ -41,22 +37,13 @@ $GLOBALS['Demo_make'] = majDemo_make__phpurs_exact(...);
 
 // Demo_read
 function majDemo_read__phpurs_exact($x0_0): int {
-  $__t1 = null;
   if ($x0_0 instanceof \Demo\Demo_Empty) {
-$__t1 = -1;
-goto end_branch_1;;
+return -1;
 };
-  $__t0 = null;
   if ($x0_0 instanceof \Demo\Demo_Box) {
-$__t0 = ($x0_0)->{'value0'};
-goto end_branch_0;;
+return ($x0_0)->{'value0'};
 };
   throw new \Exception("unreachable at " . __FILE__ . ":" . __LINE__);
-  $__t0 = null;
-  end_branch_0:;
-  $__t1 = $__t0;
-  end_branch_1:;
-  return $__t1;
 }
 function majDemo_read($x0_0): int|\Closure {
   $__num = \func_num_args();

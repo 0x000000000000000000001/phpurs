@@ -71,7 +71,6 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
     nStr = show (length args)
     noOverApp = not compactRoot
       && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
-      && not (containsClosure stmts)
     bodyTail =
       if noOverApp then Curry.printDirectStatements render stmts
       else

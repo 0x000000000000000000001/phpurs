@@ -3,6 +3,7 @@ module Phpurs.CodeGen.Types
   ( FunctionType
   , exprTypeToPhpType
   , extractFuncType
+  , getExprRetType
   , getRetType
   , getRetTypeWith
   , isKnownDataAdt
@@ -62,6 +63,17 @@ getRetTypeWith knownDataAdts arity = case _ of
       "" | isProvenNonCallableType knownDataAdts fRet -> nonCallableMarker
       ty -> ty
   Nothing -> ""
+
+-- | Return-type annotation derived directly from a body expression's `Typed`
+-- | wrapper when an enclosing `Abs` lacks an explicit `Func` type.
+getExprRetType :: Set String -> TcoExpr -> String
+getExprRetType knownDataAdts (TcoExpr _ syntax) = case syntax of
+  Syn.Typed ty inner -> case exprTypeToPhpType ty of
+    "" ->
+      if isProvenNonCallableType knownDataAdts ty then nonCallableMarker
+      else getExprRetType knownDataAdts inner
+    phpTy -> phpTy
+  _ -> ""
 
 isProvenNonCallableType :: Set String -> ExprType -> Boolean
 isProvenNonCallableType knownDataAdts = case _ of

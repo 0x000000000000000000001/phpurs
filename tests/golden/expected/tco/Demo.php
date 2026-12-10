@@ -16,17 +16,11 @@ $GLOBALS['Prim_undefined'] = function() { throw new \Exception("undefined"); };
 // Demo_loop
 function majDemo_loop__phpurs_exact(int $x0_0): int {
   tco_loop_Demo_loop:;
-  $__t0 = null;
   if (($x0_0 > 0)) {
-$__tco_1 = ($x0_0 - 1);
-$x0_0 = $__tco_1;
+$x0_0 = ($x0_0 - 1);
 goto tco_loop_Demo_loop;;
-$__t0 = null;
-goto end_branch_0;;
 };
-  $__t0 = 0;
-  end_branch_0:;
-  return $__t0;
+  return 0;
 }
 function majDemo_loop(int $x0_0): int|\Closure {
   $__num = \func_num_args();

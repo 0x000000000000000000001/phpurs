@@ -177,8 +177,7 @@ genExactWrapper name args retType stmts =
     n = length args
     nStr = show n
     callArgs = joinWith ", " (map (\a -> "$" <> safeName a.name) args)
-    noOverApp = (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
-      && not (containsClosure stmts)
+    noOverApp = isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts
     fastPartial = genExactFastPartial name args callArgs noOverApp
     callAndRet =
       if noOverApp then

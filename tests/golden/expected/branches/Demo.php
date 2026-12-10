@@ -29,14 +29,10 @@ $GLOBALS['Demo_classify'] = majDemo_classify__phpurs_exact(...);
 
 // Demo_sign
 function majDemo_sign__phpurs_exact(int $x0_0): int {
-  $__t0 = null;
   if (($x0_0 > 0)) {
-$__t0 = 1;
-goto end_branch_0;;
+return 1;
 };
-  $__t0 = -1;
-  end_branch_0:;
-  return $__t0;
+  return -1;
 }
 function majDemo_sign(int $x0_0): int|\Closure {
   $__num = \func_num_args();

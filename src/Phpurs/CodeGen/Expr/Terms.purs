@@ -41,7 +41,7 @@ import Phpurs.CodeGen.Loops.ArrayLoops (translateArrayLoopCall)
 import Phpurs.CodeGen.Loops.EffectLoops (translateEffectLoopCall)
 import Phpurs.CodeGen.Loops.PureLoops (translatePureRecCall)
 import Phpurs.CodeGen.Tco (findTailTarget, translateTailJump)
-import Phpurs.CodeGen.Types (extractFuncType, getRetTypeWith, zipArgsWithTypes)
+import Phpurs.CodeGen.Types (extractFuncType, getExprRetType, getRetTypeWith, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn
@@ -279,7 +279,10 @@ buildClosure translate ctx nextId tcoExpr argsArray body isEffect =
       body
     types = extractFuncType tcoExpr
     argsWithTypes = zipArgsWithTypes argsArray types
-    retType = getRetTypeWith ctx.knownDataAdts (Array.length argsArray) types
+    rawRetType = getRetTypeWith ctx.knownDataAdts (Array.length argsArray) types
+    retType =
+      if rawRetType == "" && not isEffect then getExprRetType ctx.knownDataAdts body
+      else rawRetType
     -- Saturating an EffectFn executes its body once. Explicit effect nodes
     -- have already been lowered to statements and a result; that result may
     -- itself be an action or canceler and must not be executed here.

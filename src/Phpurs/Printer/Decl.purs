@@ -112,7 +112,6 @@ printNativeFunction ctx identifier name args retType stmts =
     directUnaryExact = isExact
       && Array.length args == 1
       && (isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts)
-      && not (containsClosure stmts)
     globalTarget =
       if directUnaryExact then safeFuncName name <> exactSuffix
       else safeFuncName name

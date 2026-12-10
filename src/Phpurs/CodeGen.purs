@@ -38,6 +38,8 @@ import Phpurs.CodeGen.Declarations (translateBindingGroupWith, translateConstruc
 import Phpurs.CodeGen.Expr (translateExpr) as Expr
 import Phpurs.CodeGen.Pipeline as Pipeline
 import Phpurs.CodeGen.Types (extractFuncType)
+import Phpurs.PhpPass.BranchClean as BranchClean
+import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap, buildClosedAdtMap)
 import Phpurs.PhpPass.CopyCleanup as CopyCleanup
 import Phpurs.PhpPass.EffectDirect as EffectDirect
 import Phpurs.TastPass.EnumRegions as EnumRegions
@@ -164,6 +166,7 @@ type PhpPassMeta =
   , privateClasses :: Set String
   , nullableClasses :: Map String Boolean
   , arrayParams :: Map String (Set Int)
+  , closedAdts :: ClosedAdtMap
   }
 
 translateWithStats
@@ -206,6 +209,7 @@ translateWithStats callbacks traversals imports input =
       , privateClasses
       , nullableClasses
       , arrayParams: collectArrayParams modPrefix privateNames tast.arrayLayouts tcoBindings
+      , closedAdts: buildClosedAdtMap rawModName modPrefix tast.mod.dataDecls
       }
     hoisted = runPhpPasses meta phpFile
     finalDecls = hoisted.decls <> tast.arrayWorkers
@@ -334,6 +338,7 @@ runPhpPasses meta phpFile =
     owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
     directEff = EffectDirect.optimize (StArrayHoist.foldFile owned)
     tcoRec = TcoRecordOpt.optimize directEff
+    unboxed = ReturnUnbox.optimize
+      (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
   in
-    StArrayHoist.optimize
-      (ReturnUnbox.optimize (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec))))
+    StArrayHoist.optimize (BranchClean.optimize meta.closedAdts unboxed)

@@ -18,14 +18,10 @@ Demo_Blue::$instance = new Demo_Blue();
 
 // Demo_choose
 function majDemo_choose__phpurs_exact(int $x0_0) {
-  $__t0 = null;
   if (($x0_0 > 0)) {
-$__t0 = \Demo\Demo_Red::$instance;
-goto end_branch_0;;
+return \Demo\Demo_Red::$instance;
 };
-  $__t0 = \Demo\Demo_Blue::$instance;
-  end_branch_0:;
-  return $__t0;
+  return \Demo\Demo_Blue::$instance;
 }
 function majDemo_choose(int $x0_0) {
   $__num = \func_num_args();
@@ -39,14 +35,10 @@ $GLOBALS['Demo_choose'] = majDemo_choose__phpurs_exact(...);
 
 // Demo_read
 function majDemo_read__phpurs_exact($x0_0): int {
-  $__t0 = null;
   if ($x0_0 instanceof \Demo\Demo_Red) {
-$__t0 = 1;
-goto end_branch_0;;
+return 1;
 };
-  $__t0 = 2;
-  end_branch_0:;
-  return $__t0;
+  return 2;
 }
 function majDemo_read($x0_0): int|\Closure {
   $__num = \func_num_args();

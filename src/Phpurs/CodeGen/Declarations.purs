@@ -1,6 +1,10 @@
 -- | Emit module-level constructor classes, native functions and initialized
 -- | values after binding-group analysis. Expression lowering owns local scope.
-module Phpurs.CodeGen.Declarations (translateBindingGroup, translateConstructors) where
+module Phpurs.CodeGen.Declarations
+  ( translateBindingGroup
+  , translateBindingGroupWith
+  , translateConstructors
+  ) where
 
 import Prelude
 
@@ -21,7 +25,7 @@ import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
 import Phpurs.CodeGen.Types
   ( exprTypeToPhpType
   , extractFuncType
-  , getRetType
+  , getRetTypeWith
   , remainingArity
   , zipArgsWithTypes
   )
@@ -77,26 +81,34 @@ translateConstructors modPrefix privateConstructors dataDecls =
 type ExtractedFn = { args :: Array String, body :: TcoExpr, fvs :: Array String }
 
 translateBindingGroup :: String -> Boolean -> AnalyzedBindingGroup -> Array PhpDecl
-translateBindingGroup moduleName allowDirect group = case group.bindings of
+translateBindingGroup moduleName allowDirect =
+  translateBindingGroupWith moduleName allowDirect Set.empty
+
+translateBindingGroupWith
+  :: String -> Boolean -> Set String -> AnalyzedBindingGroup -> Array PhpDecl
+translateBindingGroupWith moduleName allowDirect knownDataAdts group = case group.bindings of
   [ Tuple (Ident name) expr ] | group.recursive ->
-    translateRecursiveBinding moduleName allowDirect name expr
+    translateRecursiveBinding moduleName allowDirect knownDataAdts name expr
   _ | group.recursive ->
     Array.concatMap
-      (\(Tuple (Ident name) expr) -> translateMutualMember moduleName allowDirect name expr)
+      ( \(Tuple (Ident name) expr) -> translateMutualMember moduleName allowDirect knownDataAdts
+          name
+          expr
+      )
       group.bindings
   _ -> Array.concatMap
     ( \(Tuple (Ident name) expr) -> translateBinding
-        ((initialContext moduleName) { allowDirect = allowDirect })
+        ((initialContext moduleName) { allowDirect = allowDirect, knownDataAdts = knownDataAdts })
         (moduleName <> "_" <> name)
         expr
     )
     group.bindings
 
-translateMutualMember :: String -> Boolean -> String -> TcoExpr -> Array PhpDecl
-translateMutualMember moduleName allowDirect name expr =
+translateMutualMember :: String -> Boolean -> Set String -> String -> TcoExpr -> Array PhpDecl
+translateMutualMember moduleName allowDirect knownDataAdts name expr =
   let
     identifier = moduleName <> "_" <> name
-    ctx = (initialContext moduleName) { allowDirect = allowDirect }
+    ctx = (initialContext moduleName) { allowDirect = allowDirect, knownDataAdts = knownDataAdts }
   in
     case extractUncurriedAbs expr of
       Just fn
@@ -107,12 +119,15 @@ translateMutualMember moduleName allowDirect name expr =
               effBody
       _ -> translateBinding ctx identifier expr
 
-translateRecursiveBinding :: String -> Boolean -> String -> TcoExpr -> Array PhpDecl
-translateRecursiveBinding moduleName allowDirect name expr =
+translateRecursiveBinding :: String -> Boolean -> Set String -> String -> TcoExpr -> Array PhpDecl
+translateRecursiveBinding moduleName allowDirect knownDataAdts name expr =
   let
     identifier = moduleName <> "_" <> name
     ctx = (initialContext moduleName)
-      { allowDirect = allowDirect, recursiveVars = [ identifier ] }
+      { allowDirect = allowDirect
+      , recursiveVars = [ identifier ]
+      , knownDataAdts = knownDataAdts
+      }
   in
     case extractUncurriedAbs expr of
       Just fn ->
@@ -142,7 +157,7 @@ translateEffectLoopBinding ctx identifier expr fn effBody =
       effBody
     types = extractFuncType expr
     params = zipArgsWithTypes fn.args types
-    returnType = getRetType (Array.length fn.args) types
+    returnType = getRetTypeWith ctx.knownDataAdts (Array.length fn.args) types
     thunkBody = wrapLoopBody loop result
     thunk = PhpFunction fn.args [] "" thunkBody
   in
@@ -165,7 +180,7 @@ translatePureLoopBinding ctx identifier expr fn =
     result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
     types = extractFuncType expr
     params = zipArgsWithTypes fn.args types
-    returnType = getRetType (Array.length fn.args) types
+    returnType = getRetTypeWith ctx.knownDataAdts (Array.length fn.args) types
     body = wrapLoopBody loop result
   in
     [ { identifier
@@ -190,7 +205,7 @@ translateBinding ctx identifier expr = case extractCtorDef expr of
         result = translateExpr (ctx { isTail = true }) 0 fn.body
         types = extractFuncType expr
         params = zipArgsWithTypes fn.args types
-        returnType = getRetType (Array.length fn.args) types
+        returnType = getRetTypeWith ctx.knownDataAdts (Array.length fn.args) types
       in
         [ { identifier
           , expression:
@@ -218,7 +233,7 @@ translateCtorBinding ctx identifier expr ctor =
       <> safeCtorName
     types = extractFuncType expr
     params = zipArgsWithTypes ctor.fields types
-    returnType = getRetType (Array.length ctor.fields) types
+    returnType = getRetTypeWith ctx.knownDataAdts (Array.length ctor.fields) types
   in
     [ { identifier
       , expression: PhpNativeFunction identifier params returnType
@@ -240,7 +255,7 @@ translateValueBinding ctx identifier expr =
         call = PhpCall (PhpGlobalVar Nothing closureName) (map PhpVar args)
         types = extractFuncType expr
         params = zipArgsWithTypes args types
-        returnType = getRetType arity types
+        returnType = getRetTypeWith ctx.knownDataAdts arity types
       in
         [ { identifier: closureName, expression: PhpGlobalAssign closureName value }
         , { identifier

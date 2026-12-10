@@ -5,6 +5,7 @@ module Phpurs.Printer.Curry
   , formatCurryParam
   , genCurryWith
   , printCurryStatements
+  , printCurryStatementsWithEnd
   , printDirectStatements
   ) where
 
@@ -23,7 +24,7 @@ import Phpurs.Printer.Support
   , isNonCallablePhpType
   , printCaptures
   , printReturnType
-  , replaceReturn
+  , replaceReturnWithEnd
   )
 import Phpurs.RuntimeNames as RuntimeNames
 
@@ -96,13 +97,16 @@ genSmallBinaryClosure render argStr useClause captures noOverApp args stmts = ca
           "  if (\\func_num_args() < 2) {\n    return " <> innerFn <> ";\n  }\n"
             <> printDirectStatements render stmts
         else
-          "  $__num = \\func_num_args();\n"
-            <> "  if ($__num < 2) {\n    return "
-            <> innerFn
-            <> ";\n  }\n"
-            <> printCurryStatements render stmts
-            <> "  __end:\n"
-            <> "  return $__num > 2 ? $__res(...\\array_slice(\\func_get_args(), 2)) : $__res;\n"
+          let
+            curried = printCurryStatementsWithEnd render stmts
+          in
+            "  $__num = \\func_num_args();\n"
+              <> "  if ($__num < 2) {\n    return "
+              <> innerFn
+              <> ";\n  }\n"
+              <> curried.body
+              <> (if curried.needsEnd then "  __end:\n" else "")
+              <> "  return $__num > 2 ? $__res(...\\array_slice(\\func_get_args(), 2)) : $__res;\n"
     in
       "function(" <> argStr <> ")" <> useClause <> " {\n" <> body2 <> "}"
   _ -> ""
@@ -287,21 +291,24 @@ curryBody render noOverApp nArgs stmts =
       )
         <> printDirectStatements render stmts
     else
-      "  $__num = \\func_num_args();\n"
-        <>
-          ( if nArgs == 1 then ""
-            else
-              "  if ($__num < " <> nStr <> ") {\n"
-                <> underAppBody
-                <> "  }\n"
-          )
-        <> printCurryStatements render stmts
-        <> "  __end:\n"
-        <> "  return $__num > "
-        <> nStr
-        <> " ? $__res(...\\array_slice(\\func_get_args(), "
-        <> nStr
-        <> ")) : $__res;\n"
+      let
+        curried = printCurryStatementsWithEnd render stmts
+      in
+        "  $__num = \\func_num_args();\n"
+          <>
+            ( if nArgs == 1 then ""
+              else
+                "  if ($__num < " <> nStr <> ") {\n"
+                  <> underAppBody
+                  <> "  }\n"
+            )
+          <> curried.body
+          <> (if curried.needsEnd then "  __end:\n" else "")
+          <> "  return $__num > "
+          <> nStr
+          <> " ? $__res(...\\array_slice(\\func_get_args(), "
+          <> nStr
+          <> ")) : $__res;\n"
 
 printDirectStatements :: (PhpExpr -> String) -> Array PhpExpr -> String
 printDirectStatements render stmts =
@@ -311,9 +318,15 @@ printDirectStatements render stmts =
 -- | Returns converge before the shared overapplication check. Rewriting stays
 -- | inside the current function; nested callable bodies keep their own returns.
 printCurryStatements :: (PhpExpr -> String) -> Array PhpExpr -> String
-printCurryStatements render stmts =
+printCurryStatements render stmts = (printCurryStatementsWithEnd render stmts).body
+
+printCurryStatementsWithEnd
+  :: (PhpExpr -> String) -> Array PhpExpr -> { body :: String, needsEnd :: Boolean }
+printCurryStatementsWithEnd render stmts =
   let
-    rewritten = replaceReturn stmts
+    { stmts: rewritten, needsEnd } = replaceReturnWithEnd stmts
+    body =
+      if Array.null rewritten then ""
+      else "  " <> joinWith ";\n  " (map render rewritten) <> ";\n"
   in
-    if Array.null rewritten then ""
-    else "  " <> joinWith ";\n  " (map render rewritten) <> ";\n"
+    { body, needsEnd }

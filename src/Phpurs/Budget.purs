@@ -24,6 +24,7 @@ module Phpurs.Budget
   , inlineBody
   , inlineCaller
   , inputNodes
+  , int32MaxFloat
   , int32SafeMulBound
   , joinPointMaxNodes
   , joinPointMaxUses
@@ -169,6 +170,10 @@ asciiLimit = 128
 -- | Safe absolute factor bound (`2^22`) whose product stays exact in IEEE-754 float64.
 int32SafeMulBound :: Int
 int32SafeMulBound = 4194304
+
+-- | Maximum signed 32-bit integer as a float, used to check overflow-free int32 products.
+int32MaxFloat :: Number
+int32MaxFloat = 2147483647.0
 
 -- | Maximum simplification recursion depth per binding in `Phpurs.TastPass.Simplify`.
 simplifyDepth :: Int

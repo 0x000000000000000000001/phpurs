@@ -25,7 +25,7 @@ import Phpurs.CodeGen.Expr.Support
   , translateValues
   )
 import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
-import Phpurs.CodeGen.Types (extractFuncType, getRetType, zipArgsWithTypes)
+import Phpurs.CodeGen.Types (extractFuncType, getRetTypeWith, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
@@ -190,7 +190,7 @@ emitLoopClosure translate ctx recCtx nextId initStmts lb body =
     allCaptures = loopClosureCaptures ctx recCtx lb loopBodyStmts
     types = extractFuncType lb.value
     params = zipArgsWithTypes lb.fn.args types
-    returnType = getRetType (Array.length lb.fn.args) types
+    returnType = getRetTypeWith ctx.knownDataAdts (Array.length lb.fn.args) types
     wrapper = PhpAssign lb.name (PhpFunction allCaptures params returnType loopBodyStmts)
     resBody = translate recCtx (nextId + 1) body
   in

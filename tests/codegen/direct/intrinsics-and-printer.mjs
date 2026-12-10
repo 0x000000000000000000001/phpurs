@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  T,
   Just,
   Nothing,
   Tuple,
+  q,
   v,
   loc,
   lit,
@@ -335,5 +337,78 @@ if (\\Demo\\majDemo_findmajIdx('bc', 'abcd') !== 1 || \\Demo\\majDemo_findmajIdx
 }
 `,
     codeUnitsStub,
+  );
+});
+
+test('Wave 15: non-callable local ADTs, single-return closures, bitmask/imul bounds, Semiring.intAdd fast path', () => {
+  const boxAdt = new T.ADT('Demo.Box', ['Demo', 'Box'], [new T.TypeVar('a')]);
+  const dataDecls = [
+    { name: 'Box', vars: ['a'], constructors: [{ name: 'Box', fields: [new T.TypeVar('a')] }] },
+  ];
+  const polyBox = new Tuple(
+    'polyBox',
+    new S.Typed(
+      new T.ForAll(['a'], new T.Func([new T.TypeVar('a')], boxAdt)),
+      abs(
+        [0],
+        new S.CtorSaturated(q('Box', 'Demo'), T.ProductType.value, 'Box', 'Box', [
+          new Tuple('value0', loc(0)),
+        ]),
+      ),
+    ),
+  );
+  const polyId = new Tuple('polyId', abs([0], abs([1], loc(1))));
+  const maskAndMul = new Tuple(
+    'maskAndMul',
+    abs(
+      [0],
+      new S.PrimOp(
+        new S.Op2(
+          new S.OpIntNum(S.OpMultiply.value),
+          new S.PrimOp(new S.Op2(S.OpIntBitAnd.value, loc(0), lit(255))),
+          lit(100),
+        ),
+      ),
+    ),
+  );
+  const fastAdd = new Tuple(
+    'fastAdd',
+    abs([0, 1], app(v('intAdd', 'Data.Semiring'), [loc(0), loc(1)])),
+  );
+  const php = render([{ recursive: false, bindings: [polyBox, polyId, maskAndMul, fastAdd] }], {
+    dataDecls,
+  });
+
+  const boxBlock = php.slice(php.indexOf('// Demo_polyBox'), php.indexOf('// Demo_polyId'));
+  assert.doesNotMatch(boxBlock, /array_slice/, 'local data ADT return omits over-application');
+  const idBlock = php.slice(php.indexOf('// Demo_polyId'), php.indexOf('// Demo_maskAndMul'));
+  assert.doesNotMatch(idBlock, /goto __end/, 'single-return closure omits dead goto __end');
+  const maskBlock = php.slice(php.indexOf('// Demo_maskAndMul'), php.indexOf('// Demo_fastAdd'));
+  assert.doesNotMatch(
+    maskBlock,
+    /<< 32/,
+    'non-neg 31-bit mask and bounded product omit int32 shifts',
+  );
+  const addBlock = php.slice(php.indexOf('// Demo_fastAdd'));
+  assert.match(addBlock, /\\is_int\(/, 'Data.Semiring.intAdd emits guarded inline fast path');
+
+  const semiringStub = `
+namespace Data\\Semiring {
+  function majData_majSemiring_intmajAdd__phpurs_exact(int $a, $b): int { return $a + $b; }
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+$b = \\Demo\\majDemo_polymajBox(42);
+if ($b->value0 !== 42) throw new \\Exception('polyBox');
+if ((\\Demo\\majDemo_polymajId(1))(99) !== 99) throw new \\Exception('polyId');
+if (\\Demo\\majDemo_maskmajAndmajMul(0x10ff) !== 25500) throw new \\Exception('maskAndMul');
+if (\\Demo\\majDemo_fastmajAdd(10, 32) !== 42) throw new \\Exception('fastAdd');
+$threw = false;
+try { \\Demo\\majDemo_fastmajAdd(PHP_INT_MAX, 1); } catch (\\TypeError $e) { $threw = true; }
+if (!$threw) throw new \\Exception('fastAdd overflow fallback');
+`,
+    semiringStub,
   );
 });

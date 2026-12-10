@@ -17,6 +17,7 @@ import Phpurs.CodeGen.Intrinsics.Common
   , isPrimOrdImpl
   , peelExpr
   , translatePrimOrdImpl
+  , translateSemiringIntrinsic
   )
 import Phpurs.CodeGen.Intrinsics.RecordLazy
   ( translateLazyIntrinsic
@@ -67,6 +68,7 @@ dispatchPrimitiveMod translate ctx nextId modName fnName flatArgs = case modName
   "Data.Show" -> translateShowIntrinsic translate ctx nextId fnName flatArgs
   "Data.Array.NonEmpty" -> translateNonEmptyArrayIntrinsic translate ctx nextId fnName flatArgs
   "Data.Int" -> translateIntIntrinsic translate ctx nextId fnName flatArgs
+  "Data.Semiring" -> translateSemiringIntrinsic translate ctx nextId fnName flatArgs
   "Data.Number" -> translateNumberIntrinsic translate ctx nextId fnName flatArgs
   "Data.String.CodeUnits" -> translateCodeUnitsIntrinsic translate ctx nextId fnName flatArgs
   "Data.Lazy" -> translateLazyIntrinsic translate ctx nextId fnName flatArgs

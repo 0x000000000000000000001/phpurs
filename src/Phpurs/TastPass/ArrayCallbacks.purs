@@ -160,6 +160,40 @@ scan contracts callbacks mn prefix expr@(NeutralExpr syntax) = do
 -- These contracted templates are emitted after PHP AST optimizations. Keeping
 -- foreach as one fixed template avoids exposing an incomplete AST traversal to
 -- ownership/inlining passes. Only printer-rendered, closed predicates enter it.
+foldLoopStep :: Qualified Ident -> PhpExpr -> Array PhpExpr
+foldLoopStep target arr
+  | target == qualified "Data.Semiring" "intAdd" =
+      [ PhpAssign "__v" (PhpArrayIndex arr (PhpVar "i"))
+      , PhpIf (PhpNamedCall "\\is_int" [ PhpVar "__v" ])
+          [ PhpAssign "__n" (PhpBinOp "+" (PhpVar "acc") (PhpVar "__v"))
+          , PhpIf (PhpNamedCall "\\is_int" [ PhpVar "__n" ])
+              [ PhpAssign "acc" (PhpVar "__n")
+              , PhpAssign "i" (PhpBinOp "+" (PhpVar "i") (PhpInt 1))
+              , PhpContinue
+              ]
+              []
+          ]
+          []
+      , PhpAssign "acc"
+          (PhpNamedCall (nativeName target) [ PhpVar "acc", PhpArrayIndex arr (PhpVar "i") ])
+      ]
+  | target == qualified "Data.Semiring" "intMul" =
+      [ PhpAssign "__v" (PhpArrayIndex arr (PhpVar "i"))
+      , PhpIf (PhpNamedCall "\\is_int" [ PhpVar "__v" ])
+          [ PhpAssign "acc"
+              (translateOperator2 (OpIntNum OpMultiply) (PhpVar "acc") (PhpVar "__v"))
+          , PhpAssign "i" (PhpBinOp "+" (PhpVar "i") (PhpInt 1))
+          , PhpContinue
+          ]
+          []
+      , PhpAssign "acc"
+          (PhpNamedCall (nativeName target) [ PhpVar "acc", PhpArrayIndex arr (PhpVar "i") ])
+      ]
+  | otherwise =
+      [ PhpAssign "acc"
+          (PhpNamedCall (nativeName target) [ PhpVar "acc", PhpArrayIndex arr (PhpVar "i") ])
+      ]
+
 worker :: String -> Selection -> PhpDecl
 worker name selection = { identifier: name, expression: PhpPrivateFunction name params "" body }
   where
@@ -182,10 +216,9 @@ worker name selection = { identifier: name, expression: PhpPrivateFunction name 
       , PhpAssign "i" (PhpInt 0)
       , PhpAssign "len" (PhpNamedCall "\\count" [ xs ])
       , PhpWhile (PhpBinOp "<" (PhpVar "i") (PhpVar "len"))
-          [ PhpAssign "acc"
-              (PhpNamedCall (nativeName target) [ PhpVar "acc", PhpArrayIndex xs (PhpVar "i") ])
-          , PhpAssign "i" (PhpBinOp "+" (PhpVar "i") (PhpInt 1))
-          ]
+          ( foldLoopStep target xs
+              <> [ PhpAssign "i" (PhpBinOp "+" (PhpVar "i") (PhpInt 1)) ]
+          )
       , PhpReturn (PhpVar "acc")
       ]
     FilterPredicate code ->

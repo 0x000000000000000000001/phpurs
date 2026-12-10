@@ -9,6 +9,7 @@ module Phpurs.CodeGen.Operators
 
 import Prelude
 
+import Data.Int (toNumber)
 import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
@@ -56,7 +57,9 @@ translateOperator2 operator left right = case operator of
   OpBooleanOr -> binary "||"
   OpBooleanOrd comparison -> translateComparison comparison left right
   OpCharOrd comparison -> translateComparison comparison left right
-  OpIntBitAnd -> wrapInt32 (binary "&")
+  OpIntBitAnd ->
+    if isNonNegInt31Mask left || isNonNegInt31Mask right then binary "&"
+    else wrapInt32 (binary "&")
   OpIntBitOr -> wrapInt32 (binary "|")
   OpIntBitXor -> wrapInt32 (binary "^")
   OpIntBitShiftLeft -> wrapInt32 (PhpBinOp "<<" left (maskShift right))
@@ -72,22 +75,7 @@ translateOperator2 operator left right = case operator of
         _ -> wrapInt32 shifted
   OpIntNum OpAdd -> binary "+"
   OpIntNum OpSubtract -> binary "-"
-  OpIntNum OpMultiply ->
-    let
-      -- IEEE 754 float64 represents every integer in [-2^53, 2^53] exactly.
-      -- When one operand is proven bounded in [-2^22, 2^22], |l * r| <= 2^31 * 2^22 = 2^53,
-      -- so exact 64-bit integer multiplication is bit-for-bit identical to JS `(a * b) | 0`.
-      -- Otherwise keep float64 multiplication to preserve exact PureScript/JS Int semantics.
-      lSmall = isExactFloat64Factor left
-      rSmall = isExactFloat64Factor right
-      l = if lSmall then left else wrapInt32IfNeeded left
-      r = if rSmall then right else wrapInt32IfNeeded right
-    in
-      if lSmall || rSmall then
-        wrapInt32 (PhpBinOp "*" l r)
-      else
-        wrapInt32
-          (PhpUnaryOp "(int) " (PhpBinOp "*" (PhpUnaryOp "(float) " l) (PhpUnaryOp "(float) " r)))
+  OpIntNum OpMultiply -> translateIntMultiply left right
   -- PHP's `/` can return a float for integer operands.
   OpIntNum OpDivide -> PhpNamedCall "\\intdiv" [ left, right ]
   OpIntNum OpMod -> binary "%"
@@ -106,10 +94,34 @@ translateOperator2 operator left right = case operator of
 wrapInt32 :: PhpExpr -> PhpExpr
 wrapInt32 expr = PhpBinOp ">>" (PhpBinOp "<<" expr (PhpInt 32)) (PhpInt 32)
 
-isExactFloat64Factor :: PhpExpr -> Boolean
-isExactFloat64Factor e = case intAbsBound e of
-  Just _ -> true
-  Nothing -> false
+translateIntMultiply :: PhpExpr -> PhpExpr -> PhpExpr
+translateIntMultiply left right = case left, right of
+  PhpInt 0, r | isPureSimple r -> PhpInt 0
+  l, PhpInt 0 | isPureSimple l -> PhpInt 0
+  _, _ ->
+    let
+      -- IEEE 754 float64 represents every integer in [-2^53, 2^53] exactly.
+      -- When one operand is proven bounded in [-2^22, 2^22], |l * r| <= 2^31 * 2^22 = 2^53,
+      -- so exact 64-bit integer multiplication is bit-for-bit identical to JS `(a * b) | 0`.
+      -- Otherwise keep float64 multiplication to preserve exact PureScript/JS Int semantics.
+      mbL = intAbsBound left
+      mbR = intAbsBound right
+      lSmall = case mbL of
+        Just _ -> true
+        Nothing -> false
+      rSmall = case mbR of
+        Just _ -> true
+        Nothing -> false
+      l = if lSmall then left else wrapInt32IfNeeded left
+      r = if rSmall then right else wrapInt32IfNeeded right
+      fitsInt32 = case mbL, mbR of
+        Just ba, Just bb -> toNumber ba * toNumber bb <= Budget.int32MaxFloat
+        _, _ -> false
+    in
+      if fitsInt32 then PhpBinOp "*" l r
+      else if lSmall || rSmall then wrapInt32 (PhpBinOp "*" l r)
+      else wrapInt32
+        (PhpUnaryOp "(int) " (PhpBinOp "*" (PhpUnaryOp "(float) " l) (PhpUnaryOp "(float) " r)))
 
 intAbsBound :: PhpExpr -> Maybe Int
 intAbsBound = case _ of
@@ -135,11 +147,25 @@ intAbsBound = case _ of
   PhpUnaryOp "-" a -> intAbsBound a
   _ -> Nothing
 
+isNonNegInt31Mask :: PhpExpr -> Boolean
+isNonNegInt31Mask = case _ of
+  PhpInt m -> m >= 0
+  _ -> false
+
+isPureSimple :: PhpExpr -> Boolean
+isPureSimple = case _ of
+  PhpVar _ -> true
+  PhpInt _ -> true
+  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> isPureSimple inner
+  _ -> false
+
 wrapInt32IfNeeded :: PhpExpr -> PhpExpr
 wrapInt32IfNeeded expr = case expr of
   PhpInt _ -> expr
   PhpBinOp ">>" (PhpBinOp "<<" _ (PhpInt 32)) (PhpInt 32) -> expr
   PhpBinOp ">>" (PhpBinOp "&" _ (PhpRaw "0xffffffff")) (PhpInt k) | k > 0 -> expr
+  PhpBinOp "&" a b | isNonNegInt31Mask a || isNonNegInt31Mask b -> expr
+  _ | Just _ <- intAbsBound expr -> expr
   _ -> wrapInt32 expr
 
 maskShift :: PhpExpr -> PhpExpr

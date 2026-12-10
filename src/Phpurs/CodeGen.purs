@@ -34,7 +34,7 @@ import Phpurs.CodeGen.Context
   , initialContext
   , valueContext
   )
-import Phpurs.CodeGen.Declarations (translateBindingGroup, translateConstructors)
+import Phpurs.CodeGen.Declarations (translateBindingGroupWith, translateConstructors)
 import Phpurs.CodeGen.Expr (translateExpr) as Expr
 import Phpurs.CodeGen.Pipeline as Pipeline
 import Phpurs.CodeGen.Types (extractFuncType)
@@ -87,8 +87,9 @@ translateDev imports mod =
     modNameStr = String.replaceAll (Pattern ".") (Replacement "_") (unwrap mod.name)
     modPrefix = modNameStr <> "_"
     rawDecls = translateConstructors modPrefix Set.empty mod.dataDecls
+    knownDataAdts = Set.fromFoldable (map (\d -> unwrap mod.name <> "." <> d.name) mod.dataDecls)
     tcoBindings = analyzeBindings mod
-    decls = Array.concatMap (translateBindingGroup modNameStr true) tcoBindings
+    decls = Array.concatMap (translateBindingGroupWith modNameStr true knownDataAdts) tcoBindings
     arities = computeDeclArities Set.empty decls
   in
     { file:
@@ -177,9 +178,10 @@ translateWithStats callbacks traversals imports input =
     modNameStr = String.replaceAll (Pattern ".") (Replacement "_") rawModName
     modPrefix = modNameStr <> "_"
     rawDecls = translateConstructors modPrefix tast.privateConstructors tast.mod.dataDecls
+    knownDataAdts = Set.fromFoldable (map (\d -> rawModName <> "." <> d.name) tast.mod.dataDecls)
     tcoBindings = analyzeBindings tast.mod
     decls = Array.concatMap
-      (translateBindingGroup modNameStr (Set.isEmpty tast.privateConstructors))
+      (translateBindingGroupWith modNameStr (Set.isEmpty tast.privateConstructors) knownDataAdts)
       tcoBindings
     privateNames = Set.map (\ident -> modPrefix <> unwrap ident) tast.privateNames
     declArities = computeDeclArities privateNames

@@ -13,6 +13,8 @@ module Phpurs.CodeGen.Context
 
 import Data.Map (Map)
 import Data.Map as Map
+import Data.Set (Set)
+import Data.Set as Set
 import Phpurs.PhpAst (PhpExpr)
 
 -- | Representation of a deforested `Data.Maybe.Maybe` local variable.
@@ -52,6 +54,7 @@ type TranslationContext =
   , inEffectBlock :: Boolean -- Already lowering an effect-executing body.
   , inEffectTail :: Boolean -- Inside an `EffectBind` continuation where opaque effects execute.
   , allowDirect :: Boolean -- Parameters may replace buffered TCO registers.
+  , knownDataAdts :: Set String -- Real `data` ADTs (never erased newtypes) in scope.
   }
 
 -- | The module name uses the PHP global-key spelling, e.g. `Data_Maybe`.
@@ -68,6 +71,7 @@ initialContext moduleName =
   , inEffectBlock: false
   , inEffectTail: false
   , allowDirect: true
+  , knownDataAdts: Set.empty
   }
 
 valueContext :: TranslationContext -> TranslationContext

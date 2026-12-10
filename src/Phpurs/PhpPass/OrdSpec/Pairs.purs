@@ -21,6 +21,7 @@ import Phpurs.PhpPass.OrdSpec.Support
   ( OrdMode(..)
   , isAssignedInStmts
   , isCapturedInStmts
+  , isOrdClass
   , isPureRepeatable
   , mentionsVarInExpr
   , mentionsVarInStmts
@@ -114,6 +115,14 @@ rewriteDictCompareCalls :: Set String -> PhpExpr -> PhpExpr
 rewriteDictCompareCalls specSet = go
   where
   go expr = case expr of
+    PhpUnaryOp "!" (PhpInstanceOf inner cls)
+      | isOrdClass cls
+      , Just { a, b } <- matchAnyDictCompare inner ->
+          modeOrdCondNeg OrdPrim cls (go a) (go b)
+    PhpInstanceOf inner cls
+      | isOrdClass cls
+      , Just { a, b } <- matchAnyDictCompare inner ->
+          modeOrdCond OrdPrim Set.empty cls (go a) (go b) Nothing
     PhpCall _ _ | Just { a, b } <- matchAnyDictCompare expr ->
       let
         a' = go a

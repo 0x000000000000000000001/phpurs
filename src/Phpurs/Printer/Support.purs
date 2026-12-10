@@ -12,6 +12,7 @@ module Phpurs.Printer.Support
   , printCaptures
   , printReturnType
   , replaceReturn
+  , replaceReturnWithEnd
   , resolveContinues
   ) where
 
@@ -191,6 +192,31 @@ replaceReturn = concatMap replaceExpr
   replaceExpr :: PhpExpr -> Array PhpExpr
   replaceExpr (PhpReturn e) = [ PhpAssign "__res" e, PhpGoto "__end" ]
   replaceExpr other = [ mapBlocks replaceReturn other ]
+
+replaceReturnWithEnd :: Array PhpExpr -> { stmts :: Array PhpExpr, needsEnd :: Boolean }
+replaceReturnWithEnd stmts =
+  let
+    rewritten = case Array.unsnoc stmts of
+      Just { init, last: PhpReturn e } ->
+        Array.snoc (replaceReturn init) (PhpAssign "__res" e)
+      _ -> replaceReturn stmts
+  in
+    { stmts: rewritten, needsEnd: hasGotoEnd rewritten }
+
+hasGotoEnd :: Array PhpExpr -> Boolean
+hasGotoEnd = Array.any go
+  where
+  go = case _ of
+    PhpGoto "__end" -> true
+    PhpIf _ t e -> hasGotoEnd t || hasGotoEnd e
+    PhpWhile _ b -> hasGotoEnd b
+    PhpTryCatch t _ c -> hasGotoEnd t || hasGotoEnd c
+    PhpSwitch _ cases def ->
+      Array.any (\c -> hasGotoEnd c.stmts) cases
+        || case def of
+          Just xs -> hasGotoEnd xs
+          Nothing -> false
+    _ -> false
 
 -- | Recognize one subject tested against literal alternatives. Normalize it
 -- | to PhpSwitch at the call site so explicit and inferred switches share their

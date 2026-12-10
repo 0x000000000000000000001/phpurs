@@ -41,9 +41,9 @@ genNativeCurry
   -> String
 genNativeCurry = genNativeCurryWithRoot false
 
-printNativeOverAppTail :: Boolean -> String -> String
-printNativeOverAppTail compactRoot nStr =
-  "  __end:\n"
+printNativeOverAppTail :: Boolean -> Boolean -> String -> String
+printNativeOverAppTail compactRoot needsEnd nStr =
+  (if needsEnd then "  __end:\n" else "")
     <>
       ( if compactRoot then
           "  if ($__res instanceof Phpurs_InternalCallable) { $__res = \\Closure::fromCallable($__res); }\n"
@@ -74,7 +74,11 @@ genNativeCurryWithRoot compactRoot ctx name args retType stmts =
       && not (containsClosure stmts)
     bodyTail =
       if noOverApp then Curry.printDirectStatements render stmts
-      else Curry.printCurryStatements render stmts <> printNativeOverAppTail compactRoot nStr
+      else
+        let
+          curried = Curry.printCurryStatementsWithEnd render stmts
+        in
+          curried.body <> printNativeOverAppTail compactRoot curried.needsEnd nStr
     fnBody =
       "  $__num = \\func_num_args();\n"
         <> "  if ($__num < "

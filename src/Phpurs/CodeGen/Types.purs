@@ -4,6 +4,7 @@ module Phpurs.CodeGen.Types
   , exprTypeToPhpType
   , extractFuncType
   , getRetType
+  , getRetTypeWith
   , nonCallableMarker
   , remainingArity
   , zipArgsWithTypes
@@ -14,6 +15,8 @@ import Prelude
 import Data.Array as Array
 import Data.Array.NonEmpty (toArray)
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Set (Set)
+import Data.Set as Set
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..))
 import PureScript.Backend.Optimizer.Syntax as Syn
@@ -21,11 +24,14 @@ import PureScript.Backend.Optimizer.Syntax as Syn
 type FunctionType = { fArgs :: Array ExprType, fRet :: ExprType }
 
 extractFuncType :: TcoExpr -> Maybe FunctionType
-extractFuncType (TcoExpr _ (Syn.Typed ty inner)) = case ty of
+extractFuncType (TcoExpr _ (Syn.Typed ty inner)) = case unwrapForAll ty of
   Func args ret -> Just (flattenFuncType args ret)
   _ -> extractFuncType inner
   where
+  unwrapForAll (ForAll _ innerTy) = unwrapForAll innerTy
+  unwrapForAll other = other
   flattenFuncType args (Func moreArgs ret) = flattenFuncType (args <> moreArgs) ret
+  flattenFuncType args (ForAll _ ret) = flattenFuncType args ret
   flattenFuncType args ret = { fArgs: args, fRet: ret }
 extractFuncType _ = Nothing
 
@@ -43,16 +49,19 @@ nonCallableMarker :: String
 nonCallableMarker = "!noncallable"
 
 getRetType :: Int -> Maybe FunctionType -> String
-getRetType arity = case _ of
+getRetType = getRetTypeWith Set.empty
+
+getRetTypeWith :: Set String -> Int -> Maybe FunctionType -> String
+getRetTypeWith knownDataAdts arity = case _ of
   Just { fArgs, fRet } ->
     if arity /= Array.length fArgs then ""
     else case exprTypeToPhpType fRet of
-      "" | isProvenNonCallableType fRet -> nonCallableMarker
+      "" | isProvenNonCallableType knownDataAdts fRet -> nonCallableMarker
       ty -> ty
   Nothing -> ""
 
-isProvenNonCallableType :: ExprType -> Boolean
-isProvenNonCallableType = case _ of
+isProvenNonCallableType :: Set String -> ExprType -> Boolean
+isProvenNonCallableType knownDataAdts = case _ of
   Int -> true
   Number -> true
   String -> true
@@ -61,7 +70,7 @@ isProvenNonCallableType = case _ of
   Unit -> true
   Array _ -> true
   Record _ -> true
-  ADT name _ _ -> isKnownDataAdt name
+  ADT name _ _ -> isKnownDataAdt name || Set.member name knownDataAdts
   _ -> false
 
 -- | Core standard-library `data` types (never `newtype`s, so never erased to a

@@ -70,7 +70,8 @@ cleanBody closedAdts stmts0 =
   in
     stripUnusedLabels withCse
 
--- | 1. Drop unreachable statements after `goto`/`return`/`throw` up to the next label.
+-- | 1. Drop unreachable statements after `goto`/`return`/`throw` up to the next
+-- | label, and drop redundant fallthrough `goto lbl;` immediately before `lbl:`.
 stripDeadAfterJump :: Array PhpExpr -> Array PhpExpr
 stripDeadAfterJump = go false []
   where
@@ -79,7 +80,9 @@ stripDeadAfterJump = go false []
     Just { head, tail } -> case head of
       PhpLabel _ -> go false (A.snoc acc head) tail
       _ | dead -> go true acc tail
-      PhpGoto _ -> go true (A.snoc acc head) tail
+      PhpGoto l -> case A.head tail of
+        Just (PhpLabel l') | l == l' -> go false acc tail
+        _ -> go true (A.snoc acc head) tail
       PhpReturn _ -> go true (A.snoc acc head) tail
       PhpThrow _ -> go true (A.snoc acc head) tail
       other ->

@@ -74,6 +74,7 @@ isTcoTemp :: String -> Boolean
 isTcoTemp name =
   isJust (String.stripPrefix (Pattern "__tco_") name)
     || isJust (String.stripPrefix (Pattern "__elt__") name)
+    || isJust (String.stripPrefix (Pattern "__srt_") name)
 
 isTcoGoto :: PhpExpr -> Boolean
 isTcoGoto = case _ of
@@ -227,6 +228,7 @@ isPureOrderFree = go
     PhpAssocArray xs -> all (go <<< _.value) xs
     PhpNew _ args -> all go args
     PhpClone e -> go e
+    PhpBinOp op a (PhpInt d) | (op == "/" || op == "%") && d /= 0 -> go a
     PhpBinOp op a b -> op /= "/" && op /= "%" && go a && go b
     PhpUnaryOp _ e -> go e
     PhpTernary c t e -> go c && go t && go e

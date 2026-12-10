@@ -54,7 +54,9 @@ import Phpurs.TastPass.PartialBindings as PartialBindings
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile, directExactArityOffset, exactSuffix)
 import Phpurs.PhpAst.Names (safeFuncName, safeName)
 import Phpurs.PhpAst.Traversal (containsClosure)
+import Phpurs.PhpPass.PropPromote as PropPromote
 import Phpurs.PhpPass.ReturnUnbox as ReturnUnbox
+import Phpurs.PhpPass.ScalarInduction as ScalarInduction
 import Phpurs.TastPass.Simplify as Simplify
 import Phpurs.TastPass.StateFusion as StateFusion
 import Phpurs.PhpPass.StArrayHoist as StArrayHoist
@@ -340,5 +342,7 @@ runPhpPasses meta phpFile =
     tcoRec = TcoRecordOpt.optimize directEff
     unboxed = ReturnUnbox.optimize
       (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
+    cleanedBranches = BranchClean.optimize meta.closedAdts unboxed
+    promoted = ScalarInduction.optimize (PropPromote.optimize cleanedBranches)
   in
-    StArrayHoist.optimize (BranchClean.optimize meta.closedAdts unboxed)
+    StArrayHoist.optimize promoted

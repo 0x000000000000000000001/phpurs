@@ -2,12 +2,10 @@
 package Phpurs_Frontend_MuHost_Perf
 
 import (
-	"gopurs/output/gopurs_runtime"
 	"math"
 	"strconv"
 	"strings"
 	"unicode"
-	"unsafe"
 )
 
 type MuPerfNumberResult struct {
@@ -20,28 +18,66 @@ type MuPerfIntResult struct {
 	Value int64
 }
 
+type nativePtrMemoEntry[A comparable, B any] struct {
+	k A
+	v B
+}
+
+type nativePtrMemoImpl[A comparable, B any] struct {
+	byKey map[A]B
+	n     int
+	small [4]nativePtrMemoEntry[A, B]
+}
+
 type NativePtrMemo struct {
-	byPtr map[unsafe.Pointer]gopurs_runtime.Value
+	impl any
 }
 
-func NewNativePtrMemo(capHint int64) *NativePtrMemo {
-	c := int(capHint)
-	if c < 16 {
-		c = 16
-	}
-	return &NativePtrMemo{byPtr: make(map[unsafe.Pointer]gopurs_runtime.Value, c)}
+func NewNativePtrMemo(_ int64) *NativePtrMemo {
+	return &NativePtrMemo{}
 }
 
-func NativePtrMemoApply(m *NativePtrMemo, f gopurs_runtime.Value, v gopurs_runtime.Value) gopurs_runtime.Value {
-	if v.UnsafePtr == nil {
-		return gopurs_runtime.Apply(f, v)
+func NativePtrMemoApply[A comparable, B any](m *NativePtrMemo, f func(A) B, v A) B {
+	st, ok := m.impl.(*nativePtrMemoImpl[A, B])
+	if !ok {
+		st = &nativePtrMemoImpl[A, B]{}
+		m.impl = st
 	}
-	p := v.UnsafePtr
-	if cached, ok := m.byPtr[p]; ok {
-		return cached
+	if st.byKey != nil {
+		if cached, hit := st.byKey[v]; hit {
+			return cached
+		}
+		res := f(v)
+		st.byKey[v] = res
+		return res
 	}
-	res := gopurs_runtime.Apply(f, v)
-	m.byPtr[p] = res
+	for i := 0; i < st.n; i++ {
+		if st.small[i].k == v {
+			return st.small[i].v
+		}
+	}
+	res := f(v)
+	if st.byKey != nil {
+		st.byKey[v] = res
+		return res
+	}
+	for i := 0; i < st.n; i++ {
+		if st.small[i].k == v {
+			st.small[i].v = res
+			return res
+		}
+	}
+	if st.n < len(st.small) {
+		st.small[st.n] = nativePtrMemoEntry[A, B]{k: v, v: res}
+		st.n++
+		return res
+	}
+	mp := make(map[A]B, 8)
+	for i := 0; i < st.n; i++ {
+		mp[st.small[i].k] = st.small[i].v
+	}
+	mp[v] = res
+	st.byKey = mp
 	return res
 }
 

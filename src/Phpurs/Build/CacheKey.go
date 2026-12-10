@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"gopurs/output/gopurs_runtime"
 	"path/filepath"
 	"sort"
 )
@@ -21,13 +20,13 @@ type PhpursToolchain struct {
 }
 
 type PhpursOptionsImpl struct {
-	AutoloadPath gopurs_runtime.Value
+	AutoloadPath *string
 	Cwd          string
 	DevMode      bool
 	EmitBundle   bool
 	EmitModules  bool
 	FfiRoots     []string
-	MainModule   gopurs_runtime.Value
+	MainModule   *string
 	OutputDir    string
 	RewriteLimit int64
 }
@@ -39,9 +38,9 @@ type PhpursPlanContext struct {
 }
 
 type PhpursForeignImpl struct {
-	Content gopurs_runtime.Value
+	Content *string
 	Kind    string
-	Path    gopurs_runtime.Value
+	Path    *string
 }
 
 type PhpursModuleInputImpl struct {
@@ -51,9 +50,20 @@ type PhpursModuleInputImpl struct {
 	Name         string
 }
 
-func phpursCKNullableStr(v gopurs_runtime.Value) any {
-	if v.Type == gopurs_runtime.TypeString {
-		return v.StrVal()
+type PhpursModuleKey struct {
+	Key  string
+	Name string
+}
+
+type PhpursKeyPlan struct {
+	Context string
+	Key     string
+	Modules []PhpursModuleKey
+}
+
+func phpursCKNullableStr(v *string) any {
+	if v != nil {
+		return *v
 	}
 	return nil
 }
@@ -112,12 +122,12 @@ func phpursValidatePlanInputs(cwd string, modules []PhpursModuleInputImpl) ([]st
 	return modNames, depsSorted, ""
 }
 
-func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx PhpursPlanContext, modules []PhpursModuleInputImpl) gopurs_runtime.Value {
+func PlanKeysImpl[R any](left func(string) R, right func(PhpursKeyPlan) R, ctx PhpursPlanContext, modules []PhpursModuleInputImpl) R {
 	o := ctx.Options
 	t := ctx.Toolchain
 	modNames, depsSorted, errMsg := phpursValidatePlanInputs(o.Cwd, modules)
 	if errMsg != "" {
-		return gopurs_runtime.Apply(left, gopurs_runtime.Str(errMsg))
+		return left(errMsg)
 	}
 
 	ffiRoots := o.FfiRoots
@@ -133,7 +143,7 @@ func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx Php
 	)
 	prefix := phpursCKHash("prefix-start", contextKey)
 	completed := make(map[string]string, len(modules))
-	keyVals := make([]gopurs_runtime.Value, len(modules))
+	keyVals := make([]PhpursModuleKey, len(modules))
 	for i, m := range modules {
 		ffi := m.ForeignInput
 		localKey := phpursCKHash("input", m.Name, m.CoreFn, []any{ffi.Kind, phpursCKNullableStr(ffi.Path), phpursCKNullableStr(ffi.Content)})
@@ -148,13 +158,12 @@ func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx Php
 		modKey := phpursCKHash("module", contextKey, localKey, prefix, depPairs)
 		completed[m.Name] = modKey
 		prefix = phpursCKHash("prefix-step", prefix, m.Name, modKey)
-		keyVals[i] = gopurs_runtime.RecordDict2("key", "name", gopurs_runtime.Str(modKey), gopurs_runtime.Str(m.Name))
+		keyVals[i] = PhpursModuleKey{Key: modKey, Name: m.Name}
 	}
 	planKey := phpursCKHash("plan", contextKey, prefix)
-	planRec := gopurs_runtime.Record(map[string]gopurs_runtime.Value{
-		"context": gopurs_runtime.Str(contextKey),
-		"modules": gopurs_runtime.Array(keyVals),
-		"key":     gopurs_runtime.Str(planKey),
+	return right(PhpursKeyPlan{
+		Context: contextKey,
+		Key:     planKey,
+		Modules: keyVals,
 	})
-	return gopurs_runtime.Apply(right, planRec)
 }

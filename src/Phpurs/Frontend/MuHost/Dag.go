@@ -4,7 +4,6 @@ package Phpurs_Frontend_MuHost_Dag
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"gopurs/output/gopurs_runtime"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -21,21 +20,19 @@ func Sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ParMap(f gopurs_runtime.Value, xsVal gopurs_runtime.Value) gopurs_runtime.Value {
-	n := gopurs_runtime.ArrayLength(xsVal)
+func ParMap[A, B any](f func(A) B, xs []A) []B {
+	n := len(xs)
 	if n == 0 {
-		return gopurs_runtime.Array(nil)
+		return nil
 	}
 	if n == 1 {
-		return gopurs_runtime.Array([]gopurs_runtime.Value{
-			gopurs_runtime.Apply(f, gopurs_runtime.ArrayAccess(xsVal, 0)),
-		})
+		return []B{f(xs[0])}
 	}
 	workers := runtime.GOMAXPROCS(0)
 	if workers > n {
 		workers = n
 	}
-	out := make([]gopurs_runtime.Value, n)
+	out := make([]B, n)
 	var next atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(workers)
@@ -47,12 +44,12 @@ func ParMap(f gopurs_runtime.Value, xsVal gopurs_runtime.Value) gopurs_runtime.V
 				if i >= n {
 					return
 				}
-				out[i] = gopurs_runtime.Apply(f, gopurs_runtime.ArrayAccess(xsVal, i))
+				out[i] = f(xs[i])
 			}
 		}()
 	}
 	wg.Wait()
-	return gopurs_runtime.Array(out)
+	return out
 }
 
 func muDagAllocReverseCSR(revCount []int32) ([]int32, []int32, []int32) {
@@ -163,19 +160,19 @@ func muDagComputeCPWeights(n int, revOffsets []int32, revFlat []int32, prioritie
 	return cpWeight
 }
 
-func RunDag(
+func RunDag[Env, Res any](
 	_ int64,
 	depOffsets []int64,
 	depFlat []int64,
 	priorities []int64,
-	initEnv gopurs_runtime.Value,
-	workerFn gopurs_runtime.Value,
-	commitFn gopurs_runtime.Value,
-	isErrFn gopurs_runtime.Value,
-) gopurs_runtime.Value {
+	initEnv Env,
+	workerFn func(Env, int64) Res,
+	commitFn func(Res, Env) Env,
+	isErrFn func(Res) bool,
+) []Res {
 	n := len(priorities)
 	if n == 0 {
-		return gopurs_runtime.Array(nil)
+		return nil
 	}
 	indegree, revOffsets, revFlat := muDagBuildReverseFrom64(n, depOffsets, depFlat)
 	cpWeight := muDagComputeCPWeights(n, revOffsets, revFlat, priorities)
@@ -187,13 +184,13 @@ func RunDag(
 			ready = muDagHeapPush(ready, i, higherWeight)
 		}
 	}
-	results := make([]gopurs_runtime.Value, n)
+	results := make([]Res, n)
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	sharedEnv := initEnv
 	remaining := n
 	hadErr := false
-	var firstErr gopurs_runtime.Value
+	var firstErr Res
 
 	workers := runtime.GOMAXPROCS(0)
 	if workers > n {
@@ -218,8 +215,8 @@ func RunDag(
 				snap := sharedEnv
 				mu.Unlock()
 
-				res := gopurs_runtime.Apply2(workerFn, snap, gopurs_runtime.Int(int64(node)))
-				isErr := gopurs_runtime.Apply(isErrFn, res).IntVal != 0
+				res := workerFn(snap, int64(node))
+				isErr := isErrFn(res)
 
 				mu.Lock()
 				if isErr {
@@ -232,7 +229,7 @@ func RunDag(
 					return
 				}
 				results[node] = res
-				sharedEnv = gopurs_runtime.Apply2(commitFn, res, sharedEnv)
+				sharedEnv = commitFn(res, sharedEnv)
 				remaining--
 				rStart := revOffsets[node]
 				rEnd := revOffsets[node+1]
@@ -256,9 +253,9 @@ func RunDag(
 	}
 	wg.Wait()
 	if hadErr {
-		return gopurs_runtime.Array([]gopurs_runtime.Value{firstErr})
+		return []Res{firstErr}
 	}
-	return gopurs_runtime.Array(results)
+	return results
 }
 
 func muDagParseLocalDeps(names []string, depCsvs []string) ([]int32, []int32, []int32, []int32) {

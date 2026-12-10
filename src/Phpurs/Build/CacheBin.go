@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"gopurs/output/gopurs_runtime"
 	"io"
 	"math"
 	"os"
@@ -63,7 +62,7 @@ type LiveState struct {
 
 type memoSlot struct {
 	done     chan struct{}
-	val      gopurs_runtime.Value
+	val      any
 	panicVal any
 }
 
@@ -775,8 +774,8 @@ func NewImplMemo() *ImplMemo {
 	return &ImplMemo{slots: make(map[string]*memoSlot, 64)}
 }
 
-func GetOrLoadImpl(m *ImplMemo, key string, loader gopurs_runtime.Value) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func GetOrLoadImpl[A any](m *ImplMemo, key string, loader func() func() A) func() A {
+	return func() A {
 		m.mu.Lock()
 		slot, exists := m.slots[key]
 		if exists {
@@ -785,7 +784,7 @@ func GetOrLoadImpl(m *ImplMemo, key string, loader gopurs_runtime.Value) func() 
 			if slot.panicVal != nil {
 				panic(slot.panicVal)
 			}
-			return slot.val
+			return slot.val.(A)
 		}
 		slot = &memoSlot{done: make(chan struct{})}
 		m.slots[key] = slot
@@ -803,8 +802,8 @@ func GetOrLoadImpl(m *ImplMemo, key string, loader gopurs_runtime.Value) func() 
 			close(slot.done)
 		}()
 
-		eff := gopurs_runtime.Apply(loader, gopurs_runtime.Value{})
-		slot.val = gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
-		return slot.val
+		res := loader()()
+		slot.val = res
+		return res
 	}
 }

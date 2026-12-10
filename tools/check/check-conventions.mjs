@@ -221,6 +221,17 @@ for (const goRel of srcGoFiles) {
   if (!srcJsFiles.has(`${stem}.js`)) {
     reportError(goRel, 1, 'ffi-parity', `Go host companion lacks matching JS file ${stem}.js`);
   }
+  const goSource = await fs.readFile(path.join(root, goRel), 'utf8');
+  goSource.split('\n').forEach((text, index) => {
+    if (/\bgopurs_runtime\b/.test(text)) {
+      reportError(
+        goRel,
+        index + 1,
+        'go-ffi-leak',
+        'do not reference gopurs_runtime in Go FFI; use idiomatic Go signatures and generics',
+      );
+    }
+  });
 }
 
 // Forbid wave-numbered filenames under `src/`, `tests/`, and `tools/`, and

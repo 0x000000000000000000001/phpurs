@@ -7,9 +7,10 @@ import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (freeVarsWith)
 
 foreign import memoizeFreeVars
-  :: ((TcoExpr -> Set String) -> TcoExpr -> Set String)
-  -> TcoExpr
-  -> Set String
+  :: forall a b
+   . ((a -> b) -> a -> b)
+  -> a
+  -> b
 
 freeVars :: TcoExpr -> Set String
 freeVars = memoizeFreeVars freeVarsWith

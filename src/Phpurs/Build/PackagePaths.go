@@ -1,7 +1,6 @@
 package Phpurs_Build_PackagePaths
 
 import (
-	"gopurs/output/gopurs_runtime"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,7 +8,7 @@ import (
 )
 
 type PackagePathsInput struct {
-	FfiDir      gopurs_runtime.Value
+	FfiDir      *string
 	ModulePaths []string
 }
 
@@ -166,8 +165,8 @@ func ResolvePackagePathsImpl(input PackagePathsInput) PackagePathsResult {
 		panic(err)
 	}
 	ffiDir := ""
-	if input.FfiDir.Type == gopurs_runtime.TypeString {
-		ffiDir = input.FfiDir.StrVal()
+	if input.FfiDir != nil {
+		ffiDir = *input.FfiDir
 	}
 	scanDirs := phpursGetScanDirs(rootDir, ffiDir)
 	siblingRoots := phpursSiblingRoots(rootDir)
@@ -183,8 +182,8 @@ func ResolvePackagePathsImpl(input PackagePathsInput) PackagePathsResult {
 	}
 }
 
-func FindForeignFileImpl(roots []string, moduleName string, modulePath string) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func FindForeignFileImpl(roots []string, moduleName string, modulePath string) func() any {
+	return func() any {
 		seen := map[string]struct{}{}
 		exists := func(cand string) bool {
 			abs := phpursAbsOrClean(cand)
@@ -202,7 +201,7 @@ func FindForeignFileImpl(roots []string, moduleName string, modulePath string) f
 				adj = base + ".php"
 			}
 			if exists(adj) {
-				return gopurs_runtime.Str(adj)
+				return adj
 			}
 		}
 
@@ -216,10 +215,10 @@ func FindForeignFileImpl(roots []string, moduleName string, modulePath string) f
 			}
 			for _, cand := range cands {
 				if exists(cand) {
-					return gopurs_runtime.Str(cand)
+					return cand
 				}
 			}
 		}
-		return gopurs_runtime.Any(nil)
+		return nil
 	}
 }

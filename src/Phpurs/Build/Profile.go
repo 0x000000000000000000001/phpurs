@@ -3,7 +3,6 @@ package Phpurs_Build_Profile
 import (
 	"bytes"
 	"encoding/json"
-	"gopurs/output/gopurs_runtime"
 	"sync"
 	"time"
 )
@@ -142,10 +141,10 @@ func RecordOptimization(profile *Profile, name string, elapsedMs float64) {
 	profile.mu.Unlock()
 }
 
-func MeasurePure(profile *Profile, label string, name string, action gopurs_runtime.Value) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func MeasurePure[A any](profile *Profile, label string, name string, action func() A) func() A {
+	return func() A {
 		if profile == nil {
-			return gopurs_runtime.Apply(action, gopurs_runtime.Value{})
+			return action()
 		}
 		sp := Begin(profile, label, name)
 		completed := false
@@ -154,7 +153,7 @@ func MeasurePure(profile *Profile, label string, name string, action gopurs_runt
 				Finish(sp, "failed")
 			}
 		}()
-		res := gopurs_runtime.Apply(action, gopurs_runtime.Value{})
+		res := action()
 		completed = true
 		Finish(sp, "completed")
 		return res

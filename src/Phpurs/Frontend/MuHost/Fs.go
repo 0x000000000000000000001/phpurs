@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"gopurs/output/gopurs_runtime"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -391,7 +390,7 @@ func EnqueueOutputFile(_ int64, modName string, jsonStr string) string {
 	return ""
 }
 
-func FlushAsyncOutputWriter(_ gopurs_runtime.Value) MuFsWriteResult {
+func FlushAsyncOutputWriter[A any](_ A) MuFsWriteResult {
 	muFsAsyncMu.Lock()
 	w := muFsAsyncActive
 	muFsAsyncActive = nil
@@ -635,11 +634,10 @@ func NewMuLock() *MuLock {
 	return &MuLock{}
 }
 
-func WithMuLockImpl(l *MuLock, action gopurs_runtime.Value) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func WithMuLockImpl[A any](l *MuLock, action func() func() A) func() A {
+	return func() A {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		eff := gopurs_runtime.Apply(action, gopurs_runtime.Value{})
-		return gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
+		return action()()
 	}
 }

@@ -1,7 +1,6 @@
 package Phpurs_Build_Parallel
 
 import (
-	"gopurs/output/gopurs_runtime"
 	"os"
 	"runtime"
 	"strconv"
@@ -10,7 +9,7 @@ import (
 )
 
 type poolResult struct {
-	val      gopurs_runtime.Value
+	val      any
 	panicVal any
 }
 
@@ -21,7 +20,7 @@ type JobPool struct {
 
 type AnyFuture struct {
 	done     chan struct{}
-	val      gopurs_runtime.Value
+	val      any
 	panicVal any
 }
 
@@ -56,7 +55,7 @@ func NewJobPool(jobs int64) *JobPool {
 	}
 }
 
-func ForkRaw(pool *JobPool, action gopurs_runtime.Value) {
+func ForkRaw(pool *JobPool, action func()) {
 	pool.sem <- struct{}{}
 	go func() {
 		defer func() {
@@ -65,11 +64,11 @@ func ForkRaw(pool *JobPool, action gopurs_runtime.Value) {
 			}
 			<-pool.sem
 		}()
-		gopurs_runtime.Apply(action, gopurs_runtime.Value{})
+		action()
 	}()
 }
 
-func CompleteJobImpl(pool *JobPool, val gopurs_runtime.Value) {
+func CompleteJobImpl[A any](pool *JobPool, val A) {
 	pool.results <- poolResult{val: val}
 }
 
@@ -77,17 +76,17 @@ func FailJob(pool *JobPool, msg string) {
 	pool.results <- poolResult{panicVal: msg}
 }
 
-func AwaitJobImpl(pool *JobPool) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func AwaitJobImpl[A any](pool *JobPool) func() A {
+	return func() A {
 		res := <-pool.results
 		if res.panicVal != nil {
 			panic(res.panicVal)
 		}
-		return res.val
+		return res.val.(A)
 	}
 }
 
-func SpawnFutureImpl(pool *JobPool, thunk gopurs_runtime.Value) *AnyFuture {
+func SpawnFutureImpl[A any](pool *JobPool, thunk func() func() A) *AnyFuture {
 	fut := &AnyFuture{done: make(chan struct{})}
 	go func() {
 		pool.sem <- struct{}{}
@@ -98,25 +97,24 @@ func SpawnFutureImpl(pool *JobPool, thunk gopurs_runtime.Value) *AnyFuture {
 			<-pool.sem
 			close(fut.done)
 		}()
-		eff := gopurs_runtime.Apply(thunk, gopurs_runtime.Value{})
-		fut.val = gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
+		fut.val = thunk()()
 	}()
 	return fut
 }
 
-func ResolvedFutureImpl(val gopurs_runtime.Value) *AnyFuture {
+func ResolvedFutureImpl[A any](val A) *AnyFuture {
 	done := make(chan struct{})
 	close(done)
 	return &AnyFuture{done: done, val: val}
 }
 
-func AwaitFutureImpl(fut *AnyFuture) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
+func AwaitFutureImpl[A any](fut *AnyFuture) func() A {
+	return func() A {
 		<-fut.done
 		if fut.panicVal != nil {
 			panic(fut.panicVal)
 		}
-		return fut.val
+		return fut.val.(A)
 	}
 }
 
@@ -130,7 +128,7 @@ func PutFutureImpl(m *AnyFutureMap, key int64, fut *AnyFuture) {
 	m.mu.Unlock()
 }
 
-func TakeOrSpawnFutureImpl(pool *JobPool, m *AnyFutureMap, key int64, thunk gopurs_runtime.Value) *AnyFuture {
+func TakeOrSpawnFutureImpl[A any](pool *JobPool, m *AnyFutureMap, key int64, thunk func() func() A) *AnyFuture {
 	m.mu.Lock()
 	fut, ok := m.items[key]
 	if ok {
@@ -143,25 +141,24 @@ func TakeOrSpawnFutureImpl(pool *JobPool, m *AnyFutureMap, key int64, thunk gopu
 	return SpawnFutureImpl(pool, thunk)
 }
 
-func ParMapEffectImpl(jobs int64, fn gopurs_runtime.Value, xsVal gopurs_runtime.Value) func() gopurs_runtime.Value {
-	return func() gopurs_runtime.Value {
-		n := gopurs_runtime.ArrayLength(xsVal)
+func ParMapEffectImpl[A, B any](jobs int64, fn func(A) func() B, xs []A) func() []B {
+	return func() []B {
+		n := len(xs)
 		if n == 0 {
-			return gopurs_runtime.Array(nil)
+			return nil
 		}
 		if n == 1 || jobs <= 1 {
-			out := make([]gopurs_runtime.Value, n)
+			out := make([]B, n)
 			for i := 0; i < n; i++ {
-				eff := gopurs_runtime.Apply(fn, gopurs_runtime.ArrayAccess(xsVal, i))
-				out[i] = gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
+				out[i] = fn(xs[i])()
 			}
-			return gopurs_runtime.Array(out)
+			return out
 		}
 		workers := int(jobs)
 		if workers > n {
 			workers = n
 		}
-		out := make([]gopurs_runtime.Value, n)
+		out := make([]B, n)
 		var next atomic.Int64
 		var panicMu sync.Mutex
 		var firstPanic any
@@ -184,8 +181,7 @@ func ParMapEffectImpl(jobs int64, fn gopurs_runtime.Value, xsVal gopurs_runtime.
 					if i >= n {
 						return
 					}
-					eff := gopurs_runtime.Apply(fn, gopurs_runtime.ArrayAccess(xsVal, i))
-					out[i] = gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
+					out[i] = fn(xs[i])()
 				}
 			}()
 		}
@@ -193,6 +189,6 @@ func ParMapEffectImpl(jobs int64, fn gopurs_runtime.Value, xsVal gopurs_runtime.
 		if firstPanic != nil {
 			panic(firstPanic)
 		}
-		return gopurs_runtime.Array(out)
+		return out
 	}
 }

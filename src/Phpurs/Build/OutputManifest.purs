@@ -5,6 +5,7 @@ module Phpurs.Build.OutputManifest
   , OutputKind(..)
   , newOutputTracker
   , rememberOutput
+  , rememberOutputHash
   , writeOutput
   , finalizeOutputs
   ) where
@@ -22,6 +23,7 @@ data OutputKind = ModularOutput | BundleOutput
 
 foreign import newOutputTracker :: Effect OutputTracker
 foreign import rememberOutput :: OutputTracker -> Boolean -> String -> String -> Effect Unit
+foreign import rememberOutputHash :: OutputTracker -> Boolean -> String -> String -> Effect Unit
 
 writeOutput :: OutputTracker -> String -> OutputKind -> String -> String -> Aff Unit
 writeOutput tracker outputDir kind relative contents = do

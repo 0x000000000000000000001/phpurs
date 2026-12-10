@@ -18,7 +18,6 @@ import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
-import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, throwError)
@@ -27,6 +26,7 @@ import Effect.Console as Console
 import Effect.Exception (error)
 import Phpurs.Build.CacheKey (ForeignInput(..))
 import Phpurs.Build.Inputs (ForeignCapture)
+import Phpurs.Build.Parallel as Parallel
 import Phpurs.Foreign.IdiomaticTypes (MatchedDecl(..), matchDecl)
 import Phpurs.Foreign.PhpScan (tryParseIdiomaticPhp)
 import Phpurs.Frontend.MuHost as MuHost
@@ -215,7 +215,8 @@ groupPackageWarnings pairs =
 
 checkForeignCaptures :: Array CaptureEntry -> Effect (Array FfiWarning)
 checkForeignCaptures captures = do
-  results <- traverse inspectCapture captures
+  jobs <- Parallel.defaultJobs
+  results <- Parallel.parMapEffect jobs inspectCapture captures
   let
     pkgWarnings = groupPackageWarnings (Array.concatMap _.pkgMods results)
     localWarnings = Array.concatMap _.warnings results

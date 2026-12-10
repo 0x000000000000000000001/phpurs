@@ -5,8 +5,9 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
+import Data.List (List)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust, isNothing)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Effect (Effect)
@@ -28,9 +29,11 @@ import Node.Encoding (Encoding(..))
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
 import Phpurs.Build.FfiDiagnostics as FfiDiagnostics
+import Phpurs.Build.Inputs (LoadedInputs)
 import Phpurs.Build.Metrics as Metrics
-import Phpurs.Build.ModuleCache (CacheHooks)
+import Phpurs.Build.ModuleCache (CacheHooks, nativeCacheSupported)
 import Phpurs.Build.Profile as Profile
+import PureScript.Backend.Optimizer.CoreFn (Ann, Module)
 
 main :: Effect Unit
 main = run Nothing Nothing
@@ -110,7 +113,12 @@ compile
   -> Profile.Profile
   -> Aff Unit
 compile toolchain override memoryCache options profile = do
-  loaded <- Inputs.load profile options
+  useNative <- liftEffect nativeCacheSupported
+  let
+    lazyEligible = useNative && not options.noCache && not options.emitTcorefn
+      && isJust toolchain
+      && isNothing override
+  loaded <- Inputs.load profile lazyEligible options
   let allModulesArray = Array.fromFoldable loaded.modules
   targetMainModules <- case Selection.selectTargetMains options.args.mbMainModule allModulesArray of
     Left msg -> throwError $ error msg
@@ -118,8 +126,7 @@ compile toolchain override memoryCache options profile = do
   let
     finalModules = Selection.selectModules targetMainModules loaded.modules
     detailed = options.verbose || options.profileBuild
-  prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
-    Prepare.prepare
+    prepCfg =
       { profile
       , args: options.args
       , allModules: allModulesArray
@@ -134,13 +141,30 @@ compile toolchain override memoryCache options profile = do
       , devMode: options.devMode
       , noCache: options.noCache
       }
+  prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
+    Prepare.prepare prepCfg
+  reportAndEmit profile options detailed targetMainModules finalModules loaded prepared
+
+reportAndEmit
+  :: Profile.Profile
+  -> Options.Options
+  -> Boolean
+  -> Array String
+  -> List (Module Ann)
+  -> LoadedInputs
+  -> Prepare.Prepared
+  -> Aff Unit
+reportAndEmit profile options detailed targetMainModules finalModules loaded prepared = do
   FfiDiagnostics.reportWarnings
     { quiet: options.quiet
     , strictWarnings: options.strictWarnings
     , censorCodes: options.censorCodes <> prepared.spagoCensorCodes
     }
     prepared.ffiWarnings
-  Generate.generate profile options prepared finalModules
+  readyModules <-
+    if isJust prepared.nativeCache then pure finalModules
+    else loaded.materializeAll finalModules
+  Generate.generate profile options prepared loaded.prepareFresh readyModules
   Metrics.measureDetailed options.quiet detailed "finalize" \_ ->
     Outputs.finalize
       { profile

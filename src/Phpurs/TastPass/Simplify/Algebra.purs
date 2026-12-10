@@ -2,7 +2,8 @@
 -- | lowering, string length zero checks, fold callback eta-expansion, and
 -- | known partial-application flattening.
 module Phpurs.TastPass.Simplify.Algebra
-  ( betaReduceApp
+  ( BetaReduced(..)
+  , betaReduceApp
   , flattenKnownPartialApp
   , liftLetOutOfApp
   , simplifyStringLenZeroCmp
@@ -14,18 +15,15 @@ import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Common.NeutralExpr (LetFrame, collectFlatApps, peel, rewrapLetFrames)
-import Phpurs.TastPass.Common.Scope (freeLevels, maxLevel)
+import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, collectFlatApps, peel, rewrapLetFrames)
+import Phpurs.TastPass.Common.Scope (hasFreeLevel, maxLevel)
 import Phpurs.TastPass.Simplify.Support
   ( SimplifyCtx
   , isPureAllocOrAtom
   , isStrictAtomicPure
-  , wrapLets
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
@@ -68,14 +66,14 @@ simplifyStringLenZeroCmp cmpOp left right =
           _ -> Nothing
     _ -> Nothing
 
-liftLetOutOfApp :: NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> Maybe NeutralExpr
+liftLetOutOfApp
+  :: NeutralExpr
+  -> NEA.NonEmptyArray NeutralExpr
+  -> Maybe { ident :: Maybe Ident, level :: Level, value :: NeutralExpr, inner :: NeutralExpr }
 liftLetOutOfApp fn args = case peel fn of
   Let ident lvl val inner ->
-    let
-      argsFvs = foldl (\s a -> Set.union s (freeLevels a)) Set.empty (NEA.toArray args)
-    in
-      if Set.member lvl argsFvs then Nothing
-      else Just (NeutralExpr (Let ident lvl val (NeutralExpr (App inner args))))
+    if NEA.any (hasFreeLevel lvl) args then Nothing
+    else Just { ident, level: lvl, value: val, inner }
   _ -> Nothing
 
 tryLowerConst :: NeutralExpr -> Maybe NeutralExpr
@@ -181,7 +179,14 @@ tryEtaExpandFoldCallback expr =
           _ -> false
     _ -> false
 
-betaReduceApp :: NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> Maybe NeutralExpr
+-- | Structured result of beta-reducing `App (Abs params body) args` so the
+-- | driver can step only the newly created `Let`/`App` nodes without
+-- | re-traversing the already-simplified `args` and `body`.
+data BetaReduced
+  = BetaExact (Array (Tuple Binder NeutralExpr)) NeutralExpr
+  | BetaOver (Array (Tuple Binder NeutralExpr)) NeutralExpr (NEA.NonEmptyArray NeutralExpr)
+
+betaReduceApp :: NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> Maybe BetaReduced
 betaReduceApp fn argsNea = case peel fn of
   Abs params body ->
     let
@@ -191,12 +196,12 @@ betaReduceApp fn argsNea = case peel fn of
       aLen = A.length args
     in
       if pLen == aLen then
-        Just (wrapLets (A.zip ps args) body)
+        Just (BetaExact (A.zip ps args) body)
       else if pLen > aLen then
-        (\remParams -> wrapLets (A.zip (A.take aLen ps) args) (NeutralExpr (Abs remParams body)))
+        (\remParams -> BetaExact (A.zip (A.take aLen ps) args) (NeutralExpr (Abs remParams body)))
           <$> NEA.fromArray (A.drop aLen ps)
       else
-        (\remArgs -> wrapLets (A.zip ps (A.take pLen args)) (NeutralExpr (App body remArgs)))
+        (\remArgs -> BetaOver (A.zip ps (A.take pLen args)) body remArgs)
           <$> NEA.fromArray (A.drop pLen args)
   _ -> Nothing
 

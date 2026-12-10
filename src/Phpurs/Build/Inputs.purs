@@ -41,6 +41,8 @@ type LoadedInputs =
   { modules :: List (Module Ann)
   , fingerprints :: Map String Fingerprint
   , cacheable :: Boolean
+  , prepareFresh :: Module Ann -> Aff (Module Ann)
+  , materializeAll :: List (Module Ann) -> Aff (List (Module Ann))
   }
 
 type ForeignCapture = { input :: ForeignInput, source :: String }
@@ -115,6 +117,8 @@ loadInputsWithProfile profile outputDir = do
     { modules
     , fingerprints
     , cacheable: all _.valid results && Map.size fingerprints == Array.length captured
+    , prepareFresh: pure
+    , materializeAll: pure
     }
 
 captureForeign :: Array String -> Module Ann -> Aff ForeignCapture

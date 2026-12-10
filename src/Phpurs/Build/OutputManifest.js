@@ -78,6 +78,15 @@ export const rememberOutput = (tracker) => (bundle) => (relative) => (contents) 
   if (validEntry(entry)) tracker.set(relative, entry);
 };
 
+export const rememberOutputHash = (tracker) => (bundle) => (relative) => (sha256) => () => {
+  const entry = {
+    path: relative,
+    family: bundle ? 'bundles' : 'modules',
+    sha256,
+  };
+  if (validEntry(entry)) tracker.set(relative, entry);
+};
+
 export const finalizeOutputs = (tracker) => (outputDir) => (emission) => (complete) => () => {
   const root = fs.realpathSync(outputDir);
   const file = path.join(root, manifestName);

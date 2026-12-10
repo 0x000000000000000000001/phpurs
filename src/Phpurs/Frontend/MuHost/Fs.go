@@ -526,3 +526,120 @@ func ExpandGlobs(patterns []string) []string {
 	}
 	return out
 }
+
+type MuFsFastSpagoResult struct {
+	CensorWarnings []string
+	Files          []string
+	Ok             bool
+	PackageDirs    []string
+}
+
+type fastSpagoDisk struct {
+	Schema         int      `json:"schema"`
+	ScopeKey       string   `json:"scopeKey"`
+	IncludeTests   bool     `json:"includeTests"`
+	PackageName    string   `json:"packageName"`
+	YamlStamp      string   `json:"yamlStamp"`
+	LockStamp      string   `json:"lockStamp"`
+	PackageDirs    []string `json:"packageDirs"`
+	CensorWarnings []string `json:"censorWarnings"`
+	Files          []string `json:"files"`
+}
+
+func muFsFileStampToken(p string) string {
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+func TryFastSpagoScope(cachePath, scopePath, scopeKey, spagoYaml, spagoLock string, includeTests bool, pkgName string) MuFsFastSpagoResult {
+	empty := MuFsFastSpagoResult{
+		CensorWarnings: []string{},
+		Files:          []string{},
+		Ok:             false,
+		PackageDirs:    []string{},
+	}
+	if scopeKey == "" {
+		return empty
+	}
+	scopeBytes, err := os.ReadFile(scopePath)
+	if err != nil || string(scopeBytes) != scopeKey {
+		return empty
+	}
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		return empty
+	}
+	var disk fastSpagoDisk
+	if json.Unmarshal(raw, &disk) != nil || disk.Schema != 1 || disk.ScopeKey != scopeKey ||
+		disk.IncludeTests != includeTests || disk.PackageName != pkgName || len(disk.Files) == 0 {
+		return empty
+	}
+	yStamp := muFsFileStampToken(spagoYaml)
+	lStamp := muFsFileStampToken(spagoLock)
+	if yStamp == "" || lStamp == "" || yStamp != disk.YamlStamp || lStamp != disk.LockStamp {
+		return empty
+	}
+	if disk.PackageDirs == nil {
+		disk.PackageDirs = []string{}
+	}
+	if disk.CensorWarnings == nil {
+		disk.CensorWarnings = []string{}
+	}
+	return MuFsFastSpagoResult{
+		CensorWarnings: disk.CensorWarnings,
+		Files:          disk.Files,
+		Ok:             true,
+		PackageDirs:    disk.PackageDirs,
+	}
+}
+
+func SaveFastSpagoScope(cachePath, scopeKey, spagoYaml, spagoLock string, includeTests bool, pkgName string, packageDirs, censorWarnings, files []string) MuFsWriteResult {
+	if scopeKey == "" || len(files) == 0 {
+		return MuFsWriteResult{Ok: true, Error: ""}
+	}
+	yStamp := muFsFileStampToken(spagoYaml)
+	lStamp := muFsFileStampToken(spagoLock)
+	if yStamp == "" || lStamp == "" {
+		return MuFsWriteResult{Ok: true, Error: ""}
+	}
+	disk := fastSpagoDisk{
+		Schema:         1,
+		ScopeKey:       scopeKey,
+		IncludeTests:   includeTests,
+		PackageName:    pkgName,
+		YamlStamp:      yStamp,
+		LockStamp:      lStamp,
+		PackageDirs:    packageDirs,
+		CensorWarnings: censorWarnings,
+		Files:          files,
+	}
+	raw, err := json.Marshal(disk)
+	if err != nil {
+		return MuFsWriteResult{Ok: false, Error: err.Error()}
+	}
+	_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
+	if err := os.WriteFile(cachePath, raw, 0o644); err != nil {
+		return MuFsWriteResult{Ok: false, Error: err.Error()}
+	}
+	return MuFsWriteResult{Ok: true, Error: ""}
+}
+
+type MuLock struct {
+	mu sync.Mutex
+}
+
+func NewMuLock() *MuLock {
+	return &MuLock{}
+}
+
+func WithMuLockImpl(l *MuLock, action gopurs_runtime.Value) func() gopurs_runtime.Value {
+	return func() gopurs_runtime.Value {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		eff := gopurs_runtime.Apply(action, gopurs_runtime.Value{})
+		return gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
+	}
+}

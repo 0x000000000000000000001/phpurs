@@ -17,9 +17,9 @@ import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr (local, peel)
-import Phpurs.TastPass.Common.Scope (countLevel, freeLevels, maxLevel, renameLevel)
+import Phpurs.TastPass.Common.Scope (freeLevels, hasFreeLevel, maxLevel, renameLevel)
 import Phpurs.TastPass.Simplify.Scope (freshLevel, freshenBindersM)
-import Phpurs.TastPass.Simplify.Support (exprSize)
+import Phpurs.TastPass.Simplify.Support (exprSizeCap)
 import PureScript.Backend.Optimizer.CoreFn (Ident, Qualified)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -57,33 +57,36 @@ type BranchRewriteCtx =
 -- | retains the full `body`.
 tryCommuteLetBranch :: Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryCommuteLetBranch ident lvl val body = case peel val, peel body of
-  Branch _ _, Branch bodyPairs bodyDef | countLevel lvl body > 0 -> do
+  Branch _ _, Branch bodyPairs bodyDef -> do
     tagArms <- extractBodyTagArms lvl (NEA.toArray bodyPairs)
-    let
-      allArms = A.snoc (map _.arm tagArms) bodyDef
-      armSizes = map exprSize allArms
-      ctx = { ident, lvl, body, bodyDef, bodyFvs: freeLevels body, tagArms, allArms }
-      stats = analyzeBranchVal ctx Budget.caseOfCaseMaxArms Map.empty val
-      noBlowup = A.all
-        ( \(Tuple idx sz) ->
-            let
-              uses = fromMaybe 0 (Map.lookup idx stats.armCounts) + stats.unknownLeaves
-            in
-              uses <= 1 || sz <= Budget.caseOfCaseMaxNodes
-        )
-        (A.mapWithIndex Tuple armSizes)
-    if
-      stats.knownLeaves >= 1
-        && stats.unknownLeaves <= 1
-        && stats.totalLeaves <= Budget.caseOfCaseMaxAlts
-        && noBlowup then
+    if not (hasFreeLevel lvl body) then Nothing
+    else
       let
-        startBase = max (maxLevel val) (maxLevel body) + 1
-        Tuple rewritten _ =
-          runState (rewriteBranchVal ctx Budget.caseOfCaseMaxArms Map.empty val) startBase
+        allArms = A.snoc (map _.arm tagArms) bodyDef
+        armSizes = map (exprSizeCap (Budget.caseOfCaseMaxNodes + 1)) allArms
+        ctx = { ident, lvl, body, bodyDef, bodyFvs: freeLevels body, tagArms, allArms }
+        stats = analyzeBranchVal ctx Budget.caseOfCaseMaxArms Map.empty val
+        noBlowup = A.all
+          ( \(Tuple idx sz) ->
+              let
+                uses = fromMaybe 0 (Map.lookup idx stats.armCounts) + stats.unknownLeaves
+              in
+                uses <= 1 || sz <= Budget.caseOfCaseMaxNodes
+          )
+          (A.mapWithIndex Tuple armSizes)
       in
-        Just rewritten
-    else Nothing
+        if
+          stats.knownLeaves >= 1
+            && stats.unknownLeaves <= 1
+            && stats.totalLeaves <= Budget.caseOfCaseMaxAlts
+            && noBlowup then
+          let
+            startBase = max (maxLevel val) (maxLevel body) + 1
+            Tuple rewritten _ =
+              runState (rewriteBranchVal ctx Budget.caseOfCaseMaxArms Map.empty val) startBase
+          in
+            Just rewritten
+        else Nothing
   _, _ -> Nothing
 
 extractBodyTagArms :: Level -> Array (Pair NeutralExpr) -> Maybe (Array TagArm)

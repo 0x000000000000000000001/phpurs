@@ -2,10 +2,14 @@ package Phpurs_Build_ModuleCache
 
 import "gopurs/output/gopurs_runtime"
 
-// V1 Go host: optional module-state cache is a safe miss; incremental frontend
-// caching is handled in-memory by embedded mu (.mu-cache).
+// Native Go host uses the sectioned v2 observation-driven disk cache
+// (`Phpurs.Build.NativeCache` / `Phpurs.Build.CacheBin`).
 func PersistentCacheSupported() bool {
-	return false
+	return true
+}
+
+func NativeCacheSupported() bool {
+	return true
 }
 
 func LoadModuleStateImpl(_ gopurs_runtime.Value, nothing gopurs_runtime.Value, _ string, _ string, _ string) func() gopurs_runtime.Value {

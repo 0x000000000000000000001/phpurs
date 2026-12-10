@@ -95,11 +95,14 @@ See the [output lifecycle contract](../cache.md#output-lifecycle-and-main-select
   via `Main.main` disable cache hooks unless explicit hooks are passed to
   `Main.mainWithCache` or a toolchain identity to `Main.mainWithToolchain`.
 - **Native Go host (`bin/phpurs-native`)**: `Phpurs.Build.ModuleCache` reports
-  `PersistentCacheSupported() = false` (`src/Phpurs/Build/ModuleCache.go`).
-  Incremental frontend caching uses `.mu-cache` on disk, and `--watch` adds an
-  in-RAM module-state cache for fast rebuilds. Outside `--watch`, the native host
-  does not write `<outputDir>/.phpurs-cache/v1` or print a `[phpurs] cache:`
-  summary line.
+  `PersistentCacheSupported() = true` and `NativeCacheSupported() = true`
+  (`src/Phpurs/Build/ModuleCache.go`). Incremental frontend caching uses
+  `.mu-cache` (with `spago-fast-v1.json` fast-scope discovery and
+  `phpurs-stubs-v1.bin` lazy CoreFn stubs), and backend module states live under
+  `<outputDir>/.phpurs-cache/v2` with per-section SHA-256 verification and PBO
+  `BuildObservation` early-cutoff reuse. Each build reports
+  `[phpurs] cache: N hits, M misses, S stores` on stderr unless `--no-cache` or
+  `--quiet` is passed.
 
 When caching is active:
 

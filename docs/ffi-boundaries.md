@@ -36,19 +36,20 @@ For the stable generated PHP runtime ABI, see [ffi-contract.md](ffi-contract.md)
 
 ## Host FFI modules
 
-All 23 compiler host FFI modules provide paired `.js` and `.go` companions next
+All 24 compiler host FFI modules provide paired `.js` and `.go` companions next
 to their `.purs` wrapper (`Phpurs.Build.PurmetaBudget` and
 `Phpurs.Build.RewriteLimit` are pure PureScript with no host FFI):
 
 | Host FFI (`src/...`) | PureScript wrapper | Inputs / outputs | Error behavior |
 | --- | --- | --- | --- |
 | `Main.{js,go}` | `Main` | CLI argv, non-zero process exit, native host toolchain identity, Go GC defaults (`GOGC`/`GOMEMLIMIT` in `Main.go`) | Exits process on `exitFailure`; pure reads otherwise |
+| `Phpurs/Build/CacheBin.{js,go}` | `Phpurs.Build.CacheBin` | Binary wire reader/writer, string interning, `ExprType` DAG table, sectioned v2 cache I/O, atomic blob I/O, thread-safe live state and impl memo | Corrupt/missing files return not-ok `BinBytes` or `false` |
 | `Phpurs/Build/CacheKey.{js,go}` | `Phpurs.Build.CacheKey` | Cache context, inputs, dependencies, deterministic SHA-256 keys | `Either String` for invalid cwd, input, or dependency |
 | `Phpurs/Build/ComposerMerge.{js,go}` | `Phpurs.Build.ComposerMerge` | Output directory and package roots; writes merged `composer.json` | Missing, unreadable, or malformed manifests ignored; write errors propagate |
 | `Phpurs/Build/FileEmission.{js,go}` | `Phpurs.Build.FileEmission` | Target path, UTF-8 text, byte-exact conditional write (`writeTextFileIfChanged`, `mkdirAndWriteIfChanged`) | `ENOENT` treated as missing; other read/write errors propagate |
 | `Phpurs/Build/Inputs.{js,go}` | `Phpurs.Build.Inputs` | Paths, concurrency (`PHPURS_JOBS`/`GOPURS_JOBS`), raw byte capture and SHA-256 hashing | File-system errors propagate; no business validation |
 | `Phpurs/Build/Metrics.{js,go}` | `Phpurs.Build.Metrics` | Monotonic high-resolution clock | Pure/infallible |
-| `Phpurs/Build/ModuleCache.{js,go}` | `Phpurs.Build.ModuleCache` | Module states, serialization, checksums, atomic file replacement (`PersistentCacheSupported() = false` on Go) | `Nothing` on read or `false` on write for corrupt data or I/O errors |
+| `Phpurs/Build/ModuleCache.{js,go}` | `Phpurs.Build.ModuleCache` | Module states, serialization, checksums, atomic file replacement (`PersistentCacheSupported() = true` and `NativeCacheSupported() = true` on Go, selecting v2 native cache) | `Nothing` on read or `false` on write for corrupt data or I/O errors |
 | `Phpurs/Build/OutputManifest.{js,go}` | `Phpurs.Build.OutputManifest` | Output ownership tracking, `.phpurs-outputs.json`, obsolete cleanup | Invalid manifest entries ignored; I/O errors propagate |
 | `Phpurs/Build/PackagePaths.{js,go}` | `Phpurs.Build.PackagePaths` | Spago/FFI root discovery and normalized candidate lookups | File-system errors propagate |
 | `Phpurs/Build/Parallel.{js,go}` | `Phpurs.Build.Parallel` | Worker pools, futures, parallel map (goroutines on Go, sequential on JS) | Worker errors stored and rethrown at `awaitJob` / `awaitFuture` |
@@ -70,9 +71,10 @@ to their `.purs` wrapper (`Phpurs.Build.PurmetaBudget` and
 
 Host FFI error paths and parity are exercised by:
 
-- `tests/codegen/cli/cache-key.mjs`, `tests/codegen/cli/cache-cli.mjs`, and
-  `tests/codegen/cli/output-lifecycle.mjs`: cache keys, manifests, corrupt cache
-  recovery, and output cleanup;
+- `tests/codegen/cli/cache-key.mjs`, `tests/codegen/cli/cache-cli.mjs`,
+  `tests/codegen/cli/native-cache.mjs`, and
+  `tests/codegen/cli/output-lifecycle.mjs`: cache keys, v1/v2 manifests,
+  corrupt cache recovery, early cutoff, and output cleanup;
 - `tests/codegen/cli/build-profile.mjs`: phase spans, cancellation, and failure
   propagation;
 - `tests/codegen/cli/purmeta-budget.mjs` and `tests/codegen/cli/rewrite-limit.mjs`:

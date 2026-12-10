@@ -19,8 +19,8 @@ import Phpurs.TastPass.Common.NeutralExpr (peel)
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowed
   , bindsLevel
-  , countLevel
   , freeLevels
+  , hasFreeLevel
   , mapNonShadowed
   , maxLevel
   )
@@ -62,7 +62,7 @@ ordTagOp = case _ of
 tryDeforestOrdLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryDeforestOrdLet lvl val body = do
   ord1 <- matchOrdImpl val
-  if countLevel lvl body == 0 then Nothing
+  if not (hasFreeLevel lvl body) then Nothing
   else if allUsesAreOrdTag lvl body then
     Just (emitSingleOrdDeforest lvl ord1.op ord1.left ord1.right body)
   else
@@ -94,8 +94,8 @@ tryDeforestLexOrd :: Level -> OrdMatch -> NeutralExpr -> Maybe NeutralExpr
 tryDeforestLexOrd lvl ord1 body = case peel body of
   Let _ lvl2 brExpr inner
     | lvl2 /= lvl
-    , countLevel lvl inner == 0
-    , countLevel lvl2 inner > 0
+    , not (hasFreeLevel lvl inner)
+    , hasFreeLevel lvl2 inner
     , allUsesAreOrdTag lvl2 inner
     , Branch pairs def <- peel brExpr
     , [ Pair cond rhs2 ] <- NEA.toArray pairs

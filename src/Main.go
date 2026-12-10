@@ -22,8 +22,11 @@ func init() {
 		debug.SetGCPercent(400)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(2 << 30)
+		debug.SetMemoryLimit(8 << 30)
 	}
+	// Pre-warm the executable SHA-256 asynchronously so it overlaps with
+	// frontend startup (zero wall-clock overhead on warm builds).
+	go func() { _ = NativeHostIdentity() }()
 }
 
 func CliArgs() []string {

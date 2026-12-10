@@ -21,14 +21,15 @@ import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Maybe (Maybe(..))
-import Data.Set as Set
+import Data.Foldable (foldr)
+import Data.Maybe (Maybe(..), maybe)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.Common.NeutralExpr (local, peel, qualified)
-import Phpurs.TastPass.Common.Scope (countLevel, freeLevels, maxLevel, renameLevel)
+import Phpurs.TastPass.Common.NeutralExpr (Binder, local, peel, qualified)
+import Phpurs.TastPass.Common.Scope (countLevelCap, hasFreeLevel)
 import Phpurs.TastPass.Simplify.Algebra
-  ( betaReduceApp
+  ( BetaReduced(..)
+  , betaReduceApp
   , flattenKnownPartialApp
   , liftLetOutOfApp
   , simplifyStringLenZeroCmp
@@ -65,18 +66,20 @@ import Phpurs.TastPass.Simplify.JoinPoint (tryInlineJoinPointLet)
 import Phpurs.TastPass.Simplify.Lazy (tryFuseLazyLet, tryLowerForceDefer)
 import Phpurs.TastPass.Simplify.OrdDeforest (matchOrdImpl, ordTagOf, tryDeforestOrdLet)
 import Phpurs.TastPass.Simplify.PartialHof (collectLocalHofs, trySpecializeTopApp)
+import Phpurs.TastPass.Simplify.Scope (SpineHooks)
 import Phpurs.TastPass.Simplify.SingleCall (tryInlineSingleCallLet)
 import Phpurs.TastPass.Simplify.Support
   ( SimplifyCtx
+  , freshenIfSameLevel
   , isNeutralEffectNode
   , isPureAllocOrAtom
+  , letMaxUsesCap
   , samePurePath
-  , wrapLets
   )
 import Phpurs.TastPass.Simplify.TopLevel (collectLocalArities, flattenTopAbs)
 import Phpurs.TastPass.Simplify.Trichotomy (tryFoldTrichotomyBranch)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident)
+import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -84,7 +87,7 @@ import PureScript.Backend.Optimizer.Syntax
   , BackendOperator1(..)
   , BackendOperator2(..)
   , BackendSyntax(..)
-  , Level(..)
+  , Level
   , Pair
   )
 
@@ -138,15 +141,15 @@ step ctx fuel expr@(NeutralExpr syntax) = case syntax of
       Just lowered -> simplify ctx (fuel - 1) lowered
       Nothing -> case peel fn of
         UncurriedAbs params body | A.length params == A.length args ->
-          simplify ctx (fuel - 1) (wrapLets (A.zip params args) body)
+          stepWrapLets ctx (fuel - 1) (A.zip params args) body
         _ -> expr
   Accessor target (GetProp prop) ->
     case tryProjectLitRecord target prop of
-      Just projected -> simplify ctx (fuel - 1) projected
+      Just projected -> projected
       Nothing -> expr
   Accessor target (GetCtorField _ _ _ _ _ idx) ->
     case tryProjectCtorField target idx of
-      Just projected -> simplify ctx (fuel - 1) projected
+      Just projected -> projected
       Nothing -> expr
   CtorSaturated q _ _ _ [ Tuple _ f0, Tuple _ f1 ]
     | q == tupleQual
@@ -214,84 +217,137 @@ stepAppRest ctx fuel expr fn args =
         Nothing -> case tryEtaExpandFoldCallback expr of
           Just etaExpanded -> simplify ctx (fuel - 1) etaExpanded
           Nothing -> case betaReduceApp fn args of
-            Just reduced -> simplify ctx (fuel - 1) reduced
+            Just (BetaExact binds body) -> stepWrapLets ctx (fuel - 1) binds body
+            Just (BetaOver binds body remArgs) ->
+              let
+                innerApp = stepNext ctx (fuel - 1) (NeutralExpr (App body remArgs))
+              in
+                stepWrapLets ctx (fuel - 1) binds innerApp
             Nothing -> case flattenKnownPartialApp ctx fn args of
-              Just flattened -> simplify ctx (fuel - 1) flattened
+              Just flattened -> stepNext ctx (fuel - 1) flattened
               Nothing -> case liftLetOutOfApp fn args of
-                Just lifted -> simplify ctx (fuel - 1) lifted
+                Just { ident, level, value, inner } ->
+                  let
+                    appNode = stepNext ctx (fuel - 1) (NeutralExpr (App inner args))
+                  in
+                    stepLetNext ctx (fuel - 1) ident level value appNode
                 Nothing -> case commuteBranchApp fn args of
                   Just commuted -> simplify ctx (fuel - 1) commuted
                   Nothing -> expr
 
-freshenIfSameLevel
-  :: Level -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr -> Tuple Level NeutralExpr
-freshenIfSameLevel outerLvl innerLvl outerVal outerBody innerBody =
-  if innerLvl == outerLvl then
-    let
-      fresh = Level (max (maxLevel outerVal) (maxLevel outerBody) + 1)
-    in
-      Tuple fresh (renameLevel innerLvl fresh innerBody)
-  else Tuple innerLvl innerBody
+stepNext :: SimplifyCtx -> Int -> NeutralExpr -> NeutralExpr
+stepNext ctx fuel expr = if fuel <= 0 then expr else step ctx fuel expr
+
+stepWrapLets :: SimplifyCtx -> Int -> Array (Tuple Binder NeutralExpr) -> NeutralExpr -> NeutralExpr
+stepWrapLets ctx fuel binds body =
+  foldr (\(Tuple (Tuple mbId lvl) arg) acc -> stepLetNext ctx fuel mbId lvl arg acc) body binds
+
+spineHooks :: SimplifyCtx -> Int -> SpineHooks
+spineHooks ctx fuel =
+  { simplifySite: stepNext ctx (fuel - 1)
+  , stepAncestor: stepNext ctx (fuel - 1)
+  }
 
 stepLet
   :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
-stepLet ctx fuel ident lvl val body =
-  if local lvl body then
-    simplify ctx (fuel - 1) val
-  else if countLevel lvl body == 0 && isPureAllocOrAtom val then
-    simplify ctx (fuel - 1) body
-  else case peel val of
-    Let id2 l2 v1 v2 | l2 == lvl || not (Set.member l2 (freeLevels body)) ->
-      let
-        Tuple l2' v2' = freshenIfSameLevel lvl l2 val body v2
-      in
-        simplify ctx (fuel - 1)
-          (NeutralExpr (Let id2 l2' v1 (NeutralExpr (Let ident lvl v2' body))))
-    _ -> case peel body of
-      EffectBind id2 l2 target innerBody
-        | local lvl target && countLevel lvl innerBody == 0 ->
-            simplify ctx (fuel - 1) (NeutralExpr (EffectBind id2 l2 val innerBody))
-      EffectDefer deferred
-        | isNeutralEffectNode val
-        , EffectBind id2 l2 target innerBody <- peel deferred
-        , local lvl target && countLevel lvl innerBody == 0 ->
-            simplify ctx (fuel - 1)
-              (NeutralExpr (EffectDefer (NeutralExpr (EffectBind id2 l2 val innerBody))))
-      _ -> stepLetRewrites ctx fuel ident lvl val body
+stepLet ctx fuel ident lvl val body
+  | local lvl body = val
+  | otherwise = case peel val of
+      Abs _ _ -> stepLetLambda ctx fuel ident lvl val body
+      UncurriedAbs _ _ -> stepLetLambda ctx fuel ident lvl val body
+      _
+        | isPureAllocOrAtom val && not (hasFreeLevel lvl body) -> body
+      Let id2 l2 v1 v2 | l2 == lvl || not (hasFreeLevel l2 body) ->
+        let
+          Tuple l2' v2' = freshenIfSameLevel lvl l2 val body v2
+          inner = stepLetNext ctx (fuel - 1) ident lvl v2' body
+        in
+          stepLetNext ctx (fuel - 1) id2 l2' v1 inner
+      _ -> case stepLetEffectBody ctx fuel lvl val body of
+        Just lifted -> lifted
+        Nothing -> stepLetRewrites ctx fuel ident lvl val body
+
+stepLetNext
+  :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
+stepLetNext ctx fuel ident lvl val body =
+  if fuel <= 0 then NeutralExpr (Let ident lvl val body)
+  else stepLet ctx fuel ident lvl val body
+
+stepEffectBindNext
+  :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
+stepEffectBindNext ctx fuel ident lvl val body =
+  let
+    node = NeutralExpr (EffectBind ident lvl val body)
+  in
+    if fuel <= 0 then node else stepEffectBind ctx fuel node ident lvl val body
+
+stepLetLambda
+  :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
+stepLetLambda ctx fuel ident lvl val body =
+  let
+    uses = countLevelCap letMaxUsesCap lvl body
+  in
+    if uses == 0 then body
+    else case stepLetEffectBody ctx fuel lvl val body of
+      Just lifted -> lifted
+      Nothing ->
+        let
+          hooks = spineHooks ctx fuel
+        in
+          case tryInlinePgFailLet hooks uses lvl val body of
+            Just inlinedPg -> inlinedPg
+            Nothing -> case tryInlineSingleCallLet hooks (Just uses) lvl val body of
+              Just inlined -> inlined
+              Nothing -> case tryInlineJoinPointLet hooks uses lvl val body of
+                Just inlinedJoin -> inlinedJoin
+                Nothing -> NeutralExpr (Let ident lvl val body)
+
+stepLetEffectBody
+  :: SimplifyCtx -> Int -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+stepLetEffectBody ctx fuel lvl val body = case peel body of
+  EffectBind id2 l2 target innerBody
+    | local lvl target && not (hasFreeLevel lvl innerBody) ->
+        Just (stepEffectBindNext ctx (fuel - 1) id2 l2 val innerBody)
+  EffectDefer deferred
+    | isNeutralEffectNode val
+    , EffectBind id2 l2 target innerBody <- peel deferred
+    , local lvl target && not (hasFreeLevel lvl innerBody) ->
+        Just (NeutralExpr (EffectDefer (stepEffectBindNext ctx (fuel - 1) id2 l2 val innerBody)))
+  _ -> Nothing
 
 stepLetRewrites
   :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
-stepLetRewrites ctx fuel ident lvl val body =
-  case tryElimRecordLet lvl val body of
-    Just elim -> simplify ctx (fuel - 1) elim
-    Nothing -> case tryElimCtorLet lvl val body of
-      Just elimCtor -> simplify ctx (fuel - 1) elimCtor
-      Nothing -> case tryPushCtorProjection false ident lvl val body of
-        Just pushed -> simplify ctx (fuel - 1) pushed
-        Nothing -> case tryInlineVarCallLet lvl val body of
-          Just inlinedVar -> simplify ctx (fuel - 1) inlinedVar
-          Nothing -> stepLetRewritesRest ctx fuel ident lvl val body
+stepLetRewrites ctx fuel ident lvl val body = case peel val of
+  Lit (LitRecord _) -> resimplify (tryElimRecordLet lvl val body)
+  CtorSaturated _ _ _ _ _ -> resimplify (tryElimCtorLet lvl val body)
+  Branch _ _ -> case tryPushCtorProjection false ident lvl val body of
+    Just pushed -> simplify ctx (fuel - 1) pushed
+    Nothing -> resimplify (tryCommuteLetBranch ident lvl val body)
+  Let _ _ _ _ -> resimplify (tryPushCtorProjection false ident lvl val body)
+  Var _ -> resimplify (tryInlineVarCallLet lvl val body)
+  App _ _ -> stepLetAppRewrites ctx fuel ident lvl val body
+  UncurriedApp _ _ -> resimplify (tryDeforestOrdLet lvl val body)
+  _ -> unchanged
+  where
+  unchanged = NeutralExpr (Let ident lvl val body)
+  resimplify = maybe unchanged (simplify ctx (fuel - 1))
 
-stepLetRewritesRest
+stepLetAppRewrites
   :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
-stepLetRewritesRest ctx fuel ident lvl val body =
-  case tryDeforestOrdLet lvl val body of
-    Just deforested -> simplify ctx (fuel - 1) deforested
-    Nothing -> case tryInlineConstLet lvl val body of
-      Just inlinedConst -> simplify ctx (fuel - 1) inlinedConst
-      Nothing -> case tryInlinePgFailLet lvl val body of
-        Just inlinedPg -> simplify ctx (fuel - 1) inlinedPg
+stepLetAppRewrites ctx fuel ident lvl val body =
+  case tryElimCtorLet lvl val body of
+    Just elimCtor -> simplify ctx (fuel - 1) elimCtor
+    Nothing -> case tryDeforestOrdLet lvl val body of
+      Just deforested -> simplify ctx (fuel - 1) deforested
+      Nothing -> case tryInlineConstLet lvl val body of
+        Just inlinedConst -> simplify ctx (fuel - 1) inlinedConst
         Nothing -> case tryInlinePartialLocalApp ctx lvl val body of
           Just inlinedPartial -> simplify ctx (fuel - 1) inlinedPartial
-          Nothing -> case tryFuseLazyLet lvl val body of
-            Just fusedLazy -> simplify ctx (fuel - 1) fusedLazy
-            Nothing -> case tryInlineSingleCallLet lvl val body of
-              Just inlined -> simplify ctx (fuel - 1) inlined
-              Nothing -> case tryInlineJoinPointLet lvl val body of
-                Just inlinedJoin -> simplify ctx (fuel - 1) inlinedJoin
-                Nothing -> case tryCommuteLetBranch ident lvl val body of
-                  Just commuted -> simplify ctx (fuel - 1) commuted
-                  Nothing -> NeutralExpr (Let ident lvl val body)
+          Nothing -> case tryFuseLazyLet (spineHooks ctx fuel) lvl val body of
+            Just fusedLazy -> fusedLazy
+            Nothing -> case tryInlineSingleCallLet (spineHooks ctx fuel) Nothing lvl val body of
+              Just inlined -> inlined
+              Nothing -> NeutralExpr (Let ident lvl val body)
 
 stepEffectBind
   :: SimplifyCtx
@@ -303,24 +359,22 @@ stepEffectBind
   -> NeutralExpr
   -> NeutralExpr
 stepEffectBind ctx fuel expr ident lvl val body = case peel val of
-  EffectBind id2 l2 m k | l2 == lvl || not (Set.member l2 (freeLevels body)) ->
+  EffectBind id2 l2 m k | l2 == lvl || not (hasFreeLevel l2 body) ->
     let
       Tuple l2' k' = freshenIfSameLevel lvl l2 val body k
+      inner = stepEffectBindNext ctx (fuel - 1) ident lvl k' body
     in
-      simplify ctx (fuel - 1)
-        (NeutralExpr (EffectBind id2 l2' m (NeutralExpr (EffectBind ident lvl k' body))))
+      stepEffectBindNext ctx (fuel - 1) id2 l2' m inner
   Let id2 l2 v m
-    | isNeutralEffectNode m && (l2 == lvl || not (Set.member l2 (freeLevels body))) ->
+    | isNeutralEffectNode m && (l2 == lvl || not (hasFreeLevel l2 body)) ->
         let
           Tuple l2' m' = freshenIfSameLevel lvl l2 val body m
+          inner = stepEffectBindNext ctx (fuel - 1) ident lvl m' body
         in
-          simplify ctx (fuel - 1)
-            (NeutralExpr (Let id2 l2' v (NeutralExpr (EffectBind ident lvl m' body))))
+          stepLetNext ctx (fuel - 1) id2 l2' v inner
   EffectPure v | isNeutralEffectNode body ->
-    simplify ctx (fuel - 1) (NeutralExpr (Let ident lvl v body))
-  _ -> case tryPushCtorProjection true ident lvl val body of
-    Just pushed -> simplify ctx (fuel - 1) pushed
-    Nothing -> expr
+    stepLetNext ctx (fuel - 1) ident lvl v body
+  _ -> maybe expr (simplify ctx (fuel - 1)) (tryPushCtorProjection true ident lvl val body)
 
 stepBranch
   :: SimplifyCtx

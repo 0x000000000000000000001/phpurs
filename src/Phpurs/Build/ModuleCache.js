@@ -152,6 +152,7 @@ function target(directory, key) {
 }
 
 export const persistentCacheSupported = () => true;
+export const nativeCacheSupported = () => false;
 
 export const loadModuleStateImpl =
   (just) => (nothing) => (directory) => (key) => (moduleName) => () => {

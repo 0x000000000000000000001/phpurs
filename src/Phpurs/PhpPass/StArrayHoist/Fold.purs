@@ -9,6 +9,8 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (any, foldl)
+import Data.List (List(..))
+import Data.List as List
 import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
@@ -37,9 +39,17 @@ type UseInfo =
 -- | forwarding: `EffectDirect` (`__ed_`, `__ed2_`), `STArrayOps` (`__st_*`),
 -- | and `ArrayCallbacks` (`__ai_*`).
 isTempCopyVar :: String -> Boolean
-isTempCopyVar name =
-  any (\pfx -> isJust (String.stripPrefix (Pattern pfx) name))
-    [ "__ed_", "__ed2_", "__st_a_", "__st_i_", "__st_v_", "__ai_xs_", "__ai_i_", "__ai_v_" ]
+isTempCopyVar name = case String.stripPrefix (Pattern "__") name of
+  Nothing -> false
+  Just rest ->
+    isJust (String.stripPrefix (Pattern "ed_") rest)
+      || isJust (String.stripPrefix (Pattern "ed2_") rest)
+      || isJust (String.stripPrefix (Pattern "st_a_") rest)
+      || isJust (String.stripPrefix (Pattern "st_i_") rest)
+      || isJust (String.stripPrefix (Pattern "st_v_") rest)
+      || isJust (String.stripPrefix (Pattern "ai_xs_") rest)
+      || isJust (String.stripPrefix (Pattern "ai_i_") rest)
+      || isJust (String.stripPrefix (Pattern "ai_v_") rest)
 
 pureScalarOps :: Set String
 pureScalarOps = Set.fromFoldable
@@ -85,14 +95,27 @@ normalizeExpr expr = case mapChildren normalizeExpr expr of
     PhpBinOp "??" inner def
   other -> other
 
+hasTempCopyAssign :: Array PhpExpr -> Boolean
+hasTempCopyAssign = A.any case _ of
+  PhpAssign tmp _ -> isTempCopyVar tmp
+  _ -> false
+
 forwardTemps :: Array PhpExpr -> Array PhpExpr
-forwardTemps = go []
-  where
-  go acc remaining = case A.uncons remaining of
-    Nothing -> acc
-    Just { head, tail } -> case tryFoldHead head tail of
-      Just tail' -> go acc tail'
-      Nothing -> go (A.snoc acc head) tail
+forwardTemps stmts
+  | not (hasTempCopyAssign stmts) = stmts
+  | otherwise = A.fromFoldable (List.reverse (go Nil 0 stmts))
+      where
+      go acc i cur = case A.index cur i of
+        Nothing -> acc
+        Just head -> case head of
+          PhpAssign tmp _ | isTempCopyVar tmp ->
+            let
+              tail = A.drop (i + 1) cur
+            in
+              case tryFoldHead head tail of
+                Just tail' -> go acc 0 tail'
+                Nothing -> go (Cons head acc) (i + 1) cur
+          _ -> go (Cons head acc) (i + 1) cur
 
 tryFoldHead :: PhpExpr -> Array PhpExpr -> Maybe (Array PhpExpr)
 tryFoldHead head tail = case head of

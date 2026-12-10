@@ -1,9 +1,9 @@
 -- | Shared lexical scope queries, capture-avoiding traversals, substitutions,
 -- | and local-availability descents across TAST passes.
 module Phpurs.TastPass.Common.Scope
-  ( allNonShadowed
+  ( module ReExports
+  , allNonShadowed
   , allNonShadowedTracking
-  , anyBindsLevel
   , anyNonShadowed
   , anyNonShadowedTracking
   , bindsLevel
@@ -11,6 +11,7 @@ module Phpurs.TastPass.Common.Scope
   , descendLocals
   , foldNonShadowed
   , freeLevels
+  , hasFreeLevel
   , mapNonShadowed
   , maxBinderLevel
   , maxLevel
@@ -22,7 +23,6 @@ module Phpurs.TastPass.Common.Scope
 
 import Prelude
 
-import Data.Array as A
 import Data.Array.NonEmpty as NEA
 import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
@@ -32,15 +32,22 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder)
+import Phpurs.TastPass.Common.ScopeWalk
+  ( anyBindsLevel
+  , countLevelCap
+  ) as ReExports
+import Phpurs.TastPass.Common.ScopeWalk
+  ( anyBindsLevel
+  , anyBindsLevelNea
+  , anyInLevelSet
+  , anyInLevelSetNea
+  , countLevelCap
+  , syntaxAll
+  , syntaxAny
+  )
 import PureScript.Backend.Optimizer.CoreFn (Ident)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
-
-anyBindsLevel :: Level -> Array Binder -> Boolean
-anyBindsLevel target = A.any (\(Tuple _ l) -> l == target)
-
-anyInLevelSet :: Set Level -> Array Binder -> Boolean
-anyInLevelSet levels = A.any (\(Tuple _ l) -> Set.member l levels)
 
 maxBinderLevel :: Array Binder -> Int
 maxBinderLevel = foldl (\m (Tuple _ l) -> max m (unwrap l)) 0
@@ -80,23 +87,39 @@ foldNonShadowed target step init = case _ of
     in
       if l == target then acc1 else step acc1 body
   Abs params body ->
-    if anyBindsLevel target (NEA.toArray params) then init else step init body
+    if anyBindsLevelNea target params then init else step init body
   UncurriedAbs params body ->
     if anyBindsLevel target params then init else step init body
   UncurriedEffectAbs params body ->
     if anyBindsLevel target params then init else step init body
   LetRec l binds body ->
     if l == target then init
-    else step (foldl (\acc (Tuple _ v) -> step acc v) init (NEA.toArray binds)) body
+    else step (foldl (\acc (Tuple _ v) -> step acc v) init binds) body
   other -> foldl step init other
 
 -- | Short-circuiting universal check over all non-shadowed children.
 allNonShadowed :: Level -> (NeutralExpr -> Boolean) -> BackendSyntax NeutralExpr -> Boolean
-allNonShadowed target check = foldNonShadowed target (\acc child -> acc && check child) true
+allNonShadowed target check = case _ of
+  Let _ l val body -> check val && (l == target || check body)
+  EffectBind _ l val body -> check val && (l == target || check body)
+  Abs params body -> anyBindsLevelNea target params || check body
+  UncurriedAbs params body -> anyBindsLevel target params || check body
+  UncurriedEffectAbs params body -> anyBindsLevel target params || check body
+  LetRec l binds body ->
+    l == target || (NEA.all (\(Tuple _ v) -> check v) binds && check body)
+  other -> syntaxAll check other
 
 -- | Short-circuiting existential check over all non-shadowed children.
 anyNonShadowed :: Level -> (NeutralExpr -> Boolean) -> BackendSyntax NeutralExpr -> Boolean
-anyNonShadowed target check = foldNonShadowed target (\acc child -> acc || check child) false
+anyNonShadowed target check = case _ of
+  Let _ l val body -> check val || (l /= target && check body)
+  EffectBind _ l val body -> check val || (l /= target && check body)
+  Abs params body -> not (anyBindsLevelNea target params) && check body
+  UncurriedAbs params body -> not (anyBindsLevel target params) && check body
+  UncurriedEffectAbs params body -> not (anyBindsLevel target params) && check body
+  LetRec l binds body ->
+    l /= target && (NEA.any (\(Tuple _ v) -> check v) binds || check body)
+  other -> syntaxAny check other
 
 -- | Universal check over non-shadowed children while tracking whether any level
 -- | in `tracked` has been shadowed by an enclosing binder.
@@ -113,10 +136,7 @@ allNonShadowedTracking target tracked shadowed check = case _ of
   EffectBind _ l val body ->
     check shadowed val && (l == target || check (shadowed || Set.member l tracked) body)
   Abs params body ->
-    let
-      ps = NEA.toArray params
-    in
-      anyBindsLevel target ps || check (shadowed || anyInLevelSet tracked ps) body
+    anyBindsLevelNea target params || check (shadowed || anyInLevelSetNea tracked params) body
   UncurriedAbs params body ->
     anyBindsLevel target params || check (shadowed || anyInLevelSet tracked params) body
   UncurriedEffectAbs params body ->
@@ -127,8 +147,8 @@ allNonShadowedTracking target tracked shadowed check = case _ of
       let
         sh' = shadowed || Set.member l tracked
       in
-        foldl (\acc (Tuple _ v) -> acc && check sh' v) true (NEA.toArray binds) && check sh' body
-  other -> foldl (\acc child -> acc && check shadowed child) true other
+        NEA.all (\(Tuple _ v) -> check sh' v) binds && check sh' body
+  other -> syntaxAll (check shadowed) other
 
 -- | Existential dual of `allNonShadowedTracking`.
 anyNonShadowedTracking
@@ -144,10 +164,7 @@ anyNonShadowedTracking target tracked shadowed check = case _ of
   EffectBind _ l val body ->
     check shadowed val || (l /= target && check (shadowed || Set.member l tracked) body)
   Abs params body ->
-    let
-      ps = NEA.toArray params
-    in
-      not (anyBindsLevel target ps) && check (shadowed || anyInLevelSet tracked ps) body
+    not (anyBindsLevelNea target params) && check (shadowed || anyInLevelSetNea tracked params) body
   UncurriedAbs params body ->
     not (anyBindsLevel target params) && check (shadowed || anyInLevelSet tracked params) body
   UncurriedEffectAbs params body ->
@@ -158,28 +175,30 @@ anyNonShadowedTracking target tracked shadowed check = case _ of
       let
         sh' = shadowed || Set.member l tracked
       in
-        foldl (\acc (Tuple _ v) -> acc || check sh' v) false (NEA.toArray binds) || check sh' body
-  other -> foldl (\acc child -> acc || check shadowed child) false other
+        NEA.any (\(Tuple _ v) -> check sh' v) binds || check sh' body
+  other -> syntaxAny (check shadowed) other
 
 -- | Count free occurrences of `target` in an expression.
 countLevel :: Level -> NeutralExpr -> Int
-countLevel target (NeutralExpr syntax) = case syntax of
-  Local _ l -> if l == target then 1 else 0
-  other -> foldNonShadowed target (\acc child -> acc + countLevel target child) 0 other
+countLevel = countLevelCap top
+
+-- | Short-circuiting check for any free occurrence of `target`.
+hasFreeLevel :: Level -> NeutralExpr -> Boolean
+hasFreeLevel target expr = countLevelCap 1 target expr > 0
 
 -- | Whether `target` is bound anywhere inside an expression.
 bindsLevel :: Level -> NeutralExpr -> Boolean
 bindsLevel target (NeutralExpr syntax) = case syntax of
   Let _ l val body -> l == target || bindsLevel target val || bindsLevel target body
   EffectBind _ l val body -> l == target || bindsLevel target val || bindsLevel target body
-  Abs params body -> anyBindsLevel target (NEA.toArray params) || bindsLevel target body
+  Abs params body -> anyBindsLevelNea target params || bindsLevel target body
   UncurriedAbs params body -> anyBindsLevel target params || bindsLevel target body
   UncurriedEffectAbs params body -> anyBindsLevel target params || bindsLevel target body
   LetRec l binds body ->
     l == target
-      || foldl (\acc (Tuple _ v) -> acc || bindsLevel target v) false (NEA.toArray binds)
+      || NEA.any (\(Tuple _ v) -> bindsLevel target v) binds
       || bindsLevel target body
-  other -> foldl (\acc child -> acc || bindsLevel target child) false other
+  other -> syntaxAny (bindsLevel target) other
 
 -- | Set of lexical levels occurring free in an expression.
 freeLevels :: NeutralExpr -> Set Level

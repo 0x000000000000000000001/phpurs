@@ -1,21 +1,21 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (266 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (278 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
 | Layer | Namespace | Modules | Responsibility |
 | --- | --- | ---: | --- |
-| [CLI & Orchestration](#cli-orchestration) | `Main`, `Main.*` | 9 | CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization. |
+| [CLI & Orchestration](#cli-orchestration) | `Main`, `Main.*` | 10 | CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization. |
 | [Core Leaf Modules](#core-leaf-modules) | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | 3 | Shared numeric safety valves, SHA-256 content fingerprints, and canonical PHP runtime helper identifiers available to every layer. |
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 6 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 11 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 11 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 59 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 60 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 65 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 69 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 16 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
-| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 17 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
+| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 27 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
 ## CLI & Orchestration
 
@@ -25,8 +25,9 @@ CLI entry points, option parsing, workspace preparation, build orchestration, wa
 | --- | --- |
 | [`Main`](../../src/Main.purs) | Load typed modules, invoke the optimizer and coordinate PHP file emission. |
 | [`Main.Generate`](../../src/Main/Generate.purs) | Restore cached modules or optimize, translate and publish fresh PHP modules. |
+| [`Main.GenerateNative`](../../src/Main/GenerateNative.purs) | Parallel build driver backed by the observation-driven native disk cache. |
 | [`Main.Init`](../../src/Main/Init.purs) | Scaffold a zero-dependency PureScript + idiomatic PHP 8 starter project. |
-| [`Main.Inputs`](../../src/Main/Inputs.purs) | Select the typed frontend and retain input fingerprints for the PHP cache. |
+| [`Main.Inputs`](../../src/Main/Inputs.purs) | Select the typed frontend and retain input fingerprints and lazy materialization hooks for the PHP cache. |
 | [`Main.Options`](../../src/Main/Options.purs) | Parsed build options shared by the Main orchestration. |
 | [`Main.Outputs`](../../src/Main/Outputs.purs) | Final PHP output emission: entrypoints, bundles, runtime, Composer and bounded cleanup of obsolete owned files. |
 | [`Main.Prepare`](../../src/Main/Prepare.purs) | Capture FFI inputs, resolve package roots, build callback evidence and prepare the persistent cache for one build. |
@@ -62,7 +63,7 @@ Embedded `mu` compiler coordination, typed-module bridging, host capabilities, a
 
 | Module | Responsibility |
 | --- | --- |
-| [`Phpurs.Frontend.Compile`](../../src/Phpurs/Frontend/Compile.purs) | Discover, compile and restore typed source modules for the PHP backend. |
+| [`Phpurs.Frontend.Compile`](../../src/Phpurs/Frontend/Compile.purs) | Discover, compile and lazily restore typed source modules for PHPurs. |
 | [`Phpurs.Frontend.MuBridge`](../../src/Phpurs/Frontend/MuBridge.purs) | Convert Mu typed modules to PBO while retaining shared type metadata. |
 | [`Phpurs.Frontend.MuHost`](../../src/Phpurs/Frontend/MuHost.purs) | Host services and native acceleration facade used by the embedded Mu frontend. |
 | [`Phpurs.Frontend.MuHost.Dag`](../../src/Phpurs/Frontend/MuHost/Dag.purs) | Parallel DAG scheduling, topological planning and hashing FFI for MuHost. |
@@ -104,6 +105,7 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.Common.NeutralExpr`](../../src/Phpurs/TastPass/Common/NeutralExpr.purs) | Shared inspection and construction of the optimizer's typed expressions. |
 | [`Phpurs.TastPass.Common.ScalarWorker`](../../src/Phpurs/TastPass/Common/ScalarWorker.purs) | Shared scalar loop used after a thunk, State, or counted endomorphism chain has been proven safe. |
 | [`Phpurs.TastPass.Common.Scope`](../../src/Phpurs/TastPass/Common/Scope.purs) | Shared lexical scope queries, capture-avoiding traversals, substitutions, and local-availability descents across TAST passes. |
+| [`Phpurs.TastPass.Common.ScopeWalk`](../../src/Phpurs/TastPass/Common/ScopeWalk.purs) | Direct, zero-closure, short-circuiting traversals over `BackendSyntax` for `Phpurs.TastPass.Common.Scope` and bounded AST size queries. |
 | [`Phpurs.TastPass.CountedEndoFusion`](../../src/Phpurs/TastPass/CountedEndoFusion.purs) | Fuse closed iterated endofunction composition chains (e.g. Church-style builders and additive/multiplicative compositions applied to pure scalar `Int -> Int` callbacks) into guarded counted TCO loops. |
 | [`Phpurs.TastPass.CountedEndoFusion.Discover`](../../src/Phpurs/TastPass/CountedEndoFusion/Discover.purs) | Producer discovery for `Phpurs.TastPass.CountedEndoFusion`: proves recursive base builders and additive/multiplicative compositions. |
 | [`Phpurs.TastPass.CountedEndoFusion.Emit`](../../src/Phpurs/TastPass/CountedEndoFusion/Emit.purs) | Iteration-count polynomials, overflow bounds, and guarded TCO worker emission for `Phpurs.TastPass.CountedEndoFusion`. |
@@ -336,7 +338,14 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | Module | Responsibility |
 | --- | --- |
 | [`Phpurs.Build.Cache`](../../src/Phpurs/Build/Cache.purs) | Connect a complete captured key plan to the optional module-state store. |
+| [`Phpurs.Build.CacheBin`](../../src/Phpurs/Build/CacheBin.purs) | Binary wire primitives, string interning, ExprType DAG table, sectioned cache I/O, and thread-safe runtime state for the native module cache. |
 | [`Phpurs.Build.CacheKey`](../../src/Phpurs/Build/CacheKey.purs) | Content keys for module-state reuse, in the builder's module order. |
+| [`Phpurs.Build.CacheWire`](../../src/Phpurs/Build/CacheWire.purs) | Sectioned binary wire codecs for native module-cache metadata, PHP output payloads, PBO implementations, and per-binding content hashes. |
+| [`Phpurs.Build.CacheWire.Analysis`](../../src/Phpurs/Build/CacheWire/Analysis.purs) | Binary wire codecs for PBO `BackendAnalysis`, `Usage`, `DataTypeMeta`, and `ExternImpl` records. |
+| [`Phpurs.Build.CacheWire.ExprType`](../../src/Phpurs/Build/CacheWire/ExprType.purs) | Interned `ExprType` DAG binary encoder and decoder for native cache files. |
+| [`Phpurs.Build.CacheWire.Primitives`](../../src/Phpurs/Build/CacheWire/Primitives.purs) | Primitive binary wire combinators shared across native cache serializers. |
+| [`Phpurs.Build.CacheWire.Syntax`](../../src/Phpurs/Build/CacheWire/Syntax.purs) | Binary wire codec for `NeutralExpr` trees used by the native module cache. |
+| [`Phpurs.Build.CacheWire.SyntaxOps`](../../src/Phpurs/Build/CacheWire/SyntaxOps.purs) | Binary wire codecs for PBO accessors, primitive operators, literals, effects, and binders. |
 | [`Phpurs.Build.ComposerMerge`](../../src/Phpurs/Build/ComposerMerge.purs) | Collect Composer requirements from resolved, ordered package roots. |
 | [`Phpurs.Build.FfiDiagnostics`](../../src/Phpurs/Build/FfiDiagnostics.purs) | Compile-time diagnostics for missing PHP FFI files and idiomatic exports. |
 | [`Phpurs.Build.FileEmission`](../../src/Phpurs/Build/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
@@ -344,6 +353,8 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | [`Phpurs.Build.Metrics`](../../src/Phpurs/Build/Metrics.purs) | Measure named build phases and return the measured result. |
 | [`Phpurs.Build.ModuleCache`](../../src/Phpurs/Build/ModuleCache.purs) | Optional, versioned storage. |
 | [`Phpurs.Build.ModuleState`](../../src/Phpurs/Build/ModuleState.purs) | Per-module output and one publication path for fresh and restored modules. |
+| [`Phpurs.Build.NativeCache`](../../src/Phpurs/Build/NativeCache.purs) | Observation-driven persistent disk cache (v2) for the native Go host. |
+| [`Phpurs.Build.NativeCache.Store`](../../src/Phpurs/Build/NativeCache/Store.purs) | Persist freshly compiled modules into sectioned v2 native cache files, recording observed external implementation, directive and arity reads. |
 | [`Phpurs.Build.OutputManifest`](../../src/Phpurs/Build/OutputManifest.purs) | Track successfully emitted PHP, including restored modules, for bounded removal of obsolete compiler-owned outputs after successful finalization. |
 | [`Phpurs.Build.PackagePaths`](../../src/Phpurs/Build/PackagePaths.purs) | Resolve package roots once per build for PHP FFI lookup and Composer. |
 | [`Phpurs.Build.Parallel`](../../src/Phpurs/Build/Parallel.purs) | Host-backed parallelism primitives (Go goroutines on native, sequential on JS). |
@@ -351,4 +362,5 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | [`Phpurs.Build.PurmetaBudget`](../../src/Phpurs/Build/PurmetaBudget.purs) | Parse and scope PHPurs's optional PBO RAM-cache budget. |
 | [`Phpurs.Build.PurmetaProfile`](../../src/Phpurs/Build/PurmetaProfile.purs) | Scope optional PBO diagnostics to one PHP optimization/emission phase. |
 | [`Phpurs.Build.RewriteLimit`](../../src/Phpurs/Build/RewriteLimit.purs) | Validate the effective per-binding optimizer iteration guard once, before loading inputs, then share it between the builder and persistent keys. |
+| [`Phpurs.Build.StubCache`](../../src/Phpurs/Build/StubCache.purs) | Compact binary sidecar cache of lightweight CoreFn module stubs so warm incremental builds avoid eager `mu` materialization on backend cache hits. |
 | [`Phpurs.Build.Watch`](../../src/Phpurs/Build/Watch.purs) | Foreground source-file watcher for `--watch` (works on JS and Go hosts). |

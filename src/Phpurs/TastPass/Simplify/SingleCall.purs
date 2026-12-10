@@ -11,8 +11,13 @@ import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.Names (isUpperStart)
 import Phpurs.TastPass.Common.NeutralExpr (collectFlatApps, local, peel)
-import Phpurs.TastPass.Common.Scope (countLevel, freeLevels)
-import Phpurs.TastPass.Simplify.Scope (UniqueStep(..), hasFreeLevel, replaceUniqueOccurrence)
+import Phpurs.TastPass.Common.Scope (countLevelCap, freeLevels)
+import Phpurs.TastPass.Simplify.Scope
+  ( SpineHooks
+  , UniqueStep(..)
+  , hasFreeLevel
+  , replaceUniqueOccurrence
+  )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level)
@@ -20,26 +25,32 @@ import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(.
 -- | Inline a `Let`-bound lambda (`Abs` or `UncurriedAbs`) or pure partial
 -- | data constructor application when it is referenced exactly once in direct
 -- | call position outside any nested lambda/LetRec and free of variable capture.
-tryInlineSingleCallLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-tryInlineSingleCallLet lvl val body = case peel val of
+-- | Re-simplifies only the replaced call redex and its enclosing spine.
+tryInlineSingleCallLet
+  :: SpineHooks -> Maybe Int -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryInlineSingleCallLet hooks mbUses lvl val body = case peel val of
   Abs _ _ -> inlineIfSafe
   UncurriedAbs _ _ -> inlineIfSafe
   App _ _ | isPurePartialCtor val -> inlineIfSafe
   _ -> Nothing
   where
+  uses = case mbUses of
+    Just u -> u
+    Nothing -> countLevelCap 2 lvl body
   inlineIfSafe =
-    if countLevel lvl body /= 1 then Nothing
+    if uses /= 1 then Nothing
     else
       replaceUniqueOccurrence
         { target: lvl
         , repFvs: freeLevels val
         , crossEffectBind: true
         , crossPureOps: false
+        , onRebuilt: hooks.stepAncestor
         , onApp: \_ _ fn args ->
             if local lvl fn then
               Just
                 ( if A.all (not <<< hasFreeLevel lvl) (NEA.toArray args) then
-                    Replaced (NeutralExpr (App val args))
+                    Replaced (hooks.simplifySite (NeutralExpr (App val args)))
                   else Blocked
                 )
             else Nothing
@@ -47,7 +58,7 @@ tryInlineSingleCallLet lvl val body = case peel val of
             if local lvl fn then
               Just
                 ( if A.all (not <<< hasFreeLevel lvl) args then
-                    Replaced (NeutralExpr (UncurriedApp val args))
+                    Replaced (hooks.simplifySite (NeutralExpr (UncurriedApp val args)))
                   else Blocked
                 )
             else Nothing

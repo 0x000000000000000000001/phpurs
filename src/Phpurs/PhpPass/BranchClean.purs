@@ -15,13 +15,15 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (foldl)
+import Data.List (List(..))
+import Data.List as List
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
-import Phpurs.PhpAst.Analysis (allMentionedVars, stmtTerminates)
-import Phpurs.PhpAst.Traversal (localChildren, mapBlocks, mapChildren)
+import Phpurs.PhpAst.Analysis (stmtTerminates)
+import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren)
 import Phpurs.PhpPass.BranchClean.AdtDispatch
   ( foldTrichotomy
   , lowerAdtSwitches
@@ -75,6 +77,19 @@ cleanNested closedAdts allowSnocCow = case _ of
     PhpFunction caps args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
   PhpCompactFunction caps args ret body ->
     PhpCompactFunction caps args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
+  leaf@(PhpVar _) -> leaf
+  leaf@(PhpGlobalVar _ _) -> leaf
+  leaf@(PhpGlobalSlot _) -> leaf
+  leaf@(PhpInt _) -> leaf
+  leaf@(PhpNumber _) -> leaf
+  leaf@(PhpString _) -> leaf
+  leaf@(PhpBoolean _) -> leaf
+  leaf@PhpNull -> leaf
+  leaf@PhpContinue -> leaf
+  leaf@(PhpRaw _) -> leaf
+  leaf@(PhpUnset _) -> leaf
+  leaf@(PhpGoto _) -> leaf
+  leaf@(PhpLabel _) -> leaf
   other -> mapChildren (cleanNested closedAdts allowSnocCow) other
 
 cleanBody :: ClosedAdtMap -> Boolean -> Set String -> Array PhpExpr -> Array PhpExpr
@@ -97,7 +112,7 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
     matchLowered = lowerSingleArmMatchStmt noTemps
     snocDone = if allowSnocCow then lowerSnocCow refParams matchLowered else matchLowered
     switched = lowerAdtSwitches snocDone
-    withCse = cseBlock (allMentionedVars switched) switched
+    withCse = cseBlock Nothing switched
     noLabels = stripUnusedLabels withCse
   in
     compactTerminalCopies refParams (elimDeadTcoEntryCopies noLabels)
@@ -105,23 +120,26 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
 -- | Drop unreachable statements after `goto`/`return`/`throw` up to the next
 -- | label, and drop redundant fallthrough `goto lbl;` immediately before `lbl:`.
 stripDeadAfterJump :: Array PhpExpr -> Array PhpExpr
-stripDeadAfterJump = go false []
+stripDeadAfterJump stmts = A.fromFoldable (List.reverse (go false Nil 0))
   where
-  go dead acc remaining = case A.uncons remaining of
-    Nothing -> acc
-    Just { head, tail } -> case head of
-      PhpLabel _ -> go false (A.snoc acc head) tail
-      _ | dead -> go true acc tail
-      PhpGoto l -> case A.head tail of
-        Just (PhpLabel l') | l == l' -> go false acc tail
-        _ -> go true (A.snoc acc head) tail
-      PhpReturn _ -> go true (A.snoc acc head) tail
-      PhpThrow _ -> go true (A.snoc acc head) tail
-      other ->
-        let
-          cleaned = mapBlocks stripDeadAfterJump other
-        in
-          go (stmtTerminates cleaned) (A.snoc acc cleaned) tail
+  len = A.length stmts
+  go dead acc i
+    | i >= len = acc
+    | otherwise = case A.index stmts i of
+        Nothing -> acc
+        Just head -> case head of
+          PhpLabel _ -> go false (Cons head acc) (i + 1)
+          _ | dead -> go true acc (i + 1)
+          PhpGoto l -> case A.index stmts (i + 1) of
+            Just (PhpLabel l') | l == l' -> go false acc (i + 1)
+            _ -> go true (Cons head acc) (i + 1)
+          PhpReturn _ -> go true (Cons head acc) (i + 1)
+          PhpThrow _ -> go true (Cons head acc) (i + 1)
+          other ->
+            let
+              cleaned = mapBlocks stripDeadAfterJump other
+            in
+              go (stmtTerminates cleaned) (Cons cleaned acc) (i + 1)
 
 -- | Drop any `PhpLabel` not targeted by any `PhpGoto` in the current function.
 stripUnusedLabels :: Array PhpExpr -> Array PhpExpr
@@ -136,7 +154,15 @@ collectUsedGotos = foldl go Set.empty
   where
   go acc = case _ of
     PhpGoto l -> Set.insert l acc
-    other -> foldl go acc (localChildren other)
+    PhpIf _ t e -> foldl go (foldl go acc t) e
+    PhpWhile _ body -> foldl go acc body
+    PhpTryCatch tryB _ catchB -> foldl go (foldl go acc tryB) catchB
+    PhpSwitch _ cases mbDef ->
+      let
+        acc1 = foldl (\a c -> foldl go a c.stmts) acc cases
+      in
+        maybe acc1 (foldl go acc1) mbDef
+    _ -> acc
 
 filterLabels :: Set String -> Array PhpExpr -> Array PhpExpr
 filterLabels used = A.mapMaybe keep

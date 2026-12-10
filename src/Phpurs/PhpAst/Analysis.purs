@@ -108,26 +108,49 @@ collectLabels = foldl go Set.empty
   where
   go acc = case _ of
     PhpLabel l -> Set.insert l acc
-    other -> foldl go acc (localChildren other)
+    PhpIf _ t e -> foldl go (foldl go acc t) e
+    PhpWhile _ body -> foldl go acc body
+    PhpTryCatch tryB _ catchB -> foldl go (foldl go acc tryB) catchB
+    PhpSwitch _ cases mbDef ->
+      let
+        acc1 = foldl (\a c -> foldl go a c.stmts) acc cases
+      in
+        maybe acc1 (foldl go acc1) mbDef
+    _ -> acc
 
 hasLocalLabel :: PhpExpr -> Boolean
 hasLocalLabel = case _ of
   PhpLabel _ -> true
-  other -> any hasLocalLabel (localChildren other)
+  PhpIf _ t e -> any hasLocalLabel t || any hasLocalLabel e
+  PhpWhile _ body -> any hasLocalLabel body
+  PhpTryCatch tryB _ catchB -> any hasLocalLabel tryB || any hasLocalLabel catchB
+  PhpSwitch _ cases mbDef ->
+    any (\c -> any hasLocalLabel c.stmts) cases || maybe false (any hasLocalLabel) mbDef
+  _ -> false
 
 hasGotoTo :: Set String -> Array PhpExpr -> Boolean
 hasGotoTo targets = any go
   where
   go = case _ of
     PhpGoto l -> Set.member l targets
-    other -> any go (localChildren other)
+    PhpIf _ t e -> any go t || any go e
+    PhpWhile _ body -> any go body
+    PhpTryCatch tryB _ catchB -> any go tryB || any go catchB
+    PhpSwitch _ cases mbDef ->
+      any (\c -> any go c.stmts) cases || maybe false (any go) mbDef
+    _ -> false
 
 containsGoto :: String -> PhpExpr -> Boolean
 containsGoto lbl = go
   where
   go = case _ of
     PhpGoto l -> l == lbl
-    other -> any go (localChildren other)
+    PhpIf _ t e -> any go t || any go e
+    PhpWhile _ body -> any go body
+    PhpTryCatch tryB _ catchB -> any go tryB || any go catchB
+    PhpSwitch _ cases mbDef ->
+      any (\c -> any go c.stmts) cases || maybe false (any go) mbDef
+    _ -> false
 
 -- | True when a single statement unconditionally transfers control out of the
 -- | enclosing sequential block (`return`, `throw`, `goto`, `continue`, or an

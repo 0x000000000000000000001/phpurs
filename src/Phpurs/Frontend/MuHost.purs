@@ -11,13 +11,19 @@ import Mu.Api (MuHost, MuPerfOps)
 import Phpurs.Frontend.MuHost.Dag (parMap) as DagExports
 import Phpurs.Frontend.MuHost.Dag as Dag
 import Phpurs.Frontend.MuHost.Fs
-  ( expandGlobs
+  ( FastSpagoResult
+  , MuLock
+  , expandGlobs
   , fileExists
   , hasCorefnOutput
   , mkdirAll
+  , newMuLock
   , printErrLine
   , printLine
   , readTextFile
+  , saveFastSpagoScope
+  , tryFastSpagoScope
+  , withMuLock
   , writeTextFile
   ) as FsExports
 import Phpurs.Frontend.MuHost.Fs as Fs

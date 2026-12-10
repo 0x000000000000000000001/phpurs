@@ -9,6 +9,8 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (any, foldl)
+import Data.List (List(..))
+import Data.List as List
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
@@ -16,7 +18,7 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Analysis (blockTerminates, freshLocalName, hasLocalLabel)
+import Phpurs.PhpAst.Analysis (allMentionedVars, blockTerminates, freshLocalName, hasLocalLabel)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapBlocks, mapChildren)
 
@@ -32,29 +34,83 @@ isPureScrutinee = case _ of
 -- | Hoist unconditionally evaluated immutable property accesses that appear at
 -- | least twice before the base variable is reassigned or a label is reached.
 -- | Nested closures are processed separately by `BranchClean.cleanNested`.
-cseBlock :: Set String -> Array PhpExpr -> Array PhpExpr
+cseBlock :: Maybe (Set String) -> Array PhpExpr -> Array PhpExpr
 cseBlock existing0 stmts =
   if any hasPropWrite stmts then map (mapBlocks (cseBlock existing0)) stmts
-  else (go existing0 [] stmts).out
+  else cseSegments existing0 stmts
+
+-- | Partition `stmts` once at label-bearing statements so each statement only
+-- | scans up to the next label without repeatedly calling `hasLocalLabel`.
+-- | Computes `allMentionedVars` lazily on the first hoist so blocks without CSE
+-- | candidates pay zero `Set` allocation.
+cseSegments :: Maybe (Set String) -> Array PhpExpr -> Array PhpExpr
+cseSegments existing0 stmts = A.fromFoldable (List.reverse (go existing0 Nil 0))
+  where
+  len = A.length stmts
+  lblFlags = map hasLocalLabel stmts
+  nextLabelFrom i = case A.findIndex identity (A.slice (i + 1) len lblFlags) of
+    Just rel -> i + 1 + rel
+    Nothing -> len
+  ensureExisting = case _ of
+    Just s -> s
+    Nothing -> allMentionedVars stmts
+  go existing acc i
+    | i >= len = acc
+    | otherwise = case A.index stmts i of
+        Nothing -> acc
+        Just head ->
+          let
+            uncondKeys = collectUncondProps head
+          in
+            if A.null uncondKeys then
+              go existing (Cons (mapBlocks (cseBlock existing) head) acc) (i + 1)
+            else
+              let
+                segEnd = nextLabelFrom i
+                seg = A.slice i segEnd stmts
+              in
+                case findCandidateWith uncondKeys seg of
+                  Just key@(Tuple base prop) ->
+                    let
+                      used0 = ensureExisting existing
+                      cseVar = freshLocalName used0 "__cse_"
+                      existing' = Set.insert cseVar used0
+                      hoistStmt = PhpAssign cseVar (PhpPropertyAccess (PhpVar base) prop)
+                      seg' = substUntilMutated key (PhpVar cseVar) seg
+                      -- Re-process the rewritten segment, then continue at `segEnd`.
+                      segOut = cseSegmentLoop existing' seg'
+                    in
+                      go (Just segOut.existing) (foldl (flip Cons) (Cons hoistStmt acc) segOut.out)
+                        segEnd
+                  Nothing ->
+                    go existing (Cons (mapBlocks (cseBlock existing) head) acc) (i + 1)
+
+cseSegmentLoop :: Set String -> Array PhpExpr -> { existing :: Set String, out :: Array PhpExpr }
+cseSegmentLoop existing0 seg0 =
+  let
+    res = go existing0 Nil seg0
+  in
+    { existing: res.existing, out: A.fromFoldable (List.reverse res.rev) }
   where
   go existing acc remaining = case A.uncons remaining of
-    Nothing -> { existing, out: acc }
+    Nothing -> { existing, rev: acc }
     Just { head, tail } ->
       let
-        seg = A.cons head (takeUntilLabel tail)
-        restAfter = A.drop (A.length seg - 1) tail
+        uncondKeys = collectUncondProps head
       in
-        case findCandidate head seg of
+        if A.null uncondKeys then
+          go existing (Cons (mapBlocks (cseBlock (Just existing)) head) acc) tail
+        else case findCandidateWith uncondKeys remaining of
           Just key@(Tuple base prop) ->
             let
               cseVar = freshLocalName existing "__cse_"
               existing' = Set.insert cseVar existing
               hoistStmt = PhpAssign cseVar (PhpPropertyAccess (PhpVar base) prop)
-              seg' = substUntilMutated key (PhpVar cseVar) seg
+              rem' = substUntilMutated key (PhpVar cseVar) remaining
             in
-              go existing' (A.snoc acc hoistStmt) (seg' <> restAfter)
+              go existing' (Cons hoistStmt acc) rem'
           Nothing ->
-            go existing (A.snoc acc (mapBlocks (cseBlock existing) head)) tail
+            go existing (Cons (mapBlocks (cseBlock (Just existing)) head) acc) tail
 
 hasPropWrite :: PhpExpr -> Boolean
 hasPropWrite = case _ of
@@ -62,15 +118,9 @@ hasPropWrite = case _ of
   PhpAssignExpr (PhpRecordAccess _ _) _ -> true
   other -> any hasPropWrite (localChildren other)
 
-takeUntilLabel :: Array PhpExpr -> Array PhpExpr
-takeUntilLabel = A.takeWhile (not <<< hasLocalLabel)
-
-findCandidate :: PhpExpr -> Array PhpExpr -> Maybe PropKey
-findCandidate firstStmt seg =
-  let
-    uncondKeys = collectUncondProps firstStmt
-  in
-    A.find (\key -> countUsesUntilMutated key seg >= 2) uncondKeys
+findCandidateWith :: Array PropKey -> Array PhpExpr -> Maybe PropKey
+findCandidateWith uncondKeys seg =
+  A.find (\key -> countUsesUntilMutated key seg >= 2) uncondKeys
 
 -- | Collect immutable `PhpPropertyAccess (PhpVar base) prop` expressions that
 -- | are guaranteed to evaluate on entry to `stmt` (before any branch or

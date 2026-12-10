@@ -1,7 +1,9 @@
 -- | Simplification-specific scope helpers: binder freshening, saturation
 -- | predicates, atomic safety checks, and linear-time single-occurrence descent.
 module Phpurs.TastPass.Simplify.Scope
-  ( UniqueConfig
+  ( module ReExports
+  , SpineHooks
+  , UniqueConfig
   , UniqueResult
   , UniqueStep(..)
   , allUsesAreSaturatedCalls
@@ -9,9 +11,9 @@ module Phpurs.TastPass.Simplify.Scope
   , freshLevel
   , freshenAbsM
   , freshenBindersM
-  , hasFreeLevel
   , isAtomicSafe
   , replaceUniqueOccurrence
+  , traverseChangedNonShadowed
   ) where
 
 import Prelude
@@ -19,7 +21,7 @@ import Prelude
 import Control.Monad.State (State, get, modify_)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldM)
+import Data.Foldable (any, foldM)
 import Data.List (List(..))
 import Data.List as List
 import Data.Map (Map)
@@ -30,7 +32,14 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder, collectFlatApps, peel)
-import Phpurs.TastPass.Common.Scope (allNonShadowedTracking, anyNonShadowed, bindsLevel)
+import Phpurs.TastPass.Common.Scope (hasFreeLevel) as ReExports
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowedTracking
+  , anyNonShadowed
+  , bindsLevel
+  , hasFreeLevel
+  )
+import Phpurs.TastPass.Common.ScopeWalk (anyBindsLevel, anyBindsLevelNea)
 import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -157,13 +166,14 @@ isAtomicSafe e body = case peel e of
   Local _ l -> not (bindsLevel l body)
   _ -> false
 
--- | Short-circuiting check for any free occurrence of `target`.
-hasFreeLevel :: Level -> NeutralExpr -> Boolean
-hasFreeLevel target = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local _ l -> l == target
-    other -> anyNonShadowed target go other
+-- | Callbacks for incremental spine re-simplification after inlining into an
+-- | already-simplified body: `simplifySite` simplifies each newly substituted
+-- | call redex, while `stepAncestor` runs one local `step` on each ancestor
+-- | whose child changed (leaving untouched sibling subtrees unvisited).
+type SpineHooks =
+  { simplifySite :: NeutralExpr -> NeutralExpr
+  , stepAncestor :: NeutralExpr -> NeutralExpr
+  }
 
 -- | Result of descending to the unique free occurrence of a `Level`:
 -- | - `NotFound`: 0 free occurrences in this subtree.
@@ -189,6 +199,7 @@ type UniqueConfig =
       -> Maybe UniqueResult
   , onUncurriedApp ::
       NeutralExpr -> Array NeutralExpr -> Maybe UniqueResult
+  , onRebuilt :: NeutralExpr -> NeutralExpr
   }
 
 -- | Linear-time descent to a single free occurrence of `cfg.target` (precondition:
@@ -204,31 +215,35 @@ descendUnique cfg expr@(NeutralExpr syntax) = case syntax of
   Local _ l -> if l == cfg.target then Blocked else NotFound
   App fn args -> case cfg.onApp go expr fn args of
     Just res -> res
-    Nothing -> goBinary go (\f a -> NeutralExpr (App f a)) fn args (goNea go)
+    Nothing -> goBinary go (\f a -> rebuilt (NeutralExpr (App f a))) fn args (goNea go)
   UncurriedApp fn args -> case cfg.onUncurriedApp fn args of
     Just res -> res
-    Nothing -> goBinary go (\f a -> NeutralExpr (UncurriedApp f a)) fn args (goArr go)
+    Nothing -> goBinary go (\f a -> rebuilt (NeutralExpr (UncurriedApp f a))) fn args (goArr go)
   Let ident bLvl v b ->
-    descendBind cfg (\v' b' -> NeutralExpr (Let ident bLvl v' b')) bLvl v b
+    descendBind cfg (\v' b' -> rebuilt (NeutralExpr (Let ident bLvl v' b'))) bLvl v b
   EffectBind ident bLvl v b | cfg.crossEffectBind ->
-    descendBind cfg (\v' b' -> NeutralExpr (EffectBind ident bLvl v' b')) bLvl v b
-  EffectPure e | cfg.crossEffectBind -> mapUnique (NeutralExpr <<< EffectPure) (go e)
-  Typed ty e -> mapUnique (NeutralExpr <<< Typed ty) (go e)
-  Syn.TypeApp e ty -> mapUnique (\e' -> NeutralExpr (Syn.TypeApp e' ty)) (go e)
-  Accessor e acc | cfg.crossPureOps -> mapUnique (\e' -> NeutralExpr (Accessor e' acc)) (go e)
-  PrimOp (Op1 op1 e) | cfg.crossPureOps -> mapUnique (NeutralExpr <<< PrimOp <<< Op1 op1) (go e)
+    descendBind cfg (\v' b' -> rebuilt (NeutralExpr (EffectBind ident bLvl v' b'))) bLvl v b
+  EffectPure e | cfg.crossEffectBind ->
+    mapUnique (rebuilt <<< NeutralExpr <<< EffectPure) (go e)
+  Typed ty e -> mapUnique (rebuilt <<< NeutralExpr <<< Typed ty) (go e)
+  Syn.TypeApp e ty -> mapUnique (\e' -> rebuilt (NeutralExpr (Syn.TypeApp e' ty))) (go e)
+  Accessor e acc | cfg.crossPureOps ->
+    mapUnique (\e' -> rebuilt (NeutralExpr (Accessor e' acc))) (go e)
+  PrimOp (Op1 op1 e) | cfg.crossPureOps ->
+    mapUnique (rebuilt <<< NeutralExpr <<< PrimOp <<< Op1 op1) (go e)
   PrimOp (Op2 op2 e1 e2) | cfg.crossPureOps ->
-    goBinary go (\a b -> NeutralExpr (PrimOp (Op2 op2 a b))) e1 e2 go
+    goBinary go (\a b -> rebuilt (NeutralExpr (PrimOp (Op2 op2 a b)))) e1 e2 go
   CtorSaturated qual ct tyName tag fields ->
-    goCtorFields go fields (\fs -> NeutralExpr (CtorSaturated qual ct tyName tag fs))
+    goCtorFields go fields (\fs -> rebuilt (NeutralExpr (CtorSaturated qual ct tyName tag fs)))
   Branch pairs def -> case go def of
-    Replaced d' -> Replaced (NeutralExpr (Branch pairs d'))
+    Replaced d' -> Replaced (rebuilt (NeutralExpr (Branch pairs d')))
     Blocked -> Blocked
-    NotFound -> goPairs go pairs (\ps -> NeutralExpr (Branch ps def))
+    NotFound -> goPairs go pairs (\ps -> rebuilt (NeutralExpr (Branch ps def)))
   other ->
     if anyNonShadowed cfg.target (hasFreeLevel cfg.target) other then Blocked else NotFound
   where
   go = descendUnique cfg
+  rebuilt = cfg.onRebuilt
 
 mapUnique :: forall a b. (a -> b) -> UniqueStep a -> UniqueStep b
 mapUnique f = case _ of
@@ -323,3 +338,54 @@ goPairs go pairs rebuild = loop 0 (NEA.toArray pairs)
         Replaced b' -> updatePair i (Pair c b') arr
         Blocked -> Blocked
         NotFound -> loop (i + 1) arr
+
+-- | Traverse immediate non-shadowed children with a change flag, running
+-- | `stepAncestor` only when at least one child changed and returning `orig`
+-- | untouched otherwise.
+traverseChangedNonShadowed
+  :: forall m
+   . Monad m
+  => Level
+  -> (NeutralExpr -> NeutralExpr)
+  -> (NeutralExpr -> m (Tuple Boolean NeutralExpr))
+  -> NeutralExpr
+  -> BackendSyntax NeutralExpr
+  -> m (Tuple Boolean NeutralExpr)
+traverseChangedNonShadowed target stepAncestor go orig = case _ of
+  Let ident l v b -> do
+    Tuple cv v' <- go v
+    Tuple cb b' <- if l == target then pure (Tuple false b) else go b
+    pure (finish (cv || cb) (NeutralExpr (Let ident l v' b')))
+  EffectBind ident l v b -> do
+    Tuple cv v' <- go v
+    Tuple cb b' <- if l == target then pure (Tuple false b) else go b
+    pure (finish (cv || cb) (NeutralExpr (EffectBind ident l v' b')))
+  Abs params b ->
+    if anyBindsLevelNea target params then pure (Tuple false orig)
+    else do
+      Tuple cb b' <- go b
+      pure (finish cb (NeutralExpr (Abs params b')))
+  UncurriedAbs params b ->
+    if anyBindsLevel target params then pure (Tuple false orig)
+    else do
+      Tuple cb b' <- go b
+      pure (finish cb (NeutralExpr (UncurriedAbs params b')))
+  UncurriedEffectAbs params b ->
+    if anyBindsLevel target params then pure (Tuple false orig)
+    else do
+      Tuple cb b' <- go b
+      pure (finish cb (NeutralExpr (UncurriedEffectAbs params b')))
+  LetRec l binds b ->
+    if l == target then pure (Tuple false orig)
+    else do
+      bindsRes <- traverse (\(Tuple id v) -> map (Tuple id) <$> go v) binds
+      Tuple cb b' <- go b
+      let changed = cb || NEA.any (\(Tuple c _) -> c) bindsRes
+      pure (finish changed (NeutralExpr (LetRec l (map (\(Tuple _ p) -> p) bindsRes) b')))
+  other -> do
+    res <- traverse go other
+    if any (\(Tuple c _) -> c) res then
+      pure (Tuple true (stepAncestor (NeutralExpr (map (\(Tuple _ e) -> e) res))))
+    else pure (Tuple false orig)
+  where
+  finish changed rebuilt = if changed then Tuple true (stepAncestor rebuilt) else Tuple false orig

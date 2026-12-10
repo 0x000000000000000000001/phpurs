@@ -21,8 +21,12 @@ import Phpurs.TastPass.Common.NeutralExpr
   , qualified
   , rewrapLetFrames
   )
-import Phpurs.TastPass.Common.Scope (countLevel, freeLevels)
-import Phpurs.TastPass.Simplify.Scope (UniqueStep(..), hasFreeLevel, replaceUniqueOccurrence)
+import Phpurs.TastPass.Common.Scope (countLevelCap, freeLevels, hasFreeLevel)
+import Phpurs.TastPass.Simplify.Scope
+  ( SpineHooks
+  , UniqueStep(..)
+  , replaceUniqueOccurrence
+  )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
@@ -43,7 +47,7 @@ tryLowerForceDefer expr =
                 Abs params body | [ Tuple mbId pLvl ] <- NEA.toArray params ->
                   let
                     forced =
-                      if countLevel pLvl body == 0 then body
+                      if not (hasFreeLevel pLvl body) then body
                       else NeutralExpr
                         (Let mbId pLvl (NeutralExpr (Var (qualified "Data.Unit" "unit"))) body)
                     restFvs = foldl (\s a -> Set.union s (freeLevels a)) Set.empty restArgs
@@ -65,11 +69,11 @@ tryLowerForceDefer expr =
 -- | referenced exactly once in `body` as `Data.Lazy.force l` without crossing
 -- | any non-defer lambda, `LetRec`, `EffectDefer`, or `EffectBind` (so
 -- | `thunkBody` still executes at most once and at the exact same point in time).
-tryFuseLazyLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-tryFuseLazyLet lvl val body = case matchLazyDefer val of
+tryFuseLazyLet :: SpineHooks -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryFuseLazyLet hooks lvl val body = case matchLazyDefer val of
   Nothing -> Nothing
   Just thunkBody ->
-    if countLevel lvl body /= 1 then Nothing
+    if countLevelCap 2 lvl body /= 1 then Nothing
     else
       let
         repFvs = freeLevels thunkBody
@@ -79,7 +83,8 @@ tryFuseLazyLet lvl val body = case matchLazyDefer val of
           , repFvs
           , crossEffectBind: false
           , crossPureOps: true
-          , onApp: \go expr _ _ -> matchLazyApp lvl thunkBody repFvs go expr
+          , onRebuilt: hooks.stepAncestor
+          , onApp: \go expr _ _ -> matchLazyApp hooks.simplifySite lvl thunkBody repFvs go expr
           , onUncurriedApp: \_ _ -> Nothing
           }
           body
@@ -93,18 +98,19 @@ matchLazyDefer e =
       true, [ thunk ] -> case peel thunk of
         Abs params inner
           | [ Tuple _ pLvl ] <- NEA.toArray params
-          , countLevel pLvl inner == 0 -> Just inner
+          , not (hasFreeLevel pLvl inner) -> Just inner
         _ -> Nothing
       _, _ -> Nothing
 
 matchLazyApp
-  :: Level
+  :: (NeutralExpr -> NeutralExpr)
+  -> Level
   -> NeutralExpr
   -> Set.Set Level
   -> (NeutralExpr -> UniqueStep NeutralExpr)
   -> NeutralExpr
   -> Maybe (UniqueStep NeutralExpr)
-matchLazyApp target rep repFvs go expr =
+matchLazyApp simplifySite target rep repFvs go expr =
   let
     Tuple h allArgs = collectFlatApps expr
   in
@@ -116,7 +122,7 @@ matchLazyApp target rep repFvs go expr =
               Just
                 ( Replaced
                     ( case NEA.fromArray restArgs of
-                        Just neRest -> NeutralExpr (App rep neRest)
+                        Just neRest -> simplifySite (NeutralExpr (App rep neRest))
                         Nothing -> rep
                     )
                 )

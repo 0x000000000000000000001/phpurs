@@ -10,6 +10,7 @@ module Phpurs.Build.Parallel
   , failJob
   , awaitJob
   , spawnFuture
+  , resolvedFuture
   , awaitFuture
   , newFutureMap
   , putFuture
@@ -38,6 +39,7 @@ foreign import completeJobImpl :: forall a. JobPool -> a -> Effect Unit
 foreign import failJob :: JobPool -> String -> Effect Unit
 foreign import awaitJobImpl :: forall a. JobPool -> Effect a
 foreign import spawnFutureImpl :: forall a. JobPool -> (Unit -> Effect a) -> Effect AnyFuture
+foreign import resolvedFutureImpl :: forall a. a -> Effect AnyFuture
 foreign import awaitFutureImpl :: forall a. AnyFuture -> Effect a
 foreign import newFutureMapImpl :: Effect AnyFutureMap
 foreign import putFutureImpl :: AnyFutureMap -> Int -> AnyFuture -> Effect Unit
@@ -54,6 +56,9 @@ awaitJob = awaitJobImpl
 
 spawnFuture :: forall a. JobPool -> (Unit -> Effect a) -> Effect (Future a)
 spawnFuture pool task = Future <$> spawnFutureImpl pool task
+
+resolvedFuture :: forall a. a -> Effect (Future a)
+resolvedFuture val = Future <$> resolvedFutureImpl val
 
 awaitFuture :: forall a. Future a -> Effect a
 awaitFuture (Future f) = awaitFutureImpl f

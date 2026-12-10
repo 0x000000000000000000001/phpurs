@@ -23,6 +23,8 @@ export const awaitJobImpl = (pool) => () => {
 
 export const spawnFutureImpl = (_pool) => (thunk) => () => ({ value: thunk(undefined)() });
 
+export const resolvedFutureImpl = (value) => () => ({ value });
+
 export const awaitFutureImpl = (fut) => () => fut.value;
 
 export const newFutureMapImpl = () => new Map();

@@ -1,11 +1,18 @@
--- | Select the typed frontend and retain input fingerprints for the PHP cache.
+-- | Select the typed frontend and retain input fingerprints and lazy
+-- | materialization hooks for the PHP cache.
 module Main.Inputs (load) where
 
 import Prelude
 
 import Data.Array as Array
+import Data.Either (Either(..))
+import Data.Foldable (foldl)
+import Data.List as List
 import Data.Map as Map
-import Data.Maybe (isJust)
+import Data.Maybe (Maybe(..), isJust)
+import Data.Newtype (unwrap)
+import Data.Set as Set
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, throwError)
@@ -14,12 +21,22 @@ import Effect.Exception (error)
 import Main.Options (Options)
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
-import Phpurs.Build.Inputs (LoadedInputs, loadInputsWithProfile)
-import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (fingerprintBytes)
-import Phpurs.Frontend.Compile (runMuFrontend)
-import Phpurs.Frontend.MuHost as MuHost
+import Phpurs.Build.Inputs (LoadedInputs, loadInputsWithProfile)
 import Phpurs.Build.Metrics as Metrics
+import Phpurs.Build.Profile as Profile
+import Phpurs.Build.StubCache as StubCache
+import Phpurs.Frontend.Compile
+  ( FrontendConfig
+  , LazyFrontendResult
+  , runMuFrontend
+  , runMuFrontendLazy
+  )
+import Phpurs.Frontend.MuHost as MuHost
+import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..))
+import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
+import Data.List (List)
+import Data.Set (Set)
 
 useMuFrontend :: Options -> Effect Boolean
 useMuFrontend options =
@@ -30,39 +47,131 @@ useMuFrontend options =
     if not hasYaml then pure false
     else not <$> MuHost.hasCorefnOutput options.outputDir
 
-loadMuInputs :: Options -> Aff LoadedInputs
-loadMuInputs options =
+loadMuInputs :: Boolean -> Options -> Aff LoadedInputs
+loadMuInputs lazyEligible options =
   let
     detailed = options.verbose || options.profileBuild
+    cfg =
+      { workspaceDir: "."
+      , spagoMode: options.spagoMode || Array.null options.sources
+      , spagoTest: options.spagoTest
+      , spagoPackage: options.spagoPackage
+      , sources: options.sources
+      , outputDir: options.outputDir
+      , emitTcorefn: options.emitTcorefn
+      , forceBuild: options.forceBuild
+      , jsonErrors: options.jsonErrors
+      , censorCodes: options.censorCodes
+      , strictWarnings: options.strictWarnings
+      , mainModule: options.args.mbMainModule
+      , pruneToMain: isJust options.args.mbMainModule && not options.emitTcorefn
+      , quiet: options.quiet
+      , verbose: detailed
+      }
   in
-    Metrics.measureDetailed options.quiet detailed "mu frontend" \_ -> do
-      res <- runMuFrontend
-        { workspaceDir: "."
-        , spagoMode: options.spagoMode || Array.null options.sources
-        , spagoTest: options.spagoTest
-        , spagoPackage: options.spagoPackage
-        , sources: options.sources
-        , outputDir: options.outputDir
-        , emitTcorefn: options.emitTcorefn
-        , forceBuild: options.forceBuild
-        , jsonErrors: options.jsonErrors
-        , censorCodes: options.censorCodes
-        , strictWarnings: options.strictWarnings
-        , mainModule: options.args.mbMainModule
-        , pruneToMain: isJust options.args.mbMainModule && not options.emitTcorefn
-        , quiet: options.quiet
-        , verbose: detailed
-        }
-      let
-        fingerprints = Map.fromFoldable $
-          map (\e -> Tuple e.name (fingerprintBytes (Bytes.fromString e.digest UTF8)))
-            res.moduleEntries
-      pure { modules: res.modules, fingerprints, cacheable: true }
+    Metrics.measureDetailed options.quiet detailed "mu frontend" \_ ->
+      if not lazyEligible then do
+        res <- runMuFrontend cfg
+        let
+          fingerprints = Map.fromFoldable $
+            map (\e -> Tuple e.name (fingerprintBytes (Bytes.fromString e.digest UTF8)))
+              res.moduleEntries
+        pure
+          { modules: res.modules
+          , fingerprints
+          , cacheable: true
+          , prepareFresh: pure
+          , materializeAll: pure
+          }
+      else loadMuInputsLazy options cfg
 
-load :: Profile.Profile -> Options -> Aff LoadedInputs
-load profile options = do
+loadMuInputsLazy :: Options -> FrontendConfig -> Aff LoadedInputs
+loadMuInputsLazy options cfg = do
+  lazy <- runMuFrontendLazy cfg
+  let
+    stubsPath = options.outputDir <> "/.mu-cache/phpurs-stubs-v1.bin"
+    entryByName = Map.fromFoldable (map (\e -> Tuple e.name e) lazy.moduleEntries)
+  diskStubs <- liftEffect $ StubCache.loadStubs stubsPath
+  let
+    needEager = Array.filter
+      ( \k -> not (Map.member k lazy.compiledMap) &&
+          case Map.lookup k entryByName, Map.lookup k diskStubs of
+            Just e, Just s | s.digest == e.digest -> false
+            _, _ -> true
+      )
+      lazy.orderedKeys
+  eagerMat <- lazy.materializeKeys needEager
+  let
+    realMap = Map.union lazy.compiledMap eagerMat
+    updatedStubs = foldl
+      ( \acc (Tuple k mod) -> case Map.lookup k entryByName of
+          Just e -> Map.insert k (StubCache.extractStub e.digest mod) acc
+          Nothing -> acc
+      )
+      diskStubs
+      (Map.toUnfoldable realMap :: Array _)
+  when (not (Map.isEmpty realMap))
+    $ liftEffect
+    $ StubCache.saveStubs stubsPath updatedStubs
+  let
+    built = Array.mapMaybe (buildOne realMap entryByName updatedStubs) lazy.orderedKeys
+    placeholderNames = Set.fromFoldable $
+      Array.mapMaybe
+        (\(Tuple (Module m) isStub) -> if isStub then Just (unwrap m.name) else Nothing)
+        built
+    orderedMods = map (\(Tuple m _) -> m) built
+    fingerprints = Map.fromFoldable $
+      map (\e -> Tuple e.name (fingerprintBytes (Bytes.fromString e.digest UTF8)))
+        lazy.moduleEntries
+    hooks = makeLazyHooks lazy placeholderNames
+  pure
+    { modules: sortModules (List.fromFoldable orderedMods)
+    , fingerprints
+    , cacheable: true
+    , prepareFresh: hooks.prepareFresh
+    , materializeAll: hooks.materializeAll
+    }
+  where
+  buildOne realMap entryByName stubs k = case Map.lookup k realMap of
+    Just mod -> Just (Tuple mod false)
+    Nothing -> case Map.lookup k entryByName, Map.lookup k stubs of
+      Just e, Just s -> Just (Tuple (StubCache.makePlaceholderModule e s) true)
+      _, _ -> Nothing
+
+makeLazyHooks
+  :: LazyFrontendResult
+  -> Set String
+  -> { prepareFresh :: Module Ann -> Aff (Module Ann)
+     , materializeAll :: List (Module Ann) -> Aff (List (Module Ann))
+     }
+makeLazyHooks lazy placeholderNames = { prepareFresh, materializeAll }
+  where
+  prepareFresh mod@(Module m) =
+    if not (Set.member (unwrap m.name) placeholderNames) then pure mod
+    else liftEffect (lazy.materializeOne (unwrap m.name)) >>= case _ of
+      Left err -> throwError (error err)
+      Right actual -> pure actual
+  materializeAll mods =
+    let
+      missing = Array.filter (\k -> Set.member k placeholderNames)
+        (map (\(Module m) -> unwrap m.name) (Array.fromFoldable mods))
+    in
+      if Array.null missing then pure mods
+      else do
+        mat <- lazy.materializeKeys missing
+        traverse
+          ( \mod@(Module m) ->
+              if not (Set.member (unwrap m.name) placeholderNames) then pure mod
+              else case Map.lookup (unwrap m.name) mat of
+                Just actual -> pure actual
+                Nothing -> throwError (error ("Missing materialized module: " <> unwrap m.name))
+          )
+          mods
+
+load :: Profile.Profile -> Boolean -> Options -> Aff LoadedInputs
+load profile lazyEligible options = do
   useMu <- liftEffect $ useMuFrontend options
-  if useMu then loadMuInputs options
+  if useMu then loadMuInputs lazyEligible options
   else do
     when (not options.fromCorefn && not options.explicitOutputDir) do
       hasOut <- liftEffect $ MuHost.fileExists options.outputDir

@@ -10,15 +10,19 @@ both cache reads and writes, while retaining the same compilation/emission path.
 
 On the Node.js host (`bin/phpurs.js`), entries live in
 `<outputDir>/.phpurs-cache/v1`. On the native Go host (`bin/phpurs-native`),
-`PersistentCacheSupported()` is `false`: incremental frontend caching uses
-`.mu-cache` on disk, while `--watch` enables an in-RAM module-state cache for
-rebuilds (outside `--watch`, the native host neither writes `.phpurs-cache/v1`
-nor prints a `[phpurs] cache:` summary). Whenever the module cache is active, an
+`PersistentCacheSupported()` and `NativeCacheSupported()` are both `true`:
+entries live in `<outputDir>/.phpurs-cache/v2` as sectioned, independently
+SHA-256-verified binary files (`meta`, `php`, and lazy `impl` sections) paired
+with PBO `BuildObservation` early-cutoff validation (`Phpurs.Build.NativeCache`,
+`Phpurs.Build.CacheWire`, `Phpurs.Build.CacheBin`) and lightweight CoreFn module
+stubs (`<outputDir>/.mu-cache/phpurs-stubs-v1.bin`, `Phpurs.Build.StubCache`)
+plus fast-scope Spago discovery (`<outputDir>/.mu-cache/spago-fast-v1.json`).
+Whenever the module cache is active, an
 invocation reports `[phpurs] cache: N hits, M misses, S stores` on stderr after
 successful finalization. These count restored modules, normal compilations and
-successful state writes, respectively. The `.phpurs-cache/v1` directory is
-disposable and can be removed to start cold; content-addressed entries from older
-inputs/options remain available.
+successful state writes, respectively. The `.phpurs-cache/v1` and
+`.phpurs-cache/v2` directories are disposable and can be removed to start cold;
+content-addressed entries from older inputs/options remain available.
 
 ## API and input capture
 

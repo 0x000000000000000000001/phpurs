@@ -191,6 +191,10 @@ func NewOutputTracker() *OutputTracker {
 }
 
 func RememberOutput(tracker *OutputTracker, bundle bool, relative string, contents string) {
+	RememberOutputHash(tracker, bundle, relative, phpursShaHex([]byte(contents)))
+}
+
+func RememberOutputHash(tracker *OutputTracker, bundle bool, relative string, sha256Hex string) {
 	family := "modules"
 	if bundle {
 		family = "bundles"
@@ -198,7 +202,7 @@ func RememberOutput(tracker *OutputTracker, bundle bool, relative string, conten
 	entry := phpursManifestEntry{
 		Path:   relative,
 		Family: family,
-		Sha256: phpursShaHex([]byte(contents)),
+		Sha256: sha256Hex,
 	}
 	if phpursValidManifestEntry(entry) {
 		tracker.mu.Lock()

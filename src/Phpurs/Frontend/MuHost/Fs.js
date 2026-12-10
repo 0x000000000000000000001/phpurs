@@ -246,3 +246,96 @@ export const expandGlobs = (patterns) => () => {
   }
   return out;
 };
+
+function fileStampToken(p) {
+  try {
+    const st = fs.statSync(p);
+    if (!st.isFile()) return '';
+    return `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
+}
+
+export const tryFastSpagoScope =
+  (cachePath) =>
+  (scopePath) =>
+  (scopeKey) =>
+  (spagoYaml) =>
+  (spagoLock) =>
+  (includeTests) =>
+  (pkgName) =>
+  () => {
+    const empty = { ok: false, files: [], packageDirs: [], censorWarnings: [] };
+    if (!scopeKey) return empty;
+    try {
+      if (fs.readFileSync(scopePath, 'utf8') !== scopeKey) return empty;
+      const disk = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (
+        !disk ||
+        disk.schema !== 1 ||
+        disk.scopeKey !== scopeKey ||
+        disk.includeTests !== includeTests ||
+        disk.packageName !== pkgName ||
+        !Array.isArray(disk.files) ||
+        disk.files.length === 0
+      ) {
+        return empty;
+      }
+      const yStamp = fileStampToken(spagoYaml);
+      const lStamp = fileStampToken(spagoLock);
+      if (!yStamp || !lStamp || yStamp !== disk.yamlStamp || lStamp !== disk.lockStamp) {
+        return empty;
+      }
+      return {
+        ok: true,
+        files: disk.files,
+        packageDirs: Array.isArray(disk.packageDirs) ? disk.packageDirs : [],
+        censorWarnings: Array.isArray(disk.censorWarnings) ? disk.censorWarnings : [],
+      };
+    } catch {
+      return empty;
+    }
+  };
+
+export const saveFastSpagoScope =
+  (cachePath) =>
+  (scopeKey) =>
+  (spagoYaml) =>
+  (spagoLock) =>
+  (includeTests) =>
+  (pkgName) =>
+  (packageDirs) =>
+  (censorWarnings) =>
+  (files) =>
+  () => {
+    if (!scopeKey || files.length === 0) return { ok: true, error: '' };
+    const yStamp = fileStampToken(spagoYaml);
+    const lStamp = fileStampToken(spagoLock);
+    if (!yStamp || !lStamp) return { ok: true, error: '' };
+    try {
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      fs.writeFileSync(
+        cachePath,
+        JSON.stringify({
+          schema: 1,
+          scopeKey,
+          includeTests,
+          packageName: pkgName,
+          yamlStamp: yStamp,
+          lockStamp: lStamp,
+          packageDirs,
+          censorWarnings,
+          files,
+        }),
+        'utf8',
+      );
+      return { ok: true, error: '' };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  };
+
+export const newMuLock = () => ({});
+
+export const withMuLockImpl = (_lock) => (action) => () => action(undefined)();

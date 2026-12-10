@@ -20,7 +20,7 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, local, peel, rewrapLetFrames)
-import Phpurs.TastPass.Common.Scope (countLevel, freeLevels)
+import Phpurs.TastPass.Common.Scope (freeLevels, hasFreeLevel)
 import Phpurs.TastPass.Simplify.Support (extractQualIdent)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
@@ -35,7 +35,7 @@ import PureScript.Backend.Optimizer.Syntax
 
 data BranchTarget
   = BranchFail NeutralExpr
-  | BranchLam (Array LetFrame) Binder (Array Binder) NeutralExpr
+  | BranchLam (Array LetFrame) Binder (Array Binder) NeutralExpr Boolean
 
 -- | In a `Branch` arm guarded by `OpIsTag tag x`, replace an identity
 -- | constructor re-wrap `Ctor(x.0, x.1, ...)` of the exact same `tag` with `x`.
@@ -144,32 +144,33 @@ classifyBranch = go []
     Abs params body ->
       let
         { head, tail } = NEA.uncons params
+        Tuple _ lvl = head
       in
-        Just (BranchLam frames head tail body)
+        Just (BranchLam frames head tail body (hasFreeLevel lvl body))
     _ -> Nothing
 
 targetUsesParam :: BranchTarget -> Boolean
 targetUsesParam = case _ of
   BranchFail _ -> false
-  BranchLam _ (Tuple _ lvl) _ body -> countLevel lvl body > 0
+  BranchLam _ _ _ _ used -> used
 
 targetCaptureSafe :: Set Level -> BranchTarget -> Boolean
 targetCaptureSafe argFvs = case _ of
   BranchFail _ -> true
-  BranchLam frames (Tuple _ lvl) _ body ->
-    countLevel lvl body == 0
+  BranchLam frames _ _ _ used ->
+    not used
       || Set.isEmpty (Set.intersection argFvs (Set.fromFoldable (map _.level frames)))
 
 applyBranchTarget :: NeutralExpr -> BranchTarget -> NeutralExpr
 applyBranchTarget arg = case _ of
   BranchFail e -> e
-  BranchLam frames (Tuple mbId lvl) restParams body ->
+  BranchLam frames (Tuple mbId lvl) restParams body used ->
     let
       body' = case NEA.fromArray restParams of
         Just rem -> NeutralExpr (Abs rem body)
         Nothing -> body
     in
-      if countLevel lvl body == 0 then
+      if not used then
         rewrapLetFrames frames body'
       else
         rewrapLetFrames frames (NeutralExpr (Let mbId lvl arg body'))

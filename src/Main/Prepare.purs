@@ -24,11 +24,12 @@ import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.Process as Process
 import Phpurs.Build.Cache as BuildCache
-import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
+import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes, fingerprintString)
 import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures, readProjectCensorCodes)
 import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs, captureForeign)
-import Phpurs.Build.ModuleCache (CacheHooks)
+import Phpurs.Build.ModuleCache (CacheHooks, nativeCacheSupported)
 import Phpurs.Build.ModuleState (BuildRefs, Emission, newBuildRefs)
+import Phpurs.Build.NativeCache as NativeCache
 import Phpurs.Build.PackagePaths (PackagePaths, resolvePackagePaths)
 import Phpurs.Build.Profile as Profile
 import Phpurs.Foreign.NativeCallbacks as NativeCallbacks
@@ -64,6 +65,7 @@ type Prepared =
   , ffiWarnings :: Array FfiWarning
   , spagoCensorCodes :: Array String
   , cache :: BuildCache.CacheSession
+  , nativeCache :: Maybe NativeCache.NativeSession
   }
 
 type CaptureEntry =
@@ -101,8 +103,8 @@ prepare config = do
   spagoCensorCodes <-
     if Array.null ffiWarnings then pure []
     else liftEffect $ readProjectCensorCodes cwd
-  cache <- Profile.measureAff config.profile "cache.plan" "" \_ ->
-    prepareCacheSession config cwd packagePaths inputs
+  cachePrep <- Profile.measureAff config.profile "cache.plan" "" \_ ->
+    prepareCacheSession config cwd packagePaths directives contracts inputs
   pure
     { refs
     , directives
@@ -112,7 +114,8 @@ prepare config = do
     , traversals: contracts.traversals
     , ffiWarnings
     , spagoCensorCodes
-    , cache
+    , cache: cachePrep.cache
+    , nativeCache: cachePrep.nativeCache
     }
 
 -- | Use the same captured source/signature as codegen and cache identity.
@@ -155,26 +158,50 @@ prepareCacheSession
   :: Config
   -> String
   -> PackagePaths
+  -> InlineDirectiveMap
+  -> { nativeCallbacks :: NativeCallbacks.Callbacks, traversals :: ForeignTraversals.Traversals }
   -> Either String (Array ModuleInput)
-  -> Aff BuildCache.CacheSession
-prepareCacheSession config cwd packagePaths inputs =
+  -> Aff { cache :: BuildCache.CacheSession, nativeCache :: Maybe NativeCache.NativeSession }
+prepareCacheSession config cwd packagePaths directives contracts inputs =
   case config.override, config.toolchain of
-    Just hooks, _ -> pure { hooks, sync: Nothing, report: pure unit }
-    _, Just identity | not config.noCache -> liftEffect $ BuildCache.prepareCacheWithMemory
-      config.memoryCache
-      { toolchain: identity
-      , options:
-          { cwd
+    Just hooks, _ ->
+      pure { cache: { hooks, sync: Nothing, report: pure unit }, nativeCache: Nothing }
+    _, Just identity | not config.noCache -> liftEffect do
+      let directivesFp = fingerprintBytes (Bytes.fromString defaultDirectives UTF8)
+      useNative <- nativeCacheSupported
+      if useNative then do
+        mbNative <- NativeCache.prepareNativeCache
+          { toolchain: identity
           , outputDir: config.outputDir
-          , ffiRoots: packagePaths.ffiRoots
-          , emitModules: config.emission.emitModules
-          , emitBundle: config.emission.emitBundle
-          , mainModule: config.args.mbMainModule
-          , autoloadPath: config.args.mbAutoloadPath
+          , emission: config.emission
           , rewriteLimit: config.rewriteLimit
           , devMode: config.devMode
+          , directivesHash: fingerprintString directivesFp
+          , baseDirectives: directives
+          , nativeCallbacks: contracts.nativeCallbacks
+          , traversals: contracts.traversals
           }
-      , directives: fingerprintBytes (Bytes.fromString defaultDirectives UTF8)
-      }
-      inputs
-    _, _ -> pure BuildCache.disabled
+          inputs
+        pure case mbNative of
+          Just nc -> { cache: BuildCache.disabled { report = nc.report }, nativeCache: Just nc }
+          Nothing -> { cache: BuildCache.disabled, nativeCache: Nothing }
+      else do
+        session <- BuildCache.prepareCacheWithMemory
+          config.memoryCache
+          { toolchain: identity
+          , options:
+              { cwd
+              , outputDir: config.outputDir
+              , ffiRoots: packagePaths.ffiRoots
+              , emitModules: config.emission.emitModules
+              , emitBundle: config.emission.emitBundle
+              , mainModule: config.args.mbMainModule
+              , autoloadPath: config.args.mbAutoloadPath
+              , rewriteLimit: config.rewriteLimit
+              , devMode: config.devMode
+              }
+          , directives: directivesFp
+          }
+          inputs
+        pure { cache: session, nativeCache: Nothing }
+    _, _ -> pure { cache: BuildCache.disabled, nativeCache: Nothing }

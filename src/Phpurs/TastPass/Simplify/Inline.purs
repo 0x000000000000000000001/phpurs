@@ -28,17 +28,22 @@ import Phpurs.TastPass.Common.NeutralExpr
   )
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowedTracking
-  , countLevel
+  , countLevelCap
   , freeLevels
+  , hasFreeLevel
   , mapNonShadowed
   , maxLevel
   , renameLevel
-  , traverseNonShadowed
   )
-import Phpurs.TastPass.Simplify.Scope (allUsesAreSaturatedCalls, freshenBindersM)
+import Phpurs.TastPass.Simplify.Scope
+  ( SpineHooks
+  , allUsesAreSaturatedCalls
+  , freshenBindersM
+  , traverseChangedNonShadowed
+  )
 import Phpurs.TastPass.Simplify.Support
   ( SimplifyCtx
-  , exprSize
+  , exprSizeCap
   , isPureAllocOrAtom
   , isStrictAtomicPure
   )
@@ -56,7 +61,7 @@ tryInlineConstLet lvl val body =
     case peel head, args of
       Var (Qualified (Just (ModuleName "Data.Function")) (Ident "const")), [ a ] ->
         let
-          uses = countLevel lvl body
+          uses = countLevelCap 2 lvl body
         in
           if uses == 0 || (uses > 1 && not (isPureAllocOrAtom a)) then Nothing
           else if not (allUsesAreSaturatedCalls lvl 1 (freeLevels a) body) then Nothing
@@ -88,23 +93,26 @@ replaceConstCalls target aVal nextBase = go
 -- | when `$pgfail` ignores its argument, every use is a saturated call with a
 -- | pure argument, and `failBody` is small (or used once). Eliminates
 -- | per-iteration closure allocation and unlocks TCO in guard fallback branches.
-tryInlinePgFailLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-tryInlinePgFailLet lvl val body = case peel val of
-  Abs params failBody
-    | [ Tuple _ paramLvl ] <- NEA.toArray params
-    , countLevel paramLvl failBody == 0 ->
-        let
-          uses = countLevel lvl body
-        in
-          if uses == 0 then Nothing
-          else if
+tryInlinePgFailLet
+  :: SpineHooks -> Int -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryInlinePgFailLet hooks uses lvl val body =
+  if uses == 0 then Nothing
+  else case peel val of
+    Abs params failBody
+      | [ Tuple _ paramLvl ] <- NEA.toArray params ->
+          if
             uses > 1
               &&
-                (uses > Budget.smallInlineMaxUses || exprSize failBody > Budget.smallInlineMaxNodes) then
+                ( uses > Budget.smallInlineMaxUses
+                    || exprSizeCap (Budget.smallInlineMaxNodes + 1) failBody >
+                      Budget.smallInlineMaxNodes
+                ) then
             Nothing
+          else if hasFreeLevel paramLvl failBody then Nothing
           else if not (allUsesAreCheapUnaryCalls lvl (freeLevels failBody) body) then Nothing
-          else Just (inlinePgFailCalls lvl failBody (max (maxLevel val) (maxLevel body) + 1) body)
-  _ -> Nothing
+          else Just
+            (inlinePgFailCalls hooks lvl failBody (max (maxLevel val) (maxLevel body) + 1) body)
+    _ -> Nothing
 
 allUsesAreCheapUnaryCalls :: Level -> Set Level -> NeutralExpr -> Boolean
 allUsesAreCheapUnaryCalls target repFvs = go false
@@ -119,18 +127,19 @@ allUsesAreCheapUnaryCalls target repFvs = go false
             _ -> false
     other -> allNonShadowedTracking target repFvs shadowed go other
 
-inlinePgFailCalls :: Level -> NeutralExpr -> Int -> NeutralExpr -> NeutralExpr
-inlinePgFailCalls target failBody startBase e =
+inlinePgFailCalls
+  :: SpineHooks -> Level -> NeutralExpr -> Int -> NeutralExpr -> NeutralExpr
+inlinePgFailCalls hooks target failBody startBase e =
   case runState (go e) startBase of
-    Tuple res _ -> res
+    Tuple (Tuple _ res) _ -> res
   where
-  go :: NeutralExpr -> State Int NeutralExpr
-  go (NeutralExpr syntax) = case syntax of
+  go :: NeutralExpr -> State Int (Tuple Boolean NeutralExpr)
+  go expr@(NeutralExpr syntax) = case syntax of
     App fn callArgs
       | Local _ l <- peel fn
       , l == target
-      , [ _ ] <- NEA.toArray callArgs -> freshenBindersM failBody
-    other -> traverseNonShadowed target go other
+      , [ _ ] <- NEA.toArray callArgs -> Tuple true <$> freshenBindersM failBody
+    other -> traverseChangedNonShadowed target hooks.stepAncestor go expr other
 
 -- | Uncurry a singleton `LetRec` whose RHS is `\ps -> <Let frames> \qs -> inner`
 -- | when every reference to the recursive binding is a direct saturated `App`
@@ -212,7 +221,7 @@ tryInlinePartialLocalApp ctx lvl val body =
               partialFvs = foldl (\s a -> Set.union s (freeLevels a)) Set.empty partialArgs
               minExtra = arity - k
             in
-              if countLevel lvl body == 0 then Just body
+              if not (hasFreeLevel lvl body) then Just body
               else if allUsesAreSaturatedCalls lvl minExtra partialFvs body then
                 Just (replacePartialCalls lvl head partialArgs body)
               else Nothing

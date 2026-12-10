@@ -22,8 +22,8 @@ import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (LetFrame, collectFlatApps, local, peel, rewrapLetFrames)
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowed
-  , countLevel
   , foldNonShadowed
+  , hasFreeLevel
   , mapNonShadowed
   , maxLevel
   )
@@ -130,7 +130,7 @@ tryElimCtorLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryElimCtorLet lvl val body = case matchCtorVal val of
   Just { qual, fields }
     | not (A.null fields)
-    , countLevel lvl body > 0
+    , hasFreeLevel lvl body
     , allUsesAreCtorProj lvl body ->
         let
           usedIdxs = collectCtorFieldIdxs lvl body
@@ -192,7 +192,7 @@ tryProjectLitRecord target prop = case peel target of
 -- | direct `GetProp` field projection and unused fields are pure.
 tryElimRecordLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryElimRecordLet lvl val body = case peel val of
-  Lit (LitRecord props) | countLevel lvl body > 0 && allUsesAreRecordGetProp lvl body ->
+  Lit (LitRecord props) | hasFreeLevel lvl body && allUsesAreRecordGetProp lvl body ->
     let
       usedKeys = collectRecordGetProps lvl body
       entries = map (\(Prop k v) -> Tuple k v) props

@@ -23,15 +23,15 @@ import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr (collectFlatApps, local, peel, qualified)
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowed
-  , countLevel
   , foldNonShadowed
+  , hasFreeLevel
   , mapNonShadowed
   , maxLevel
   , renameLevelWithIdent
   , replaceLevelWithExpr
   )
 import Phpurs.TastPass.Simplify.DataElim (tryProjectTaggedCtorField)
-import Phpurs.TastPass.Simplify.Support (exprSize)
+import Phpurs.TastPass.Simplify.Support (exprSizeCap)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -49,7 +49,7 @@ import PureScript.Backend.Optimizer.Syntax
 -- | turning indirect `$GLOBALS` closure calls into direct calls or constructors.
 tryInlineVarCallLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlineVarCallLet lvl val body = case peel val of
-  Var _ | countLevel lvl body > 0 && allUsesAreCallHead lvl body ->
+  Var _ | hasFreeLevel lvl body && allUsesAreCallHead lvl body ->
     Just (replaceLevelWithExpr lvl val body)
   _ -> Nothing
 
@@ -65,16 +65,26 @@ allUsesAreCallHead target = go
 -- | binder into all leaves of its RHS (`Branch`/`Let`/`EffectBind`/`EffectPure`).
 tryPushCtorProjection
   :: Boolean -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-tryPushCtorProjection isEffect ident lvl val body = do
-  { ctor, idx } <- findUniformCtorProj lvl body
-  val' <- projectValue isEffect false ctor idx val
-  let body' = rewriteUniformProj lvl ident body
-  pure
-    ( NeutralExpr
-        ( if isEffect then EffectBind ident lvl val' body'
-          else Let ident lvl val' body'
-        )
-    )
+tryPushCtorProjection isEffect ident lvl val body =
+  if not (canProjectValue isEffect val) then Nothing
+  else do
+    { ctor, idx } <- findUniformCtorProj lvl body
+    val' <- projectValue isEffect false ctor idx val
+    let body' = rewriteUniformProj lvl ident body
+    pure
+      ( NeutralExpr
+          ( if isEffect then EffectBind ident lvl val' body'
+            else Let ident lvl val' body'
+          )
+      )
+
+canProjectValue :: Boolean -> NeutralExpr -> Boolean
+canProjectValue isEffect val = case peel val of
+  Branch _ _ -> true
+  Let _ _ _ _ -> true
+  EffectBind _ _ _ _ -> isEffect
+  EffectDefer _ -> isEffect
+  _ -> false
 
 data ProjState
   = ProjNone
@@ -184,7 +194,7 @@ floatOneAbs fresh expr = case peel expr of
   _ -> Nothing
 
 isCheapFloatExpr :: NeutralExpr -> Boolean
-isCheapFloatExpr expr = exprSize expr <= Budget.inputNodes && go expr
+isCheapFloatExpr expr = exprSizeCap (Budget.inputNodes + 1) expr <= Budget.inputNodes && go expr
   where
   go e = case peel e of
     Lit (LitInt _) -> true

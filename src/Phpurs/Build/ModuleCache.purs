@@ -2,6 +2,7 @@
 module Phpurs.Build.ModuleCache
   ( CacheHooks
   , loadModuleState
+  , nativeCacheSupported
   , persistentCacheSupported
   , saveModuleState
   ) where
@@ -29,6 +30,7 @@ type CacheRequest =
   }
 
 foreign import persistentCacheSupported :: Effect Boolean
+foreign import nativeCacheSupported :: Effect Boolean
 
 foreign import loadModuleStateImpl
   :: (ModuleState -> Maybe ModuleState)

@@ -12,8 +12,8 @@ module Phpurs.PhpPass.BranchClean.SnocCow
 import Prelude
 
 import Data.Array as A
-import Data.Foldable (foldl)
-import Data.Maybe (Maybe(..))
+import Data.Foldable (any, foldl)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
@@ -29,12 +29,25 @@ snocDirectFn :: String
 snocDirectFn = "\\Data\\Array\\" <> safeFuncName "Data_Array_snoc" <> exactSuffix
 
 lowerSnocCow :: Set String -> Array PhpExpr -> Array PhpExpr
-lowerSnocCow refParams stmts =
-  let
-    refVars = Set.union refParams (collectByRefCaptures stmts)
-    tmpName = freshLocalName (allMentionedVars stmts) "__phpurs_snoc_"
-  in
-    rewriteBlock refVars tmpName stmts
+lowerSnocCow refParams stmts
+  | not (hasSnocInBlock stmts) = stmts
+  | otherwise =
+      let
+        refVars = Set.union refParams (collectByRefCaptures stmts)
+        tmpName = freshLocalName (allMentionedVars stmts) "__phpurs_snoc_"
+      in
+        rewriteBlock refVars tmpName stmts
+
+hasSnocInBlock :: Array PhpExpr -> Boolean
+hasSnocInBlock = any case _ of
+  PhpAssign _ rhs -> isJust (matchSnocCall rhs)
+  PhpReturn rhs -> isJust (matchSnocCall rhs)
+  PhpIf _ t e -> hasSnocInBlock t || hasSnocInBlock e
+  PhpWhile _ body -> hasSnocInBlock body
+  PhpTryCatch tryB _ catchB -> hasSnocInBlock tryB || hasSnocInBlock catchB
+  PhpSwitch _ cases mbDef ->
+    any (\c -> hasSnocInBlock c.stmts) cases || maybe false hasSnocInBlock mbDef
+  _ -> false
 
 rewriteBlock :: Set String -> String -> Array PhpExpr -> Array PhpExpr
 rewriteBlock refVars tmpName = A.concatMap (rewriteStmt refVars tmpName)

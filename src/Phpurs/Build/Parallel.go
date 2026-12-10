@@ -40,8 +40,8 @@ func DefaultJobs() int64 {
 	if n < 1 {
 		return 1
 	}
-	if n > 10 {
-		return 10
+	if n > 8 {
+		return 8
 	}
 	return int64(n)
 }
@@ -102,6 +102,12 @@ func SpawnFutureImpl(pool *JobPool, thunk gopurs_runtime.Value) *AnyFuture {
 		fut.val = gopurs_runtime.Apply(eff, gopurs_runtime.Value{})
 	}()
 	return fut
+}
+
+func ResolvedFutureImpl(val gopurs_runtime.Value) *AnyFuture {
+	done := make(chan struct{})
+	close(done)
+	return &AnyFuture{done: done, val: val}
 }
 
 func AwaitFutureImpl(fut *AnyFuture) func() gopurs_runtime.Value {

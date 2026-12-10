@@ -9,7 +9,7 @@ validated cross-build reuse is provided by [module-state cache v1](cache.md).
 | Data | Path | Lifetime/identity |
 | --- | --- | --- |
 | PBO implementations | `<cwd>/.purmeta/<ModuleName>.purmeta` | Republished in each build; names retain dots, e.g. `Data.Map.purmeta` |
-| PHPurs module states | `<outputDir>/.phpurs-cache/v1/<key>.bin` | Versioned, checksummed, keyed by captured inputs and compilation context |
+| PHPurs module states | `<outputDir>/.phpurs-cache/v1/<key>.bin` (JS) or `<outputDir>/.phpurs-cache/v2/<key>.bin` (Go native) | Versioned, checksummed, keyed by captured inputs and compilation context |
 | PHP output ownership | `<outputDir>/.phpurs-outputs.json` | Tracks generated output paths/families and byte fingerprints |
 
 `--output`, `--main`, emission mode and `--purmeta-cache-mib` do not relocate

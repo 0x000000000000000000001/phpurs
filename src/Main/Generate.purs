@@ -21,6 +21,7 @@ import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (error, message, throwException)
 import Effect.Ref as Ref
+import Main.GenerateNative as GenerateNative
 import Main.Options (Options)
 import Main.Prepare (Prepared)
 import Phpurs.Build.FileEmission as FileEmission
@@ -322,14 +323,34 @@ generateSequential context@{ options } modules = do
     )
     modules
 
-generate :: Profile.Profile -> Options -> Prepared -> List (Module Ann) -> Aff Unit
-generate profile options prepared modules = do
+generate
+  :: Profile.Profile
+  -> Options
+  -> Prepared
+  -> (Module Ann -> Aff (Module Ann))
+  -> List (Module Ann)
+  -> Aff Unit
+generate profile options prepared prepareFresh modules = do
   let context = { profile, options, prepared }
   jobs <- liftEffect Parallel.defaultJobs
   Metrics.measureDetailed options.quiet (options.verbose || options.profileBuild) "optimize + emit"
     \_ ->
       PurmetaBudget.withBudget options.purmetaBudget
         $ withProfile options.profilePurmeta
-        $ case jobs > 1, prepared.cache.sync of
-            true, Just syncHooks -> generateParallel jobs syncHooks context modules
-            _, _ -> generateSequential context modules
+        $ case prepared.nativeCache of
+            Just nativeSession ->
+              GenerateNative.generateNative
+                (max 1 jobs)
+                nativeSession
+                { profile
+                , options
+                , prepared
+                , prepareFresh
+                , translateBackend: translateBackend context
+                , logVerboseCodegen: logVerboseCodegen context
+                , makeBuildOptions: makeBuildOptions context
+                }
+                modules
+            Nothing -> case jobs > 1, prepared.cache.sync of
+              true, Just syncHooks -> generateParallel jobs syncHooks context modules
+              _, _ -> generateSequential context modules

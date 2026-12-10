@@ -1,13 +1,16 @@
 -- | Shared context, syntax inspection, and purity predicates for TAST
 -- | simplification.
 module Phpurs.TastPass.Simplify.Support
-  ( SimplifyCtx
+  ( module ReExports
+  , SimplifyCtx
   , exprSize
   , extractQualIdent
   , flattenNeutralCall
+  , freshenIfSameLevel
   , isNeutralEffectNode
   , isPureAllocOrAtom
   , isStrictAtomicPure
+  , letMaxUsesCap
   , samePurePath
   , wrapLets
   ) where
@@ -16,11 +19,15 @@ import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl, foldr)
+import Data.Foldable (foldr)
 import Data.Map (Map)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr (Binder, peel)
+import Phpurs.TastPass.Common.Scope (maxLevel, renameLevel)
+import Phpurs.TastPass.Common.ScopeWalk (exprSizeCap) as ReExports
+import Phpurs.TastPass.Common.ScopeWalk (exprSizeCap)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
   , Literal(..)
@@ -29,7 +36,7 @@ import PureScript.Backend.Optimizer.CoreFn
   , Qualified(..)
   )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
+import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level(..))
 
 type SimplifyCtx =
   { modName :: ModuleName
@@ -39,6 +46,19 @@ type SimplifyCtx =
 wrapLets :: Array (Tuple Binder NeutralExpr) -> NeutralExpr -> NeutralExpr
 wrapLets bindings body =
   foldr (\(Tuple (Tuple mbId lvl) arg) acc -> NeutralExpr (Let mbId lvl arg acc)) body bindings
+
+freshenIfSameLevel
+  :: Level -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr -> Tuple Level NeutralExpr
+freshenIfSameLevel outerLvl innerLvl outerVal outerBody innerBody =
+  if innerLvl == outerLvl then
+    let
+      fresh = Level (max (maxLevel outerVal) (maxLevel outerBody) + 1)
+    in
+      Tuple fresh (renameLevel innerLvl fresh innerBody)
+  else Tuple innerLvl innerBody
+
+letMaxUsesCap :: Int
+letMaxUsesCap = max 2 (max Budget.joinPointMaxUses Budget.smallInlineMaxUses) + 1
 
 extractQualIdent :: Qualified Ident -> Ident
 extractQualIdent (Qualified _ i) = i
@@ -124,4 +144,4 @@ isPureAllocOrAtom e = case peel e of
   _ -> false
 
 exprSize :: NeutralExpr -> Int
-exprSize e = 1 + foldl (\acc child -> acc + exprSize child) 0 (peel e)
+exprSize = exprSizeCap top

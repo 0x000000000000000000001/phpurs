@@ -22,6 +22,7 @@ import Prelude
 import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
+import Data.Foldable (all)
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Traversable (traverse)
@@ -35,12 +36,22 @@ import Phpurs.TastPass.LetRecLift.EtaExpand
   )
 import Phpurs.TastPass.LetRecLift.MutualLift (tryLiftMutual)
 import Phpurs.TastPass.LetRecLift.SingleLift (tryLiftSingleton)
-import Phpurs.TastPass.LetRecLift.Support (LiftState, descendLetRec)
+import Phpurs.TastPass.LetRecLift.Support
+  ( LiftState
+  , collectFlatApps
+  , descendLetRec
+  , flattenAbs
+  , isCheapPure
+  , maxLevel
+  , peel
+  , peelOuterTyped
+  , rewrapOuterTyped
+  )
 import Phpurs.TastPass.Protocol (Result)
 import PureScript.Backend.Optimizer.Convert (BackendBindingGroup, BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident, ModuleName)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
 
 optimize :: BackendModule -> Result
 optimize inputMod =
@@ -91,10 +102,55 @@ processSingleBinding modName wasRec (Tuple ident expr) = do
   let
     Tuple nowRec unwrapped = case tryUnwrapTopLetRec modName ident expr of
       Just e -> Tuple true e
-      Nothing -> Tuple wasRec (tryEtaExpandTopLetRec expr)
+      Nothing -> Tuple wasRec (tryEtaPartialTopLetRec (tryEtaExpandTopLetRec expr))
   liftedExpr <- liftExpr unwrapped
   lifted <- takeLiftedGroups
   pure (lifted <> [ { recursive: nowRec, bindings: [ Tuple ident liftedExpr ] } ])
+
+tryEtaPartialTopLetRec :: NeutralExpr -> NeutralExpr
+tryEtaPartialTopLetRec expr =
+  let
+    Tuple outerTys core = peelOuterTyped expr
+  in
+    case peel core of
+      LetRec goLvl binds retExpr
+        | [ Tuple _ goVal ] <- NEA.toArray binds
+        , Just { params: goPs } <- flattenAbs goVal ->
+            let
+              Tuple retHead retArgs = collectFlatApps retExpr
+              nGiven = A.length retArgs
+              nTotal = A.length goPs
+            in
+              case peel retHead of
+                Local _ retLvl
+                  | retLvl == goLvl
+                  , nGiven > 0
+                  , nGiven < nTotal
+                  , all isCheapPure retArgs ->
+                      let
+                        base = maxLevel core + 1
+                        freshPs = A.mapWithIndex
+                          ( \i (Tuple mbId _) ->
+                              Tuple
+                                ( case mbId of
+                                    Just nm -> Just nm
+                                    Nothing -> Just (Ident ("__eta_" <> show i))
+                                )
+                                (Level (base + i))
+                          )
+                          (A.drop nGiven goPs)
+                        freshRefs = map (\(Tuple mbId lvl) -> NeutralExpr (Local mbId lvl)) freshPs
+                      in
+                        case NEA.fromArray freshPs, NEA.fromArray (retArgs <> freshRefs) of
+                          Just nePs, Just fullArgs ->
+                            let
+                              newBody = NeutralExpr
+                                (LetRec goLvl binds (NeutralExpr (App retHead fullArgs)))
+                            in
+                              rewrapOuterTyped outerTys (NeutralExpr (Abs nePs newBody))
+                          _, _ -> expr
+                _ -> expr
+      _ -> expr
 
 takeLiftedGroups :: State LiftState (Array (BackendBindingGroup Ident NeutralExpr))
 takeLiftedGroups = do

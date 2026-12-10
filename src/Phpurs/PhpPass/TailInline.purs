@@ -83,23 +83,27 @@ collectCandidates decls = Map.fromFoldable $ Array.mapMaybe candidateOf decls
 
 candidateOf :: PhpDecl -> Maybe (Tuple String Candidate)
 candidateOf d = case d.expression of
-  PhpNativeFunction name args ret body
-    | Just first <- Array.head args, noCheck first.type_ && noCheck ret ->
-        let
-          terminal = simplifyReturns body
-          terminalNodes = Array.concatMap nodes terminal
-          locals = Set.fromFoldable $ map _.name args <> Array.mapMaybe assignVar terminalNodes
-          isLeaf = all leafNode terminalNodes && terminates terminal
-            && all (flip Set.member locals) (foldMap readNames terminal)
-          compact = if isLeaf then compactCopies terminal else terminal
-          ns = Array.concatMap nodes compact
-        in
-          if isLeaf && Array.length ns <= bodyBudget then Just
-            ( Tuple name
-                { args, body: compact, cost: Array.length ns + 2 * Array.length args }
-            )
-          else Nothing
+  PhpNativeFunction name args ret body -> checkCandidate name args ret body
+  PhpUncurriedFunction name args ret body -> checkCandidate name args ret body
   _ -> Nothing
+  where
+  checkCandidate name args ret body = case Array.head args of
+    Just first | noCheck first.type_ && noCheck ret ->
+      let
+        terminal = simplifyReturns body
+        terminalNodes = Array.concatMap nodes terminal
+        locals = Set.fromFoldable $ map _.name args <> Array.mapMaybe assignVar terminalNodes
+        isLeaf = all leafNode terminalNodes && terminates terminal
+          && all (flip Set.member locals) (foldMap readNames terminal)
+        compact = if isLeaf then compactCopies terminal else terminal
+        ns = Array.concatMap nodes compact
+      in
+        if isLeaf && Array.length ns <= bodyBudget then Just
+          ( Tuple name
+              { args, body: compact, cost: Array.length ns + 2 * Array.length args }
+          )
+        else Nothing
+    _ -> Nothing
 
 targetName :: Array String -> String -> PhpExpr -> Maybe String
 targetName namespace modulePrefix = case _ of
@@ -132,6 +136,12 @@ indexCandidates prefix candidates = Map.fromFoldable $ Array.mapWithIndex
 optimizeDecl :: Array String -> String -> Map.Map String Candidate -> PhpDecl -> PhpDecl
 optimizeDecl namespace modulePrefix candidates decl = case decl.expression of
   PhpNativeFunction name args ret body ->
+    runInline PhpNativeFunction name args ret body
+  PhpUncurriedFunction name args ret body ->
+    runInline PhpUncurriedFunction name args ret body
+  _ -> decl
+  where
+  runInline mk name args ret body =
     let
       names = map _.name args <> foldMap localNames body
       prefix = freshPrefix names 0
@@ -143,9 +153,8 @@ optimizeDecl namespace modulePrefix candidates decl = case decl.expression of
         }
       result = visitStmts ctx callerBudget (simplifyReturns body)
     in
-      if result.changed then decl { expression = PhpNativeFunction name args ret result.stmts }
+      if result.changed then decl { expression = mk name args ret result.stmts }
       else decl
-  _ -> decl
 
 unchanged :: Int -> PhpExpr -> VisitResult
 unchanged available stmt = { stmts: [ stmt ], remaining: available, changed: false }

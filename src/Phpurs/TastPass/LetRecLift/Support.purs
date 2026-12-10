@@ -140,6 +140,7 @@ isCheapPure expr = case peel expr of
   Lit (LitBoolean _) -> true
   Local _ _ -> true
   Var _ -> true
+  CtorSaturated _ _ _ _ [] -> true
   Accessor target (GetProp _) -> case peel target of
     Local _ _ -> true
     Var _ -> true

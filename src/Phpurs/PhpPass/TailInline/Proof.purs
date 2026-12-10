@@ -18,6 +18,7 @@ import Data.Foldable (all, any, foldl, foldMap)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (localChildren)
@@ -64,6 +65,8 @@ leafNode = case _ of
   PhpTernary _ _ _ -> true
   PhpReturn _ -> true
   PhpBinOp _ _ _ -> true
+  PhpUnaryOp _ _ -> true
+  PhpRaw s | String.contains (Pattern "::$instance") s -> true
   PhpNull -> true
   PhpRaw "null" -> true
   PhpNew _ _ -> true

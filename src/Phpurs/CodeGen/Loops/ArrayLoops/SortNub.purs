@@ -2,9 +2,12 @@
 -- | `nub`/`nubBy` over primitive `Int` and `String` arrays.
 module Phpurs.CodeGen.Loops.ArrayLoops.SortNub
   ( NubKind(..)
+  , SortSpec
   , lowerNub
+  , lowerSortDirect
   , lowerSortWith
   , matchCompareNubKind
+  , matchCompareSortSpec
   , matchOrdNubKind
   , matchOrdSortFlag
   ) where
@@ -17,18 +20,92 @@ import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.Support (incStmt, normalizeIterableStmt, pushStmt)
-import Phpurs.CodeGen.Loops.Common (flattenAnyCall, isQualified, matchOneArgAbs, peelTco)
+import Phpurs.CodeGen.Loops.Common
+  ( flattenAnyCall
+  , isLocalTco
+  , isQualified
+  , matchOneArgAbs
+  , matchTwoArgAbs
+  , peelTco
+  )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
 
+type SortSpec = { fn :: String, flag :: String }
+
 matchOrdSortFlag :: TcoExpr -> Maybe String
 matchOrdSortFlag expr
   | isQualified "Data.Ord" "ordInt" expr = Just "\\SORT_NUMERIC"
+  | isQualified "Data.Ord" "ordBoolean" expr = Just "\\SORT_NUMERIC"
   | isQualified "Data.Ord" "ordString" expr = Just "\\SORT_STRING"
+  | isQualified "Data.Ord" "ordChar" expr = Just "\\SORT_STRING"
   | otherwise = Nothing
+
+matchCompareSortSpec :: TcoExpr -> Maybe SortSpec
+matchCompareSortSpec expr = case matchDirectCompareFlag expr of
+  Just flag -> Just { fn: "\\sort", flag }
+  Nothing -> case matchTwoArgAbs expr of
+    Just { p1Lvl, p2Lvl, body } -> case flattenAnyCall body of
+      Tuple head [ a, b ] | Just flag <- matchDirectCompareFlag head ->
+        if isLocalTco p1Lvl a && isLocalTco p2Lvl b then Just { fn: "\\sort", flag }
+        else if isLocalTco p2Lvl a && isLocalTco p1Lvl b then Just { fn: "\\rsort", flag }
+        else Nothing
+      Tuple head [ lt, eq, gt, a, b ]
+        | isOrderingTriple lt eq gt, Just flag <- matchOrdImplFlag head ->
+            if isLocalTco p1Lvl a && isLocalTco p2Lvl b then Just { fn: "\\sort", flag }
+            else if isLocalTco p2Lvl a && isLocalTco p1Lvl b then Just { fn: "\\rsort", flag }
+            else Nothing
+      _ -> Nothing
+    Nothing -> Nothing
+
+matchDirectCompareFlag :: TcoExpr -> Maybe String
+matchDirectCompareFlag expr = case peelTco expr of
+  Accessor dict (GetProp "compare") -> matchOrdSortFlag dict
+  _ -> case flattenAnyCall expr of
+    Tuple head [ lt, eq, gt ] | isOrderingTriple lt eq gt -> matchOrdImplFlag head
+    _ -> Nothing
+
+matchOrdImplFlag :: TcoExpr -> Maybe String
+matchOrdImplFlag head
+  | isQualified "Data.Ord" "ordIntImpl" head = Just "\\SORT_NUMERIC"
+  | isQualified "Data.Ord" "ordBooleanImpl" head = Just "\\SORT_NUMERIC"
+  | isQualified "Data.Ord" "ordStringImpl" head = Just "\\SORT_STRING"
+  | isQualified "Data.Ord" "ordCharImpl" head = Just "\\SORT_STRING"
+  | otherwise = Nothing
+
+isOrderingTriple :: TcoExpr -> TcoExpr -> TcoExpr -> Boolean
+isOrderingTriple lt eq gt =
+  isCtor "Data.Ordering" "LT" lt
+    && isCtor "Data.Ordering" "EQ" eq
+    && isCtor "Data.Ordering" "GT" gt
+  where
+  isCtor modName ctorName e = case peelTco e of
+    Var (Qualified (Just (ModuleName m)) (Ident n)) -> m == modName && n == ctorName
+    CtorSaturated (Qualified (Just (ModuleName m)) (Ident n)) _ _ _ [] ->
+      m == modName && n == ctorName
+    _ -> false
+
+lowerSortDirect
+  :: Translate -> TranslationContext -> Int -> SortSpec -> TcoExpr -> TranslationResult
+lowerSortDirect translate ctx nextId spec xs =
+  let
+    resXs = translateValue translate ctx nextId xs
+    baseId = resXs.nextId
+    outVar = "__as_out_" <> show baseId
+  in
+    { stmts:
+        resXs.stmts <>
+          [ PhpAssign outVar resXs.expr
+          , PhpIf (PhpBinOp ">" (PhpNamedCall "\\count" [ PhpVar outVar ]) (PhpInt 1))
+              [ PhpNamedCall spec.fn [ PhpVar outVar, PhpRaw spec.flag ] ]
+              []
+          ]
+    , expr: PhpVar outVar
+    , nextId: baseId + 1
+    }
 
 data NubKind = NubInt | NubString
 
@@ -47,16 +124,6 @@ matchCompareNubKind expr = case peelTco expr of
       else if isQualified "Data.Ord" "ordStringImpl" head then Just NubString
       else Nothing
     _ -> Nothing
-  where
-  isCtor modName ctorName e = case peelTco e of
-    Var (Qualified (Just (ModuleName m)) (Ident n)) -> m == modName && n == ctorName
-    CtorSaturated (Qualified (Just (ModuleName m)) (Ident n)) _ _ _ [] ->
-      m == modName && n == ctorName
-    _ -> false
-  isOrderingTriple lt eq gt =
-    isCtor "Data.Ordering" "LT" lt
-      && isCtor "Data.Ordering" "EQ" eq
-      && isCtor "Data.Ordering" "GT" gt
 
 lowerSortWith
   :: Translate -> TranslationContext -> Int -> String -> TcoExpr -> TcoExpr -> TranslationResult

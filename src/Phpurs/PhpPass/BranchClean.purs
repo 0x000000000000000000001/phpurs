@@ -25,6 +25,7 @@ import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.BranchClean.AdtDispatch (armHotScore, foldTrichotomy, lowerAdtSwitches)
 import Phpurs.PhpPass.BranchClean.Cse (cseBlock, isPureScrutinee)
+import Phpurs.PhpPass.BranchClean.Refine (refineKnownTags)
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap, elimTcoTemps)
 import Phpurs.PhpPass.StArrayHoist.Analyze (allMentionedVars)
 
@@ -62,7 +63,7 @@ cleanBody closedAdts stmts0 =
         ( foldTrichotomy
             ( foldSimpleBranches
                 ( reorderHotTagChains closedAdts
-                    (lowerTailBranches (stripDeadAfterJump s))
+                    (lowerTailBranches (stripDeadAfterJump (refineKnownTags closedAdts s)))
                 )
             )
         )
@@ -176,6 +177,10 @@ rewriteTailSlotBlock tVar endLbl stmts = do
       PhpAssign v rhs, Just { head: PhpGoto l, tail: rest }
         | v == tVar && l == endLbl && not (mentionsVar tVar rhs) ->
             go atTail (A.snoc acc (PhpReturn rhs)) rest
+      PhpAssign v rhs, _
+        | v == tVar && not (mentionsVar tVar rhs) && isPureSlotRhs rhs
+        , Just { extras, rest } <- splitTrailingSlotAssigns atTail tVar endLbl rhs tail ->
+            go atTail (acc <> extras <> [ PhpReturn rhs ]) rest
       PhpAssign v rhs, Nothing
         | atTail && v == tVar && not (mentionsVar tVar rhs) ->
             Just (A.snoc acc (PhpReturn rhs))
@@ -190,6 +195,41 @@ rewriteTailSlotBlock tVar endLbl stmts = do
         | not (mentionsVar tVar other) && not (hasGotoLbl endLbl other) ->
             go atTail (A.snoc acc other) tail
       _, _ -> Nothing
+
+isPureSlotRhs :: PhpExpr -> Boolean
+isPureSlotRhs = case _ of
+  PhpVar _ -> true
+  PhpInt _ -> true
+  PhpNumber _ -> true
+  PhpString _ -> true
+  PhpBoolean _ -> true
+  PhpNull -> true
+  PhpRaw s | String.contains (Pattern "::$instance") s -> true
+  PhpPropertyAccess e _ -> isPureSlotRhs e
+  PhpNew _ args -> A.all isPureSlotRhs args
+  _ -> false
+
+splitTrailingSlotAssigns
+  :: Boolean
+  -> String
+  -> String
+  -> PhpExpr
+  -> Array PhpExpr
+  -> Maybe { extras :: Array PhpExpr, rest :: Array PhpExpr }
+splitTrailingSlotAssigns atTail tVar endLbl rhs = collect []
+  where
+  collect acc stmts = case A.uncons stmts of
+    Nothing ->
+      if atTail && not (A.null acc) then Just { extras: acc, rest: [] } else Nothing
+    Just { head: PhpGoto l, tail: rest } | l == endLbl && not (A.null acc) ->
+      Just { extras: acc, rest }
+    Just { head: stmt@(PhpAssign ov orhs), tail }
+      | ov /= tVar
+      , not (mentionsVar tVar orhs)
+      , not (hasGotoLbl endLbl orhs)
+      , not (mentionsVar ov rhs) ->
+          collect (A.snoc acc stmt) tail
+    _ -> Nothing
 
 -- | 3. Fold simple non-tail `$__tN = null; if (c) { $__tN = a; goto end; } $__tN = b; end:;`
 -- | into `$__tN = (c ? a : b);`.

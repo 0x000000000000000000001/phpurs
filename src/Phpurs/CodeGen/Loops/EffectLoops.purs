@@ -16,7 +16,7 @@ import Phpurs.CodeGen.Effects (executeIfOpaque, isEffectNode)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common (flattenAnyCall, peelTco)
 import Phpurs.CodeGen.Loops.EffectLoops.Exceptions (translateCatchEffect, translateTryEffect)
-import Phpurs.CodeGen.Loops.EffectLoops.FoldM (translateFoldMEffect)
+import Phpurs.CodeGen.Loops.EffectLoops.FoldM (translateFoldMEffect, translateTraverseEffect)
 import Phpurs.CodeGen.Loops.EffectLoops.Iterators
   ( translateForLoop
   , translateForeachLoop
@@ -90,7 +90,28 @@ dispatchEffectNamedCall translate ctx nextId modName name args = case modName, n
   "Data.Foldable", "foldM", [ foldDict, monadDict, fn, initArg, xs ]
     | ctx.inEffectBlock && isFoldableArray foldDict && isEffectOrStMonad monadDict ->
         Just (translateFoldMEffect translate ctx nextId fn initArg xs)
+  "Data.Traversable", "traverseArrayImpl", [ applyE, mapE, pureE, fn, xs ]
+    | ctx.inEffectBlock && isEffectOrStApplicative applyE mapE pureE ->
+        Just (translateTraverseEffect translate ctx nextId fn xs)
   _, _, _ -> Nothing
+
+isEffectOrStApplicative :: TcoExpr -> TcoExpr -> TcoExpr -> Boolean
+isEffectOrStApplicative applyE mapE pureE =
+  ( isProp "Effect" "applyEffect" "apply" applyE
+      && isProp "Effect" "functorEffect" "map" mapE
+      && isProp "Effect" "applicativeEffect" "pure" pureE
+  )
+    ||
+      ( isProp "Control.Monad.ST.Internal" "applyST" "apply" applyE
+          && isProp "Control.Monad.ST.Internal" "functorST" "map" mapE
+          && isProp "Control.Monad.ST.Internal" "applicativeST" "pure" pureE
+      )
+  where
+  isProp modName dictName field e = case peelTco e of
+    Accessor d (GetProp f) | f == field -> case peelTco d of
+      Var (Qualified (Just (ModuleName m)) (Ident n)) -> m == modName && n == dictName
+      _ -> false
+    _ -> false
 
 isEffectOrStMonadRec :: TcoExpr -> Boolean
 isEffectOrStMonadRec d = case peelTco d of

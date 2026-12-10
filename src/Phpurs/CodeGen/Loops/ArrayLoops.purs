@@ -38,8 +38,10 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Map
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.SortNub
   ( lowerNub
+  , lowerSortDirect
   , lowerSortWith
   , matchCompareNubKind
+  , matchCompareSortSpec
   , matchOrdNubKind
   , matchOrdSortFlag
   )
@@ -253,6 +255,21 @@ dispatchArrayScanOrOrder translate ctx nextId name args = case name of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
       pure (applyExtraArgs translate ctx (lowerAnyAll translate ctx nextId false abs1 xs) extra)
+    Nothing -> Nothing
+  "sort" -> case split2 args of
+    Just { a: dictOrd, b: xs, extra } -> do
+      flag <- matchOrdSortFlag dictOrd
+      pure
+        ( applyExtraArgs translate ctx
+            (lowerSortDirect translate ctx nextId { fn: "\\sort", flag } xs)
+            extra
+        )
+    Nothing -> Nothing
+  "sortBy" -> case split2 args of
+    Just { a: cmpFn, b: xs, extra } -> do
+      spec <- matchCompareSortSpec cmpFn
+      pure
+        (applyExtraArgs translate ctx (lowerSortDirect translate ctx nextId spec xs) extra)
     Nothing -> Nothing
   "sortWith" -> case split3 args of
     Just { a: dictOrd, b: keyFn, c: xs, extra } -> do

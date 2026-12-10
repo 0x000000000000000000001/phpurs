@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (223 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (224 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -13,7 +13,7 @@ Generated from module headers by `npm run docs:source-map` (223 modules across 1
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 51 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 57 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 59 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 60 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -222,6 +222,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.BranchClean`](../../src/Phpurs/PhpPass/BranchClean.purs) | General PHP-AST control-flow and branch cleanup:   1. |
 | [`Phpurs.PhpPass.BranchClean.AdtDispatch`](../../src/Phpurs/PhpPass/BranchClean/AdtDispatch.purs) | ADT dispatch optimizations for `Phpurs.PhpPass.BranchClean`: 1. |
 | [`Phpurs.PhpPass.BranchClean.Cse`](../../src/Phpurs/PhpPass/BranchClean/Cse.purs) | Flow-sensitive local common-subexpression elimination for repeated immutable ADT constructor property reads (`$x->value0`, `$x->value1`, ...). |
+| [`Phpurs.PhpPass.BranchClean.Refine`](../../src/Phpurs/PhpPass/BranchClean/Refine.purs) | Path-sensitive closed-ADT `instanceof` refinement for `BranchClean`. |
 | [`Phpurs.PhpPass.BranchClean.TcoTemps`](../../src/Phpurs/PhpPass/BranchClean/TcoTemps.purs) | Closed-ADT constructor tables and acyclic TCO parameter-staging cleanup for `Phpurs.PhpPass.BranchClean`. |
 | [`Phpurs.PhpPass.CompactLoops`](../../src/Phpurs/PhpPass/CompactLoops.purs) | Compact captured functions only in a proven local flow through one TCO loop. |
 | [`Phpurs.PhpPass.CopyCleanup`](../../src/Phpurs/PhpPass/CopyCleanup.purs) | Local copy elimination after terminal inlining. |

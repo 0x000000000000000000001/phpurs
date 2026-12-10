@@ -23,9 +23,25 @@
 It emits clean **PHP 8.4+** modules (or a single self-contained bundle), merges Composer dependencies automatically, and runs `Aff` on native PHP Fibers with Revolt/Amp.
 Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
+## Try it and delete it (no global install)
+
+Run a zero-dependency PureScript-to-PHP project in a temporary folder without touching `~/.local/bin` or your `PATH`:
+
+```bash
+mkdir -p /tmp/phpurs-try && cd /tmp/phpurs-try
+curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_INSTALL_DIR="$PWD" sh
+./phpurs init hello && cd hello && ../phpurs --main Main && php output/Main/main.mod.php
+```
+
+Clean up everything afterwards:
+
+```bash
+cd ~ && rm -rf /tmp/phpurs-try
+```
+
 ## Quick start
 
-Install `phpurs`:
+Install `phpurs` globally:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | sh

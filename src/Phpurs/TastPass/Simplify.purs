@@ -62,6 +62,7 @@ import Phpurs.TastPass.Simplify.OrdDeforest
   , tryDeforestOrdLet
   , tryFoldTrichotomyBranch
   )
+import Phpurs.TastPass.Simplify.PartialHof (collectLocalHofs, trySpecializeTopApp)
 import Phpurs.TastPass.Simplify.Scope (countLevel, freeLevels, maxLevel, renameLevel)
 import Phpurs.TastPass.Simplify.SingleCall (tryInlineSingleCallLet)
 import Phpurs.TastPass.Simplify.Support
@@ -94,13 +95,19 @@ optimize mod = go 3 mod
   go remaining curMod =
     let
       arities = collectLocalArities curMod
+      hofs = collectLocalHofs curMod
       ctx = { modName: curMod.name, localArities: arities }
       nextBindings = map
         ( \g -> g
             { bindings = map
                 ( \(Tuple ident expr) ->
                     let
-                      base = flattenTopAbs (simplify ctx Budget.simplifyDepth expr)
+                      spec =
+                        if g.recursive then expr
+                        else case trySpecializeTopApp curMod.name arities hofs ident expr of
+                          Just s -> s
+                          Nothing -> expr
+                      base = flattenTopAbs (simplify ctx Budget.simplifyDepth spec)
                       floated =
                         if g.recursive && A.length g.bindings == 1 then
                           tryFloatRecAbs curMod.name ident base

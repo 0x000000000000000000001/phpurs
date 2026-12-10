@@ -133,17 +133,23 @@ lowerUnfoldDynamic
 lowerUnfoldDynamic translate ctx target baseId resSeed fn =
   let
     resFn = translateValue translate ctx (baseId + 1) fn
+    isGlobalFn = case resFn.expr of
+      PhpGlobalVar _ _ -> true
+      _ -> false
     fnVar = "__uf_fn_" <> show resFn.nextId
     mVar = "__uf_m_" <> show resFn.nextId
     tVar = "__uf_t_" <> show resFn.nextId
+    fnAssign = if isGlobalFn then [] else [ PhpAssign fnVar resFn.expr ]
+    stepCall =
+      if isGlobalFn then PhpCall resFn.expr [ PhpVar target.stateVar ]
+      else PhpCall (PhpVar fnVar) [ PhpVar target.stateVar ]
   in
     { stmts:
-        resSeed.stmts <> resFn.stmts <>
-          [ PhpAssign fnVar resFn.expr
-          , PhpAssign target.outVar (PhpArray [])
+        resSeed.stmts <> resFn.stmts <> fnAssign <>
+          [ PhpAssign target.outVar (PhpArray [])
           , PhpAssign target.stateVar resSeed.expr
           , PhpWhile (PhpBoolean true)
-              [ PhpAssign mVar (PhpCall (PhpVar fnVar) [ PhpVar target.stateVar ])
+              [ PhpAssign mVar stepCall
               , PhpIf (PhpUnaryOp "!" (PhpInstanceOf (PhpVar mVar) justClass))
                   [ PhpGoto target.doneLabel ]
                   []

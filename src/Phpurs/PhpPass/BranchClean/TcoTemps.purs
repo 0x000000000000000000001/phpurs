@@ -4,6 +4,7 @@ module Phpurs.PhpPass.BranchClean.TcoTemps
   ( ClosedAdtMap
   , buildClosedAdtMap
   , elimTcoTemps
+  , exprReadsVar
   ) where
 
 import Prelude
@@ -170,18 +171,18 @@ peelPrefixDirect acc remaining = case A.uncons remaining of
     else
       peelPrefixDirect (A.snoc acc (PhpAssign head.param head.rhs)) tail
 
--- | When all remaining RHS expressions are pure and order-independent, emit
--- | acyclic updates in dependency order and keep staging only for true cycles.
+-- | Emit acyclic updates in dependency order when reordering cannot cross two
+-- | potentially side-effecting expressions: any chosen update must have no
+-- | remaining readers, and either be pure or have only pure items ahead of it.
 emitPureOrFallback :: Array StagedPair -> Array PhpExpr
 emitPureOrFallback remaining
   | A.null remaining = []
-  | not (all (\u -> isPureOrderFree u.rhs) remaining) = stageFallback remaining
   | otherwise = go [] remaining
       where
       go acc left = case left of
         [] -> acc
         [ single ] -> A.snoc acc (PhpAssign single.param single.rhs)
-        _ -> case A.findIndex (isIndependent left) left of
+        _ -> case findSchedulable 0 left of
           Just idx -> case A.index left idx of
             Just chosen ->
               let
@@ -190,6 +191,17 @@ emitPureOrFallback remaining
                 go (A.snoc acc (PhpAssign chosen.param chosen.rhs)) rest
             Nothing -> acc <> stageFallback left
           Nothing -> acc <> stageFallback left
+
+findSchedulable :: Int -> Array StagedPair -> Maybe Int
+findSchedulable idx left = case A.index left idx of
+  Nothing -> Nothing
+  Just cand ->
+    let
+      earlierPure = all (\u -> isPureOrderFree u.rhs) (A.take idx left)
+      canMove = isPureOrderFree cand.rhs || earlierPure
+    in
+      if isIndependent left cand && canMove then Just idx
+      else findSchedulable (idx + 1) left
 
 isIndependent :: Array StagedPair -> StagedPair -> Boolean
 isIndependent allPairs candidate =

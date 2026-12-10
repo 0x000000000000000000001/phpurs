@@ -29,6 +29,12 @@ lenHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_length"
 dropHelper :: String
 dropHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_drop"
 
+takeDirectFn :: String
+takeDirectFn = "\\Data\\String\\CodeUnits\\majData_majString_majCodemajUnits_take__phpurs_exact"
+
+regexMatchHelper :: String
+regexMatchHelper = "\\Data\\String\\Regex\\phpurs_regex_match"
+
 sliceDirectFn :: String
 sliceDirectFn = "\\Data\\String\\CodeUnits\\majData_majString_majCodemajUnits_slice__phpurs_exact"
 
@@ -48,37 +54,39 @@ isTcoLabel = case _ of
   _ -> false
 
 tryHoistAsciiIndex :: Array String -> Array PhpExpr -> Array PhpExpr
-tryHoistAsciiIndex paramNames origBody = case A.findIndex isTcoLabel origBody of
-  Nothing -> map rewriteInlineAsciiCache origBody
-  Just idx ->
-    let
-      prefix = A.take idx origBody
-      loopPart = A.drop idx origBody
-    in
-      case A.uncons loopPart of
-        Just { head: lbl@(PhpLabel _), tail } ->
-          case A.find (\p -> isInvariantCharAtParam p prefix tail) paramNames of
-            Nothing -> map rewriteInlineAsciiCache origBody
-            Just sVar ->
-              let
-                lenVar = "__cu_len_" <> sVar
-                ascVar = "__cu_asc_" <> sVar
-                ascCheck = PhpBinOp "||"
-                  (asciiCacheHit sVar)
-                  (PhpNamedCall asciiPrefixHelper [ PhpVar sVar, PhpVar lenVar ])
-                initStmts =
-                  [ PhpAssign lenVar (PhpNamedCall "\\strlen" [ PhpVar sVar ])
-                  , PhpAssign ascVar ascCheck
-                  ]
-                rewrittenPrefix = map (rewriteLenExpr sVar lenVar ascVar) prefix
-                rewrittenTail = map (rewriteIndexedExpr sVar lenVar ascVar) tail
-              in
-                if any hasControlFlow prefix then
-                  map rewriteInlineAsciiCache prefix <> initStmts <> [ lbl ] <> rewrittenTail
-                else
-                  initStmts <> map rewriteInlineAsciiCache rewrittenPrefix <> [ lbl ] <>
-                    rewrittenTail
-        _ -> map rewriteInlineAsciiCache origBody
+tryHoistAsciiIndex paramNames origBody
+  | any hasRegexMatch origBody = origBody
+  | otherwise = case A.findIndex isTcoLabel origBody of
+      Nothing -> map rewriteInlineAsciiCache origBody
+      Just idx ->
+        let
+          prefix = A.take idx origBody
+          loopPart = A.drop idx origBody
+        in
+          case A.uncons loopPart of
+            Just { head: lbl@(PhpLabel _), tail } ->
+              case A.find (\p -> isInvariantCharAtParam p prefix tail) paramNames of
+                Nothing -> map rewriteInlineAsciiCache origBody
+                Just sVar ->
+                  let
+                    lenVar = "__cu_len_" <> sVar
+                    ascVar = "__cu_asc_" <> sVar
+                    ascCheck = PhpBinOp "||"
+                      (asciiCacheHit sVar)
+                      (PhpNamedCall asciiPrefixHelper [ PhpVar sVar, PhpVar lenVar ])
+                    initStmts =
+                      [ PhpAssign lenVar (PhpNamedCall "\\strlen" [ PhpVar sVar ])
+                      , PhpAssign ascVar ascCheck
+                      ]
+                    rewrittenPrefix = map (rewriteLenExpr sVar lenVar ascVar) prefix
+                    rewrittenTail = map (rewriteIndexedExpr sVar lenVar ascVar) tail
+                  in
+                    if any hasControlFlow prefix then
+                      map rewriteInlineAsciiCache prefix <> initStmts <> [ lbl ] <> rewrittenTail
+                    else
+                      initStmts <> map rewriteInlineAsciiCache rewrittenPrefix <> [ lbl ] <>
+                        rewrittenTail
+            _ -> map rewriteInlineAsciiCache origBody
 
 hasControlFlow :: PhpExpr -> Boolean
 hasControlFlow = case _ of
@@ -147,6 +155,8 @@ rewriteIndexedExpr sVar lenVar ascVar expr = case expr of
         PhpTernary (PhpVar ascVar) (asciiDrop (PhpVar sVar) n) expr
   PhpNamedCall fn [ PhpVar v ] | fn == lenHelper && v == sVar ->
     PhpTernary (PhpVar ascVar) (PhpVar lenVar) expr
+  _ | Just { n, v } <- matchTakeCall expr, v == sVar, isSimpleIndex n ->
+    PhpTernary (PhpVar ascVar) (asciiTake (PhpVar sVar) n) expr
   _ | Just { a, b, v } <- matchSliceCall expr, v == sVar, isSimpleIndex a, isSimpleIndex b ->
     rewriteSlice sVar (PhpVar ascVar) a b expr
   other -> mapChildren (rewriteIndexedExpr sVar lenVar ascVar) other
@@ -168,9 +178,30 @@ rewriteInlineAsciiCache expr = case expr of
         PhpTernary (asciiCacheHit v) (asciiDrop (PhpVar v) n) expr
   PhpNamedCall fn [ PhpVar v ] | fn == lenHelper ->
     PhpTernary (asciiCacheHit v) (PhpNamedCall "\\strlen" [ PhpVar v ]) expr
+  _ | Just { n, v } <- matchTakeCall expr, isSimpleIndex n ->
+    PhpTernary (asciiCacheHit v) (asciiTake (PhpVar v) n) expr
   _ | Just { a, b, v } <- matchSliceCall expr, isSimpleIndex a, isSimpleIndex b ->
     rewriteSlice v (asciiCacheHit v) a b expr
   other -> mapChildren rewriteInlineAsciiCache other
+
+hasRegexMatch :: PhpExpr -> Boolean
+hasRegexMatch = case _ of
+  PhpNamedCall fn _ | fn == regexMatchHelper -> true
+  other -> any hasRegexMatch (children other)
+
+asciiTake :: PhpExpr -> PhpExpr -> PhpExpr
+asciiTake sExpr n =
+  PhpTernary (PhpBinOp "<=" n (PhpInt 0)) (PhpString "")
+    (PhpNamedCall "\\substr" [ sExpr, PhpInt 0, n ])
+
+matchTakeCall :: PhpExpr -> Maybe { n :: PhpExpr, v :: String }
+matchTakeCall expr = case expr of
+  PhpDirectCall fn [ n, PhpVar v ] | fn == takeDirectFn -> Just { n, v }
+  PhpCall _ _ -> case flattenPhpCall expr of
+    Tuple (PhpGlobalVar (Just [ "Data", "String", "CodeUnits" ]) "take") [ n, PhpVar v ] ->
+      Just { n, v }
+    _ -> Nothing
+  _ -> Nothing
 
 asciiCharAt :: PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr
 asciiCharAt sExpr lenExpr idx =

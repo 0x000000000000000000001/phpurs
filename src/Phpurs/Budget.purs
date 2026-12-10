@@ -33,6 +33,7 @@ module Phpurs.Budget
   , letRecLiftMaxParams
   , levelBound
   , moduleBindings
+  , partialHofMaxNodes
   , progressionSieveLimit
   , proofNodes
   , regionDataDecls
@@ -213,3 +214,7 @@ effectDirectInlineMaxCalls = 32
 -- | Maximum upper bound for array-marked progression sieve fusion (`1 Mi` bools).
 progressionSieveLimit :: Int
 progressionSieveLimit = 1048576
+
+-- | Maximum body node count for specializing top-level partial/HOF applications.
+partialHofMaxNodes :: Int
+partialHofMaxNodes = 64

@@ -67,6 +67,7 @@ leafNode = case _ of
   PhpBinOp _ _ _ -> true
   PhpUnaryOp _ _ -> true
   PhpRaw s | String.contains (Pattern "::$instance") s -> true
+  PhpRaw "\"Failed pattern match at \" . __FILE__ . \":\" . __LINE__" -> true
   PhpNull -> true
   PhpRaw "null" -> true
   PhpNew _ _ -> true

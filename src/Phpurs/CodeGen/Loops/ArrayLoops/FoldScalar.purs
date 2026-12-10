@@ -158,7 +158,11 @@ collectExprProps target expr@(TcoExpr _ syntax) = case syntax of
   UncurriedAbs _ _ -> if countTcoLevel target expr == 0 then Just Set.empty else Nothing
   UncurriedEffectAbs _ _ -> if countTcoLevel target expr == 0 then Just Set.empty else Nothing
   EffectDefer _ -> if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  LetRec _ _ _ -> if countTcoLevel target expr == 0 then Just Set.empty else Nothing
+  LetRec l binds body ->
+    if l == target then Just Set.empty
+    else if all (\(Tuple _ rhs) -> countTcoLevel target rhs == 0) (NEA.toArray binds) then
+      collectExprProps target body
+    else Nothing
   other ->
     foldl
       (\mbAcc child -> Set.union <$> mbAcc <*> collectExprProps target child)

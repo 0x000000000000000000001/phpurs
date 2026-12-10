@@ -3,6 +3,7 @@ module Phpurs.PhpPass.TailInline.Rewrite
   ( compactCopies
   , mapLocals
   , rename
+  , renameWithSubst
   , simplifyReturns
   ) where
 
@@ -111,6 +112,7 @@ mapLocals readName writeName = go
     PhpTernary c t e -> PhpTernary (go c) (go t) (go e)
     PhpReturn e -> PhpReturn (go e)
     PhpBinOp op a b -> PhpBinOp op (go a) (go b)
+    PhpUnaryOp op e -> PhpUnaryOp op (go e)
     PhpNew cls args -> PhpNew cls (map go args)
     PhpSwitch s cs d -> PhpSwitch (go s)
       (map (\c -> { matchCases: map go c.matchCases, stmts: map go c.stmts }) cs)
@@ -120,6 +122,15 @@ mapLocals readName writeName = go
 
 rename :: String -> PhpExpr -> PhpExpr
 rename prefix = mapLocals (\v -> PhpVar (prefix <> v)) (append prefix)
+
+renameWithSubst :: Map.Map String PhpExpr -> String -> PhpExpr -> PhpExpr
+renameWithSubst subst prefix =
+  mapLocals
+    ( \v -> case Map.lookup v subst of
+        Just repl -> repl
+        Nothing -> PhpVar (prefix <> v)
+    )
+    (append prefix)
 
 -- Inline a single-use local/ADT-field read immediately before a return. Only
 -- leaf bodies reach this pass, so there are no callbacks or property writes.

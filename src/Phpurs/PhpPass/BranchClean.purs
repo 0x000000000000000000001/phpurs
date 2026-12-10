@@ -26,37 +26,48 @@ import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.BranchClean.AdtDispatch (armHotScore, foldTrichotomy, lowerAdtSwitches)
 import Phpurs.PhpPass.BranchClean.Cse (cseBlock, isPureScrutinee)
 import Phpurs.PhpPass.BranchClean.Refine (refineKnownTags)
+import Phpurs.PhpPass.BranchClean.SnocCow (lowerSnocCow)
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap, elimTcoTemps)
 import Phpurs.PhpPass.StArrayHoist.Analyze (allMentionedVars)
 
 optimize :: ClosedAdtMap -> PhpFile -> PhpFile
-optimize closedAdts file = file { decls = map (cleanDecl closedAdts) file.decls }
+optimize closedAdts file =
+  let
+    allowSnocCow = file.namespace /= [ "Data", "Array" ]
+  in
+    file { decls = map (cleanDecl closedAdts allowSnocCow) file.decls }
 
-cleanDecl :: ClosedAdtMap -> PhpDecl -> PhpDecl
-cleanDecl closedAdts decl = decl { expression = cleanTopExpr closedAdts decl.expression }
+cleanDecl :: ClosedAdtMap -> Boolean -> PhpDecl -> PhpDecl
+cleanDecl closedAdts allowSnocCow decl =
+  decl { expression = cleanTopExpr closedAdts allowSnocCow decl.expression }
 
-cleanTopExpr :: ClosedAdtMap -> PhpExpr -> PhpExpr
-cleanTopExpr closedAdts = case _ of
+refParamSet :: Array { name :: String, type_ :: String } -> Set String
+refParamSet args =
+  Set.fromFoldable (A.mapMaybe (\a -> if a.type_ == "&" then Just a.name else Nothing) args)
+
+cleanTopExpr :: ClosedAdtMap -> Boolean -> PhpExpr -> PhpExpr
+cleanTopExpr closedAdts allowSnocCow = case _ of
   PhpNativeFunction name args ret body ->
-    PhpNativeFunction name args ret (cleanBody closedAdts body)
+    PhpNativeFunction name args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
   PhpPrivateFunction name args ret body ->
-    PhpPrivateFunction name args ret (cleanBody closedAdts body)
+    PhpPrivateFunction name args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
   PhpUncurriedFunction name args ret body ->
-    PhpUncurriedFunction name args ret (cleanBody closedAdts body)
+    PhpUncurriedFunction name args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
   PhpCompactLoop name args ret body ->
-    PhpCompactLoop name args ret (cleanBody closedAdts body)
-  PhpGlobalAssign name rhs -> PhpGlobalAssign name (cleanNested closedAdts rhs)
-  other -> cleanNested closedAdts other
+    PhpCompactLoop name args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
+  PhpGlobalAssign name rhs -> PhpGlobalAssign name (cleanNested closedAdts allowSnocCow rhs)
+  other -> cleanNested closedAdts allowSnocCow other
 
-cleanNested :: ClosedAdtMap -> PhpExpr -> PhpExpr
-cleanNested closedAdts = case _ of
-  PhpFunction caps args ret body -> PhpFunction caps args ret (cleanBody closedAdts body)
+cleanNested :: ClosedAdtMap -> Boolean -> PhpExpr -> PhpExpr
+cleanNested closedAdts allowSnocCow = case _ of
+  PhpFunction caps args ret body ->
+    PhpFunction caps args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
   PhpCompactFunction caps args ret body ->
-    PhpCompactFunction caps args ret (cleanBody closedAdts body)
-  other -> mapChildren (cleanNested closedAdts) other
+    PhpCompactFunction caps args ret (cleanBody closedAdts allowSnocCow (refParamSet args) body)
+  other -> mapChildren (cleanNested closedAdts allowSnocCow) other
 
-cleanBody :: ClosedAdtMap -> Array PhpExpr -> Array PhpExpr
-cleanBody closedAdts stmts0 =
+cleanBody :: ClosedAdtMap -> Boolean -> Set String -> Array PhpExpr -> Array PhpExpr
+cleanBody closedAdts allowSnocCow refParams stmts0 =
   let
     step s =
       stripUnusedLabels
@@ -69,10 +80,11 @@ cleanBody closedAdts stmts0 =
                 )
             )
         )
-    pass1 = step (map (cleanNested closedAdts) stmts0)
+    pass1 = step (map (cleanNested closedAdts allowSnocCow) stmts0)
     pass2 = step pass1
     noTemps = elimTcoTemps pass2
-    switched = lowerAdtSwitches noTemps
+    snocDone = if allowSnocCow then lowerSnocCow refParams noTemps else noTemps
+    switched = lowerAdtSwitches snocDone
     withCse = cseBlock (allMentionedVars switched) switched
   in
     stripUnusedLabels withCse

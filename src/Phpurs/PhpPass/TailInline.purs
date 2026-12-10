@@ -26,7 +26,7 @@ import Phpurs.PhpPass.TailInline.Proof
   , readNames
   , terminates
   )
-import Phpurs.PhpPass.TailInline.Rewrite (compactCopies, rename)
+import Phpurs.PhpPass.TailInline.Rewrite (compactCopies, rename, renameWithSubst)
 import Phpurs.PhpPass.TailInline.Rewrite as Rewrite
 
 -- Count expression nodes, not just statements; cap both each copied body and
@@ -50,12 +50,14 @@ assignVar _ = Nothing
 type Candidate =
   { args :: Array { name :: String, type_ :: String }
   , body :: Array PhpExpr
+  , assigned :: Set.Set String
   , cost :: Int
   }
 
 type IndexedCandidate =
   { args :: Array { name :: String, type_ :: String }
   , body :: Array PhpExpr
+  , assigned :: Set.Set String
   , cost :: Int
   , prefix :: String
   }
@@ -121,7 +123,11 @@ candidateOf d = case d.expression of
       in
         if isLeaf && Array.length ns <= bodyBudget then Just
           ( Tuple name
-              { args, body: compact, cost: Array.length ns + 2 * Array.length args }
+              { args
+              , body: compact
+              , assigned: Set.fromFoldable (Array.mapMaybe assignVar ns)
+              , cost: Array.length ns + 2 * Array.length args
+              }
           )
         else Nothing
     _ -> Nothing
@@ -148,6 +154,7 @@ indexCandidates prefix candidates = Map.fromFoldable $ Array.mapWithIndex
   ( \i (Tuple key value) -> Tuple key
       { args: value.args
       , body: value.body
+      , assigned: value.assigned
       , cost: value.cost
       , prefix: prefix <> show i <> "_"
       }
@@ -234,12 +241,22 @@ inlineReturn ctx available stmt call =
         | Array.length actual == Array.length fn.args
         , fn.cost <= available
         , not ctx.simpleArgsOnly || all isSimpleTailArg actual ->
-            { stmts:
-                Array.zipWith (\arg value -> PhpAssign (fn.prefix <> arg.name) value) fn.args actual
-                  <> map (rename fn.prefix) fn.body
-            , remaining: available - fn.cost
-            , changed: true
-            }
+            let
+              emitDirect = ctx.simpleArgsOnly
+              bindStep acc (Tuple arg value) = case value of
+                PhpVar _ | emitDirect && not (Set.member arg.name fn.assigned) ->
+                  acc { subst = Map.insert arg.name value acc.subst }
+                _ ->
+                  acc { assigns = Array.snoc acc.assigns (PhpAssign (fn.prefix <> arg.name) value) }
+              bound = foldl bindStep { assigns: [], subst: Map.empty } (Array.zip fn.args actual)
+              inlinedBody =
+                if Map.isEmpty bound.subst then map (rename fn.prefix) fn.body
+                else map (renameWithSubst bound.subst fn.prefix) fn.body
+            in
+              { stmts: bound.assigns <> inlinedBody
+              , remaining: available - fn.cost
+              , changed: true
+              }
       _ -> unchanged available stmt
 
 isSimpleTailArg :: PhpExpr -> Boolean

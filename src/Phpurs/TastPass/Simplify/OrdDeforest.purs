@@ -51,7 +51,11 @@ tryDeforestOrdLet lvl val body = do
 
 emitSingleOrdDeforest
   :: Level
-  -> { op :: BackendOperatorOrd -> BackendOperator2, left :: NeutralExpr, right :: NeutralExpr }
+  -> { op :: BackendOperatorOrd -> BackendOperator2
+     , left :: NeutralExpr
+     , right :: NeutralExpr
+     , total :: Boolean
+     }
   -> NeutralExpr
   -> NeutralExpr
 emitSingleOrdDeforest lvl { op, left, right } body =
@@ -71,7 +75,11 @@ emitSingleOrdDeforest lvl { op, left, right } body =
 
 tryDeforestLexOrd
   :: Level
-  -> { op :: BackendOperatorOrd -> BackendOperator2, left :: NeutralExpr, right :: NeutralExpr }
+  -> { op :: BackendOperatorOrd -> BackendOperator2
+     , left :: NeutralExpr
+     , right :: NeutralExpr
+     , total :: Boolean
+     }
   -> NeutralExpr
   -> Maybe NeutralExpr
 tryDeforestLexOrd lvl ord1 body = case peel body of
@@ -109,13 +117,34 @@ tryDeforestLexOrd lvl ord1 body = case peel body of
             rLvl = Level (nextLvl + 1)
             a1 = if leftAtomic then ord1.left else NeutralExpr (Local Nothing lLvl)
             b1 = if rightAtomic then ord1.right else NeutralExpr (Local Nothing rLvl)
-            rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right inner
+            rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right
+              (if ord1.total && ord2.total then dropExhaustiveOrdArm lvl2 inner else inner)
             withRight =
               if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl ord1.right rewritten)
           in
             Just
               (if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl ord1.left withRight))
   _ -> Nothing
+
+dropExhaustiveOrdArm :: Level -> NeutralExpr -> NeutralExpr
+dropExhaustiveOrdArm target = go
+  where
+  tagOfCond c = case peel c of
+    PrimOp (Op1 (OpIsTag tag) arg)
+      | Just o <- ordTagOf tag
+      , Local _ l <- peel arg
+      , l == target -> Just o
+    _ -> Nothing
+  go (NeutralExpr syntax) = case syntax of
+    Branch pairs def
+      | [ Pair c1 e1, Pair c2 e2, Pair c3 e3 ] <- NEA.toArray pairs
+      , Fail _ <- peel def
+      , Just o1 <- tagOfCond c1
+      , Just o2 <- tagOfCond c2
+      , Just o3 <- tagOfCond c3
+      , o1 /= o2 && o1 /= o3 && o2 /= o3 ->
+          NeutralExpr (Branch (NEA.cons' (Pair c1 (go e1)) [ Pair c2 (go e2) ]) (go e3))
+    other -> mapNonShadowed target go other
 
 replaceLexOrdTags
   :: Level
@@ -151,7 +180,11 @@ replaceLexOrdTags target op1 a1 b1 op2 a2 b2 = go
 matchOrdImpl
   :: NeutralExpr
   -> Maybe
-       { op :: BackendOperatorOrd -> BackendOperator2, left :: NeutralExpr, right :: NeutralExpr }
+       { op :: BackendOperatorOrd -> BackendOperator2
+       , left :: NeutralExpr
+       , right :: NeutralExpr
+       , total :: Boolean
+       }
 matchOrdImpl expr =
   let
     Tuple head args = flattenNeutralCall expr
@@ -159,28 +192,28 @@ matchOrdImpl expr =
     case peel head, args of
       Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)), [ lt, eq, gt, left, right ]
         | isOrdering "LT" lt && isOrdering "EQ" eq && isOrdering "GT" gt ->
-            map (\op -> { op, left, right }) (ordImplOpFor name)
+            map (\{ op, total } -> { op, left, right, total }) (ordImplOpFor name)
       Accessor dict (GetProp "compare"), [ left, right ] ->
-        map (\op -> { op, left, right }) (ordDictOpFor dict)
+        map (\{ op, total } -> { op, left, right, total }) (ordDictOpFor dict)
       Var (Qualified (Just (ModuleName "Data.Ord")) (Ident "compare")), [ dict, left, right ] ->
-        map (\op -> { op, left, right }) (ordDictOpFor dict)
+        map (\{ op, total } -> { op, left, right, total }) (ordDictOpFor dict)
       _, _ -> Nothing
   where
   ordImplOpFor = case _ of
-    "ordIntImpl" -> Just OpIntOrd
-    "ordNumberImpl" -> Just OpNumberOrd
-    "ordStringImpl" -> Just OpStringOrd
-    "ordCharImpl" -> Just OpCharOrd
-    "ordBooleanImpl" -> Just OpBooleanOrd
+    "ordIntImpl" -> Just { op: OpIntOrd, total: true }
+    "ordNumberImpl" -> Just { op: OpNumberOrd, total: false }
+    "ordStringImpl" -> Just { op: OpStringOrd, total: true }
+    "ordCharImpl" -> Just { op: OpCharOrd, total: true }
+    "ordBooleanImpl" -> Just { op: OpBooleanOrd, total: true }
     _ -> Nothing
 
   ordDictOpFor d = case peel d of
     Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) -> case name of
-      "ordInt" -> Just OpIntOrd
-      "ordNumber" -> Just OpNumberOrd
-      "ordString" -> Just OpStringOrd
-      "ordChar" -> Just OpCharOrd
-      "ordBoolean" -> Just OpBooleanOrd
+      "ordInt" -> Just { op: OpIntOrd, total: true }
+      "ordNumber" -> Just { op: OpNumberOrd, total: false }
+      "ordString" -> Just { op: OpStringOrd, total: true }
+      "ordChar" -> Just { op: OpCharOrd, total: true }
+      "ordBoolean" -> Just { op: OpBooleanOrd, total: true }
       _ -> Nothing
     _ -> Nothing
 

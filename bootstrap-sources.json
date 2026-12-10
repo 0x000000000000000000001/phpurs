@@ -24,7 +24,7 @@
   "benchmark": {
     "altbak": {
       "url": "https://github.com/0x000000000000000000001/altbak.pub.git",
-      "rev": "960d522cb834c0ad9d7c17a9b9f8963a82e8d194"
+      "rev": "43d6075bcbfc82d67421f65d73489786dbe54a20"
     }
   },
   "libraries": {

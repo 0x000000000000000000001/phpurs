@@ -1,6 +1,6 @@
 {
   "name": "phpurs",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Autonomous PureScript-to-PHP 8.4+ compiler backend",
   "license": "MIT",
   "type": "module",

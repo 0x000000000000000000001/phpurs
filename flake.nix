@@ -72,7 +72,7 @@
 
           phpurs = pkgs.mkSpagoDerivation {
             pname = "phpurs";
-            version = "1.1.0";
+            version = "1.1.1";
             src = ./.;
             spagoYaml = ./spago.yaml;
             spagoLock = ./spago.lock;
@@ -145,7 +145,7 @@
           # Exercise CLI flags (--version, --help) and a missing typed CoreFn input.
           smoke = pkgs.runCommand "phpurs-smoke" { } ''
             ${self.packages.${system}.default}/bin/phpurs --version > version.log
-            grep -q 'phpurs 1.1.0' version.log
+            grep -q 'phpurs 1.1.1' version.log
             ${self.packages.${system}.default}/bin/phpurs --help > help.log
             grep -q 'Usage:' help.log
             if ${self.packages.${system}.default}/bin/phpurs --from-corefn --output missing-corefn 2> err.log; then

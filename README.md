@@ -80,26 +80,26 @@ Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-ls
 <summary>Pin a version, download manually, or use Nix / npm / Composer</summary>
 
 <!-- phpurs:install:start -->
-Pin a specific version (`1.1.0`; `install.sh` verifies SHA-256 automatically):
+Pin a specific version (`1.1.1`; `install.sh` verifies SHA-256 automatically):
 
 ```bash
 # Installer script
-curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=1.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=1.1.1 sh
 
 # Optional npm package (JS host on Node.js 20+, for Spago/npm workspaces)
-npm install --save-dev --save-exact --ignore-scripts phpurs@1.1.0
+npm install --save-dev --save-exact --ignore-scripts phpurs@1.1.1
 
 # Nix flake (see docs/nix.md)
-nix run github:0x000000000000000000001/phpurs/v1.1.0 -- --version
+nix run github:0x000000000000000000001/phpurs/v1.1.1 -- --version
 
 # Wire Composer autoloader into generated entrypoints
 phpurs --main Main --autoload-path vendor/autoload.php
 
 # Source checkout
-git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && git checkout v1.1.0
+git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && git checkout v1.1.1
 ```
 
-- **Manual binary:** download `phpurs-1.1.0-<target>` and its `-SHA256SUMS` from [release `v1.1.0`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v1.1.0) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
+- **Manual binary:** download `phpurs-1.1.1-<target>` and its `-SHA256SUMS` from [release `v1.1.1`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v1.1.1) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
 <!-- phpurs:install:end -->
 
 - **Composer dependencies:** `phpurs` merges discovered library requirements into `output/composer.json` (`phpurs/lib-deps`); reference `output` as a Composer path repository and pass `--autoload-path vendor/autoload.php`.
@@ -109,7 +109,7 @@ git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && 
 <!-- phpurs:source-version:start -->
 For installation, start with the [latest published release](https://github.com/0x000000000000000000001/phpurs/releases/latest)
 and the guides at its tag. This guide targets the version in this checkout:
-`phpurs@1.1.0`.
+`phpurs@1.1.1`.
 <!-- phpurs:source-version:end -->
 
 </details>
@@ -169,7 +169,7 @@ PHP powers a huge share of web backends and existing production infrastructure, 
 - **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and automatic Composer dependency merging.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
-- **Production-ready (`v1.1.0`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
+- **Production-ready (`v1.1.1`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
 
 ## Idiomatic PHP FFI
 

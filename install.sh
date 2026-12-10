@@ -5,7 +5,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | sh
-#   curl -fsSL ... | PHPURS_VERSION=1.1.0 sh
+#   curl -fsSL ... | PHPURS_VERSION=1.1.1 sh
 #   sh install.sh [--version <ver>] [--dir <install-dir>] [--from-file <binary>]
 set -eu
 
@@ -24,7 +24,7 @@ Usage:
   install.sh [options]
 
 Options:
-  --version <ver>     Install a specific release version (e.g. 1.1.0 or v1.1.0)
+  --version <ver>     Install a specific release version (e.g. 1.1.1 or v1.1.1)
   --dir <path>        Destination directory (default: ~/.local/bin)
   --from-file <path>  Install a local pre-downloaded phpurs binary
   --base-url <url>    Override GitHub repository base URL

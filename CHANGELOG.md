@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-10
+
+### Fixed
+
+- **Native Go host JSON escaping & concurrency:**
+  - Disabled Go HTML escaping (`SetEscapeHTML(false)`) in `ComposerMerge.go`, `OutputManifest.go`, `CacheKey.go`, and `Profile.go` so `composer.json` constraints such as `>=8.4` are serialized verbatim instead of `\u003e=8.4`.
+  - Fixed `MuHost` async output writer mutex race and abandoned-channel goroutine leak, `WriteColdCache` lock-gap race, `isTastCorefnFile` null check, and JS/Go parity on `expandGlobs` (multi-segment `**`, symlinks) and chunked `codePointsToString`.
+- **CLI & watch ergonomics:**
+  - Fixed CLI option parsing to preserve paths with spaces (`--output "my dir"`, `--ffi="my ffi"`), support `--flag=val` uniformly, and reject missing flag values or unknown `-*` flags cleanly.
+  - Wired `spago.yaml`'s `package.build.censorProjectWarnings` into compile-time PHP FFI warning suppression.
+  - Fixed `--watch` mode to watch local source directories so newly added `.purs`/`.php` files trigger rebuilds, and fixed `cache.load` build profiling spans.
+- **Compiler soundness across `TastPass`, `CodeGen`, `PhpPass`, and `Printer`:**
+  - Fixed `Simplify` `Tuple` identity collapse, `OrdDeforest` / `LetRecLift` fresh-level capture, `Hoist` scrutinee equality check, `Common.Names` prefix casing, and `refEq` preservation on 0-rewrite scans.
+  - Fixed `CodeGen` shadowing across all 53 loop-binding sites, 6 `nextId` reuse hazards, `Data.Traversable.traverseArrayImpl` effect recognition, `UnconsDeforest` opaque-effect execution and closure escapes, `STArrayEscape` `inEff` / `UncurriedApp` guards, implicit effect-closure context reset, `Record.Unsafe` `safeName` in `PhpRaw`, `UncurriedApp` TCO arity check, constructor qualification for modules containing `_`, quoted record keys in `FoldScalar`, 1-arm `isMaybeApply` default guard in `Traverse`, `Iterators` `wasDefer` bypass, and `Printer` `PhpUnset` `safeName`.
+  - Fixed `PhpPass` bugs in `ArrayRefs` (`PhpSwitch` default, `Ownership`, `Fixpoint`), `EffectDirect` (`Map.union` order, `PhpSwitch`), `HoistCafs` (`??`, `PhpMatch`, pre-loop static CAFs, dead-label guard), `StArrayHoist` (`PhpSwitch` and `\is_*` predicates), `OrdSpec`, `PropPromote`, `ReturnUnbox`, `ScalarInduction`, `BranchClean`, and `TcoRecordOpt`.
+
+### Changed
+
+- **Faster native compilation & leaner packaging:**
+  - Reduced cold `AppWip` (293 modules) native compilation time by ~22% in Release (`1,735 ms`) and ~25% in `--dev` (`762 ms`) via compile-time pass optimizations (`DictLift`, `JoinPoint`, `Effects`, `PartialBindings`, `StArrayHoist`, `TailInline`, `ReturnUnbox`).
+  - Reduced standalone `bin/phpurs.js` bundle size (`5.85 MB` -> `5.67 MB`), dropped unused `bin/phpurs` from the npm tarball, and added the disposable "Try it and delete it (no global install)" section to `README.md`.
+- **Full codebase, test, tooling, and documentation maintainability overhaul:**
+  - Eliminated all compiler warnings (`0 warnings, 0 errors` across 707 modules), decomposed `MuHost`, `SpagoSources`, `Foreign`, `Printer`, `TastPass`, `CodeGen`, and `PhpPass` into clean layered modules with shared `Phpurs.Hash`, `Phpurs.PhpAst.Analysis`, `Phpurs.TastPass.Common.Scope`, `Phpurs.CodeGen.TcoHelpers`, `Phpurs.CodeGen.Pipeline`, and `Phpurs.PhpPass.Pipeline`, and rewrote `PurmetaBudget` / `RewriteLimit` in pure PureScript.
+  - Reorganized `tests/codegen/` into 6 compiler-layer suites (`tast/`, `codegen/`, `phppass/`, `printer/`, `cli/`, `ffi/`; 80 suites, 307 `node:test` tests), hardened convention/doc/toolchain checks, and aligned all 58 Markdown docs.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

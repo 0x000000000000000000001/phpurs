@@ -40,7 +40,12 @@ import Phpurs.TastPass.Simplify.DataElim
   , tryProjectCtorField
   , tryProjectLitRecord
   )
-import Phpurs.TastPass.Simplify.Effects (tryLowerEffectRef)
+import Phpurs.TastPass.Simplify.Effects (tryLowerEffectRef, tryLowerTransformerDict)
+import Phpurs.TastPass.Simplify.Hoist
+  ( tryFloatRecAbs
+  , tryInlineVarCallLet
+  , tryPushCtorProjection
+  )
 import Phpurs.TastPass.Simplify.Inline
   ( tryInlineConstLet
   , tryInlinePartialLocalApp
@@ -63,7 +68,7 @@ import Phpurs.TastPass.Simplify.Support
   , wrapLets
   )
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -86,8 +91,15 @@ optimize mod = go 3 mod
       nextBindings = map
         ( \g -> g
             { bindings = map
-                ( \(Tuple ident expr) -> Tuple ident
-                    (flattenTopAbs (simplify ctx Budget.simplifyDepth expr))
+                ( \(Tuple ident expr) ->
+                    let
+                      base = flattenTopAbs (simplify ctx Budget.simplifyDepth expr)
+                      floated =
+                        if g.recursive && A.length g.bindings == 1 then
+                          tryFloatRecAbs curMod.name ident base
+                        else base
+                    in
+                      Tuple ident floated
                 )
                 g.bindings
             }
@@ -204,23 +216,35 @@ stepApp
 stepApp ctx fuel expr fn args =
   case tryLowerEffectRef expr of
     Just lowered -> simplify ctx (fuel - 1) lowered
-    Nothing -> case tryLowerForceDefer expr of
-      Just forced -> simplify ctx (fuel - 1) forced
-      Nothing -> case tryLowerConst expr of
-        Just reducedConst -> simplify ctx (fuel - 1) reducedConst
-        Nothing -> case tryLowerCompose expr of
-          Just composed -> simplify ctx (fuel - 1) composed
-          Nothing -> case tryEtaExpandFoldCallback expr of
-            Just etaExpanded -> simplify ctx (fuel - 1) etaExpanded
-            Nothing -> case betaReduceApp fn (NEA.toArray args) of
-              Just reduced -> simplify ctx (fuel - 1) reduced
-              Nothing -> case flattenKnownPartialApp ctx fn args of
-                Just flattened -> simplify ctx (fuel - 1) flattened
-                Nothing -> case liftLetOutOfApp fn args of
-                  Just lifted -> simplify ctx (fuel - 1) lifted
-                  Nothing -> case commuteBranchApp fn (NEA.toArray args) of
-                    Just commuted -> simplify ctx (fuel - 1) commuted
-                    Nothing -> expr
+    Nothing -> case tryLowerTransformerDict expr of
+      Just loweredT -> simplify ctx (fuel - 1) loweredT
+      Nothing -> stepAppRest ctx fuel expr fn args
+
+stepAppRest
+  :: SimplifyCtx
+  -> Int
+  -> NeutralExpr
+  -> NeutralExpr
+  -> NEA.NonEmptyArray NeutralExpr
+  -> NeutralExpr
+stepAppRest ctx fuel expr fn args =
+  case tryLowerForceDefer expr of
+    Just forced -> simplify ctx (fuel - 1) forced
+    Nothing -> case tryLowerConst expr of
+      Just reducedConst -> simplify ctx (fuel - 1) reducedConst
+      Nothing -> case tryLowerCompose expr of
+        Just composed -> simplify ctx (fuel - 1) composed
+        Nothing -> case tryEtaExpandFoldCallback expr of
+          Just etaExpanded -> simplify ctx (fuel - 1) etaExpanded
+          Nothing -> case betaReduceApp fn (NEA.toArray args) of
+            Just reduced -> simplify ctx (fuel - 1) reduced
+            Nothing -> case flattenKnownPartialApp ctx fn args of
+              Just flattened -> simplify ctx (fuel - 1) flattened
+              Nothing -> case liftLetOutOfApp fn args of
+                Just lifted -> simplify ctx (fuel - 1) lifted
+                Nothing -> case commuteBranchApp fn (NEA.toArray args) of
+                  Just commuted -> simplify ctx (fuel - 1) commuted
+                  Nothing -> expr
 
 stepLet
   :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
@@ -261,23 +285,32 @@ stepLetRewrites ctx fuel ident lvl val body =
     Just elim -> simplify ctx (fuel - 1) elim
     Nothing -> case tryElimCtorLet lvl val body of
       Just elimCtor -> simplify ctx (fuel - 1) elimCtor
-      Nothing -> case tryDeforestOrdLet lvl val body of
-        Just deforested -> simplify ctx (fuel - 1) deforested
-        Nothing -> case tryInlineConstLet lvl val body of
-          Just inlinedConst -> simplify ctx (fuel - 1) inlinedConst
-          Nothing -> case tryInlinePgFailLet lvl val body of
-            Just inlinedPg -> simplify ctx (fuel - 1) inlinedPg
-            Nothing -> case tryInlinePartialLocalApp ctx lvl val body of
-              Just inlinedPartial -> simplify ctx (fuel - 1) inlinedPartial
-              Nothing -> case tryFuseLazyLet lvl val body of
-                Just fusedLazy -> simplify ctx (fuel - 1) fusedLazy
-                Nothing -> case tryInlineSingleCallLet lvl val body of
-                  Just inlined -> simplify ctx (fuel - 1) inlined
-                  Nothing -> case tryInlineJoinPointLet lvl val body of
-                    Just inlinedJoin -> simplify ctx (fuel - 1) inlinedJoin
-                    Nothing -> case tryCommuteLetBranch ident lvl val body of
-                      Just commuted -> simplify ctx (fuel - 1) commuted
-                      Nothing -> NeutralExpr (Let ident lvl val body)
+      Nothing -> case tryPushCtorProjection false ident lvl val body of
+        Just pushed -> simplify ctx (fuel - 1) pushed
+        Nothing -> case tryInlineVarCallLet lvl val body of
+          Just inlinedVar -> simplify ctx (fuel - 1) inlinedVar
+          Nothing -> stepLetRewritesRest ctx fuel ident lvl val body
+
+stepLetRewritesRest
+  :: SimplifyCtx -> Int -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
+stepLetRewritesRest ctx fuel ident lvl val body =
+  case tryDeforestOrdLet lvl val body of
+    Just deforested -> simplify ctx (fuel - 1) deforested
+    Nothing -> case tryInlineConstLet lvl val body of
+      Just inlinedConst -> simplify ctx (fuel - 1) inlinedConst
+      Nothing -> case tryInlinePgFailLet lvl val body of
+        Just inlinedPg -> simplify ctx (fuel - 1) inlinedPg
+        Nothing -> case tryInlinePartialLocalApp ctx lvl val body of
+          Just inlinedPartial -> simplify ctx (fuel - 1) inlinedPartial
+          Nothing -> case tryFuseLazyLet lvl val body of
+            Just fusedLazy -> simplify ctx (fuel - 1) fusedLazy
+            Nothing -> case tryInlineSingleCallLet lvl val body of
+              Just inlined -> simplify ctx (fuel - 1) inlined
+              Nothing -> case tryInlineJoinPointLet lvl val body of
+                Just inlinedJoin -> simplify ctx (fuel - 1) inlinedJoin
+                Nothing -> case tryCommuteLetBranch ident lvl val body of
+                  Just commuted -> simplify ctx (fuel - 1) commuted
+                  Nothing -> NeutralExpr (Let ident lvl val body)
 
 stepEffectBind
   :: SimplifyCtx
@@ -316,7 +349,9 @@ stepEffectBind ctx fuel expr ident lvl val body = case peel val of
             (NeutralExpr (Let id2 l2' v (NeutralExpr (EffectBind ident lvl m' body))))
   EffectPure v | isNeutralEffectNode body ->
     simplify ctx (fuel - 1) (NeutralExpr (Let ident lvl v body))
-  _ -> expr
+  _ -> case tryPushCtorProjection true ident lvl val body of
+    Just pushed -> simplify ctx (fuel - 1) pushed
+    Nothing -> expr
 
 stepBranch
   :: SimplifyCtx
@@ -325,18 +360,36 @@ stepBranch
   -> NEA.NonEmptyArray (Pair NeutralExpr)
   -> NeutralExpr
   -> NeutralExpr
-stepBranch ctx fuel expr pairs def = case NEA.toArray pairs of
-  [ Pair cond thenExpr ]
-    | PrimOp (Op1 (OpIsTag tag) subj) <- peel cond
-    , Local _ l1 <- peel subj
-    , Local _ l2 <- peel def
-    , l1 == l2
-    , CtorSaturated ctorMod _ _ ctorName [] <- peel thenExpr
-    , ctorMod == tag || unwrap ctorName == unwrap (extractQualIdent tag) ->
-        def
-  pairsArr ->
-    case simplifyIdentityBranchRewraps pairsArr of
-      Just pairsArr' -> case NEA.fromArray pairsArr' of
-        Just nePairs -> simplify ctx (fuel - 1) (NeutralExpr (Branch nePairs def))
+stepBranch ctx fuel expr pairs def = case foldConstBranches (NEA.toArray pairs) def of
+  Just folded -> simplify ctx (fuel - 1) folded
+  Nothing -> case NEA.toArray pairs of
+    [ Pair cond thenExpr ]
+      | PrimOp (Op1 (OpIsTag tag) subj) <- peel cond
+      , Local _ l1 <- peel subj
+      , Local _ l2 <- peel def
+      , l1 == l2
+      , CtorSaturated ctorMod _ _ ctorName [] <- peel thenExpr
+      , ctorMod == tag || unwrap ctorName == unwrap (extractQualIdent tag) ->
+          def
+    pairsArr ->
+      case simplifyIdentityBranchRewraps pairsArr of
+        Just pairsArr' -> case NEA.fromArray pairsArr' of
+          Just nePairs -> simplify ctx (fuel - 1) (NeutralExpr (Branch nePairs def))
+          Nothing -> expr
         Nothing -> expr
-      Nothing -> expr
+
+foldConstBranches :: Array (Pair NeutralExpr) -> NeutralExpr -> Maybe NeutralExpr
+foldConstBranches pairs def = go false [] pairs
+  where
+  go changed kept remaining = case A.uncons remaining of
+    Nothing ->
+      if not changed then Nothing
+      else case NEA.fromArray kept of
+        Nothing -> Just def
+        Just ne -> Just (NeutralExpr (Branch ne def))
+    Just { head: p@(Pair cond arm), tail } -> case peel cond of
+      Lit (LitBoolean false) -> go true kept tail
+      Lit (LitBoolean true) -> case NEA.fromArray kept of
+        Nothing -> Just arm
+        Just ne -> Just (NeutralExpr (Branch ne arm))
+      _ -> go changed (A.snoc kept p) tail

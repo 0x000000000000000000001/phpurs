@@ -2,7 +2,8 @@
 -- | 1. Pure scalar TAST TCO workers for `range -> optional revFilter -> fold`
 -- | 2. Guarded packed-array progression workers (`PhpDecl`) for `sum (sieve (range lo hi))`.
 module Phpurs.TastPass.ListFusion.Emit
-  ( makeFilteredLoopWorker
+  ( makeAscFilteredLoopWorker
+  , makeFilteredLoopWorker
   , makeRangeLoopWorker
   , makeSieveGuardExpr
   , makeSievePhpWorker
@@ -56,6 +57,40 @@ makeFilteredLoopWorker name predElemLvl predExpr stepAccLvl stepElemLvl stepBody
   stepRebound = substTwoLvls stepAccLvl acc stepElemLvl curr stepBody
   recurseWith nextAcc = typed Int
     (NeutralExpr (App (NeutralExpr (Var name)) (NEA.cons' lo [ nextCurr, nextAcc ])))
+  stepBranch = typed Int
+    ( NeutralExpr
+        (Branch (NEA.singleton (Pair predRebound (recurseWith stepRebound))) (recurseWith acc))
+    )
+  body = typed Int (NeutralExpr (Branch (NEA.singleton (Pair condExit acc)) stepBranch))
+
+-- | Emit ascending filtered TCO worker for `foldl (filter pred (range lo hi)) seed`:
+-- | `worker hi curr acc = if curr > hi then acc else worker hi (curr + 1) (if pred(curr) then step(acc, curr) else acc)`
+makeAscFilteredLoopWorker
+  :: Qualified Ident
+  -> Level
+  -> NeutralExpr
+  -> Level
+  -> Level
+  -> NeutralExpr
+  -> NeutralExpr
+makeAscFilteredLoopWorker name predElemLvl predExpr stepAccLvl stepElemLvl stepBody =
+  typed (Func [ Int, Int, Int ] Int) $ NeutralExpr $ Abs
+    ( NEA.cons' (Tuple (Just (Ident "hi")) (Level 0))
+        [ Tuple (Just (Ident "curr")) (Level 1)
+        , Tuple (Just (Ident "acc")) (Level 2)
+        ]
+    )
+    body
+  where
+  hi = typed Int (NeutralExpr (Local (Just (Ident "hi")) (Level 0)))
+  curr = typed Int (NeutralExpr (Local (Just (Ident "curr")) (Level 1)))
+  acc = typed Int (NeutralExpr (Local (Just (Ident "acc")) (Level 2)))
+  condExit = NeutralExpr (PrimOp (Op2 (OpIntOrd OpGt) curr hi))
+  nextCurr = typed Int (NeutralExpr (PrimOp (Op2 (OpIntNum OpAdd) curr (int 1))))
+  predRebound = substLvl predElemLvl curr predExpr
+  stepRebound = substTwoLvls stepAccLvl acc stepElemLvl curr stepBody
+  recurseWith nextAcc = typed Int
+    (NeutralExpr (App (NeutralExpr (Var name)) (NEA.cons' hi [ nextCurr, nextAcc ])))
   stepBranch = typed Int
     ( NeutralExpr
         (Branch (NEA.singleton (Pair predRebound (recurseWith stepRebound))) (recurseWith acc))

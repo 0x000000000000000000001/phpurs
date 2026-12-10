@@ -1,6 +1,9 @@
 -- | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls
 -- | directly into `PrimEffect` nodes.
-module Phpurs.TastPass.Simplify.Effects (tryLowerEffectRef) where
+module Phpurs.TastPass.Simplify.Effects
+  ( tryLowerEffectRef
+  , tryLowerTransformerDict
+  ) where
 
 import Prelude
 
@@ -9,7 +12,13 @@ import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Simplify.Scope (maxLevel)
 import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, peel)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn
+  ( ConstructorType(..)
+  , Ident(..)
+  , ModuleName(..)
+  , ProperName(..)
+  , Qualified(..)
+  )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -182,3 +191,87 @@ lowerRefModifyImpl nextL f ref =
         )
   in
     bindIf fDirect lF f (bindIf refLocal lRef ref core)
+
+-- | Lower saturated monad-transformer typeclass dictionary calls over known
+-- | concrete base monads (`Effect.monadEffect`, `Data.Identity.monadIdentity`,
+-- | `Effect.Class.monadEffectEffect`) to direct `EffectPure`/`EffectBind`/values.
+tryLowerTransformerDict :: NeutralExpr -> Maybe NeutralExpr
+tryLowerTransformerDict expr =
+  let
+    Tuple head args = flattenNeutralCall expr
+    nextL = maxLevel expr + 1
+  in
+    case peel head of
+      Accessor dictExpr (GetProp prop) ->
+        let
+          Tuple dHead dArgs = flattenNeutralCall dictExpr
+        in
+          case peel dHead, dArgs, prop, args of
+            Var
+              (Qualified (Just (ModuleName "Control.Monad.State.Trans")) (Ident "monadStateStateT")),
+            [ baseDict ],
+            "state",
+            [ f, s ]
+              | isVar "Effect" "monadEffect" baseDict ->
+                  Just (NeutralExpr (EffectPure (NeutralExpr (App f (NEA.singleton s)))))
+              | isVar "Data.Identity" "monadIdentity" baseDict ->
+                  Just (NeutralExpr (App f (NEA.singleton s)))
+            Var
+              (Qualified (Just (ModuleName "Control.Monad.State.Trans")) (Ident "monadEffectState")),
+            [ baseDict ],
+            "liftEffect",
+            [ eff, s ]
+              | isVar "Effect.Class" "monadEffectEffect" baseDict ->
+                  Just (lowerLiftEffectState nextL eff s)
+            Var
+              (Qualified (Just (ModuleName "Control.Monad.Reader.Trans")) (Ident "monadAskReaderT")),
+            [ baseDict ],
+            "ask",
+            [ r ]
+              | isVar "Effect" "monadEffect" baseDict ->
+                  Just (NeutralExpr (EffectPure r))
+              | isVar "Data.Identity" "monadIdentity" baseDict ->
+                  Just r
+            Var
+              ( Qualified (Just (ModuleName "Control.Monad.Except.Trans"))
+                  (Ident "monadThrowExceptT")
+              ),
+            [ baseDict ],
+            "throwError",
+            [ err ]
+              | isVar "Effect" "monadEffect" baseDict ->
+                  Just (NeutralExpr (EffectPure (mkEitherLeft err)))
+              | isVar "Data.Identity" "monadIdentity" baseDict ->
+                  Just (mkEitherLeft err)
+            _, _, _, _ -> Nothing
+      _ -> Nothing
+
+isVar :: String -> String -> NeutralExpr -> Boolean
+isVar mn ident e = case peel e of
+  Var (Qualified (Just (ModuleName m)) (Ident i)) -> m == mn && i == ident
+  _ -> false
+
+mkEitherLeft :: NeutralExpr -> NeutralExpr
+mkEitherLeft err = NeutralExpr
+  ( CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Left")) SumType
+      (ProperName "Either")
+      (Ident "Left")
+      [ Tuple "value0" err ]
+  )
+
+lowerLiftEffectState :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
+lowerLiftEffectState nextL eff s =
+  let
+    lS = Level nextL
+    lA = Level (nextL + 1)
+    sLocal = isLocal s
+    sRef = if sLocal then s else NeutralExpr (Local Nothing lS)
+    tupleVal = NeutralExpr
+      ( CtorSaturated (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) ProductType
+          (ProperName "Tuple")
+          (Ident "Tuple")
+          [ Tuple "value0" (NeutralExpr (Local Nothing lA)), Tuple "value1" sRef ]
+      )
+    core = NeutralExpr (EffectBind Nothing lA eff (NeutralExpr (EffectPure tupleVal)))
+  in
+    bindIf sLocal lS s core

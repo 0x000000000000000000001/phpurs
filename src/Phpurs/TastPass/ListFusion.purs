@@ -16,7 +16,7 @@ import Data.Array.NonEmpty as NEA
 import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
@@ -28,6 +28,7 @@ import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, directExactArityOffset)
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr (peel, require, typed)
+import Phpurs.TastPass.ListFusion.ArrayRange (isAlreadyGuardedWorker, tryFuseArrayRange)
 import Phpurs.TastPass.ListFusion.Emit
   ( makeFilteredLoopWorker
   , makeRangeLoopWorker
@@ -60,7 +61,7 @@ import Phpurs.TastPass.Protocol (privateName, scanGroups, smallModule)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName, Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
 type ListFusionResult =
   { module_ :: BackendModule
@@ -192,7 +193,7 @@ scan loopPrefix sieveIdent env expr@(NeutralExpr syntax) = do
   if st.fuel <= 0 then pure expr
   else do
     modify_ (\s -> s { fuel = s.fuel - 1 })
-    if isAlreadyGuardedSieve env.modName expr then pure expr
+    if isAlreadyGuardedWorker env.modName expr then pure expr
     else case matchSievePipeline env expr of
       Just s -> do
         modify_ (\cur -> cur { sieveWorker = Just sieveIdent })
@@ -201,30 +202,25 @@ scan loopPrefix sieveIdent env expr@(NeutralExpr syntax) = do
               expr
           )
       Nothing -> case tryFuseListPipeline env expr of
-        Just { worker, callExpr } | A.length st.loopWorkers < workerBudget -> do
-          let idx = st.nextLoop
-          let wName = privateName loopPrefix (Ident (show idx))
-          modify_
-            ( \cur -> cur
-                { nextLoop = idx + 1
-                , loopWorkers = A.snoc cur.loopWorkers { name: wName, body: worker wName }
-                }
-            )
-          pure (callExpr wName)
-        _ -> descend loopPrefix sieveIdent env syntax
+        Just r | A.length st.loopWorkers < workerBudget -> emitLoopWorker loopPrefix r.worker
+          r.callExpr
+        _ -> case tryFuseArrayRange env.modName env.locals expr of
+          Just r | A.length st.loopWorkers < workerBudget ->
+            emitLoopWorker loopPrefix r.worker r.callExpr
+          _ -> descend loopPrefix sieveIdent env syntax
 
-isAlreadyGuardedSieve :: ModuleName -> NeutralExpr -> Boolean
-isAlreadyGuardedSieve mn expr = case peel expr of
-  Branch branches _ | NEA.length branches == 1 ->
-    let
-      Pair _ arm = NEA.head branches
-      call = collectApp arm
-    in
-      case peel call.fn of
-        Var (Qualified (Just qm) qi) ->
-          qm == mn && isJust (String.stripPrefix (Pattern "__phpurs_sieve_") (unwrap qi))
-        _ -> false
-  _ -> false
+emitLoopWorker
+  :: String -> (Ident -> NeutralExpr) -> (Ident -> NeutralExpr) -> State ScanState NeutralExpr
+emitLoopWorker loopPrefix worker callExpr = do
+  st <- get
+  let wName = privateName loopPrefix (Ident (show st.nextLoop))
+  modify_
+    ( \c -> c
+        { nextLoop = c.nextLoop + 1
+        , loopWorkers = A.snoc c.loopWorkers { name: wName, body: worker wName }
+        }
+    )
+  pure (callExpr wName)
 
 tryFuseListPipeline
   :: Env
@@ -334,12 +330,7 @@ classifyLetRec env l fnExpr = case proveRange env.layouts l fnExpr of
 optimize :: BackendModule -> ListFusionResult
 optimize mod
   | not (smallModule mod) || A.length mod.dataDecls > Budget.dataDecls = emptyResult mod
-  | otherwise =
-      let
-        layouts = discoverLayouts mod
-      in
-        if A.null layouts then emptyResult mod
-        else runFusion mod layouts
+  | otherwise = runFusion mod (discoverLayouts mod)
 
 emptyResult :: BackendModule -> ListFusionResult
 emptyResult mod = { module_: mod, privateNames: Set.empty, phpWorkers: [], phpArities: Map.empty }

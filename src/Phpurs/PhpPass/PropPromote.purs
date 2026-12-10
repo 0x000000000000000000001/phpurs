@@ -19,6 +19,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpPass.PropPromote.LicmProps (hoistReadOnlyProps)
 import Phpurs.PhpPass.StArrayHoist.Analyze
   ( allMentionedVars
   , collectLabels
@@ -52,8 +53,9 @@ processBody :: Array PhpExpr -> Array PhpExpr
 processBody stmts0 =
   let
     peeled = peelClonesInBlock (map transformNested stmts0)
+    hoisted = hoistReadOnlyProps (allMentionedVars peeled) peeled
   in
-    promoteInBlock (allMentionedVars peeled) peeled
+    promoteInBlock (allMentionedVars hoisted) hoisted
 
 -- | Sub-pass 1: Peel one-time `if (!$__owned) { $obj = clone $rec; $__owned = true; }`
 -- | out of `TcoRecordOpt.InPlace` loops after peeling the 0-trip exit check.

@@ -63,6 +63,7 @@ import Phpurs.TastPass.Simplify as Simplify
 import Phpurs.TastPass.StateFusion as StateFusion
 import Phpurs.PhpPass.StArrayHoist as StArrayHoist
 import Phpurs.PhpPass.StringCursor as StringCursor
+import Phpurs.PhpPass.StringCursor.RegexCursor as RegexCursor
 import Phpurs.PhpPass.TailInline as TailInline
 import Phpurs.PhpPass.TcoRecordOpt as TcoRecordOpt
 import Phpurs.TastPass.ThunkFusion as ThunkFusion
@@ -356,6 +357,7 @@ runPhpPasses meta phpFile =
     unboxed = ReturnUnbox.optimize
       (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
     cleanedBranches = BranchClean.optimize meta.closedAdts unboxed
-    promoted = ScalarInduction.optimize (PropPromote.optimize cleanedBranches)
+    promoted = ScalarInduction.optimize
+      (PropPromote.optimize (RegexCursor.optimize cleanedBranches))
   in
     StArrayHoist.optimize promoted

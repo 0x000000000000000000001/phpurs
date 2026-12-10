@@ -49,7 +49,10 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Support
   , split3
   , split4
   , split5
+  , split6
   )
+import Phpurs.CodeGen.Loops.ArrayLoops.Traverse (lowerTraverseArray, matchTraverseKind)
+import Phpurs.CodeGen.Loops.ArrayLoops.Unfold (isStandardUnfoldHelpers, lowerUnfoldrArray)
 import Phpurs.CodeGen.Loops.ArrayLoops.Zip
   ( lowerUnzip
   , lowerZipTuple
@@ -94,6 +97,8 @@ dispatchQualifiedCall translate ctx nextId expr modName name args = case modName
   "Data.Functor" -> dispatchMapCall translate ctx nextId modName name args
   "Data.FunctorWithIndex" -> dispatchMapCall translate ctx nextId modName name args
   "Data.Foldable" -> dispatchFoldableCall translate ctx nextId name args
+  "Data.Traversable" -> dispatchTraversableCall translate ctx nextId name args
+  "Data.Unfoldable" -> dispatchUnfoldableCall translate ctx nextId name args
   "Data.Array" -> dispatchArrayCall translate ctx nextId name args
   "Data.Enum" -> dispatchEnumCall translate ctx nextId name args
   "Data.List.Types" -> dispatchListCall translate ctx nextId modName name args
@@ -174,6 +179,26 @@ dispatchFoldableCall translate ctx nextId name args = case name of
             ( applyExtraArgs translate ctx (lowerListFoldl translate ctx nextId abs2 initArg xs)
                 extra
             )
+    _ -> Nothing
+  _ -> Nothing
+
+dispatchTraversableCall
+  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
+dispatchTraversableCall translate ctx nextId name args = case name of
+  "traverseArrayImpl" -> case split5 args of
+    Just { a: applyE, b: mapE, c: pureE, d: fn, e: xs, extra } -> do
+      kind <- matchTraverseKind applyE mapE pureE
+      pure (applyExtraArgs translate ctx (lowerTraverseArray translate ctx nextId kind fn xs) extra)
+    Nothing -> Nothing
+  _ -> Nothing
+
+dispatchUnfoldableCall
+  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
+dispatchUnfoldableCall translate ctx nextId name args = case name of
+  "unfoldrArrayImpl" -> case split6 args of
+    Just { a: isNoth, b: fromJ, c: fstE, d: sndE, e: fn, f: seed, extra }
+      | isStandardUnfoldHelpers isNoth fromJ fstE sndE ->
+          pure (applyExtraArgs translate ctx (lowerUnfoldrArray translate ctx nextId fn seed) extra)
     _ -> Nothing
   _ -> Nothing
 

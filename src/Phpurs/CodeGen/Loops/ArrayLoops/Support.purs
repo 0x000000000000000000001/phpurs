@@ -18,6 +18,7 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Support
   , split3
   , split4
   , split5
+  , split6
   , tupleClass
   ) where
 
@@ -118,6 +119,23 @@ split5 args = case Array.uncons args of
           Nothing -> Nothing
         Nothing -> Nothing
       Nothing -> Nothing
+    Nothing -> Nothing
+  Nothing -> Nothing
+
+split6
+  :: Array TcoExpr
+  -> Maybe
+       { a :: TcoExpr
+       , b :: TcoExpr
+       , c :: TcoExpr
+       , d :: TcoExpr
+       , e :: TcoExpr
+       , f :: TcoExpr
+       , extra :: Array TcoExpr
+       }
+split6 args = case Array.uncons args of
+  Just { head: a, tail: t1 } -> case split5 t1 of
+    Just { a: b, b: c, c: d, d: e, e: f, extra } -> Just { a, b, c, d, e, f, extra }
     Nothing -> Nothing
   Nothing -> Nothing
 

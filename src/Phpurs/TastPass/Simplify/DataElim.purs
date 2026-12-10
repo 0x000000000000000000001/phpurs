@@ -1,7 +1,8 @@
 -- | Direct projection and non-escaping `Let` scalar replacement for record
 -- | literals and saturated ADT constructors.
 module Phpurs.TastPass.Simplify.DataElim
-  ( tryElimCtorLet
+  ( matchCtorVal
+  , tryElimCtorLet
   , tryElimRecordLet
   , tryProjectCtorField
   , tryProjectLitRecord
@@ -42,26 +43,35 @@ import PureScript.Backend.Optimizer.Syntax
   , Level(..)
   )
 
--- | Direct field projection on a saturated constructor (or saturated `Data.Tuple.Tuple` call)
--- | when all dropped fields are cheap & pure.
+-- | Direct field projection on a saturated constructor (or known standard
+-- | saturated constructor application) when all dropped fields are cheap & pure.
 tryProjectCtorField :: NeutralExpr -> Int -> Maybe NeutralExpr
-tryProjectCtorField target idx = case peel target of
-  CtorSaturated _ _ _ _ fields ->
+tryProjectCtorField target idx = case matchCtorVal target of
+  Just { fields } ->
     case A.index fields idx of
       Just (Tuple _ v)
         | A.all (\(Tuple i (Tuple _ e)) -> i == idx || isCheapPure e)
             (A.mapWithIndex Tuple fields) -> Just v
       _ -> Nothing
+  Nothing -> Nothing
+
+matchCtorVal
+  :: NeutralExpr -> Maybe { qual :: Qualified Ident, fields :: Array (Tuple String NeutralExpr) }
+matchCtorVal expr = case peel expr of
+  CtorSaturated qual _ _ _ fields -> Just { qual, fields }
   App _ _ ->
     let
-      Tuple head args = collectFlatApps target
+      Tuple head args = collectFlatApps expr
     in
       case peel head, args of
-        Var (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")), [ a, b ] ->
-          case idx of
-            0 | isCheapPure b -> Just a
-            1 | isCheapPure a -> Just b
-            _ -> Nothing
+        Var q@(Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")), [ a, b ] ->
+          Just { qual: q, fields: [ Tuple "value0" a, Tuple "value1" b ] }
+        Var q@(Qualified (Just (ModuleName "Data.Either")) (Ident "Left")), [ a ] ->
+          Just { qual: q, fields: [ Tuple "value0" a ] }
+        Var q@(Qualified (Just (ModuleName "Data.Either")) (Ident "Right")), [ a ] ->
+          Just { qual: q, fields: [ Tuple "value0" a ] }
+        Var q@(Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")), [ a ] ->
+          Just { qual: q, fields: [ Tuple "value0" a ] }
         _, _ -> Nothing
   _ -> Nothing
 
@@ -69,8 +79,8 @@ tryProjectCtorField target idx = case peel target of
 -- | is a direct `GetCtorField` projection or `OpIsTag` check, preserving exact
 -- | evaluation order for any non-cheap unused fields.
 tryElimCtorLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-tryElimCtorLet lvl val body = case peel val of
-  CtorSaturated qual _ _ _ fields
+tryElimCtorLet lvl val body = case matchCtorVal val of
+  Just { qual, fields }
     | not (A.null fields)
     , countLevel lvl body > 0
     , allUsesAreCtorProj lvl body ->

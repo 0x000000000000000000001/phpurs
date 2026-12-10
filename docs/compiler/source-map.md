@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (214 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (221 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -11,9 +11,9 @@ Generated from module headers by `npm run docs:source-map` (214 modules across 1
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 5 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 49 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
-| [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 56 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 51 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 56 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 58 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -113,6 +113,7 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.LetRecLift.SingleLift`](../../src/Phpurs/TastPass/LetRecLift/SingleLift.purs) | Lambda-lifting for singleton local recursive `LetRec` bindings, preserving immediate single-use self-TCO loops for inline `goto` lowering. |
 | [`Phpurs.TastPass.LetRecLift.Support`](../../src/Phpurs/TastPass/LetRecLift/Support.purs) | Shared state, binder utilities, substitution and saturation helpers for `LetRec` lifting and eta-expansion. |
 | [`Phpurs.TastPass.ListFusion`](../../src/Phpurs/TastPass/ListFusion.purs) | General local-list pipeline deforestation and progression-sieve fusion: 1. |
+| [`Phpurs.TastPass.ListFusion.ArrayRange`](../../src/Phpurs/TastPass/ListFusion/ArrayRange.purs) | Fusion of `Data.Foldable.foldlArray` over `Data.Array.filterImpl` and `Data.Array.rangeImpl` into guarded zero-allocation scalar TCO loops. |
 | [`Phpurs.TastPass.ListFusion.Emit`](../../src/Phpurs/TastPass/ListFusion/Emit.purs) | Code emission for `Phpurs.TastPass.ListFusion`: 1. |
 | [`Phpurs.TastPass.ListFusion.Layout`](../../src/Phpurs/TastPass/ListFusion/Layout.purs) | List ADT layout discovery and shared TAST matchers for `ListFusion`. |
 | [`Phpurs.TastPass.ListFusion.Recognize`](../../src/Phpurs/TastPass/ListFusion/Recognize.purs) | Recurrence recognizers for `Phpurs.TastPass.ListFusion`: descending integer range producers, reversing/stable filters, direct/higher-order folds, and progression sieves. |
@@ -124,6 +125,7 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.Simplify.Compose`](../../src/Phpurs/TastPass/Simplify/Compose.purs) | Lower `Control.Semigroupoid.composeImpl` applications into direct calls and single-argument lambdas. |
 | [`Phpurs.TastPass.Simplify.DataElim`](../../src/Phpurs/TastPass/Simplify/DataElim.purs) | Direct projection and non-escaping `Let` scalar replacement for record literals and saturated ADT constructors. |
 | [`Phpurs.TastPass.Simplify.Effects`](../../src/Phpurs/TastPass/Simplify/Effects.purs) | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls directly into `PrimEffect` nodes. |
+| [`Phpurs.TastPass.Simplify.Hoist`](../../src/Phpurs/TastPass/Simplify/Hoist.purs) | General TAST hoisting & scalar-replacement helpers for `Phpurs.TastPass.Simplify`: 1. |
 | [`Phpurs.TastPass.Simplify.Inline`](../../src/Phpurs/TastPass/Simplify/Inline.purs) | Call-site inlining of `const`, pattern-guard failure thunks, known local partial applications, and saturated `LetRec` uncurrying. |
 | [`Phpurs.TastPass.Simplify.JoinPoint`](../../src/Phpurs/TastPass/Simplify/JoinPoint.purs) | Bounded beta-reduction of small non-recursive local join-point lambdas (for example PBO pattern-match join closures called in 2..3 branches). |
 | [`Phpurs.TastPass.Simplify.Lazy`](../../src/Phpurs/TastPass/Simplify/Lazy.purs) | `Data.Lazy` force/defer lowering and single-use lazy `Let` fusion. |
@@ -178,6 +180,9 @@ Pass orchestration, TCO and binding-group analysis, expression lowering, primiti
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Map`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Map.purs) | Direct PHP `while` loop lowering for `arrayMap` (with map-map fusion) and `mapWithIndexArray`. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.SortNub`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/SortNub.purs) | Direct PHP lowering for stable Schwartzian `sortWith` and $O(N)$ hash-based `nub`/`nubBy` over primitive `Int` and `String` arrays. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Support`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Support.purs) | Shared AST matchers, PHP statement builders, and tuple escape analysis for `Array` and `List` loop lowering. |
+| [`Phpurs.CodeGen.Loops.ArrayLoops.Traverse`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Traverse.purs) | Direct PHP `while` loop lowering and deforestation for `Data.Traversable.traverseArrayImpl` over `Maybe` and `Either` applicatives, eliminating applicative closures, per-element `Just`/`Right` boxes, and short-circuiting immediately on the first `Nothing`/`Left`. |
+| [`Phpurs.CodeGen.Loops.ArrayLoops.TraverseStep`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/TraverseStep.purs) | Step-body lowering and short-circuit dispatch for `Data.Traversable.traverseArrayImpl` over `Maybe` and `Either`. |
+| [`Phpurs.CodeGen.Loops.ArrayLoops.Unfold`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Unfold.purs) | Direct PHP `while` loop lowering and deforestation for `Data.Unfoldable.unfoldrArrayImpl`, eliminating per-element `Maybe`/`Tuple` boxes and helper closure dispatches (`isNothing`/`fromJust`/`fst`/`snd`). |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Zip`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Zip.purs) | Direct PHP `while` loop lowering for array zipping and unzipping (`zipWithImpl`, tuple `zip`, and `unzip`). |
 | [`Phpurs.CodeGen.Loops.Common`](../../src/Phpurs/CodeGen/Loops/Common.purs) | Shared AST helpers, runtime class names, and argument utilities for loop lowering across `ArrayLoops`, `EffectLoops`, and `PureLoops`. |
 | [`Phpurs.CodeGen.Loops.EffectLoops`](../../src/Phpurs/CodeGen/Loops/EffectLoops.purs) | Direct PHP loop lowering for `Effect`/`ST` loop primitives (`forE`, `foreachE`, `whileE`, `untilE`, `ST.for`, `ST.foreach`, `ST.while`, `ST.run`, `unsafePerformEffect`) and `tailRecM` loops in `Effect`/`ST`. |
@@ -235,6 +240,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.OrdSpec.Support`](../../src/Phpurs/PhpPass/OrdSpec/Support.purs) | Shared types, constants, AST predicates, mention counters, and runtime comparator guard helpers for `Phpurs.PhpPass.OrdSpec`. |
 | [`Phpurs.PhpPass.OrdSpec.Validate`](../../src/Phpurs/PhpPass/OrdSpec/Validate.purs) | Comparator-use validation and peer-call scanning for `OrdSpec`. |
 | [`Phpurs.PhpPass.PropPromote`](../../src/Phpurs/PhpPass/PropPromote.purs) | General loop-invariant non-aliasing object property register promotion and one-time `TcoRecordOpt` clone peeling for call-free TCO loops. |
+| [`Phpurs.PhpPass.PropPromote.LicmProps`](../../src/Phpurs/PhpPass/PropPromote/LicmProps.purs) | Loop-invariant read-only record property hoisting for `while` and TCO loops. |
 | [`Phpurs.PhpPass.ReturnUnbox`](../../src/Phpurs/PhpPass/ReturnUnbox.purs) | General return-product unboxing for intra-module workers. |
 | [`Phpurs.PhpPass.ReturnUnbox.Analyze`](../../src/Phpurs/PhpPass/ReturnUnbox/Analyze.purs) | Eligibility extraction and fixed-point product-signature analysis for `Phpurs.PhpPass.ReturnUnbox`. |
 | [`Phpurs.PhpPass.ReturnUnbox.CafCleanup`](../../src/Phpurs/PhpPass/ReturnUnbox/CafCleanup.purs) | Recognition and dead-code stripping of constant-field hoisted `new Cls(...)` static CAF sequences for `Phpurs.PhpPass.ReturnUnbox`. |
@@ -250,6 +256,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.StringCursor`](../../src/Phpurs/PhpPass/StringCursor.purs) | General PHP-AST string-slice cursor optimization for TCO loops consuming a `String` parameter exclusively via `Data.String.CodeUnits.{uncons, drop, countPrefix, length}`. |
 | [`Phpurs.PhpPass.StringCursor.Analyze`](../../src/Phpurs/PhpPass/StringCursor/Analyze.purs) | Loop-shape matching, staging analysis, and safety validation for `Phpurs.PhpPass.StringCursor`. |
 | [`Phpurs.PhpPass.StringCursor.AsciiIndex`](../../src/Phpurs/PhpPass/StringCursor/AsciiIndex.purs) | General ASCII fast-path hoisting for TCO loops indexing an invariant `String` parameter via `Data.String.CodeUnits.charAt` / `slice`. |
+| [`Phpurs.PhpPass.StringCursor.RegexCursor`](../../src/Phpurs/PhpPass/StringCursor/RegexCursor.purs) | General ASCII + `\G`-anchored PCRE cursor optimization for TCO loops consuming a `String` parameter via `Data.String.Regex.phpurs_regex_match` and `Data.String.CodeUnits.{drop, length}` without O(N^2) suffix slicing or per-step `Maybe`/capture-array allocations. |
 | [`Phpurs.PhpPass.StringCursor.Rewrite`](../../src/Phpurs/PhpPass/StringCursor/Rewrite.purs) | Statement and expression rewriting for the ASCII fast-path loop emitted by `Phpurs.PhpPass.StringCursor`. |
 | [`Phpurs.PhpPass.TailInline`](../../src/Phpurs/PhpPass/TailInline.purs) | A single, bounded pass over native functions. |
 | [`Phpurs.PhpPass.TailInline.Proof`](../../src/Phpurs/PhpPass/TailInline/Proof.purs) | Pure predicates and name scans used by tail inlining. |

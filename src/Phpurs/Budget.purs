@@ -32,6 +32,7 @@ module Phpurs.Budget
   , letRecLiftMaxParams
   , levelBound
   , moduleBindings
+  , progressionSieveLimit
   , proofNodes
   , regionDataDecls
   , regionNodes
@@ -203,3 +204,7 @@ effectDirectInlineMaxNodes = 72
 
 effectDirectInlineMaxCalls :: Int
 effectDirectInlineMaxCalls = 32
+
+-- | Maximum upper bound for array-marked progression sieve fusion (`1 Mi` bools).
+progressionSieveLimit :: Int
+progressionSieveLimit = 1048576

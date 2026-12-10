@@ -22,13 +22,15 @@ const module = {
 };
 const table = passes(emptySet)(emptySet);
 
-test('pipeline: six typed-AST passes in dependency order', () => {
+test('pipeline: eight typed-AST passes in dependency order', () => {
   assert.deepEqual(
     table.map((pass) => pass.name),
     [
       'PartialBindings',
+      'CountedEndoFusion',
       'ThunkFusion',
       'StateFusion',
+      'ListFusion',
       'CallbackSpecialization',
       'ArrayCallbacks',
       'EnumRegions',
@@ -50,9 +52,9 @@ test('pipeline: stats count proved and unchanged passes', () => {
     unchanged: 0,
   });
   const result = run(table)(module);
-  assert.equal(result.results.length, 6);
+  assert.equal(result.results.length, 8);
   const stats = aggregate(result.results);
-  assert.equal(stats.proved + stats.unchanged, 6);
+  assert.equal(stats.proved + stats.unchanged, 8);
   assert.equal(stats.refusedBudget, 0);
   assert.equal(stats.refusedProof, 0);
 });
@@ -61,5 +63,5 @@ test('pipeline: translateWithStats preserves the printed file', () => {
   const plain = translate([])(module);
   const { file, passStats } = translateWithStats(emptySet)(emptySet)([])(module);
   assert.deepEqual(file, plain);
-  assert.equal(passStats.proved + passStats.unchanged, 6);
+  assert.equal(passStats.proved + passStats.unchanged, 8);
 });

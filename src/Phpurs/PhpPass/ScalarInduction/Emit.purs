@@ -29,6 +29,7 @@ data VarRule
   = LinearAdd String PhpExpr
   | LinearSub String PhpExpr
   | ArithSeries String Boolean
+  | FilteredSeries String Boolean Int Int
   | LastWrite String PhpExpr
 
 type BuildState =
@@ -61,7 +62,7 @@ emitClosedForm existing lbl exitIf (ExitSpec spec) rules loopBody afterLoop =
       , isIntCall (PhpAssign ivfVar spec.ivFinal)
       , isIntCall (PhpAssign ivlVar spec.ivLast)
       ]
-    built = foldl (buildRule spec.iv (PhpVar kVar) (PhpVar ivlVar))
+    built = foldl (buildRule spec.iv spec.step (PhpVar kVar) (PhpVar ivlVar))
       { guards: baseGuards, assigns: [ PhpAssign spec.iv (PhpVar ivfVar) ], used: used0, idx: 0 }
       rules
     exitBody = case exitIf of
@@ -72,13 +73,15 @@ emitClosedForm existing lbl exitIf (ExitSpec spec) rules loopBody afterLoop =
   in
     { existing: built.used, emitted, afterLoop }
 
-buildRule :: String -> PhpExpr -> PhpExpr -> BuildState -> VarRule -> BuildState
-buildRule iv kExpr ivlExpr st = case _ of
+buildRule :: String -> Int -> PhpExpr -> PhpExpr -> BuildState -> VarRule -> BuildState
+buildRule iv step kExpr ivlExpr st = case _ of
   LinearAdd v (PhpInt 1) -> emitSimpleLinear st v "+" kExpr
   LinearSub v (PhpInt 1) -> emitSimpleLinear st v "-" kExpr
   LinearAdd v delta -> emitScaledLinear st v "+" kExpr delta
   LinearSub v delta -> emitScaledLinear st v "-" kExpr delta
   ArithSeries v isAdd -> emitSeries st iv v isAdd kExpr ivlExpr
+  FilteredSeries v isAdd modulus residue ->
+    emitFilteredSeries st iv step v isAdd modulus residue ivlExpr
   LastWrite v rhs ->
     st { assigns = A.snoc st.assigns (PhpAssign v (substOneVar iv ivlExpr rhs)) }
 
@@ -138,6 +141,59 @@ emitSeries st iv v isAdd kExpr ivlExpr =
           ]
       , assigns = A.snoc st.assigns (PhpAssign v (PhpVar resVar))
       , used = Set.insert resVar (Set.insert prodVar (Set.insert sumVar st.used))
+      , idx = st.idx + 1
+      }
+
+emitFilteredSeries
+  :: BuildState -> String -> Int -> String -> Boolean -> Int -> Int -> PhpExpr -> BuildState
+emitFilteredSeries st iv step v isAdd modulus residue ivlExpr =
+  let
+    pfx = "__si_f" <> show st.idx <> "_"
+    firstVar = freshName st.used (pfx <> "fst_") 0
+    cntVar = freshName st.used (pfx <> "cnt_") 0
+    lastVar = freshName st.used (pfx <> "lst_") 0
+    sumVar = freshName st.used (pfx <> "sum_") 0
+    halfVar = freshName st.used (pfx <> "hlf_") 0
+    resVar = freshName st.used (pfx <> "res_") 0
+    loE = if step == 1 then PhpVar iv else ivlExpr
+    hiE = if step == 1 then ivlExpr else PhpVar iv
+    mE = PhpInt modulus
+    rE = PhpInt residue
+    offsetE = PhpBinOp "%" (PhpBinOp "+" (PhpBinOp "-" rE (PhpBinOp "%" loE mE)) mE) mE
+    firstExpr = PhpBinOp "+" loE offsetE
+    cntExpr = PhpBinOp "+" (PhpNamedCall "\\intdiv" [ PhpBinOp "-" hiE (PhpVar firstVar), mE ])
+      (PhpInt 1)
+    lastExpr = PhpBinOp "+" (PhpVar firstVar)
+      (PhpBinOp "*" (PhpBinOp "-" (PhpVar cntVar) (PhpInt 1)) mE)
+    halfExpr = PhpTernary
+      (PhpBinOp "===" (PhpBinOp "&" (PhpVar cntVar) (PhpInt 1)) (PhpInt 0))
+      (PhpBinOp "*" (PhpNamedCall "\\intdiv" [ PhpVar cntVar, PhpInt 2 ]) (PhpVar sumVar))
+      (PhpBinOp "*" (PhpVar cntVar) (PhpNamedCall "\\intdiv" [ PhpVar sumVar, PhpInt 2 ]))
+    op = if isAdd then "+" else "-"
+    nonEmptyGuard = andAll
+      [ isIntCall (PhpAssign cntVar cntExpr)
+      , isIntCall (PhpAssign lastVar lastExpr)
+      , isIntCall (PhpAssign sumVar (PhpBinOp "+" (PhpVar firstVar) (PhpVar lastVar)))
+      , isIntCall (PhpAssign halfVar halfExpr)
+      , isIntCall (PhpAssign resVar (PhpBinOp op (PhpVar v) (PhpVar halfVar)))
+      ]
+    branchGuard = PhpTernary
+      (PhpBinOp ">" (PhpVar firstVar) hiE)
+      (isIntCall (PhpAssign resVar (PhpVar v)))
+      nonEmptyGuard
+    used' = Set.union st.used
+      (Set.fromFoldable [ firstVar, cntVar, lastVar, sumVar, halfVar, resVar ])
+  in
+    st
+      { guards = st.guards <>
+          [ isIntCall (PhpVar v)
+          , PhpBinOp ">=" loE (PhpInt 0)
+          , PhpBinOp ">=" hiE loE
+          , isIntCall (PhpAssign firstVar firstExpr)
+          , branchGuard
+          ]
+      , assigns = A.snoc st.assigns (PhpAssign v (PhpVar resVar))
+      , used = used'
       , idx = st.idx + 1
       }
 

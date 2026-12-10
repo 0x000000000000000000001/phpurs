@@ -15,9 +15,11 @@ import Data.Array as Array
 import Data.Foldable (foldl)
 import Phpurs.TastPass.ArrayCallbacks as ArrayCallbacks
 import Phpurs.TastPass.CallbackSpecialization as CallbackSpecialization
+import Phpurs.TastPass.CountedEndoFusion as CountedEndoFusion
 import Phpurs.TastPass.EnumRegions as EnumRegions
 import Phpurs.Foreign.Traversals (Traversals)
 import Phpurs.Foreign.NativeCallbacks (Callbacks)
+import Phpurs.TastPass.ListFusion as ListFusion
 import Phpurs.TastPass.PartialBindings as PartialBindings
 import Phpurs.TastPass.StateFusion as StateFusion
 import Phpurs.TastPass.ThunkFusion as ThunkFusion
@@ -43,7 +45,7 @@ type PassStats =
   , unchanged :: Int
   }
 
--- | The six typed-AST passes, in evaluation order. Later PHP passes consume
+-- | The eight typed-AST passes, in evaluation order. Later PHP passes consume
 -- | the private layouts and names produced here.
 passes :: Callbacks -> Traversals -> Array Pass
 passes callbacks traversals =
@@ -52,6 +54,12 @@ passes callbacks traversals =
     , budget: "moduleBindings, groupBindings, scanNodes"
     , fallback: "unchanged"
     , run: \mod -> (PartialBindings.optimize mod).module_
+    }
+  , { name: "CountedEndoFusion"
+    , precondition: "smallModule"
+    , budget: "stateFuel, workerLimit"
+    , fallback: "unchanged"
+    , run: \mod -> (CountedEndoFusion.optimize mod).module_
     }
   , { name: "ThunkFusion"
     , precondition: "smallModule"
@@ -64,6 +72,12 @@ passes callbacks traversals =
     , budget: "stateFuel, workerLimit"
     , fallback: "unchanged"
     , run: \mod -> (StateFusion.optimize mod).module_
+    }
+  , { name: "ListFusion"
+    , precondition: "smallModule, dataDecls"
+    , budget: "stateFuel, workerLimit"
+    , fallback: "unchanged"
+    , run: \mod -> (ListFusion.optimize mod).module_
     }
   , { name: "CallbackSpecialization"
     , precondition: "callbacks"

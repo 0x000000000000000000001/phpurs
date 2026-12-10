@@ -83,26 +83,78 @@ tryCloseLoop existing before lbl tail = do
   if hasGotoTo protected before || hasGotoTo protected afterLoop then Nothing
   else case A.uncons loopBody of
     Just { head: exitIf@(PhpIf exitCond exitBody []), tail: rest1 }
-      | isExitOnlyBlock lbl internalLabels exitBody -> case A.unsnoc rest1 of
-          Just { init: bodyAssigns, last: PhpGoto backLbl } | backLbl == lbl -> do
-            stepMap <- buildStepMap bodyAssigns
-            let
-              modified = Set.fromFoldable (Map.keys stepMap)
-              liveSet = computeLiveVars modified stepMap exitCond exitBody afterLoop
-            exitSpec <- matchExitSpec modified stepMap exitCond
-            rules <- classifyLiveVars exitSpec modified liveSet stepMap
-            Just (emitClosedForm existing lbl exitIf exitSpec rules loopBody afterLoop)
-          _ -> Nothing
+      | isExitOnlyBlock lbl internalLabels exitBody -> do
+          stepMap <- buildLoopStepMap lbl rest1
+          let
+            modified = Set.fromFoldable (Map.keys stepMap)
+            liveSet = computeLiveVars modified stepMap exitCond exitBody afterLoop
+          exitSpec <- matchExitSpec modified stepMap exitCond
+          rules <- classifyLiveVars exitSpec modified liveSet stepMap
+          Just (emitClosedForm existing lbl exitIf exitSpec rules loopBody afterLoop)
     _ -> Nothing
 
-buildStepMap :: Array PhpExpr -> Maybe (Map String PhpExpr)
-buildStepMap stmts = foldl step (Just Map.empty) stmts
+buildLoopStepMap :: String -> Array PhpExpr -> Maybe (Map String PhpExpr)
+buildLoopStepMap lbl rest1 = case A.unsnoc rest1 of
+  Just { init: bodyStmts, last: PhpGoto backLbl } | backLbl == lbl ->
+    case buildStepMap Map.empty bodyStmts of
+      Just m -> Just m
+      Nothing -> buildBranchedStepMap lbl bodyStmts
+  _ -> Nothing
+
+buildBranchedStepMap :: String -> Array PhpExpr -> Maybe (Map String PhpExpr)
+buildBranchedStepMap lbl stmts = do
+  ifIdx <- A.findIndex isTailBackIf stmts
+  let
+    pre = A.take ifIdx stmts
+    post = A.drop (ifIdx + 1) stmts
+  case A.index stmts ifIdx of
+    Just (PhpIf cond thenStmts []) | isPureCondExpr cond -> case A.unsnoc thenStmts of
+      Just { init: thenAssigns, last: PhpGoto bLbl } | bLbl == lbl -> do
+        preEnv <- buildStepMap Map.empty pre
+        let cond' = substEnv preEnv cond
+        thenEnv <- buildStepMap preEnv thenAssigns
+        elseEnv <- buildStepMap preEnv post
+        let
+          allKeys = Set.union (Set.fromFoldable (Map.keys thenEnv))
+            (Set.fromFoldable (Map.keys elseEnv))
+        Just
+          ( foldl
+              ( \acc k ->
+                  let
+                    tv = case Map.lookup k thenEnv of
+                      Just e -> e
+                      Nothing -> PhpVar k
+                    ev = case Map.lookup k elseEnv of
+                      Just e -> e
+                      Nothing -> PhpVar k
+                  in
+                    Map.insert k (if tv == ev then tv else PhpTernary cond' tv ev) acc
+              )
+              Map.empty
+              (Set.toUnfoldable allKeys :: Array String)
+          )
+      _ -> Nothing
+    _ -> Nothing
+  where
+  isTailBackIf = case _ of
+    PhpIf _ _ [] -> true
+    _ -> false
+
+buildStepMap :: Map String PhpExpr -> Array PhpExpr -> Maybe (Map String PhpExpr)
+buildStepMap initEnv stmts = foldl step (Just initEnv) stmts
   where
   step mbEnv stmt = do
     env <- mbEnv
     case stmt of
       PhpAssign v rhs | isPureScalarExpr rhs -> Just (Map.insert v (substEnv env rhs) env)
       _ -> Nothing
+
+isPureCondExpr :: PhpExpr -> Boolean
+isPureCondExpr = case _ of
+  PhpBinOp "%" l (PhpInt k) | k /= 0 -> isPureCondExpr l
+  PhpBinOp op l r | op /= "/" && op /= "%" -> isPureCondExpr l && isPureCondExpr r
+  PhpUnaryOp "!" x -> isPureCondExpr x
+  other -> isPureScalarExpr other
 
 substEnv :: Map String PhpExpr -> PhpExpr -> PhpExpr
 substEnv env = go
@@ -241,12 +293,30 @@ classifyOne iv modified stepMap v = do
     PhpBinOp "+" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v true)
     PhpBinOp "+" (PhpVar iv') (PhpVar v') | v' == v && iv' == iv -> Just (ArithSeries v true)
     PhpBinOp "-" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v false)
+    PhpTernary cond thenE (PhpVar v') | v' == v -> case matchModEq iv cond of
+      Just { modulus, residue } -> case thenE of
+        PhpBinOp "+" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
+          Just (FilteredSeries v true modulus residue)
+        PhpBinOp "+" (PhpVar iv') (PhpVar v2) | v2 == v && iv' == iv ->
+          Just (FilteredSeries v true modulus residue)
+        PhpBinOp "-" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
+          Just (FilteredSeries v false modulus residue)
+        _ -> Nothing
+      Nothing -> Nothing
     _ ->
       let
         deps = Set.intersection modified (varsInExpr rhs)
       in
         if isPureScalarExpr rhs && Set.subset deps (Set.singleton iv) then Just (LastWrite v rhs)
         else Nothing
+
+matchModEq :: String -> PhpExpr -> Maybe { modulus :: Int, residue :: Int }
+matchModEq iv = case _ of
+  PhpBinOp "===" (PhpBinOp "%" (PhpVar v) (PhpInt m)) (PhpInt r)
+    | v == iv && m > 0 && r >= 0 && r < m -> Just { modulus: m, residue: r }
+  PhpBinOp "===" (PhpInt r) (PhpBinOp "%" (PhpVar v) (PhpInt m))
+    | v == iv && m > 0 && r >= 0 && r < m -> Just { modulus: m, residue: r }
+  _ -> Nothing
 
 simplifyAdd :: PhpExpr -> PhpExpr -> PhpExpr
 simplifyAdd a b = case a, b of

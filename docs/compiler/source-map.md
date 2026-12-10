@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (207 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (214 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -11,7 +11,7 @@ Generated from module headers by `npm run docs:source-map` (207 modules across 1
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 5 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 42 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 49 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 56 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
@@ -92,6 +92,9 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.Common.Names`](../../src/Phpurs/TastPass/Common/Names.purs) | Collision-free prefixes for private workers and constructors. |
 | [`Phpurs.TastPass.Common.NeutralExpr`](../../src/Phpurs/TastPass/Common/NeutralExpr.purs) | Shared inspection and construction of the optimizer's typed expressions. |
 | [`Phpurs.TastPass.Common.ScalarWorker`](../../src/Phpurs/TastPass/Common/ScalarWorker.purs) | Shared scalar loop used after a thunk or State chain has been proven safe. |
+| [`Phpurs.TastPass.CountedEndoFusion`](../../src/Phpurs/TastPass/CountedEndoFusion.purs) | Fuse closed iterated endofunction composition chains (e.g. |
+| [`Phpurs.TastPass.CountedEndoFusion.Discover`](../../src/Phpurs/TastPass/CountedEndoFusion/Discover.purs) | Producer discovery for `Phpurs.TastPass.CountedEndoFusion`: proves recursive base builders and additive/multiplicative compositions. |
+| [`Phpurs.TastPass.CountedEndoFusion.Emit`](../../src/Phpurs/TastPass/CountedEndoFusion/Emit.purs) | Iteration-count polynomials, overflow bounds, and guarded TCO worker emission for `Phpurs.TastPass.CountedEndoFusion`. |
 | [`Phpurs.TastPass.EnumRegions`](../../src/Phpurs/TastPass/EnumRegions.purs) | Closed scalar computations can use private ADT layouts. |
 | [`Phpurs.TastPass.EnumRegions.Proof`](../../src/Phpurs/TastPass/EnumRegions/Proof.purs) | Proof that a closed scalar region can use private layouts. |
 | [`Phpurs.TastPass.EnumRegions.Rewrite`](../../src/Phpurs/TastPass/EnumRegions/Rewrite.purs) | Apply a proven enum region: private layouts, constructor copies and call sites. |
@@ -109,6 +112,10 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.LetRecLift.PropHoist`](../../src/Phpurs/TastPass/LetRecLift/PropHoist.purs) | Hoist free variables accessed solely through a single constant record property out of a recursive worker before lifting or TCO lowering. |
 | [`Phpurs.TastPass.LetRecLift.SingleLift`](../../src/Phpurs/TastPass/LetRecLift/SingleLift.purs) | Lambda-lifting for singleton local recursive `LetRec` bindings, preserving immediate single-use self-TCO loops for inline `goto` lowering. |
 | [`Phpurs.TastPass.LetRecLift.Support`](../../src/Phpurs/TastPass/LetRecLift/Support.purs) | Shared state, binder utilities, substitution and saturation helpers for `LetRec` lifting and eta-expansion. |
+| [`Phpurs.TastPass.ListFusion`](../../src/Phpurs/TastPass/ListFusion.purs) | General local-list pipeline deforestation and progression-sieve fusion: 1. |
+| [`Phpurs.TastPass.ListFusion.Emit`](../../src/Phpurs/TastPass/ListFusion/Emit.purs) | Code emission for `Phpurs.TastPass.ListFusion`: 1. |
+| [`Phpurs.TastPass.ListFusion.Layout`](../../src/Phpurs/TastPass/ListFusion/Layout.purs) | List ADT layout discovery and shared TAST matchers for `ListFusion`. |
+| [`Phpurs.TastPass.ListFusion.Recognize`](../../src/Phpurs/TastPass/ListFusion/Recognize.purs) | Recurrence recognizers for `Phpurs.TastPass.ListFusion`: descending integer range producers, reversing/stable filters, direct/higher-order folds, and progression sieves. |
 | [`Phpurs.TastPass.PartialBindings`](../../src/Phpurs/TastPass/PartialBindings.purs) | Reuse a closure binding inside a closed, immediately consumed chain. |
 | [`Phpurs.TastPass.Protocol`](../../src/Phpurs/TastPass/Protocol.purs) | Shared protocol for local optimization passes: a pure `BackendModule` rewrite that also reports the private names it introduced. |
 | [`Phpurs.TastPass.Simplify`](../../src/Phpurs/TastPass/Simplify.purs) | General typed-AST simplifications on `NeutralExpr`: 1. |

@@ -25,6 +25,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpPass.ArrayRefs as ArrayRefs
 import Phpurs.TastPass.ArrayCallbacks as ArrayCallbacks
 import Phpurs.TastPass.CallbackSpecialization as CallbackSpecialization
+import Phpurs.TastPass.CountedEndoFusion as CountedEndoFusion
 import Phpurs.CodeGen.Bindings (AnalyzedBindingGroup, analyzeBindings)
 import Phpurs.CodeGen.Context
   ( LoopContext
@@ -47,6 +48,7 @@ import Phpurs.Foreign.Traversals (Traversals)
 import Phpurs.TastPass.GenericDeforest as GenericDeforest
 import Phpurs.PhpPass.HoistCafs as HoistCafs
 import Phpurs.TastPass.LetRecLift as LetRecLift
+import Phpurs.TastPass.ListFusion as ListFusion
 import Phpurs.Foreign.NativeCallbacks (Callbacks)
 import Phpurs.PhpPass.NullableConstructors as Nullable
 import Phpurs.PhpPass.OrdSpec as OrdSpec
@@ -223,9 +225,11 @@ runTastPasses :: Callbacks -> Traversals -> BackendModule -> TastPipelineResult
 runTastPasses callbacks traversals input =
   let
     partialBindings = PartialBindings.optimize input
-    fusion = ThunkFusion.optimize partialBindings.module_
+    endoFusion = CountedEndoFusion.optimize partialBindings.module_
+    fusion = ThunkFusion.optimize endoFusion.module_
     stateFusion = StateFusion.optimize fusion.module_
-    specialized = CallbackSpecialization.optimize callbacks stateFusion.module_
+    listFusion = ListFusion.optimize stateFusion.module_
+    specialized = CallbackSpecialization.optimize callbacks listFusion.module_
     arrays = ArrayCallbacks.optimize traversals callbacks specialized.module_
     regions = EnumRegions.optimize arrays.module_
     deforested = GenericDeforest.optimize regions.module_
@@ -238,18 +242,26 @@ runTastPasses callbacks traversals input =
       [ regions.privateNames
       , fusion.privateNames
       , stateFusion.privateNames
+      , listFusion.privateNames
       , specialized.privateNames
       , partialBindings.privateNames
+      , endoFusion.privateNames
       , lifted.privateNames
       ]
     passStats = Pipeline.aggregate
       [ { name: "PartialBindings", changed: not (Pipeline.refEq input partialBindings.module_) }
+      , { name: "CountedEndoFusion"
+        , changed: not (Pipeline.refEq partialBindings.module_ endoFusion.module_)
+        }
       , { name: "ThunkFusion"
-        , changed: not (Pipeline.refEq partialBindings.module_ fusion.module_)
+        , changed: not (Pipeline.refEq endoFusion.module_ fusion.module_)
         }
       , { name: "StateFusion", changed: not (Pipeline.refEq fusion.module_ stateFusion.module_) }
+      , { name: "ListFusion"
+        , changed: not (Pipeline.refEq stateFusion.module_ listFusion.module_)
+        }
       , { name: "CallbackSpecialization"
-        , changed: not (Pipeline.refEq stateFusion.module_ specialized.module_)
+        , changed: not (Pipeline.refEq listFusion.module_ specialized.module_)
         }
       , { name: "ArrayCallbacks", changed: not (Pipeline.refEq specialized.module_ arrays.module_) }
       , { name: "EnumRegions", changed: not (Pipeline.refEq arrays.module_ regions.module_) }
@@ -257,13 +269,14 @@ runTastPasses callbacks traversals input =
   in
     { mod
     , privateNames
-    , checkedNames: Set.union stateFusion.checkedDepths specialized.privateNames
+    , checkedNames: Set.unions
+        [ stateFusion.checkedDepths, endoFusion.checkedDepths, specialized.privateNames ]
     , regionPrivateNames: regions.privateNames
     , privateConstructors: regions.privateConstructors
     , nullableConstructors: regions.nullableConstructors
     , arrayLayouts: regions.arrayLayouts
-    , arrayWorkers: arrays.workers
-    , arrayArities: arrays.arities
+    , arrayWorkers: arrays.workers <> listFusion.phpWorkers
+    , arrayArities: Map.union arrays.arities listFusion.phpArities
     , passStats
     }
 

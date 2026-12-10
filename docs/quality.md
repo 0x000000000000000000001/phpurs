@@ -32,22 +32,27 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 
 ## Runtime benchmark baseline (`altbak.pub`, 146/146 Stable)
 
-Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-09-phpurs-wave14-full146.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
+Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-10-phpurs-wave25-full146.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
 
 | Group | Coverage | `phpurs` | `PHP FFI (FP)` | `PHP FFI (imp.)` | `phpurs` vs `purs` JS | `phpurs` vs C (`-O3`) |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| Core + Library + Diagnostics | 106 / 106 | 188.43 ms | 1999.98 ms | 306.92 ms | 0.75× | 8.08× |
-| Macro suite (40 benchmarks) | 40 / 40 | 105.49 ms | 139.74 ms | 18.39 ms | 1.50× | 77.77× |
-| **Full suite (all Stable)** | **146 / 146** | **293.92 ms** | **2139.73 ms** | **325.31 ms** | **0.92×** (`G/JS = 1.11×`) | **11.91×** (`G/C = 79.60×`) |
+| Core + Library + Diagnostics | 106 / 106 | 153.36 ms | 2062.46 ms | 305.01 ms | 0.61× | 6.57× |
+| Macro suite (40 benchmarks) | 40 / 40 | 62.24 ms | 144.32 ms | 13.56 ms | 0.89× | 45.88× |
+| **Full suite (all Stable)** | **146 / 146** | **215.60 ms** | **2206.78 ms** | **318.57 ms** | **0.67×** (`Q₂/JS = 0.77×`, `G/JS = 0.46×`) | **8.73×** (`μ/C = 81.01×`, `Q₄/C = 615.08×`, `G/C = 32.58×`) |
 
 Every single one of the **146 / 146** benchmarks validates its exact oracle and is promoted to `Stable`.
-Across the full 146-benchmark suite, `phpurs` is `1.09×` faster than `purs` JS (`293.92 ms` vs `320.80 ms`), `1.11×` faster than hand-written imperative PHP (`325.31 ms`), and `7.28×` faster than hand-written functional PHP (`2139.73 ms`).
+Across the full 146-benchmark suite, `phpurs` is `1.49×` faster than `purs` JS (`215.60 ms` vs `320.80 ms`), `1.48×` faster than hand-written imperative PHP (`318.57 ms`), and `10.24×` faster than hand-written functional PHP (`2206.78 ms`).
 All optimizations are general, semantics-preserving compiler passes or library
 improvements (unboxed loops, `tailRec`/`tailRecM` lowering including PBO-inlined
-step bodies, `EffectDirect` companion calls and leaf inlining, `TcoRecordOpt`
-record scalarization, array/list pipeline deforestation, dictionary method
-lifting, chained CAF hoisting, zero-cost ADT tags, fast ASCII string paths,
-monomorphic unboxed FFI calls, zero-overhead dual-ABI FFI closure preservation)
+step bodies, `EffectDirect` companion calls and leaf inlining, `TcoRecordOpt` and
+`ArrayLoops.FoldScalar` record scalarization, array/list pipeline deforestation,
+native `ArrayLoops.SortNub` Schwartzian `\array_multisort` and COW `snoc` lowering,
+`Simplify.PartialHof` top-level HOF specialization, `Simplify.OrdDeforest`
+lexicographical and trichotomy folding, post-clean `TailInline` + `BranchClean.Refine`
++ `BranchClean.CopyCompact`, `PropPromote.LicmAdt` guarded ADT field hoisting,
+dictionary method lifting, chained CAF hoisting, zero-cost ADT tags, fast ASCII
+string paths and `\G`-anchored `RegexCursor`, monomorphic unboxed FFI calls,
+and zero-overhead dual-ABI FFI closure preservation)
 covered by generalized regression tests.
 
 ## Cold compilation baseline (`altbak.pub`, 21 projects)

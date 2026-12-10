@@ -92,7 +92,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Runtime
 
-**Faster than `purs` JS (`0.92x /JS`). Faster than hand-written imperative PHP (`1.11×`) and `7.3×` faster than hand-written FP PHP across all 146 benchmarks.**
+**Faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`). `1.48×` faster than hand-written imperative PHP and `10.2×` faster than hand-written FP PHP across all 146 benchmarks.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg">
@@ -136,7 +136,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 PHP powers a huge share of web backends and existing production infrastructure, and teams running on PHP shouldn't have to give up PureScript's type system or pay a runtime penalty. `phpurs` brings PureScript to fast, readable PHP 8.4+ without giving up iteration speed:
 
-- **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.92x /JS`) and faster than hand-written PHP across all 146 benchmarks.
+- **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`) and `1.48×` faster than hand-written imperative PHP across all 146 benchmarks.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` runs cooperatively on `Revolt\EventLoop` and integrates directly with Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`).
 - **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and automatic Composer dependency merging.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.

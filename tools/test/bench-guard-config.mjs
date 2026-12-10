@@ -92,12 +92,20 @@ export const canonicalLabel = (label) =>
     .replace(/:$/, '');
 
 export const loadBaseline = (altbakDir) => {
+  const wave25Path = path.join(
+    altbakDir,
+    'docs/benchmark-results/2026-12-10-phpurs-wave25-full146.json',
+  );
   const wave14Path = path.join(
     altbakDir,
     'docs/benchmark-results/2026-12-09-phpurs-wave14-full146.json',
   );
   const v1Path = path.join(altbakDir, 'docs/benchmark-results/2026-12-09-phpurs-v1-full146.json');
-  const baselinePath = fs.existsSync(wave14Path) ? wave14Path : v1Path;
+  const baselinePath = fs.existsSync(wave25Path)
+    ? wave25Path
+    : fs.existsSync(wave14Path)
+      ? wave14Path
+      : v1Path;
   const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
   const pure = (data.suite || data.core_library)['php-pure'];
   const rawLabels = pure.library ? [...pure.labels, ...pure.library.labels] : [...pure.labels];

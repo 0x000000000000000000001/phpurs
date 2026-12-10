@@ -48,14 +48,14 @@
   <text x="458.5" y="128.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#b1bac4">166.18 ms</text>
   <text x="162" y="168.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f0f6fc">phpurs</text>
   <rect x="176" y="152.0" width="656" height="24" rx="6" fill="#161b22"/>
-  <rect x="176" y="152.0" width="482.0" height="24" rx="6" fill="url(#grad-yellow)"/>
-  <text x="668.0" y="168.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#f0f6fc">293.92 ms</text>
-  <text x="162" y="208.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">purs JS</text>
+  <rect x="176" y="152.0" width="353.6" height="24" rx="6" fill="url(#grad-yellow)"/>
+  <text x="539.6" y="168.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#f0f6fc">215.60 ms</text>
+  <text x="162" y="208.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">PHP FFI (imp.)</text>
   <rect x="176" y="192.0" width="656" height="24" rx="6" fill="#161b22"/>
-  <rect x="176" y="192.0" width="526.1" height="24" rx="6" fill="url(#grad-orange)"/>
-  <text x="712.1" y="208.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#b1bac4">320.80 ms</text>
-  <text x="162" y="248.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">PHP FFI (imp.)</text>
+  <rect x="176" y="192.0" width="522.5" height="24" rx="6" fill="url(#grad-orange)"/>
+  <text x="708.5" y="208.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#b1bac4">318.57 ms</text>
+  <text x="162" y="248.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">purs JS</text>
   <rect x="176" y="232.0" width="656" height="24" rx="6" fill="#161b22"/>
-  <rect x="176" y="232.0" width="533.5" height="24" rx="6" fill="url(#grad-red)"/>
-  <text x="719.5" y="248.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#b1bac4">325.31 ms</text>
+  <rect x="176" y="232.0" width="526.1" height="24" rx="6" fill="url(#grad-red)"/>
+  <text x="712.1" y="248.5" text-anchor="start" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#b1bac4">320.80 ms</text>
 </svg>

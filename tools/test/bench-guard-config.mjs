@@ -86,6 +86,11 @@ export const parseArgs = (argv, rootDir) => {
   return opts;
 };
 
+export const canonicalLabel = (label) =>
+  String(label)
+    .replace(/\s*\([^)]*\)\s*:?\s*$/, '')
+    .replace(/:$/, '');
+
 export const loadBaseline = (altbakDir) => {
   const wave14Path = path.join(
     altbakDir,
@@ -94,20 +99,31 @@ export const loadBaseline = (altbakDir) => {
   const v1Path = path.join(altbakDir, 'docs/benchmark-results/2026-12-09-phpurs-v1-full146.json');
   const baselinePath = fs.existsSync(wave14Path) ? wave14Path : v1Path;
   const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
-  const pure = data.core_library['php-pure'];
-  const coreMap = new Map(pure.labels.map((l, i) => [l, pure.times_us[i]]));
-  const libLabels = pure.library.labels;
-  const libMap = new Map(libLabels.map((l, i) => [l, pure.library.times_us[i]]));
+  const pure = (data.suite || data.core_library)['php-pure'];
+  const rawLabels = pure.library ? [...pure.labels, ...pure.library.labels] : [...pure.labels];
+  const allLabels = rawLabels.map(canonicalLabel);
+  const allTimesUs = pure.library
+    ? [...pure.times_us, ...pure.library.times_us]
+    : [...pure.times_us];
+  const coreLabels = allLabels.slice(0, 14);
+  const libLabels = allLabels.slice(14);
+  const stableLibLabels = libLabels.slice(0, 89);
+  const wipLibLabels = libLabels.slice(89);
+  const caseMap = new Map(allLabels.map((l, i) => [l, allTimesUs[i]]));
+  const coreMap = new Map(coreLabels.map((l) => [l, caseMap.get(l)]));
+  const libMap = new Map(libLabels.map((l) => [l, caseMap.get(l)]));
   const sum = (xs) => xs.reduce((a, b) => a + b, 0);
-  const coreUs = sum(pure.times_us);
-  const stableLibUs = sum(pure.library.times_us.slice(0, 89));
-  const wipLibUs = sum(pure.library.times_us.slice(89));
+  const coreUs = sum(coreLabels.map((l) => caseMap.get(l)));
+  const stableLibUs = sum(stableLibLabels.map((l) => caseMap.get(l)));
+  const wipLibUs = sum(wipLibLabels.map((l) => caseMap.get(l)));
   return {
-    coreLabels: pure.labels,
+    allLabels,
+    caseMap,
+    coreLabels,
     coreMap,
     libLabels,
-    stableLibLabels: libLabels.slice(0, 89),
-    wipLibLabels: libLabels.slice(89),
+    stableLibLabels,
+    wipLibLabels,
     libMap,
     coreTotalMs: coreUs / 1000,
     stable103TotalMs: (coreUs + stableLibUs) / 1000,
@@ -133,7 +149,14 @@ export const parseCompileOutput = (raw) => {
   };
 };
 
-export const checkCompileGuardrails = (rel, dev, opts, failures, warnings) => {
+export const checkCompileGuardrails = (
+  rel,
+  dev,
+  opts,
+  failures,
+  warnings,
+  entryModule = 'AppWip',
+) => {
   if (!rel.profile || rel.profile.status !== 'completed') {
     failures.push(
       `Layer 1: --profile-build status is ${rel.profile?.status ?? 'missing'} (expected completed)`,
@@ -141,12 +164,14 @@ export const checkCompileGuardrails = (rel, dev, opts, failures, warnings) => {
   }
   if (rel.rewriteWarnings > 0) {
     failures.push(
-      `Layer 1: ${rel.rewriteWarnings} rewrite-limit warning(s) detected during AppAll compile`,
+      `Layer 1: ${rel.rewriteWarnings} rewrite-limit warning(s) detected during ${entryModule} compile`,
     );
   }
   const emittedModules = rel.profile?.modules?.length ?? 0;
   if (emittedModules < 200) {
-    failures.push(`Layer 1: expected >= 200 profiled modules for AppAll, got ${emittedModules}`);
+    failures.push(
+      `Layer 1: expected >= 200 profiled modules for ${entryModule}, got ${emittedModules}`,
+    );
   }
   for (const [label, metric] of Object.entries(rel.profile?.phases || {})) {
     if ((metric.failed || 0) > 0 || (metric.cancelled || 0) > 0) {
@@ -188,7 +213,7 @@ export const checkCompileGuardrails = (rel, dev, opts, failures, warnings) => {
   return slowestModules;
 };
 
-export const checkCodegenSentinels = (outDir) => {
+export const checkCodegenSentinels = (outDir, entryModule = 'AppWip') => {
   const checks = [];
   const readMod = (mod) => fs.readFileSync(path.join(outDir, mod, 'index.php'), 'utf8');
 
@@ -237,7 +262,7 @@ export const checkCodegenSentinels = (outDir) => {
 
   // Syntax-check entrypoint + sentinel modules with `php -l`.
   const lintTargets = [
-    path.join(outDir, 'AppAll/main.mod.php'),
+    path.join(outDir, `${entryModule}/main.mod.php`),
     path.join(outDir, 'runtime.php'),
     path.join(outDir, 'Data.Ord/index.php'),
     path.join(outDir, 'Test.TCO/index.php'),
@@ -262,7 +287,7 @@ export const checkCodegenSentinels = (outDir) => {
 
 export const formatSummaryMarkdown = (ctx) => {
   const { opts, cal, rel, relWallMs, dev, devWallMs, baseline, runtime, caps } = ctx;
-  const { slowestModules, failures, warnings } = ctx;
+  const { slowestModules, failures, warnings, entryModule = 'AppWip' } = ctx;
   const pct = (actual, base) => `${(actual / (base * cal.scale)).toFixed(2)}×`;
   return [
     `## phpurs CI Benchmark & Compile Guardrails (\`altbak.pub\` 143/143)`,
@@ -271,7 +296,7 @@ export const formatSummaryMarkdown = (ctx) => {
     `- **Binary:** \`${path.basename(opts.bin)}\` · **Runner scale:** \`${cal.scale.toFixed(2)}×\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,
     `- **Oracles:** \`143 / 143\` exact values validated`,
     '',
-    `### Compile Time (\`AppAll\`, ${rel.modulesTotal} modules)`,
+    `### Compile Time (\`${entryModule}\`, ${rel.modulesTotal} modules)`,
     '| Mode | `mu` frontend | Optimize + emit | Backend total | Wall clock | Cap |',
     '|---|---:|---:|---:|---:|---:|',
     `| Release | ${rel.frontendMs} ms | ${rel.optEmitMs} ms | **${rel.backendTotalMs} ms** | ${Math.round(relWallMs)} ms | ${opts.maxCompileReleaseMs} ms |`,

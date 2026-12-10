@@ -2,7 +2,7 @@
 // Two-layer CI benchmark & compile-time guardrail powered by pinned altbak.pub.
 //
 // Layer 1 (deterministic, zero timing noise, blocking):
-//   - Zero-purs compilation of altbak.pub AppAll (143 benchmarks) in Release and --dev
+//   - Zero-purs compilation of altbak.pub full suite (AppWip, or legacy AppAll; 143 benchmarks) in Release and --dev
 //   - --profile-build JSON integrity: status === "completed", 0 failed/cancelled spans,
 //     0 rewrite-limit warnings in stderr, >= 200 emitted modules
 //   - Structural codegen sentinels on hot emitted modules (TCO loop, Data.Ord dual-ABI
@@ -24,6 +24,7 @@ import {
   LIBRARY_DEPS,
   M4_PRO_CAL_MS,
   PHP_JIT_FLAGS,
+  canonicalLabel,
   checkCodegenSentinels,
   checkCompileGuardrails,
   formatSummaryMarkdown,
@@ -68,6 +69,14 @@ echo json_encode(['cal_ms' => round($best, 3), 'checksum' => $res]);
 };
 
 const prepareWorkspace = (altbakDir, libRoot) => {
+  const isUnified = fs.existsSync(path.join(altbakDir, 'bin/benchmark/cases.json'));
+  const hasLegacyAppAll = fs.existsSync(path.join(altbakDir, 'src/AppAll.purs'));
+  if (!isUnified && !hasLegacyAppAll) {
+    throw new Error(
+      `Invalid --altbak checkout (missing bin/benchmark/cases.json and src/AppAll.purs): ${altbakDir}`,
+    );
+  }
+  const entryModule = isUnified ? 'AppWip' : 'AppAll';
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-bench-guard-'));
   const srcOut = path.join(work, 'src');
   fs.cpSync(path.join(altbakDir, 'src'), srcOut, {
@@ -82,6 +91,22 @@ const prepareWorkspace = (altbakDir, libRoot) => {
       );
     },
   });
+
+  if (isUnified) {
+    const genScript = `
+import pathlib, sys
+sys.path.insert(0, ${JSON.stringify(path.join(altbakDir, 'bin/benchmark'))})
+from status_suite import generate_suite_module, suite_plan
+plan = suite_plan('php', include_wip=True, mode='pure')
+pathlib.Path(${JSON.stringify(path.join(srcOut, 'AppWip.purs'))}).write_text(
+    generate_suite_module(plan['cases'], module_name='AppWip', mode='pure')
+)
+`;
+    const genRes = runCmd('python3', ['-B', '-c', genScript], { cwd: altbakDir, timeout: 30000 });
+    if (genRes.status !== 0) {
+      throw new Error(`Failed to generate AppWip.purs:\n${genRes.stderr || genRes.stdout}`);
+    }
+  }
 
   // Build spago.yaml pointing phpurs-* extraPackages to libRoot and adding library deps.
   const yamlTemplate = fs.readFileSync(path.join(altbakDir, 'run/bak/php/spago.php.yaml'), 'utf8');
@@ -109,12 +134,15 @@ const prepareWorkspace = (altbakDir, libRoot) => {
   fs.writeFileSync(path.join(work, 'spago.yaml'), yaml);
 
   // Reuse cached .spago + spago.lock from altbak if present locally; otherwise run `spago fetch`.
-  const cachedDir = path.join(altbakDir, 'run/bak/php/modes/pure-wip-included');
-  const cachedSpago = path.join(cachedDir, '.spago');
-  const cachedLock = path.join(cachedDir, 'spago.lock');
-  if (fs.existsSync(cachedSpago) && fs.existsSync(cachedLock)) {
-    fs.symlinkSync(cachedSpago, path.join(work, '.spago'));
-    fs.copyFileSync(cachedLock, path.join(work, 'spago.lock'));
+  const cachedDir = ['pure-wip-included', 'pure-stable']
+    .map((name) => path.join(altbakDir, 'run/bak/php/modes', name))
+    .find(
+      (dir) =>
+        fs.existsSync(path.join(dir, '.spago')) && fs.existsSync(path.join(dir, 'spago.lock')),
+    );
+  if (cachedDir) {
+    fs.symlinkSync(path.join(cachedDir, '.spago'), path.join(work, '.spago'));
+    fs.copyFileSync(path.join(cachedDir, 'spago.lock'), path.join(work, 'spago.lock'));
   } else {
     const spagoBin = fs.existsSync(path.join(rootDir, 'node_modules/.bin/spago'))
       ? path.join(rootDir, 'node_modules/.bin/spago')
@@ -132,14 +160,34 @@ const prepareWorkspace = (altbakDir, libRoot) => {
       throw new Error(`spago fetch failed:\n${fetched.stderr || fetched.stdout}`);
     }
   }
-  return work;
+  return { work, entryModule, isUnified };
 };
 
 const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => {
   const sum = (xs) => xs.reduce((a, b) => a + b, 0);
-  const coreMs = sum(validated.times_us) / 1000;
-  const stableLibMs = sum(validated.library.times_us.slice(0, 89)) / 1000;
-  const wip40Ms = sum(validated.library.times_us.slice(89)) / 1000;
+  const rawLabels = validated.library
+    ? [...validated.labels, ...validated.library.labels]
+    : [...validated.labels];
+  const allLabels = rawLabels.map(canonicalLabel);
+  const allTimesUs = validated.library
+    ? [...validated.times_us, ...validated.library.times_us]
+    : [...validated.times_us];
+  const actualMap = new Map(allLabels.map((label, i) => [label, allTimesUs[i]]));
+  const missingActual = baseline.allLabels.filter((l) => !Number.isFinite(actualMap.get(l)));
+  if (missingActual.length > 0) {
+    failures.push(
+      `Layer 1 runtime: missing ${missingActual.length} benchmark timing(s) (${missingActual.slice(0, 5).join(', ')})`,
+    );
+  }
+  const missingBase = allLabels.filter((l) => !Number.isFinite(baseline.caseMap.get(l)));
+  if (missingBase.length > 0) {
+    failures.push(
+      `Layer 1 baseline: missing ${missingBase.length} baseline timing(s) (${missingBase.slice(0, 5).join(', ')})`,
+    );
+  }
+  const coreMs = sum(baseline.coreLabels.map((l) => actualMap.get(l))) / 1000;
+  const stableLibMs = sum(baseline.stableLibLabels.map((l) => actualMap.get(l))) / 1000;
+  const wip40Ms = sum(baseline.wipLibLabels.map((l) => actualMap.get(l))) / 1000;
   const stable103Ms = coreMs + stableLibMs;
   const all143Ms = stable103Ms + wip40Ms;
 
@@ -153,29 +201,22 @@ const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => 
     `Runtime (143/143 oracles PASS): core=${coreMs.toFixed(2)} ms | stable103=${stable103Ms.toFixed(2)} ms (cap ${stable103CapMs.toFixed(0)} ms) | all143=${all143Ms.toFixed(2)} ms (cap ${all143CapMs.toFixed(0)} ms)`,
   );
 
-  if (stable103Ms > stable103CapMs) {
+  if (!Number.isFinite(stable103Ms) || stable103Ms > stable103CapMs) {
     failures.push(
       `Layer 2 runtime: 103 stable total ${stable103Ms.toFixed(2)} ms > ${stable103CapMs.toFixed(0)} ms cap (calibrated baseline ${(baseline.stable103TotalMs * cal.scale).toFixed(1)} ms)`,
     );
   }
-  if (all143Ms > all143CapMs) {
+  if (!Number.isFinite(all143Ms) || all143Ms > all143CapMs) {
     failures.push(
       `Layer 2 runtime: 143 total ${all143Ms.toFixed(2)} ms > ${all143CapMs.toFixed(0)} ms cap (calibrated baseline ${(baseline.all143TotalMs * cal.scale).toFixed(1)} ms)`,
     );
   }
 
-  const rows = [
-    ...validated.labels.map((label, i) => ({
-      label,
-      actualUs: validated.times_us[i],
-      baseUs: baseline.coreMap.get(label),
-    })),
-    ...validated.library.labels.map((label, i) => ({
-      label,
-      actualUs: validated.library.times_us[i],
-      baseUs: baseline.libMap.get(label),
-    })),
-  ];
+  const rows = allLabels.map((label, i) => ({
+    label,
+    actualUs: allTimesUs[i],
+    baseUs: baseline.caseMap.get(label),
+  }));
 
   for (const r of rows) {
     const calBase = r.baseUs * cal.scale;
@@ -203,7 +244,7 @@ const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => 
   };
 };
 
-const runAndValidateBenchmarks = (work, altbakDir) => {
+const runAndValidateBenchmarks = (work, altbakDir, entryModule, isUnified) => {
   const opcacheDir = path.join(work, 'opcache');
   fs.mkdirSync(opcacheDir, { recursive: true });
   const execRes = runCmd(
@@ -212,7 +253,7 @@ const runAndValidateBenchmarks = (work, altbakDir) => {
       ...PHP_JIT_FLAGS,
       '-d',
       `opcache.file_cache=${opcacheDir}`,
-      path.join(work, 'output/AppAll/main.mod.php'),
+      path.join(work, `output/${entryModule}/main.mod.php`),
     ],
     { cwd: work, timeout: 180000 },
   );
@@ -222,12 +263,15 @@ const runAndValidateBenchmarks = (work, altbakDir) => {
     );
   }
 
+  const validateCall = isUnified
+    ? "validate_output(data, 'pure')"
+    : "validate_output(data, 'pure', include_library=True)";
   const valScript = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(altbakDir, 'bin/benchmark'))})
 from validate import validate_output
 data = sys.stdin.read()
-res = validate_output(data, 'pure', include_library=True)
+res = ${validateCall}
 print(json.dumps(res))
 `;
   const valRes = runCmd('python3', ['-B', '-c', valScript], {
@@ -243,7 +287,10 @@ print(json.dumps(res))
 const main = () => {
   const opts = parseArgs(process.argv.slice(2), rootDir);
   if (!fs.existsSync(opts.bin)) throw new Error(`Missing phpurs binary: ${opts.bin}`);
-  if (!fs.existsSync(path.join(opts.altbak, 'src/AppAll.purs'))) {
+  if (
+    !fs.existsSync(path.join(opts.altbak, 'bin/benchmark/cases.json')) &&
+    !fs.existsSync(path.join(opts.altbak, 'src/AppAll.purs'))
+  ) {
     throw new Error(`Invalid --altbak checkout: ${opts.altbak}`);
   }
 
@@ -255,12 +302,12 @@ const main = () => {
   );
 
   const baseline = loadBaseline(opts.altbak);
-  const work = prepareWorkspace(opts.altbak, opts.libRoot);
+  const { work, entryModule, isUnified } = prepareWorkspace(opts.altbak, opts.libRoot);
 
   try {
     const isJsBin = opts.bin.endsWith('.js');
     const compileMode = (label, extraArgs) => {
-      const fullArgs = ['--spago', '--no-cache', '--main', 'AppAll', ...extraArgs];
+      const fullArgs = ['--spago', '--no-cache', '--main', entryModule, ...extraArgs];
       const res = runCmd(
         isJsBin ? process.execPath : opts.bin,
         isJsBin ? [opts.bin, ...fullArgs] : fullArgs,
@@ -268,12 +315,12 @@ const main = () => {
       );
       if (res.status !== 0) {
         throw new Error(
-          `AppAll ${label} compile failed (${res.status}):\n${res.stderr.slice(-2000)}`,
+          `${entryModule} ${label} compile failed (${res.status}):\n${res.stderr.slice(-2000)}`,
         );
       }
       const parsed = parseCompileOutput(`${res.stderr}\n${res.stdout}`);
       console.log(
-        `Compile ${label.padEnd(7)} (AppAll, ${parsed.modulesTotal} mods): backend=${parsed.backendTotalMs} ms (mu=${parsed.frontendMs} ms, opt+emit=${parsed.optEmitMs} ms, wall=${Math.round(res.wallMs)} ms)`,
+        `Compile ${label.padEnd(7)} (${entryModule}, ${parsed.modulesTotal} mods): backend=${parsed.backendTotalMs} ms (mu=${parsed.frontendMs} ms, opt+emit=${parsed.optEmitMs} ms, wall=${Math.round(res.wallMs)} ms)`,
       );
       return { parsed, wallMs: res.wallMs };
     };
@@ -289,14 +336,14 @@ const main = () => {
       'output-dev',
     ]);
 
-    const slowestModules = checkCompileGuardrails(rel, dev, opts, failures, warnings);
-    const sentinels = checkCodegenSentinels(path.join(work, 'output'));
+    const slowestModules = checkCompileGuardrails(rel, dev, opts, failures, warnings, entryModule);
+    const sentinels = checkCodegenSentinels(path.join(work, 'output'), entryModule);
     for (const s of sentinels) {
       console.log(`  [${s.ok ? 'PASS' : 'FAIL'}] ${s.name}: ${s.detail}`);
       if (!s.ok) failures.push(`Layer 1 sentinel: ${s.name} (${s.detail})`);
     }
 
-    const validated = runAndValidateBenchmarks(work, opts.altbak);
+    const validated = runAndValidateBenchmarks(work, opts.altbak, entryModule, isUnified);
     const { runtime, caps } = evaluateRuntimeGuardrails(validated, baseline, cal, opts, failures);
 
     const summaryMd = formatSummaryMarkdown({
@@ -312,6 +359,7 @@ const main = () => {
       slowestModules,
       failures,
       warnings,
+      entryModule,
     });
     if (opts.summaryFile) fs.appendFileSync(opts.summaryFile, `${summaryMd}\n`);
     if (opts.jsonOut) {

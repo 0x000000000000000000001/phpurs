@@ -185,7 +185,7 @@ Output read/write errors propagate normally and must not become cache misses.
 
 On a hit, PBO skips `onCodegenModule` but still writes `.purmeta`, accumulates the
 cached directives and derives private globals from the current decoded CoreFn.
-CoreFn loading and entrypoint/Composer finalization therefore still run. The
+CoreFn loading and entrypoint finalization therefore still run. The
 cached state does not replace PBO's current-build purmeta lifecycle.
 
 The underlying `.purmeta` files have no PBO file-protocol version, input key or
@@ -256,7 +256,7 @@ cache. It runs for fresh modules, restored modules, development entrypoints and
 the relative PHP path, output family (`modules` or `bundles`) and raw-byte SHA-256.
 An unchanged file is recorded as well, so a full-hit build has complete ownership.
 
-After entrypoints and Composer have finalized, the tracker compares the current
+After entrypoints have finalized, the tracker compares the current
 paths with the previous **version 1** manifest:
 
 - For an active family, a previously recorded path absent from the current build
@@ -290,7 +290,7 @@ current-build membership prevents reading stale `.purmeta` implementations.
 loaded and export `main`. Invalid selections fail before module emission. Without
 the flag, all current exported mains are selected. Changing that set retires old
 entrypoints in active families; selecting an explicit main also retires a tracked
-global `bundle.php`. Finalization rebuilds reachability and Composer requirements
+global `bundle.php`. Finalization rebuilds reachability
 from the current graph, including on full cache hits.
 
 ## Validation
@@ -320,7 +320,7 @@ check file sets and bytes; executable fixtures verify the changed PHP results.
 `tests/codegen/cli/output-lifecycle.mjs` covers output ownership and lifecycle cases: deleting CoreFn while retaining old generated files, switching
 between explicit and automatically discovered mains, remove a main export and
 reach an empty graph. Fresh `--no-cache` controls start with only current CoreFn
-at the same paths; file sets, PHP, Composer and ownership bytes agree, and modular
+at the same paths; file sets, PHP and ownership bytes agree, and modular
 and bundled entrypoints execute with the expected results. Further cases cover
 disabled-family preservation/resumption, custom output paths/grouped arguments,
 invalid main selection, incomplete/duplicate input, user edits, symlinks, damaged
@@ -336,6 +336,6 @@ The [lifecycle assay](../audit/2026-10-02/cache-lifecycle/report.md) extends thi
 b8x main selection and module deletion, with fresh uncached controls and a return
 to the original cached graph/options.
 
-Composer manifests are collected independently during finalization. This key
-identifies module/compiler state; it does not authorize reuse of a generated
-Composer manifest or validate installed runtime dependencies.
+Composer dependency diagnostics run independently during preparation. This key
+identifies module/compiler state; it does not cache installed Composer vendor
+state or skip runtime dependency checks.

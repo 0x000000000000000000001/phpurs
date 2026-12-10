@@ -1,4 +1,4 @@
--- | Final PHP output emission: entrypoints, bundles, runtime, Composer and
+-- | Final PHP output emission: entrypoints, bundles, runtime, and
 -- | bounded cleanup of obsolete owned files.
 module Main.Outputs (Config, finalize) where
 
@@ -18,7 +18,6 @@ import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Ref as Ref
 import Main.Selection as Selection
-import Phpurs.Build.ComposerMerge (mergeComposers)
 import Phpurs.Build.ModuleState (BuildRefs, Emission)
 import Phpurs.Build.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
 import Phpurs.Build.Profile as Profile
@@ -30,6 +29,7 @@ import PureScript.Backend.Optimizer.CoreFn (Module(..), ModuleName(..))
 type Config a =
   { profile :: Profile.Profile
   , refs :: BuildRefs
+  , cwd :: String
   , outputDir :: String
   , emission :: Emission
   , mainModule :: Maybe String
@@ -37,7 +37,6 @@ type Config a =
   , verbose :: Boolean
   , targetMainModules :: Array String
   , finalModules :: List (Module a)
-  , composerRoots :: Array String
   , cacheable :: Boolean
   }
 
@@ -64,8 +63,6 @@ finalize config = do
     Profile.measureAff config.profile "php.write" "" \_ ->
       writeOutput refs.outputs outputDir BundleOutput "bundle.php" bundleContent
 
-  Profile.measureAff config.profile "composer" "" \_ ->
-    liftEffect $ mergeComposers { outputDir, packageRoots: config.composerRoots }
   Profile.measureAff config.profile "cleanup" "" \_ ->
     liftEffect $ finalizeOutputs refs.outputs outputDir emission config.cacheable
 
@@ -82,7 +79,13 @@ emitMainTarget config arities closure finalModulesArray mainMod = do
     refs = config.refs
     outputDir = config.outputDir
     emission = config.emission
-    entryPoint = { mainModule: mainMod, autoloadPath: config.autoloadPath, arities }
+    entryPoint =
+      { mainModule: mainMod
+      , outputDir
+      , cwd: config.cwd
+      , autoloadPath: config.autoloadPath
+      , arities
+      }
     reachableSet = Selection.reachableFrom closure [ ModuleName mainMod ]
     reachableModules = Array.filter (\(Module m) -> Set.member m.name reachableSet)
       finalModulesArray

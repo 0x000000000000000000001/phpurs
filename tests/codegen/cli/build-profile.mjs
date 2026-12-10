@@ -79,6 +79,7 @@ for (const [mode, args, prints, writes] of [
     for (const phase of ['corefn.decode', 'optimize', 'translate'])
       assert.equal(phases[phase].completed, 3, phase);
     assert.equal(phases['corefn.sort'].completed, 1);
+    assert.equal(phases.composer.completed, 1);
     assert.equal(phases.print.completed, prints);
     assert.equal(phases['php.write'].completed, writes);
     assert.equal(phases.diagnostics.calls, 0);
@@ -152,7 +153,7 @@ test('build profile: load and output failures retain partial measurements and or
   assert.match(failed.stderr, /backend total: .*\(failed\)/);
   assert.equal(failed.profile.phases['php.write'].failed, 1);
   assert.equal(failed.profile.phases['php.write'].completed, 2);
-  assert.equal(failed.profile.phases.composer.calls, 0);
+  assert.equal(failed.profile.phases.cleanup.calls, 0);
 });
 
 test('build profile: pure work is delayed and measured; scopes retain exceptions and stay independent', async (t) => {

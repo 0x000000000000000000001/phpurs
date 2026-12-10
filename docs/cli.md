@@ -29,13 +29,13 @@ Creates a zero-dependency starter project (`spago.yaml`, `src/Main.purs`, `src/M
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--main <Module>` | auto-discover | Entry module name. When specified, validates that `<Module>` exports `main`, enables reachability tree-shaking, and generates `output/<Module>/main.mod.php`. When omitted, auto-discovers every loaded module exporting `main` (or keeps all loaded modules if none export `main`). |
-| `--output <dir>` | `output` | Directory for emitted PHP modules, `runtime.php`, `composer.json`, and build caches. |
+| `--output <dir>` | `output` | Directory for emitted PHP modules, `runtime.php`, and build caches. |
 | `--bundle` | off | Emit both modular PHP files and a single-file `output/<Module>/main.bundle.php`. |
 | `--bundle-only` | off | Emit only `output/<Module>/main.bundle.php` without per-module PHP files. |
 | `--dev` | off | Fast development profile: skips cross-module PBO inlining and optional PHP optimization passes while keeping TCO and separate incremental caches. Mutually exclusive with `--release`. |
 | `--release` | on (default) | Optimized release profile. Mutually exclusive with `--dev`. |
 | `--watch` | off | Foreground watch mode (zero daemon): watches `.purs`, `.php` FFI, and manifests, rebuilds incrementally on change, and exits `0` on `Ctrl+C`/`SIGTERM`. |
-| `--autoload-path <path>` | auto (`vendor/autoload.php`) | Composer `autoload.php` path required at the start of generated entrypoints. |
+| `--autoload-path <path>` | auto (`vendor/autoload.php`) | Composer `autoload.php` path required at the start of generated entrypoints. When omitted, entrypoints compute the relative path to `vendor/autoload.php` from `--output` and load it if present. When passed explicitly, startup fails immediately with an error if the file is missing. |
 | `--ffi <dir>` | none | Additional directory searched for `<Module>.php` FFI files. |
 
 ## Frontend and source discovery flags
@@ -58,8 +58,8 @@ By default, stderr shows only `[phpurs] backend total` (plus any warnings/errors
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--strict` | off | Fail compilation on compiler warnings and uncensored FFI warnings (`MissingPhpFfiModule`, `MissingPhpFfiExport`). |
-| `--censor-codes <csv>` | none | Comma-separated warning codes to silence (repeatable; merged with `package.build.censorProjectWarnings` in `spago.yaml`; supports `MissingPhpFfiModule`, `MissingPhpFfiExport`, or `all`). |
+| `--strict` | off | Fail compilation on compiler warnings and uncensored FFI/Composer warnings (`MissingPhpFfiModule`, `MissingPhpFfiExport`, `MissingComposerAutoload`, `MissingComposerPackage`, `MissingComposerDependency`). |
+| `--censor-codes <csv>` | none | Comma-separated warning codes to silence (repeatable; merged with `package.build.censorProjectWarnings` in `spago.yaml`; supports `MissingPhpFfiModule`, `MissingPhpFfiExport`, `MissingComposerAutoload`, `MissingComposerPackage`, `MissingComposerDependency`, or `all`). |
 | `--json-errors` | off | Emit compiler diagnostics in PureScript-compatible JSON format. |
 | `--rewrite-limit <int>` | `10000` | Maximum PBO optimizer rewrite iterations per top-level binding (see [Optimizer diagnostics](optimizer-diagnostics.md)). |
 | `--no-cache` | off | Disable the PHP module cache (see [Module cache](cache.md)). |

@@ -4,6 +4,7 @@
 -- | `use` aliases, parameter types, and strips `<?php` / `declare` / `namespace`.
 module Phpurs.Foreign.PhpScan
   ( tryParseIdiomaticPhp
+  , extractExternalNamespaces
   , module PublicDecls
   , module PublicTokens
   ) where
@@ -20,6 +21,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.Foreign.PhpScanDecls (Extracted, ParsedPhpFfi, extractDecls)
 import Phpurs.Foreign.PhpScanDecls (ParsedPhpFfi, PhpConstDecl, PhpFuncDecl) as PublicDecls
+import Phpurs.Foreign.PhpScanNamespaces (extractExternalNamespacesFromTokens)
 import Phpurs.Foreign.PhpScanTokens
   ( Span
   , Tok
@@ -200,6 +202,12 @@ skipHeredoc src len i =
       in
         if trimmed == label || trimmed == label <> ";" then lineEnd
         else findClosing label lineEnd
+
+-- | Extract unguarded external PHP namespaces (`Vendor\Pkg\Symbol`) from PHP
+-- | FFI source using the same lexical scanner as idiomatic FFI parsing.
+extractExternalNamespaces :: String -> Array String
+extractExternalNamespaces src =
+  extractExternalNamespacesFromTokens (rawSlice src) (tokenize src)
 
 -- | Single-pass idiomatic detection and parsing: returns `Just` when the PHP
 -- | FFI file uses idiomatic top-level `function`/`const` declarations without

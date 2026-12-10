@@ -334,6 +334,8 @@ if (!\function_exists('phpurs_aff')) {
       };
       if (\class_exists(\Revolt\EventLoop::class)) {
         \Revolt\EventLoop::queue($run);
+      } elseif (\class_exists(\PhpursEventLoop::class, false)) {
+        \PhpursEventLoop::queue($run);
       } else {
         $run();
       }
@@ -430,6 +432,8 @@ if (!\function_exists('phpurs_spawn')) {
   function phpurs_spawn(callable $fn): void {
     if (\class_exists(\Revolt\EventLoop::class)) {
       \Revolt\EventLoop::queue(static function () use ($fn): void { $fn(); });
+    } elseif (\class_exists(\PhpursEventLoop::class, false)) {
+      \PhpursEventLoop::queue(static function () use ($fn): void { $fn(); });
     } else {
       $fn();
     }

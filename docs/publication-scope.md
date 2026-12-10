@@ -57,7 +57,7 @@ The following surfaces are stable across `1.x` releases:
 - **Generated PHP entrypoints:**
   - Modular entrypoint: `output/<Main>/main.mod.php`
   - Single-file bundle (`--bundle` / `--bundle-only`): `output/<Main>/main.bundle.php`
-  - Merged Composer package manifest: `output/composer.json` (`phpurs/lib-deps`)
+  - Automatic relative `vendor/autoload.php` resolution (and strict fail-fast `--autoload-path` override)
 - **Idiomatic PHP 8 FFI contract:** ordinary PHP 8 functions/constants beside
   `.purs` modules (`declare(strict_types=1);`, `namespace`, `use`,
   `#[\PhpursExport('...')]`), automatic pure/lazy `Effect`/`EffectFnAff`
@@ -104,7 +104,7 @@ Runtime and optional toolchain reference:
 | Tool | Required to use standalone `phpurs`? | Supported reference | Notes |
 | --- | --- | --- | --- |
 | PHP | **Yes** | `8.4+`, `8.5+` (64-bit) | Executes generated PHP; Zend OPcache JIT recommended for production |
-| Composer | Only for external PHP packages | `2.x` | Required when using Amp/Revolt or third-party Composer dependencies |
+| Composer | Only for external PHP SDKs | `2.x` | Optional; pure PureScript projects (including `Aff` and `UUID`) need zero Composer |
 | Spago | Only for registry dependencies | `1.x` | `spago fetch` populates `.spago/` and `spago.lock` |
 | Node.js | **No** (optional JS host only) | `20+` / `22+` | Needed only for `npm install phpurs` or developing `phpurs` itself |
 | `purs` | **No** | - | Embedded `mu` compiles `.purs` directly; upstream `purs` is only for IDE/LSP |

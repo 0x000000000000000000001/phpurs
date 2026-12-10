@@ -46,7 +46,7 @@ No AST, source text or compiler state is kept in the profile.
 | `php.mkdir` | The existing per-module output-directory creation attempt. |
 | `php.write` | UTF-8 encoding, comparison with existing PHP, conditional write, and output-ownership registration. A call does **not** imply a physical write. |
 | `cache.store` | Calling the module-state storage hook, including serialization and atomic publication when enabled. |
-| `composer` | Reading package manifests, merging requirements and writing generated `composer.json`; this is not a Composer install/update process. |
+| `composer` | Checking root/package `composer.json` manifests, `vendor/composer/installed.json`, and `.php` FFI namespace references for missing Composer dependencies. |
 | `cleanup` | Final output-ownership reconciliation, obsolete-file checks/removal and manifest publication. |
 | `diagnostics` | Optional per-module AST counting and progress logging under `--verbose`. |
 

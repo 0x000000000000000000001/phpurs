@@ -6,7 +6,7 @@ Compile and run PureScript on **PHP 8.4+** with zero Node.js and zero `purs`.
 
 - **PHP 8.4+** (`php -v`; PHP 8.5 with Zend OPcache JIT gives the best runtime throughput)
 - **Spago** (optional, requires Node.js; only needed in Step 3 when fetching external PureScript registry packages into `.spago/`. Zero Node.js and zero Spago are required for `phpurs` itself or `phpurs init`)
-- **Composer** (optional, only needed when using external PHP libraries or `Aff` with Revolt/Amp)
+- **Composer** (optional, only needed when using external PHP SDKs such as Amp v3, `thesis/amqp`, or `aws/aws-sdk-php`; pure PureScript projects including `Aff` and `UUID` need zero Composer)
 
 ## 1. Install `phpurs`
 
@@ -82,32 +82,23 @@ phpurs --main Main && php output/Main/main.mod.php
 
 See [PHP libraries guide](libraries.md) for the full port layout and [Migration guide](migration.md) when porting an existing JavaScript PureScript project.
 
-## 4. Wire Composer packages and `Aff` (Revolt Fibers)
+## 4. Use Composer packages and `Aff` (PHP Fibers / Revolt)
 
-When your project or `phpurs-*` libraries declare Composer packages (for example `revolt/event-loop`, `amphp/postgres`, `amphp/http-client`, `thesis/amqp`), `phpurs` merges every discovered `composer.json` into `output/composer.json` (`phpurs/lib-deps`).
+Pure PureScript projects (including `Effect.Aff` and `Data.UUID`) require **zero Composer**: `phpurs-aff` includes a built-in pure-PHP Fiber micro-scheduler (`\PhpursEventLoop`) that generated entrypoints drain automatically after `main()` returns.
 
-Reference `output` as a Composer path repository in your root `composer.json`:
-
-```json
-{
-  "require": {
-    "phpurs/lib-deps": "@dev"
-  },
-  "repositories": [
-    { "type": "path", "url": "output" }
-  ]
-}
-```
-
-Then install Composer dependencies and wire the autoloader:
+When your application calls external PHP SDKs (for example `amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`, or `aws/aws-sdk-php`), install them directly in a standard root `composer.json`:
 
 ```bash
-phpurs --main Main --autoload-path vendor/autoload.php
-composer install
+composer require amphp/http-client
+phpurs --main Main
 php output/Main/main.mod.php
 ```
 
-Generated entrypoints automatically require `vendor/autoload.php` and call `\Revolt\EventLoop::run()` after `main()` returns so asynchronous `Aff` fibers complete cleanly.
+No `output/composer.json` or path repository is needed:
+
+- Generated entrypoints automatically resolve the relative path to `vendor/autoload.php` from your `--output` directory when present (pass `--autoload-path <path>` to point to a custom autoloader and fail fast if it is missing).
+- Whenever `revolt/event-loop` is loaded through Composer (for instance via any Amp v3 package), `phpurs-aff` automatically delegates to `\Revolt\EventLoop` so `Aff` and Amp v3 share one event loop.
+- `phpurs` checks your `composer.json`, `vendor/composer/installed.json`, and `.php` FFI namespace references at compile time and reports actionable warnings if `composer install` or a required package is missing.
 
 ## Next steps
 

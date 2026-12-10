@@ -142,9 +142,17 @@ test('cache keys: toolchain, host, initial directives and every effective option
   );
   // Nothing and an explicit default render different autoloader fallback code.
   assert.notEqual(
-    printBundleEntryPoint({ mainModule: 'App.Main', autoloadPath: Nothing.value, arities: empty }),
     printBundleEntryPoint({
       mainModule: 'App.Main',
+      outputDir: 'output',
+      cwd: '',
+      autoloadPath: Nothing.value,
+      arities: empty,
+    }),
+    printBundleEntryPoint({
+      mainModule: 'App.Main',
+      outputDir: 'output',
+      cwd: '',
       autoloadPath: new Just('vendor/autoload.php'),
       arities: empty,
     }),

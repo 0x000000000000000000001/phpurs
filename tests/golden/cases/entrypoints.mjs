@@ -11,6 +11,8 @@ export const name = 'entrypoints';
 
 const options = {
   mainModule: 'Demo',
+  outputDir: 'output',
+  cwd: '',
   autoloadPath: Nothing.value,
   arities: empty,
 };

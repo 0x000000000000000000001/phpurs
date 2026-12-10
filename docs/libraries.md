@@ -26,11 +26,13 @@ runners currently use `spago build --pure` with the TAST-capable `purs` fork on
 separate host compiler. See the
 [compiler development guide](development.md).
 
-Install the Composer dependencies declared by each package before its tests.
-For example, Aff and the socket libraries need Revolt. PHP extensions are also
-part of the runtime requirements: string libraries use `mbstring`, and BigInt
-uses `gmp`. Package READMEs describe implementation-specific capabilities and
-limits, especially the Node API ports.
+Core `phpurs-*` libraries (including `phpurs-aff` and `phpurs-uuid`) require no
+Composer dependencies. `phpurs-aff` uses its built-in pure-PHP Fiber scheduler
+by default and delegates to `\Revolt\EventLoop` automatically when Revolt is
+loaded via Composer (for example when testing Amp/Revolt integration). PHP
+extensions are still part of the runtime requirements: string libraries use
+`mbstring`, and BigInt uses `gmp`. Package READMEs describe
+implementation-specific capabilities and limits, especially the Node API ports.
 
 ## Running tests
 

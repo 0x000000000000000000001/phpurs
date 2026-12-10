@@ -20,7 +20,7 @@
 
 `phpurs` is an **autonomous native binary** embedding the [mu](https://github.com/0x000000000000000000001/mu) micro-compiler,
 [`purescript-backend-optimizer`](https://github.com/aristanetworks/purescript-backend-optimizer), and typed PHP 8 codegen.
-It emits clean **PHP 8.4+** modules (or a single self-contained bundle), merges Composer dependencies automatically, and runs `Aff` on native PHP Fibers with Revolt/Amp.
+It emits clean **PHP 8.4+** modules (or a single self-contained bundle), works with zero Composer for pure PureScript apps (including `Aff` and `UUID`), and integrates directly with Composer SDKs and Amp v3 / Revolt Fibers.
 Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
 ## Try it and delete it (no global install)
@@ -92,7 +92,7 @@ npm install --save-dev --save-exact --ignore-scripts phpurs@1.1.1
 # Nix flake (see docs/nix.md)
 nix run github:0x000000000000000000001/phpurs/v1.1.1 -- --version
 
-# Wire Composer autoloader into generated entrypoints
+# Optional: override the auto-detected vendor/autoload.php path
 phpurs --main Main --autoload-path vendor/autoload.php
 
 # Source checkout
@@ -102,7 +102,7 @@ git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && 
 - **Manual binary:** download `phpurs-1.1.1-<target>` and its `-SHA256SUMS` from [release `v1.1.1`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v1.1.1) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
 <!-- phpurs:install:end -->
 
-- **Composer dependencies:** `phpurs` merges discovered library requirements into `output/composer.json` (`phpurs/lib-deps`); reference `output` as a Composer path repository and pass `--autoload-path vendor/autoload.php`.
+- **Composer dependencies:** pure PureScript apps (including `Aff` and `UUID`) require zero Composer. When using PHP SDKs, manage them in a single standard root `composer.json` (`composer require ...`); generated entrypoints automatically require `vendor/autoload.php` when present, and compile-time/runtime diagnostics flag missing packages.
 - **Adding PureScript libraries (`prelude`, `effect`, `console`, …):** see the [Quickstart](docs/quickstart.md).
 - **Nix guide:** see [docs/nix.md](docs/nix.md) for development shells and `nix build`.
 
@@ -165,8 +165,8 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 PHP powers a huge share of web backends and existing production infrastructure, and teams running on PHP shouldn't have to give up PureScript's type system or pay a runtime penalty. `phpurs` brings PureScript to fast, readable PHP 8.4+ without giving up iteration speed:
 
 - **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`) and `1.48×` faster than hand-written imperative PHP across all 146 benchmarks.
-- **Native PHP Fibers behind `Aff`**: `Effect.Aff` runs cooperatively on `Revolt\EventLoop` and integrates directly with Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`).
-- **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and automatic Composer dependency merging.
+- **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber micro-scheduler (zero Composer required) and automatically delegates to `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
+- **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and zero-ceremony Composer integration.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
 - **Production-ready (`v1.1.1`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).

@@ -25,6 +25,7 @@ import Node.Encoding (Encoding(..))
 import Node.Process as Process
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes, fingerprintString)
+import Phpurs.Build.ComposerDiagnostics (checkComposerDiagnostics)
 import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures, readProjectCensorCodes)
 import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs, captureForeign)
 import Phpurs.Build.ModuleCache (CacheHooks, nativeCacheSupported)
@@ -57,6 +58,7 @@ type Config =
 
 type Prepared =
   { refs :: BuildRefs
+  , cwd :: String
   , directives :: InlineDirectiveMap
   , packagePaths :: PackagePaths
   , foreignSources :: Map ModuleName String
@@ -77,9 +79,8 @@ prepare :: Config -> Aff Prepared
 prepare config = do
   refs <- liftEffect newBuildRefs
 
-  -- Composer precedence follows module-name order, not dependency order.
-  -- Package roots describe the loaded workspace, not the optimized subset:
-  -- narrowing them would invalidate an existing reviewed Composer lock.
+  -- Package roots describe the loaded workspace, not just the optimized subset,
+  -- so Composer dependency diagnostics see every package manifest in the build.
   let
     modulePaths = map (\(Module m) -> m.path) $ Array.sortWith (\(Module m) -> m.name)
       config.allModules
@@ -99,7 +100,16 @@ prepare config = do
     contracts = deriveForeignContracts (config.loaded.cacheable && not config.devMode)
       captureEntries
     inputs = buildCacheInputs config.loaded captureEntries
-  ffiWarnings <- liftEffect $ checkForeignCaptures captureEntries
+  ffiCaptureWarnings <- liftEffect $ checkForeignCaptures captureEntries
+  composerWarnings <- liftEffect $ Profile.measureEffect config.profile "composer" "" $
+    checkComposerDiagnostics
+      { cwd
+      , autoloadPath: config.args.mbAutoloadPath
+      , packageRoots: packagePaths.composerRoots
+      , allModules: config.allModules
+      , captures: captureEntries
+      }
+  let ffiWarnings = ffiCaptureWarnings <> composerWarnings
   spagoCensorCodes <-
     if Array.null ffiWarnings then pure []
     else liftEffect $ readProjectCensorCodes cwd
@@ -107,6 +117,7 @@ prepare config = do
     prepareCacheSession config cwd packagePaths directives contracts inputs
   pure
     { refs
+    , cwd
     , directives
     , packagePaths
     , foreignSources

@@ -52,7 +52,7 @@ function matchesFreshUncached(root, args, mains = { Main: '43\n' }, directory = 
   }
 }
 
-test('CLI lifecycle: deleting only CoreFn removes owned PHP on a full hit and refreshes Composer', (t) => {
+test('CLI lifecycle: deleting only CoreFn removes owned PHP on a full hit without generating composer.json', (t) => {
   const root = fixture(t);
   build(root);
   const original = output(root);
@@ -60,11 +60,10 @@ test('CLI lifecycle: deleting only CoreFn removes owned PHP on a full hit and re
   retired.foreignAnnotations.main = { type: 4 };
   retired.modulePath = 'packages/retired/src/Retired.purs';
   write(root, 'src/Retired.php', '<?php\n$exports["main"] = function() { echo "retired\\n"; };\n');
-  write(root, 'packages/retired/composer.json', '{"require":{"fixture/retired":"^1"}}');
   write(root, 'output/Retired/corefn.json', JSON.stringify(retired));
   assert.deepEqual(build(root).counts, [0, 4, 4]);
   assert.ok(fs.existsSync(path.join(root, 'output/Retired/index.php')));
-  assert.equal(JSON.parse(output(root)['composer.json']).require['fixture/retired'], '^1');
+  assert.equal(output(root)['composer.json'], undefined);
   const cacheFiles = entries(root).map((entry) => entry.file);
   fs.unlinkSync(path.join(root, 'output/Retired/corefn.json'));
   const removed = build(root);
@@ -88,11 +87,7 @@ test('CLI lifecycle: deleting only CoreFn removes owned PHP on a full hit and re
   execute(root);
   for (const name of names) fs.unlinkSync(path.join(root, `output/${name}/corefn.json`));
   assert.deepEqual(build(root).counts, [0, 0, 0]);
-  assert.deepEqual(Object.keys(output(root)), [
-    '.phpurs-outputs.json',
-    'bundle.php',
-    'composer.json',
-  ]);
+  assert.deepEqual(Object.keys(output(root)), ['.phpurs-outputs.json', 'bundle.php']);
   matchesFreshUncached(root, ['--bundle'], {});
 });
 

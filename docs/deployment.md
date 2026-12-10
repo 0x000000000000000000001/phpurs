@@ -14,8 +14,9 @@ This is the primary model for `Effect.Aff` applications (`amphp/http-server`,
   `main.bundle.php`), compiles hot paths with Zend OPcache JIT, and serves
   concurrent requests/messages cooperatively on `Revolt\EventLoop`.
 - Generated entrypoints (`main.mod.php` / `main.bundle.php`) automatically
-  require `vendor/autoload.php` and call `\Revolt\EventLoop::run()` after
-  `main()` returns.
+  require `vendor/autoload.php` when present and drain `\Revolt\EventLoop::run()`
+  (or the built-in `\PhpursEventLoop::run()` fallback when Revolt is not loaded)
+  after `main()` returns.
 - Never call blocking C extensions (such as synchronous cURL or blocking
   sockets) inside `EffectFnAff` callbacks; use Amp v3 / Revolt-native libraries
   and accept an optional leading `Amp\Cancellation $cancel` parameter so `Aff`
@@ -71,7 +72,7 @@ invoking a per-request handler callback:
 | Modular (default) | `phpurs --main Main` | PHP-FPM, FrankenPHP, large apps (> 500 modules) with OPcache |
 | Single-file bundle | `phpurs --main Main --bundle-only` | CLI tools, cron jobs, portable single-artifact deploys |
 
-When deploying with Composer packages (`phpurs/lib-deps`), commit your root
-`composer.json` and `composer.lock`, run `phpurs --main Main --autoload-path vendor/autoload.php`
-before `composer install --no-dev --optimize-autoloader`, and ship `output/`
-alongside `vendor/`.
+When deploying with Composer packages, commit your root `composer.json` and
+`composer.lock`, run `composer install --no-dev --optimize-autoloader` and
+`phpurs --main Main`, and ship `output/` alongside `vendor/` (pass
+`--autoload-path <path>` only if your autoloader is not at `vendor/autoload.php`).

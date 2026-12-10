@@ -169,6 +169,7 @@ reportAndEmit profile options detailed targetMainModules finalModules loaded pre
     Outputs.finalize
       { profile
       , refs: prepared.refs
+      , cwd: prepared.cwd
       , outputDir: options.outputDir
       , emission: options.emission
       , mainModule: options.args.mbMainModule
@@ -176,7 +177,6 @@ reportAndEmit profile options detailed targetMainModules finalModules loaded pre
       , verbose: options.verbose
       , targetMainModules
       , finalModules
-      , composerRoots: prepared.packagePaths.composerRoots
       , cacheable: loaded.cacheable
       }
   when (not options.quiet) $ liftEffect prepared.cache.report

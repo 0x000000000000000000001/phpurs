@@ -41,7 +41,7 @@ Phpurs.PhpPass.*     (16-stage PHP AST pipeline via PhpPass.Pipeline; skipped in
 Phpurs.Printer.*     (PHP declarations, exact bodies, currying, file assembly, shared runtime)
         │
         ▼
-Phpurs.Build.*       (conditional writes, module cache, output manifest, Composer)
+Phpurs.Build.*       (conditional writes, module cache, output manifest, diagnostics)
 ```
 
 ## Domain layers
@@ -62,7 +62,7 @@ by `npm run check:conventions`:
 | **Code Generation** | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | Pass orchestration (`CodeGen`, `Pipeline`), binding/TCO analysis (`Bindings`, `Tco`, `TcoHelpers`, `Effects`), expression lowering (`Expr.*`), direct intrinsics (`Intrinsics.*`), and loop lowering (`Loops.*`, `ScalarRecord`). |
 | **PHP AST Passes** | `Phpurs.PhpPass.*` | Ordered 16-stage PHP AST pipeline (`Pipeline`) and 16 passes (`CompactLoops`, `TailInline`, `NullableConstructors`, `CopyCleanup`, `ArrayRefs`, `StArrayHoist`, `EffectDirect`, `TcoRecordOpt`, `HoistCafs`, `StringCursor`, `OrdSpec`, `ReturnUnbox`, `BranchClean`, `RegexCursor`, `PropPromote`, `ScalarInduction`). |
 | **Printer & Runtime** | `Phpurs.Printer`, `Phpurs.Printer.*` | Call resolution (`Call`), declarations (`Decl`, `DeclExact`), currying (`Curry`, `Partial`), non-callable proofs (`NonCallable`), file assembly (`File`), entrypoints (`EntryPoint`), and shared global runtime (`Runtime`, `RuntimeBoundary`, `RuntimeFfi`). |
-| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed module cache (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`), input capture, FFI diagnostics (`FfiDiagnostics`), conditional emission (`FileEmission`), output ownership manifest, Composer merge, profiling (`Profile`, `PurmetaProfile`, `PurmetaBudget`, `RewriteLimit`), parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
+| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed module cache (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`), input capture, FFI and Composer diagnostics (`FfiDiagnostics`, `ComposerDiagnostics`), conditional emission (`FileEmission`), output ownership manifest, profiling (`Profile`, `PurmetaProfile`, `PurmetaBudget`, `RewriteLimit`), parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
 
 ## Orchestration and parallel execution
 
@@ -70,11 +70,12 @@ by `npm run check:conventions`:
   `Main.Init` scaffolds zero-dependency starter projects (`phpurs init`);
   `Main.Options` parses flags and budgets; `Main.Inputs` selects `mu` or existing
   TAST files; `Main.Selection` computes the reachable import closure from target
-  mains; `Main.Outputs` writes entrypoints, bundles, runtime, Composer, and
+  mains; `Main.Outputs` writes entrypoints, bundles, runtime, and
   reconciles the ownership manifest; `Main.Watch` implements foreground `--watch`
   rebuilds.
 - `Main.Prepare` resolves package and FFI roots once, captures FFI bytes, checks
-  FFI diagnostics (`Phpurs.Build.FfiDiagnostics`, honoring `spago.yaml`
+  FFI and Composer diagnostics (`Phpurs.Build.FfiDiagnostics`,
+  `Phpurs.Build.ComposerDiagnostics`, honoring `spago.yaml`
   `censorProjectWarnings`), derives callback and traversal evidence, and plans
   the module cache session.
 - `Main.Generate` connects PBO's module builder to cache restoration, translation,
@@ -121,8 +122,7 @@ for host selection and frontend rules.
   `Phpurs.Build.ModuleCache` entries (and the in-RAM `--watch` cache).
 - `Phpurs.Build.OutputManifest` tracks owned PHP files via byte-exact conditional
   writes (`Phpurs.Build.FileEmission`), preserves user edits, and removes obsolete
-  files in active output families after `Main.Outputs` writes entrypoints and merges
-  `composer.json`.
+  files in active output families after `Main.Outputs` writes entrypoints.
 
 ### Entrypoint modes
 

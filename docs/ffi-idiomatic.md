@@ -99,7 +99,7 @@ Notice what disappeared compared to a legacy `$exports[...]` fragment:
 For `EffectFnAff` imports:
 
 1. Construction does not run the PHP function; every `fromEffectFnAff` execution starts fresh work.
-2. Execution is queued on `\Revolt\EventLoop::queue` (falling back to synchronous execution if Revolt is not loaded). Any Amp v3 or Revolt suspending call works transparently inside the function.
+2. Execution is queued on `\Revolt\EventLoop::queue` when Revolt is loaded, otherwise on `phpurs-aff`'s built-in `\PhpursEventLoop::queue` Fiber scheduler (falling back to synchronous execution only when neither event loop is loaded). Any Amp v3 or Revolt suspending call works transparently inside the function.
 3. Uncaught `\Throwable` exceptions reject the `Aff` fiber; returned values resolve it after applying record/value conversion.
 4. **One winner:** once the operation resolves, rejects, or is cancelled by `Aff`, subsequent outcomes are ignored.
 5. **Cancellation injection:** if the PHP function's first parameter is typehinted as `Amp\Cancellation` (including via a `use Amp\Cancellation;` alias) or `\PhpursCancelToken`, `phpurs` injects it automatically without counting it as a PureScript argument (and passes static cancellation metadata to `\phpurs_aff`, avoiding reflection overhead at runtime):

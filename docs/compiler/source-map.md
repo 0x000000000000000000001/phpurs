@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (278 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (279 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -10,7 +10,7 @@ Generated from module headers by `npm run docs:source-map` (278 modules across 1
 | [Core Leaf Modules](#core-leaf-modules) | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | 3 | Shared numeric safety valves, SHA-256 content fingerprints, and canonical PHP runtime helper identifiers available to every layer. |
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 6 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 11 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
-| [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 11 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
+| [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 12 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 60 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 65 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 69 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
@@ -29,7 +29,7 @@ CLI entry points, option parsing, workspace preparation, build orchestration, wa
 | [`Main.Init`](../../src/Main/Init.purs) | Scaffold a zero-dependency PureScript + idiomatic PHP 8 starter project. |
 | [`Main.Inputs`](../../src/Main/Inputs.purs) | Select the typed frontend and retain input fingerprints and lazy materialization hooks for the PHP cache. |
 | [`Main.Options`](../../src/Main/Options.purs) | Parsed build options shared by the Main orchestration. |
-| [`Main.Outputs`](../../src/Main/Outputs.purs) | Final PHP output emission: entrypoints, bundles, runtime, Composer and bounded cleanup of obsolete owned files. |
+| [`Main.Outputs`](../../src/Main/Outputs.purs) | Final PHP output emission: entrypoints, bundles, runtime, and bounded cleanup of obsolete owned files. |
 | [`Main.Prepare`](../../src/Main/Prepare.purs) | Capture FFI inputs, resolve package roots, build callback evidence and prepare the persistent cache for one build. |
 | [`Main.Selection`](../../src/Main/Selection.purs) | Pure main selection and CoreFn import-closure helpers. |
 | [`Main.Watch`](../../src/Main/Watch.purs) | Explicit foreground `--watch` mode (zero background daemon). |
@@ -89,6 +89,7 @@ Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and review
 | [`Phpurs.Foreign.NativeCallbacks`](../../src/Phpurs/Foreign/NativeCallbacks.purs) | Evidence about native callback wrappers, separate from flattened type arity. |
 | [`Phpurs.Foreign.PhpScan`](../../src/Phpurs/Foreign/PhpScan.purs) | Lightweight pure-PureScript scanner for PHP FFI source files. |
 | [`Phpurs.Foreign.PhpScanDecls`](../../src/Phpurs/Foreign/PhpScanDecls.purs) | Extract top-level PHP `function` and `const` declarations, attributes, and stripped spans from a tokenized PHP FFI source stream. |
+| [`Phpurs.Foreign.PhpScanNamespaces`](../../src/Phpurs/Foreign/PhpScanNamespaces.purs) | Extract unguarded external PHP namespaces referenced by an FFI file. |
 | [`Phpurs.Foreign.PhpScanTokens`](../../src/Phpurs/Foreign/PhpScanTokens.purs) | Pure PHP token types, token-stream navigation, and `use`-alias resolution. |
 | [`Phpurs.Foreign.Traversals`](../../src/Phpurs/Foreign/Traversals.purs) | Exact contracts for the PHP traversal bodies consumed by `ArrayCallbacks`. |
 | [`Phpurs.Foreign.Wrapper`](../../src/Phpurs/Foreign/Wrapper.purs) | Shared PHP wrapper scaffolding (zero-arg getters, exact helpers, under-application fallback, and over-application tails) for foreign exports. |
@@ -346,7 +347,7 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | [`Phpurs.Build.CacheWire.Primitives`](../../src/Phpurs/Build/CacheWire/Primitives.purs) | Primitive binary wire combinators shared across native cache serializers. |
 | [`Phpurs.Build.CacheWire.Syntax`](../../src/Phpurs/Build/CacheWire/Syntax.purs) | Binary wire codec for `NeutralExpr` trees used by the native module cache. |
 | [`Phpurs.Build.CacheWire.SyntaxOps`](../../src/Phpurs/Build/CacheWire/SyntaxOps.purs) | Binary wire codecs for PBO accessors, primitive operators, literals, effects, and binders. |
-| [`Phpurs.Build.ComposerMerge`](../../src/Phpurs/Build/ComposerMerge.purs) | Collect Composer requirements from resolved, ordered package roots. |
+| [`Phpurs.Build.ComposerDiagnostics`](../../src/Phpurs/Build/ComposerDiagnostics.purs) | Compile-time Composer diagnostics: missing vendor/autoload.php, missing third-party package requirements, and unguarded external PHP namespaces in FFI files not covered by `vendor/composer/installed.json`. |
 | [`Phpurs.Build.FfiDiagnostics`](../../src/Phpurs/Build/FfiDiagnostics.purs) | Compile-time diagnostics for missing PHP FFI files and idiomatic exports. |
 | [`Phpurs.Build.FileEmission`](../../src/Phpurs/Build/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
 | [`Phpurs.Build.Inputs`](../../src/Phpurs/Build/Inputs.purs) | Capture each input once: the key and decoder/codegen consume the same bytes. |

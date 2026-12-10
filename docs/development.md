@@ -47,7 +47,7 @@ src/
     CodeGen/                   # Pipeline, Bindings, Declarations, Expr, Intrinsics, Loops, Tco, TcoHelpers, Types
     PhpPass/                   # Pipeline (16 stages) + 16 PHP AST optimization passes
     Printer/                   # Call, Context, Curry, Decl, DeclExact, EntryPoint, Expr, File, Names, NonCallable, Partial, Runtime*
-    Build/                     # Cache, CacheKey, ComposerMerge, FfiDiagnostics, FileEmission, Inputs, Metrics, ModuleCache, ModuleState, OutputManifest, PackagePaths, Parallel, Profile, Purmeta*, RewriteLimit, Watch
+    Build/                     # Cache, CacheKey, ComposerDiagnostics, FfiDiagnostics, FileEmission, Inputs, Metrics, ModuleCache, ModuleState, OutputManifest, PackagePaths, Parallel, Profile, Purmeta*, RewriteLimit, Watch
 tools/
   build/                       # bundle.mjs, build-native.sh, fetch-native-deps.mjs, clean.mjs
   check/                       # check-conventions, check-docs, check-shell, check-toolchain, check-output-identity, check-commit-msg

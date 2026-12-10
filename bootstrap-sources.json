@@ -30,7 +30,7 @@
   "libraries": {
     "aff": {
       "url": "https://github.com/0x000000000000000000001/phpurs-aff.git",
-      "rev": "afe93fc30a39d369f6c95c951e1cf37d53dd3153"
+      "rev": "b074dbf50ca0cff0d5fb637bcca2d965b737f3d9"
     },
     "argonaut-core": {
       "url": "https://github.com/0x000000000000000000001/phpurs-argonaut-core.git",

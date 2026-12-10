@@ -63,9 +63,10 @@ whole-module TAST and PHP AST optimization passes for fast iteration.
    exists).
 3. **Preparation (`Main.Prepare`)**: discover package/FFI roots once
    (`Phpurs.Build.PackagePaths`), read and hash FFI files for modules with
-   foreign declarations, check missing FFI files/exports and `spago.yaml`
-   `censorProjectWarnings` (`Phpurs.Build.FfiDiagnostics`), derive SHA-256
-   callback and traversal contracts (`Phpurs.Foreign.NativeCallbacks`,
+   foreign declarations, check missing FFI files/exports, Composer manifests,
+   FFI PHP namespaces, and `spago.yaml` `censorProjectWarnings`
+   (`Phpurs.Build.FfiDiagnostics`, `Phpurs.Build.ComposerDiagnostics`), derive
+   SHA-256 callback and traversal contracts (`Phpurs.Foreign.NativeCallbacks`,
    `Phpurs.Foreign.Traversals`), and build the content-addressed cache plan
    (`Phpurs.Build.Cache`).
 4. **Optimization, translation, and printing (`Main.Generate`, `Phpurs.CodeGen`,
@@ -79,9 +80,9 @@ whole-module TAST and PHP AST optimization passes for fast iteration.
      module translation, and PHP printing run in parallel worker pools; canonical
      arity merging and bundle concatenation remain deterministic in topological
      module order.
-5. **Finalization (`Main.Outputs`, `Phpurs.Build.OutputManifest`,
-   `Phpurs.Build.ComposerMerge`)**: write entrypoints, shared `runtime.php`,
-   optional bundles, merged `composer.json`, and retire obsolete owned PHP files.
+5. **Finalization (`Main.Outputs`, `Phpurs.Build.OutputManifest`)**: write
+   entrypoints, shared `runtime.php`, optional bundles, and retire obsolete
+   owned PHP files.
 
 ## Exact pass order
 

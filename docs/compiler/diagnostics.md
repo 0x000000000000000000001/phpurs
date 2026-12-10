@@ -53,11 +53,16 @@ to the build's working directory and `--ffi` option:
   `src/Foo/Bar.php`, `src/Foo.Bar.php`, and `Foo.Bar.php`. Candidate paths are
   lexically normalized and deduplicated; no recursive directory scan occurs.
   Modules with no foreign declarations skip FFI file probes altogether.
-- **`Phpurs.Build.ComposerMerge.mergeComposers`** receives `composerRoots` (Spago
-  and FFI roots plus roots inferred from all loaded module paths sorted by module
-  name, so a workspace's `composer.json` stays complete even when only a subset
-  of modules is selected). Later manifests overwrite earlier entries in `require`
-  and `require-dev`.
+- **`Phpurs.Build.ComposerDiagnostics.checkComposerDiagnostics`** receives
+  `composerRoots` (Spago and FFI roots plus roots inferred from all loaded
+  module paths), the project root `composer.json`, `vendor/composer/installed.json`,
+  and captured `.php` FFI sources (scanned via
+  `Phpurs.Foreign.PhpScanNamespaces.extractExternalNamespacesFromTokens`). It is
+  strictly read-only (never generates `output/composer.json`) and emits
+  compile-time warnings (`MissingComposerAutoload`, `MissingComposerPackage`,
+  `MissingComposerDependency`) that respect `--strict`, `--censor-codes`, and
+  `spago.yaml` `censorProjectWarnings`. See
+  [`composer-dx.mjs`](../../tests/codegen/cli/composer-dx.mjs).
 
 ## Output emission and ownership manifest
 
@@ -79,7 +84,7 @@ parallel Go path) backed by `Phpurs.Build.FileEmission.writeTextFileIfChanged`:
 - Generated text is UTF-8 encoded and compared byte-for-byte with any existing
   file. Equal bytes preserve the file and its mtime; only `ENOENT` counts as a
   missing file, and all other read/write errors propagate.
-- After entrypoints and Composer finish, `OutputManifest.finalizeOutputs`
+- After entrypoints finish, `OutputManifest.finalizeOutputs`
   reconciles recorded paths against `<outputDir>/.phpurs-outputs.json`. In active
   families, obsolete files are deleted only when their current SHA-256 still
   matches the manifest; user-modified files, untracked files, symlinks, and

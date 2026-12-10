@@ -13,7 +13,7 @@ for modular or single-file bundle output.
 | `Phpurs.Printer.Curry` | Curried PHP closures (`genCurryWith`), small binary closure specialization, and return convergence (`printCurryStatements`). |
 | `Phpurs.Printer.Decl` | Render top-level PHP declarations (`PhpNativeFunction`, `PhpUncurriedFunction`, `PhpPrivateFunction`, `PhpCompactLoop`, `PhpGlobalAssign`) and `stripObjectOnlyByRef`. |
 | `Phpurs.Printer.DeclExact` | Exact-arity body discovery (`exactBodies`), `__phpurs_exact` function emission (`genExactFunction`), and fast currying wrappers (`genExactWrapper`). |
-| `Phpurs.Printer.EntryPoint` | Modular (`printModularEntryPoint`) and bundle (`printBundleEntryPoint`) startup scripts (Composer autoload, exception handler, `main`, Revolt event loop). |
+| `Phpurs.Printer.EntryPoint` | Modular (`printModularEntryPoint`) and bundle (`printBundleEntryPoint`) startup scripts (relative Composer autoload, exception handler with Composer hints, `main`, Revolt / `\PhpursEventLoop` fallback drain). |
 | `Phpurs.Printer.Expr` | Expression and statement rendering, native call selection, and `genNativeCurry` / `genCurry` entry points. |
 | `Phpurs.Printer.File` | Assemble complete PHP module files: namespace envelope, imports, selective runtime require, FFI preamble/body splitting, data classes, and rendered declarations. |
 | `Phpurs.Printer.Names` | Qualified global identifiers, native PHP function names, and demand-checked foreign reads (`printGlobal`). |

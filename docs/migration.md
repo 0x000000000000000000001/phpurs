@@ -40,15 +40,17 @@ Place `<Module>.php` right beside `<Module>.purs` and `<Module>.js`. Both target
 
 Use the same `foreign import` signatures on both targets. For async operations, `Effect.Aff.Compat.EffectFnAff` maps to JavaScript callbacks on JS and to native Revolt Fibers (`\phpurs_aff`) on PHP (see [Writing Idiomatic PHP FFI](ffi-idiomatic.md)).
 
-### 4. Wire Composer dependencies
+### 4. Wire Composer dependencies (only if you use external PHP SDKs)
 
-Add any PHP SDKs (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`, `aws/aws-sdk-php`, `symfony/uid`, …) to your project's `composer.json` alongside `"phpurs/lib-deps": "@dev"` pointing at the generated `output/` path repository:
+Pure PureScript projects (including `Aff` and `UUID`) need no `composer.json`. If your `.php` FFI calls external PHP SDKs (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`, `aws/aws-sdk-php`, …), install them directly in your project's root `composer.json`:
 
 ```bash
-phpurs --main Main --autoload-path vendor/autoload.php
-composer install
+composer require amphp/http-client
+phpurs --main Main
 php output/Main/main.mod.php
 ```
+
+Generated entrypoints automatically load `vendor/autoload.php` relative to `--output` when present (or the explicit path passed to `--autoload-path`).
 
 ## From legacy `$exports[...]` PHP FFI to idiomatic PHP
 

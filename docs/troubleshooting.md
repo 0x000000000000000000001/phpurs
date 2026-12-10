@@ -32,20 +32,20 @@ php -d memory_limit=512M output/Main/main.bundle.php
 php output/Main/main.mod.php
 ```
 
-## `Class "Revolt\EventLoop" not found` or `Amp\DeferredCancellation` missing
+## `Class "..." not found` or missing Composer package (`Amp\*`, `Revolt\*`, `PhpAmqpLib\*`, ...)
 
-**Cause:** Composer dependencies (`output/composer.json` / `vendor/autoload.php`) have not been installed or wired into the entrypoint.
+**Cause:** Your `.php` FFI uses an external PHP library whose Composer package has not been installed, or `vendor/autoload.php` is missing. Generated entrypoints print a runtime Composer hint when a class, interface, trait, or namespaced function is missing, and `phpurs` emits compile-time `MissingComposerAutoload`, `MissingComposerPackage`, and `MissingComposerDependency` warnings during compilation.
 
 **Fix:**
-1. Add `"phpurs/lib-deps": "@dev"` and `{ "type": "path", "url": "output" }` to your root `composer.json`.
-2. Run `phpurs --main Main --autoload-path vendor/autoload.php`.
-3. Run `composer install`.
+1. Install the package in your project root `composer.json` (`composer require <vendor/package>`).
+2. Run `composer install` so `vendor/autoload.php` exists.
+3. If your autoloader lives outside the default `vendor/autoload.php`, pass `--autoload-path <path>` to `phpurs`.
 
-## `EffectFnAff` completes synchronously or never yields
+## `EffectFnAff` blocks the event loop or never yields
 
-**Cause:** `revolt/event-loop` is not loaded (so `\phpurs_aff` falls back to synchronous execution), or the PHP FFI function calls a blocking PHP library instead of a Revolt/Amp v3 async client.
+**Cause:** The PHP FFI function calls a blocking PHP library (such as synchronous cURL or blocking sockets) instead of a Revolt/Amp v3 async client, or uses an Amp v3 / Revolt API without `revolt/event-loop` installed.
 
-**Fix:** Install `revolt/event-loop` via Composer and use Fiber-native libraries (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`).
+**Fix:** Pure `Aff` works out of the box on the built-in `\PhpursEventLoop` fallback scheduler. For concurrent network or database I/O, install a Fiber-native Amp v3 / Revolt library via Composer (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`, `thesis/amqp`); once `revolt/event-loop` is autoloaded, `phpurs-aff` switches to `\Revolt\EventLoop` automatically.
 
 ## Stale build output or unexpected cache hit
 

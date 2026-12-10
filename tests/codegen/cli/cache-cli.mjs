@@ -25,7 +25,6 @@ function matchesUncached(root, args = ['--bundle']) {
   for (const file of Object.keys(cached)) {
     if (file === 'bundle.php' && flags.includes('--main')) continue;
     if (
-      file === 'composer.json' ||
       (!bundleOnly && /index\.php$|main\.mod\.php$/.test(file)) ||
       (bundle && /bundle\.php$/.test(file))
     ) {

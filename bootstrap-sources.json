@@ -7,7 +7,7 @@
     },
     "pbo": {
       "url": "https://github.com/0x000000000000000000001/purescript-backend-optimizer.git",
-      "rev": "82e397bb41bd4e6ee8c02c16009fc0ddeadd7471"
+      "rev": "e844c481738e0acc1bfb48ab75af94ca4cc89cef"
     },
     "mu": {
       "url": "https://github.com/0x000000000000000000001/mu.git",
@@ -142,7 +142,7 @@
     },
     "strings": {
       "url": "https://github.com/0x000000000000000000001/phpurs-strings.git",
-      "rev": "8e8ab4724dd77eb29586d9ee7965e6b43850ea0e"
+      "rev": "1a5ce9ad80e11e2f756a8bbc3408a8b6f503918b"
     },
     "strings-extra": {
       "url": "https://github.com/0x000000000000000000001/phpurs-strings-extra.git",

@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (229 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (230 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -15,7 +15,7 @@ Generated from module headers by `npm run docs:source-map` (229 modules across 1
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 58 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 63 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
-| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
+| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 17 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
 ## CLI & Orchestration
 
@@ -302,6 +302,7 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | [`Phpurs.Build.Cache`](../../src/Phpurs/Build/Cache.purs) | Connect a complete captured key plan to the optional module-state store. |
 | [`Phpurs.Build.CacheKey`](../../src/Phpurs/Build/CacheKey.purs) | Content keys for module-state reuse, in the builder's module order. |
 | [`Phpurs.Build.ComposerMerge`](../../src/Phpurs/Build/ComposerMerge.purs) | Collect Composer requirements from resolved, ordered package roots. |
+| [`Phpurs.Build.FfiDiagnostics`](../../src/Phpurs/Build/FfiDiagnostics.purs) | Compile-time diagnostics for missing PHP FFI files and idiomatic exports. |
 | [`Phpurs.Build.FileEmission`](../../src/Phpurs/Build/FileEmission.purs) | Preserve generated PHP files whose UTF-8 bytes are already up to date. |
 | [`Phpurs.Build.Inputs`](../../src/Phpurs/Build/Inputs.purs) | Capture each input once: the key and decoder/codegen consume the same bytes. |
 | [`Phpurs.Build.Metrics`](../../src/Phpurs/Build/Metrics.purs) | Measure named build phases and return the measured result. |

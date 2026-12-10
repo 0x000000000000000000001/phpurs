@@ -46,6 +46,7 @@ type FrontendConfig =
   , mainModule :: Maybe String
   , pruneToMain :: Boolean
   , quiet :: Boolean
+  , verbose :: Boolean
   }
 
 type FrontendResult =
@@ -69,7 +70,7 @@ runMuFrontend config = do
     compiledMap = mergeConvertedModules Map.empty targetCompiled
     missingKeys = Array.filter (\k -> not (Map.member k compiledMap)) targetOrderedKeys
   fullMap <- materializeModules muOpts missingKeys compiledMap
-  when (not config.quiet) do
+  when (not config.quiet && config.verbose) do
     let
       compiledCount = Map.size compiledMap
       cachedCount = Array.length missingKeys

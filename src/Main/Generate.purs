@@ -316,9 +316,10 @@ generate :: Profile.Profile -> Options -> Prepared -> List (Module Ann) -> Aff U
 generate profile options prepared modules = do
   let context = { profile, options, prepared }
   jobs <- liftEffect Parallel.defaultJobs
-  Metrics.measureWith options.quiet "optimize + emit" \_ ->
-    PurmetaBudget.withBudget options.purmetaBudget
-      $ withProfile options.profilePurmeta
-      $ case jobs > 1, prepared.cache.sync of
-          true, Just syncHooks -> generateParallel jobs syncHooks context modules
-          _, _ -> generateSequential context modules
+  Metrics.measureDetailed options.quiet (options.verbose || options.profileBuild) "optimize + emit"
+    \_ ->
+      PurmetaBudget.withBudget options.purmetaBudget
+        $ withProfile options.profilePurmeta
+        $ case jobs > 1, prepared.cache.sync of
+            true, Just syncHooks -> generateParallel jobs syncHooks context modules
+            _, _ -> generateSequential context modules

@@ -13,7 +13,7 @@ import Prelude
 import Data.Either (Either(..))
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isNothing)
 import Data.Newtype (unwrap)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -22,7 +22,12 @@ import Effect.Console as Console
 import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Phpurs.Build.CacheKey (BuildContext, Fingerprint, ModuleInput, fingerprintString, planKeys)
-import Phpurs.Build.ModuleCache (CacheHooks, loadModuleState, saveModuleState)
+import Phpurs.Build.ModuleCache
+  ( CacheHooks
+  , loadModuleState
+  , persistentCacheSupported
+  , saveModuleState
+  )
 import Phpurs.Build.ModuleState (Emission, ModuleState, supportsEmission)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
@@ -51,42 +56,45 @@ prepareCache = prepareCacheWithMemory Nothing
 
 prepareCacheWithMemory
   :: Maybe MemoryCache -> BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
-prepareCacheWithMemory mbMem context inputs = case inputs >>= planKeys context of
-  Left reason -> do
-    Console.error $ "[phpurs] cache disabled: " <> reason
-    pure disabled
-  Right plan -> do
-    counts <- Ref.new { hits: 0, misses: 0, stores: 0 }
-    let
-      keys = Map.fromFoldable (map (\entry -> Tuple entry.name entry.key) plan.modules)
-      directory = context.options.outputDir <> "/.phpurs-cache"
-      emission =
-        { emitModules: context.options.emitModules, emitBundle: context.options.emitBundle }
-      loadSync name = do
-        result <- case Map.lookup (unwrap name) keys of
-          Nothing -> pure Nothing
-          Just key -> loadEntry mbMem directory emission key name
-        Ref.modify_
-          ( \c -> case result of
-              Just _ -> c { hits = c.hits + 1 }
-              Nothing -> c { misses = c.misses + 1 }
-          )
-          counts
-        pure result
-      storeSync state = case Map.lookup (unwrap state.backend.name) keys of
-        Nothing -> pure unit
-        Just key -> do
-          saved <- storeEntry mbMem directory key state
-          when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
-      load = liftEffect <<< loadSync
-      store = liftEffect <<< storeSync
-      report = do
-        c <- Ref.read counts
-        Console.error $ "[phpurs] cache: " <> show c.hits <> " hits, " <> show c.misses
-          <> " misses, "
-          <> show c.stores
-          <> " stores"
-    pure { hooks: { load, store }, sync: Just { load: loadSync, store: storeSync }, report }
+prepareCacheWithMemory mbMem context inputs = do
+  diskSupported <- persistentCacheSupported
+  if not diskSupported && isNothing mbMem then pure disabled
+  else case inputs >>= planKeys context of
+    Left reason -> do
+      Console.error $ "[phpurs] cache disabled: " <> reason
+      pure disabled
+    Right plan -> do
+      counts <- Ref.new { hits: 0, misses: 0, stores: 0 }
+      let
+        keys = Map.fromFoldable (map (\entry -> Tuple entry.name entry.key) plan.modules)
+        directory = context.options.outputDir <> "/.phpurs-cache"
+        emission =
+          { emitModules: context.options.emitModules, emitBundle: context.options.emitBundle }
+        loadSync name = do
+          result <- case Map.lookup (unwrap name) keys of
+            Nothing -> pure Nothing
+            Just key -> loadEntry mbMem directory emission key name
+          Ref.modify_
+            ( \c -> case result of
+                Just _ -> c { hits = c.hits + 1 }
+                Nothing -> c { misses = c.misses + 1 }
+            )
+            counts
+          pure result
+        storeSync state = case Map.lookup (unwrap state.backend.name) keys of
+          Nothing -> pure unit
+          Just key -> do
+            saved <- storeEntry mbMem directory key state
+            when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
+        load = liftEffect <<< loadSync
+        store = liftEffect <<< storeSync
+        report = do
+          c <- Ref.read counts
+          Console.error $ "[phpurs] cache: " <> show c.hits <> " hits, " <> show c.misses
+            <> " misses, "
+            <> show c.stores
+            <> " stores"
+      pure { hooks: { load, store }, sync: Just { load: loadSync, store: storeSync }, report }
 
 loadEntry
   :: Maybe MemoryCache

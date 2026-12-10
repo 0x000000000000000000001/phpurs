@@ -4,7 +4,7 @@ Common issues when installing, compiling, or running `phpurs` programs and how t
 
 ## `Missing PHP FFI export: <Module>.<name>`
 
-**Cause:** A reachable `foreign import` in `<Module>` has no matching `<Module>.php` file or is missing the exported function/constant.
+**Cause:** A reachable `foreign import` in `<Module>` has no matching `<Module>.php` file or is missing the exported function/constant. `phpurs` also prints compile-time `MissingPhpFfiModule` and `MissingPhpFfiExport` warnings (upgraded to errors with `--strict`) when compiling `.purs` sources.
 
 **Fixes:**
 1. Verify that `<Module>.php` sits beside `<Module>.purs` (or pass `--ffi <dir>`).

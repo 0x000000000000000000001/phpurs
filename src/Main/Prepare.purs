@@ -24,7 +24,8 @@ import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.Process as Process
 import Phpurs.Build.Cache as BuildCache
-import Phpurs.Build.Inputs (LoadedInputs, captureForeign)
+import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures)
+import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs, captureForeign)
 import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
 import Phpurs.Foreign.Traversals as ForeignTraversals
@@ -60,6 +61,7 @@ type Prepared =
   , foreignSources :: Map ModuleName String
   , nativeCallbacks :: NativeCallbacks.Callbacks
   , traversals :: ForeignTraversals.Traversals
+  , ffiWarnings :: Array FfiWarning
   , cache :: BuildCache.CacheSession
   }
 
@@ -80,7 +82,7 @@ prepare config = do
         ffi <- Profile.measureAff config.profile "ffi" (unwrap core.name) \_ -> captureForeign
           packagePaths.ffiRoots
           m
-        pure { core, ffi }
+        pure { mod: m, core, ffi }
     )
     (Array.fromFoldable config.finalModules)
   cwd <- liftEffect Process.cwd
@@ -102,24 +104,41 @@ prepare config = do
             captures
         )
       else Set.empty
-    inputs =
-      if not config.loaded.cacheable then Left "Incomplete or duplicate module input"
-      else
-        note "Missing captured CoreFn fingerprint" $ traverse
-          ( \c -> do
-              let name = unwrap c.core.name
-              coreFn <- Map.lookup name config.loaded.fingerprints
-              pure
-                { name
-                , coreFn
-                , foreignInput: c.ffi.input
-                , dependencies: map (unwrap <<< importName) c.core.imports
-                }
-          )
-          captures
+    inputs = buildCacheInputs config.loaded (map (\c -> { core: c.mod, ffi: c.ffi }) captures)
+  ffiWarnings <- liftEffect $ checkForeignCaptures
+    (map (\c -> { core: c.mod, ffi: c.ffi }) captures)
   cache <- Profile.measureAff config.profile "cache.plan" "" \_ ->
     prepareCacheSession config cwd packagePaths inputs
-  pure { refs, directives, packagePaths, foreignSources, nativeCallbacks, traversals, cache }
+  pure
+    { refs
+    , directives
+    , packagePaths
+    , foreignSources
+    , nativeCallbacks
+    , traversals
+    , ffiWarnings
+    , cache
+    }
+
+buildCacheInputs
+  :: LoadedInputs
+  -> Array { core :: Module Ann, ffi :: ForeignCapture }
+  -> Either String (Array ModuleInput)
+buildCacheInputs loaded captures =
+  if not loaded.cacheable then Left "Incomplete or duplicate module input"
+  else
+    note "Missing captured CoreFn fingerprint" $ traverse
+      ( \{ core: Module m, ffi } -> do
+          let name = unwrap m.name
+          coreFn <- Map.lookup name loaded.fingerprints
+          pure
+            { name
+            , coreFn
+            , foreignInput: ffi.input
+            , dependencies: map (unwrap <<< importName) m.imports
+            }
+      )
+      captures
 
 prepareCacheSession
   :: Config

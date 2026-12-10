@@ -26,6 +26,7 @@ import Main.Watch as Watch
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Phpurs.Build.Cache as BuildCache
+import Phpurs.Build.FfiDiagnostics as FfiDiagnostics
 import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
 import Phpurs.Build.Metrics as Metrics
@@ -90,7 +91,7 @@ run toolchain override = do
         let
           runBuild =
             Metrics.measureWith options.quiet "backend total" \_ ->
-              Profile.withProfile (Array.elem "--profile-build" expandedArgs) \profile ->
+              Profile.withProfile options.profileBuild \profile ->
                 compile effectiveToolchain override memoryCache options profile
         runAff_ onComplete $
           if options.watchMode then Watch.runWatch options runBuild
@@ -115,8 +116,10 @@ compile toolchain override memoryCache options profile = do
   targetMainModules <- case Selection.selectTargetMains options.args.mbMainModule allModulesArray of
     Left msg -> throwError $ error msg
     Right mains -> pure mains
-  let finalModules = Selection.selectModules targetMainModules loaded.modules
-  prepared <- Metrics.measureWith options.quiet "prepare" \_ ->
+  let
+    finalModules = Selection.selectModules targetMainModules loaded.modules
+    detailed = options.verbose || options.profileBuild
+  prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
     Prepare.prepare
       { profile
       , args: options.args
@@ -132,8 +135,14 @@ compile toolchain override memoryCache options profile = do
       , devMode: options.devMode
       , noCache: options.noCache
       }
+  FfiDiagnostics.reportWarnings
+    { quiet: options.quiet
+    , strictWarnings: options.strictWarnings
+    , censorCodes: options.censorCodes
+    }
+    prepared.ffiWarnings
   Generate.generate profile options prepared finalModules
-  Metrics.measureWith options.quiet "finalize" \_ ->
+  Metrics.measureDetailed options.quiet detailed "finalize" \_ ->
     Outputs.finalize
       { profile
       , refs: prepared.refs

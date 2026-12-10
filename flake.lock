@@ -110,17 +110,17 @@
     "pbo": {
       "flake": false,
       "locked": {
-        "lastModified": 1796688466,
-        "narHash": "sha256-Kz4fnvQ9s/GmFMCrakdo5IPBpHkVvK9KrRez6CRS+QQ=",
+        "lastModified": 1796871729,
+        "narHash": "sha256-w2xSkxPGmtcy6SxqGh8NWiuNb+q+lCrmwOJ0tFuMLyk=",
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "82e397bb41bd4e6ee8c02c16009fc0ddeadd7471",
+        "rev": "e844c481738e0acc1bfb48ab75af94ca4cc89cef",
         "type": "github"
       },
       "original": {
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "82e397bb41bd4e6ee8c02c16009fc0ddeadd7471",
+        "rev": "e844c481738e0acc1bfb48ab75af94ca4cc89cef",
         "type": "github"
       }
     },

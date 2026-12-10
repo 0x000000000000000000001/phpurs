@@ -23,11 +23,16 @@ value rather than a missing binding.
   foreign getters.
 
 Compilation and module loading do not eagerly reject missing foreign exports:
-unused declarations and untaken branches are allowed. An initializer that
-actually reads a missing value counts as a demand when its module is selected.
-Handwritten PHP accessing `$GLOBALS` directly bypasses generated value getters.
-See [`missing-ffi.mjs`](../../tests/codegen/ffi/missing-ffi.mjs) and the
-[missing-FFI audit](../../audit/2026-10-06/missing-ffi/report.md).
+unused declarations and untaken branches are allowed. When compiling PureScript
+source files, `Phpurs.Build.FfiDiagnostics` still emits compile-time warnings
+for missing `.php` FFI files (`MissingPhpFfiModule`, including a `phpurs-<pkg>`
+port hint when a sibling `.js` file exists under `.spago/`) and missing exports
+in idiomatic `.php` files (`MissingPhpFfiExport`). Pass `--strict` to turn
+uncensored FFI warnings into build errors, or `--censor-codes` to silence them.
+An initializer that actually reads a missing value counts as a demand when its
+module is selected. Handwritten PHP accessing `$GLOBALS` directly bypasses
+generated value getters. See [`missing-ffi.mjs`](../../tests/codegen/ffi/missing-ffi.mjs)
+and the [missing-FFI audit](../../audit/2026-10-06/missing-ffi/report.md).
 
 ## Module selection, FFI lookup, and Composer roots
 

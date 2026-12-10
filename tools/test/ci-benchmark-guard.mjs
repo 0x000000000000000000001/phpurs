@@ -332,6 +332,7 @@ const main = () => {
     ]);
     const { parsed: dev, wallMs: devWallMs } = compileMode('--dev', [
       '--dev',
+      '--profile-build',
       '--output',
       'output-dev',
     ]);

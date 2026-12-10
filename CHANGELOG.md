@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+
+- **Compile-time PHP FFI diagnostics (`MissingPhpFfiModule`, `MissingPhpFfiExport`):**
+  - Reports missing `.php` FFI files and missing top-level exports in idiomatic `.php` files during compilation (with a grouped `phpurs-<pkg>` port hint whenever a Spago package ships `.js` FFI without `.php`).
+  - Integrates with `--strict` (fails the build on uncensored FFI warnings) and `--censor-codes` while preserving demand-driven runtime semantics by default.
+- **Friendly missing-project guidance:** running `phpurs` in a directory without `spago.yaml`, `--sources`, or pre-generated `output/` now points directly to `phpurs init <dir>` and `phpurs --help`.
+- **General optimization pipeline (`Waves 13-25`, `146/146 Stable`):**
+  - **Runtime (`altbak.pub`, PHP 8.5 JIT):** `215.60 ms` total (`0.67× /JS`, `G/JS = 0.46×`, `8.73× /C`, `1.48×` faster than hand-written imperative PHP and `10.2×` faster than hand-written FP PHP across all 146 benchmarks).
+  - **Native compilation speed:** 5x to 9x faster cold native compilation via linear PHP printing, String/STArray intrinsics, and compiler pipeline cleanup.
+
+### Changed
+
+- **Concise default CLI output:** internal sub-phase timings (`mu:`, `mu frontend:`, `prepare:`, `optimize + emit:`, `finalize:`) are now shown under `--verbose`, `--profile-build`, or when a phase fails, leaving a single concise `[phpurs] backend total` line by default.
+- **Native Go host cache reporting:** skips no-op persistent cache key planning and stops printing misleading `cache: 0 hits, N misses, 0 stores` lines outside `--watch`.
+- **Clean layered codebase & docs:** decomposed compiler modules and tests into clean domain layers, clarified optional Spago/Node.js prerequisite in `docs/quickstart.md`, and synchronized README/docs with `v1.1.0`.
+
 ## [1.0.0] - 2026-12-09
 
 First production-ready `1.0.0` release of `phpurs` under Semantic Versioning 2.0.0.

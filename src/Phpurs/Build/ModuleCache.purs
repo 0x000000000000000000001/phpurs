@@ -3,6 +3,7 @@ module Phpurs.Build.ModuleCache
   ( CacheHooks
   , CacheRequest
   , loadModuleState
+  , persistentCacheSupported
   , saveModuleState
   ) where
 
@@ -27,6 +28,8 @@ type CacheRequest =
   , moduleName :: ModuleName
   , emission :: Emission
   }
+
+foreign import persistentCacheSupported :: Effect Boolean
 
 foreign import loadModuleStateImpl
   :: (ModuleState -> Maybe ModuleState)

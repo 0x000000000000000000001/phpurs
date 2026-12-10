@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/purescript-backend-optimizer
-          ref: 82e397bb41bd4e6ee8c02c16009fc0ddeadd7471
+          ref: e844c481738e0acc1bfb48ab75af94ca4cc89cef
           path: purescript-backend-optimizer
 
       - name: Checkout pinned mu compiler

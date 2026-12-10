@@ -1,5 +1,5 @@
 -- | Measure named build phases and return the measured result.
-module Phpurs.Build.Metrics (measure, measureWith) where
+module Phpurs.Build.Metrics (measure, measureWith, measureDetailed) where
 
 import Prelude
 
@@ -19,15 +19,20 @@ measure :: forall a. String -> (Unit -> Aff a) -> Aff a
 measure = measureWith false
 
 measureWith :: forall a. Boolean -> String -> (Unit -> Aff a) -> Aff a
-measureWith quiet label action = do
+measureWith quiet = measureDetailed quiet true
+
+-- | Report a sub-phase timing only when `detailed` is enabled or the phase fails.
+measureDetailed :: forall a. Boolean -> Boolean -> String -> (Unit -> Aff a) -> Aff a
+measureDetailed quiet detailed label action = do
   started <- liftEffect now
   result <- attempt (pure unit >>= action)
   ended <- liftEffect now
   let
-    status = case result of
-      Left _ -> " (failed)"
-      Right _ -> ""
-  when (not quiet)
+    failed = case result of
+      Left _ -> true
+      Right _ -> false
+    status = if failed then " (failed)" else ""
+  when (not quiet && (detailed || failed))
     $ liftEffect
     $ Console.error
     $ "[phpurs] " <> label <> ": "

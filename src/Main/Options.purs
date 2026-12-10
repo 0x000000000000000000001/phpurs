@@ -10,7 +10,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Phpurs.Build.ModuleState (Emission)
@@ -26,6 +26,8 @@ type Options =
   , watchMode :: Boolean
   , emission :: Emission
   , outputDir :: String
+  , explicitOutputDir :: Boolean
+  , profileBuild :: Boolean
   , purmetaBudget :: Maybe Number
   , rewriteLimit :: Int
   , profilePurmeta :: Boolean
@@ -60,12 +62,12 @@ collectOptionValues flag args = go 0 []
         Nothing -> acc
 
 phpursVersion :: String
-phpursVersion = "1.0.0"
+phpursVersion = "1.1.0"
 
 usageText :: String
 usageText =
   String.joinWith "\n"
-    [ "phpurs " <> phpursVersion <> " — Autonomous PureScript-to-PHP compiler (embedded mu + PBO)"
+    [ "phpurs " <> phpursVersion <> " - Autonomous PureScript-to-PHP compiler (embedded mu + PBO)"
     , ""
     , "Usage:"
     , "  phpurs [options]              Compile PureScript to PHP 8.4+"
@@ -150,6 +152,10 @@ parseOptions cliArgs = do
     , outputDir: case Array.head (collectOptionValues "--output" cliArgs) of
         Just dir -> dir
         Nothing -> fromMaybe "output" args.mbOutputDir
+    , explicitOutputDir:
+        Array.elem "--output" cliArgs
+          || Array.any (\a -> isJust (String.stripPrefix (Pattern "--output=") a)) cliArgs
+    , profileBuild: Array.elem "--profile-build" cliArgs
     , purmetaBudget
     , rewriteLimit
     , profilePurmeta: Array.elem "--profile-purmeta" cliArgs

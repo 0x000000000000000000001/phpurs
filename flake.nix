@@ -28,7 +28,7 @@
     # Keep these source dependencies aligned with tools/check/toolchain.json.
     # Their local Spago paths are replaced with store paths in the sandbox.
     pbo = {
-      url = "github:0x000000000000000000001/purescript-backend-optimizer/82e397bb41bd4e6ee8c02c16009fc0ddeadd7471";
+      url = "github:0x000000000000000000001/purescript-backend-optimizer/e844c481738e0acc1bfb48ab75af94ca4cc89cef";
       flake = false;
     };
 
@@ -72,7 +72,7 @@
 
           phpurs = pkgs.mkSpagoDerivation {
             pname = "phpurs";
-            version = "1.0.0";
+            version = "1.1.0";
             src = ./.;
             spagoYaml = ./spago.yaml;
             spagoLock = ./spago.lock;
@@ -145,7 +145,7 @@
           # Exercise CLI flags (--version, --help) and a missing typed CoreFn input.
           smoke = pkgs.runCommand "phpurs-smoke" { } ''
             ${self.packages.${system}.default}/bin/phpurs --version > version.log
-            grep -q 'phpurs 1.0.0' version.log
+            grep -q 'phpurs 1.1.0' version.log
             ${self.packages.${system}.default}/bin/phpurs --help > help.log
             grep -q 'Usage:' help.log
             if ${self.packages.${system}.default}/bin/phpurs --from-corefn --output missing-corefn 2> err.log; then

@@ -5,6 +5,7 @@ Compile and run PureScript on **PHP 8.4+** with zero Node.js and zero `purs`.
 ## Prerequisites
 
 - **PHP 8.4+** (`php -v`; PHP 8.5 with Zend OPcache JIT gives the best runtime throughput)
+- **Spago** (optional, requires Node.js; only needed in Step 3 when fetching external PureScript registry packages into `.spago/`. Zero Node.js and zero Spago are required for `phpurs` itself or `phpurs init`)
 - **Composer** (optional, only needed when using external PHP libraries or `Aff` with Revolt/Amp)
 
 ## 1. Install `phpurs`

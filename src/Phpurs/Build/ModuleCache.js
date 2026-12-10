@@ -151,6 +151,8 @@ function target(directory, key) {
   return path.join(directory, 'v1', key + '.bin');
 }
 
+export const persistentCacheSupported = () => true;
+
 export const loadModuleStateImpl =
   (just) => (nothing) => (directory) => (key) => (moduleName) => () => {
     try {

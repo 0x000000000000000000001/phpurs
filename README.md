@@ -33,10 +33,16 @@ curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main
 ./phpurs init hello && cd hello
 ```
 
-Compile and run:
+Compile:
 
 ```bash
-../phpurs --main Main && php output/Main/main.mod.php
+../phpurs --main Main
+```
+
+Run:
+
+```bash
+php output/Main/main.mod.php
 ```
 
 Clean up everything afterwards:

@@ -106,6 +106,45 @@ const CHARTS = [
     ],
   },
   {
+    id: 'bench-b8x',
+    ariaLabel:
+      'End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 's',
+    maxVal: 60,
+    ticks: [0, 10, 20, 30, 40, 50, 60],
+    rows: [
+      { label: 'PS → IR, mu', value: 4.16, color: 'green', bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 5.42, color: 'green', bold: true },
+      { label: 'PS → JS, iris', value: 9.8, color: 'green', bold: false },
+      { label: 'PS → PHP, phpurs', value: 12.5, color: 'lime', bold: true },
+      { label: 'PS → JS, purs', value: 48.21, color: 'yellow', bold: false },
+    ],
+  },
+  {
+    id: 'bench-b8x-ratio-js',
+    ariaLabel:
+      'End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 'x',
+    title: 'Ratio /JS',
+    refValue: 1,
+    refLabel: '1× JS',
+    maxVal: 1.2,
+    ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
+    rows: [
+      { label: 'PS → IR, mu', value: 0.09, display: '0.09x', color: 'green', bold: false },
+      {
+        label: 'PS → PHP, phpurs --dev',
+        value: 0.11,
+        display: '0.11x',
+        color: 'green',
+        bold: true,
+      },
+      { label: 'PS → JS, iris', value: 0.2, display: '0.20x', color: 'green', bold: false },
+      { label: 'PS → PHP, phpurs', value: 0.26, display: '0.26x', color: 'lime', bold: true },
+      { label: 'PS → JS, purs', value: 1.0, display: '1.00x', color: 'yellow', bold: false },
+    ],
+  },
+  {
     id: 'bench-compile',
     ariaLabel:
       'Cold end-to-end compilation: phpurs Go native (--dev and release) vs JS host (lower is better)',

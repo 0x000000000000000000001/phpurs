@@ -14,12 +14,12 @@ tagging and publishing a release.
 | Item | Source of truth |
 | --- | --- |
 | Package | `phpurs` |
-| Documentation target | `1.1.1`, the version in this checkout |
+| Documentation target | `1.2.0`, the version in this checkout |
 | Published release | [Latest GitHub release](https://github.com/0x000000000000000000001/phpurs/releases/latest) |
 | npm registry | [Current npm versions](https://www.npmjs.com/package/phpurs?activeTab=versions) |
 | Source version | [`package.json`](../package.json) |
 | Versioning | [Semantic Versioning 2.0.0](https://semver.org/) |
-| Version tag | `v1.1.1` (annotated tag, SHA-256 checksums, GitHub build provenance) |
+| Version tag | `v1.2.0` (annotated tag, SHA-256 checksums, GitHub build provenance) |
 <!-- phpurs:identity:end -->
 
 Consult the [quality record](quality.md) and the GitHub Release page for the

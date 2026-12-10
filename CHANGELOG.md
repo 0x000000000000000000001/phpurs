@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-11
+
+### Added
+
+- **Zero-Composer DX for pure PureScript projects (including `Aff` and `UUID`):**
+  - `phpurs-aff` now ships a pure-PHP Fiber micro-scheduler (`\PhpursEventLoop`) used automatically when `\Revolt\EventLoop` is not loaded, while seamlessly delegating to `\Revolt\EventLoop` whenever Revolt or Amp v3 is installed via Composer (zero class collisions, zero double event loops, zero `srx` `AffOperations` regression).
+  - `phpurs-uuid` now uses a pure PHP 8 RFC 4122 (v3/v4/v5 + validation) implementation with no `symfony/uid` dependency; unused `composer.json` manifests were removed across `phpurs-*` libraries and `phpurs-starter`.
+  - Generated entrypoints (`EntryPoint.purs`) and `RuntimeFfi.purs` (`__AFF__`/`__SPAWN__`) automatically drain `\Revolt\EventLoop::run()` when loaded or `\PhpursEventLoop::run()` otherwise.
+- **Compile-time and runtime Composer diagnostics:**
+  - Added read-only `Phpurs.Build.ComposerDiagnostics` and `Phpurs.Foreign.PhpScanNamespaces` emitting `MissingComposerAutoload`, `MissingComposerPackage`, and `MissingComposerDependency` warnings during compilation (supporting `--strict`, `--censor-codes`, and `spago.yaml` `censorProjectWarnings`, while ignoring `class_exists`/`function_exists`-guarded namespaces, PHP built-ins, and compiled PureScript modules).
+  - Enhanced generated `set_exception_handler` in `EntryPoint.purs` with actionable Composer hints for missing PHP classes, interfaces, traits, and namespaced functions.
+- **Native Go v2 persistent module cache and 17× faster large-project compilation:**
+  - Implemented sectioned binary v2 persistent module cache (`Phpurs.Build.CacheBin`, `Phpurs.Build.NativeCache`) with per-section SHA-256 verification and PBO `BuildObservation` early-cutoff reuse, lazy `mu` CoreFn stubs (`phpurs-stubs-v1.bin`), fast Spago scope discovery (`spago-fast-v1.json`), and hot compile-time pass optimizations.
+  - On the 2,711-module `b8x` benchmark (cold + 3 incremental scenarios), total end-to-end compilation dropped from `213.55 s` to **`12.50 s`** in Release (`0.26×` vs `purs → JS`, **3.9× faster**) and from `21.68 s` to **`5.42 s`** in `--dev` (`0.11×` vs `purs → JS`, **8.9× faster**, faster than Iris `9.80 s`), with `0.33 s` 1-file incremental rebuilds.
+
+### Changed
+
+- **Standard single root `composer.json` (removal of `output/composer.json` / `phpurs/lib-deps`):**
+  - Removed `ComposerMerge` (`output/composer.json` / `phpurs/lib-deps` path-repository plumbing). Projects that use external PHP SDKs (Amp v3, `thesis/amqp`, `aws/aws-sdk-php`, etc.) now declare them directly in a standard root `composer.json`.
+  - **Migration note:** if your project's root `composer.json` previously contained `"phpurs/lib-deps": "@dev"` and `{ "type": "path", "url": "output" }`, remove those entries and require any needed PHP SDKs directly (for example `composer require amphp/http-client`).
+- **Reliable autoloader resolution in generated entrypoints:**
+  - Entrypoints now compute the true POSIX relative path from `--output/<Main>` to `vendor/autoload.php` (fixing nested `--output build/php` and sibling/absolute output directories) instead of hardcoding `../../vendor/autoload.php`.
+  - Passing an explicit `--autoload-path <path>` now fails immediately at startup on `STDERR` (`exit(1)`) if the file is missing.
+
+### Fixed
+
+- **Go host FFI hygiene:** removed all `gopurs_runtime` internal leaks across all Go host FFI files under `src/` and added a permanent `go-ffi-leak` check to `npm run check:conventions`.
+
 ## [1.1.1] - 2026-12-10
 
 ### Fixed

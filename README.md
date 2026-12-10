@@ -80,26 +80,26 @@ Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-ls
 <summary>Pin a version, download manually, or use Nix / npm / Composer</summary>
 
 <!-- phpurs:install:start -->
-Pin a specific version (`1.1.1`; `install.sh` verifies SHA-256 automatically):
+Pin a specific version (`1.2.0`; `install.sh` verifies SHA-256 automatically):
 
 ```bash
 # Installer script
-curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=1.1.1 sh
+curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=1.2.0 sh
 
 # Optional npm package (JS host on Node.js 20+, for Spago/npm workspaces)
-npm install --save-dev --save-exact --ignore-scripts phpurs@1.1.1
+npm install --save-dev --save-exact --ignore-scripts phpurs@1.2.0
 
 # Nix flake (see docs/nix.md)
-nix run github:0x000000000000000000001/phpurs/v1.1.1 -- --version
+nix run github:0x000000000000000000001/phpurs/v1.2.0 -- --version
 
 # Optional: override the auto-detected vendor/autoload.php path
 phpurs --main Main --autoload-path vendor/autoload.php
 
 # Source checkout
-git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && git checkout v1.1.1
+git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && git checkout v1.2.0
 ```
 
-- **Manual binary:** download `phpurs-1.1.1-<target>` and its `-SHA256SUMS` from [release `v1.1.1`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v1.1.1) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
+- **Manual binary:** download `phpurs-1.2.0-<target>` and its `-SHA256SUMS` from [release `v1.2.0`](https://github.com/0x000000000000000000001/phpurs/releases/tag/v1.2.0) (or [all releases](https://github.com/0x000000000000000000001/phpurs/releases)), verify, `chmod +x`, and place on `PATH` as `phpurs`.
 <!-- phpurs:install:end -->
 
 - **Composer dependencies:** pure PureScript apps (including `Aff` and `UUID`) require zero Composer. When using PHP SDKs, manage them in a single standard root `composer.json` (`composer require ...`); generated entrypoints automatically require `vendor/autoload.php` when present, and compile-time/runtime diagnostics flag missing packages.
@@ -109,7 +109,7 @@ git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && 
 <!-- phpurs:source-version:start -->
 For installation, start with the [latest published release](https://github.com/0x000000000000000000001/phpurs/releases/latest)
 and the guides at its tag. This guide targets the version in this checkout:
-`phpurs@1.1.1`.
+`phpurs@1.2.0`.
 <!-- phpurs:source-version:end -->
 
 </details>
@@ -144,7 +144,23 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Compilation
 
-**Over 5× faster cold builds in release (and 8× in `--dev`) than the JS host, with identical PHP output.**
+**Faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` (`0.11x /JS`) and nearly 4× faster than `purs → JS` in release (`0.26x /JS`) on a 2,711-module production app (`b8x`, cold + incremental).**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-light.svg">
+  <img alt="End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-ratio-js-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-ratio-js-light.svg">
+  <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg">
+</picture>
+
+<sub>Source table: [`b8x` JS vs Go vs PHP](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)</sub>
+
+**Over 5× faster cold builds in release (and 8× in `--dev`) than the JS host across 21 projects, with identical PHP output.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-compile-dark.svg">
@@ -166,10 +182,10 @@ PHP powers a huge share of web backends and existing production infrastructure, 
 
 - **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`) and `1.48×` faster than hand-written imperative PHP across all 146 benchmarks.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber micro-scheduler (zero Composer required) and automatically delegates to `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
-- **Fast compilation and flexible deployment**: `--dev` and `--watch` for fast local iteration, modular output or `--bundle-only` single-file deploys, and zero-ceremony Composer integration.
+- **Faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` and ~4× faster than `purs → JS` in release**: persistent native v2 module cache with early-cutoff reuse (`0.33 s` 1-file incremental rebuilds on 2,711-module `b8x`), `--watch` for local iteration, modular output or `--bundle-only` single-file deploys, and zero-ceremony Composer integration.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
-- **Production-ready (`v1.1.1`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
+- **Production-ready (`v1.2.0`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
 
 ## Idiomatic PHP FFI
 

@@ -26,7 +26,7 @@ following checks on the exact tagged commit:
    - `npm run check:shell` (`bash -n` + `shellcheck -x`)
    - `npm run build` (`spago build` + `bin/phpurs.js` bundle)
    - `npm run test:golden` (13 byte-for-byte PHP snapshots)
-   - `npm run test:codegen` (307 tests across 80 suites under PHP 8.4 and PHP 8.5)
+   - `npm run test:codegen` (319 tests across 81 suites under PHP 8.4 and PHP 8.5)
 3. **Native host & cross-host parity**
    - Build `bin/phpurs-native` using the pinned `gopurs` release from
      `bootstrap-sources.json`.

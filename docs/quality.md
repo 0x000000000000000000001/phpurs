@@ -1,6 +1,6 @@
-# Quality record (`v1.1.1`)
+# Quality record (`v1.2.0`)
 
-Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.1.1`.
+Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.2.0`.
 
 See [Publication scope](publication-scope.md) for SemVer `1.x` compatibility
 commitments, [Benchmark protocol](benchmark-protocol.md) for measurement rules,
@@ -16,12 +16,12 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.3.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
 | Version sync | `node tools/docs/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
-| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports, host FFI parity, hygiene (266 modules, 0 errors, 0 warnings) |
-| Source map | `npm run check:source-map` | All 266 compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
+| Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports, host FFI parity, hygiene (279 modules, 0 errors, 0 warnings) |
+| Source map | `npm run check:source-map` | All 279 compiler modules mapped in [docs/compiler/source-map.md](compiler/source-map.md) |
 | Documentation | `npm run check:docs` | All Markdown links, heading anchors, and language consistency |
 | Shell scripts | `npm run check:shell` | `bash -n` and `shellcheck -x` across `install.sh`, `bin/*`, `tools/*/*.sh` |
 | Golden corpus | `npm run test:golden` | 13 byte-for-byte PHP snapshots across 12 cases (ADT, TCO, records, arrays, branches, nullable, FFI, runtime, entrypoints, bundle) |
-| Codegen & FFI tests | `npm run test:codegen` | 307 tests across 80 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
+| Codegen & FFI tests | `npm run test:codegen` | 319 tests across 81 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, Composer DX and FFI namespace diagnostics, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
 | JS == Native parity | `node tools/check/check-output-identity.mjs hosts` | Byte-for-byte identical PHP & JSON output between `bin/phpurs.js` and `bin/phpurs-native` across `hello-world`, `hello-ffi`, and `task-list-api` (Release, `--dev`, `--bundle`) |
 | HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
 | Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
@@ -55,6 +55,19 @@ dictionary method lifting, chained CAF hoisting, zero-cost ADT tags, fast ASCII
 string paths and `\G`-anchored `RegexCursor`, monomorphic unboxed FFI calls,
 and zero-overhead dual-ABI FFI closure preservation)
 covered by generalized regression tests.
+
+## End-to-end compilation baseline (`b8x`, 2,711 modules)
+
+Measured end-to-end on the real production application `b8x` (2,711 modules,
+`Test.Main`, Apple M4 Pro, median of 3 rounds, [Focus on `b8x`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)):
+
+| Scenario | `purs → JS` | `iris → JS` | `phpurs` (Release) | `phpurs` (`--dev`) |
+| --- | ---: | ---: | ---: | ---: |
+| Cold (fresh `output/`) | `25.92 s` | `2.72 s` | `9.79 s` (`0.38×`) | **`4.41 s`** (`0.17×`) |
+| Inc 1-file (entry literal) | `1.13 s` | `2.39 s` | `0.34 s` (`0.30×`) | **`0.33 s`** (`0.29×`) |
+| Inc 1-file (entry export) | `1.14 s` | `2.33 s` | `0.34 s` (`0.30×`) | **`0.33 s`** (`0.29×`) |
+| Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `2.03 s` (`0.10×`) | **`0.36 s`** (`0.02×`) |
+| **Total** | **`48.21 s`** | **`9.80 s`** | **`12.50 s` (`0.26×`)** | **`5.42 s` (`0.11×`)** |
 
 ## Cold compilation baseline (`altbak.pub`, 21 projects)
 

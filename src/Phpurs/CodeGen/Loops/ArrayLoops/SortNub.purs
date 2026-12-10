@@ -1,13 +1,17 @@
--- | Direct PHP lowering for stable Schwartzian `sortWith` and $O(N)$ hash-based
--- | `nub`/`nubBy` over primitive `Int` and `String` arrays.
+-- | Direct PHP lowering for stable Schwartzian `sortWith`/`sortBy`, direct
+-- | primitive `sort`/`sortBy`, and $O(N)$ hash-based `nub`/`nubBy` over
+-- | primitive `Int` and `String` arrays.
 module Phpurs.CodeGen.Loops.ArrayLoops.SortNub
   ( NubKind(..)
   , SortSpec
+  , SortWithSpec
   , lowerNub
   , lowerSortDirect
   , lowerSortWith
+  , lowerSortWithSpec
   , matchCompareNubKind
   , matchCompareSortSpec
+  , matchCompareSortWithSpec
   , matchOrdNubKind
   , matchOrdSortFlag
   ) where
@@ -21,7 +25,9 @@ import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueConte
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.Support (incStmt, normalizeIterableStmt, pushStmt)
 import Phpurs.CodeGen.Loops.Common
-  ( flattenAnyCall
+  ( OneArgAbs
+  , countTcoLevel
+  , flattenAnyCall
   , isLocalTco
   , isQualified
   , matchOneArgAbs
@@ -30,16 +36,18 @@ import Phpurs.CodeGen.Loops.Common
   )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
+import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level)
 
 type SortSpec = { fn :: String, flag :: String }
 
+type SortWithSpec = { sortDir :: String, sortFlag :: String, keyAbs :: OneArgAbs }
+
 matchOrdSortFlag :: TcoExpr -> Maybe String
 matchOrdSortFlag expr
-  | isQualified "Data.Ord" "ordInt" expr = Just "\\SORT_NUMERIC"
-  | isQualified "Data.Ord" "ordBoolean" expr = Just "\\SORT_NUMERIC"
+  | isQualified "Data.Ord" "ordInt" expr = Just "\\SORT_REGULAR"
+  | isQualified "Data.Ord" "ordBoolean" expr = Just "\\SORT_REGULAR"
   | isQualified "Data.Ord" "ordString" expr = Just "\\SORT_STRING"
   | isQualified "Data.Ord" "ordChar" expr = Just "\\SORT_STRING"
   | otherwise = Nothing
@@ -48,18 +56,68 @@ matchCompareSortSpec :: TcoExpr -> Maybe SortSpec
 matchCompareSortSpec expr = case matchDirectCompareFlag expr of
   Just flag -> Just { fn: "\\sort", flag }
   Nothing -> case matchTwoArgAbs expr of
-    Just { p1Lvl, p2Lvl, body } -> case flattenAnyCall body of
-      Tuple head [ a, b ] | Just flag <- matchDirectCompareFlag head ->
-        if isLocalTco p1Lvl a && isLocalTco p2Lvl b then Just { fn: "\\sort", flag }
-        else if isLocalTco p2Lvl a && isLocalTco p1Lvl b then Just { fn: "\\rsort", flag }
+    Just { p1Lvl, p2Lvl, body } -> case matchComparePair body of
+      Just { flag, left, right } ->
+        if isLocalTco p1Lvl left && isLocalTco p2Lvl right then Just { fn: "\\sort", flag }
+        else if isLocalTco p2Lvl left && isLocalTco p1Lvl right then Just { fn: "\\rsort", flag }
         else Nothing
-      Tuple head [ lt, eq, gt, a, b ]
-        | isOrderingTriple lt eq gt, Just flag <- matchOrdImplFlag head ->
-            if isLocalTco p1Lvl a && isLocalTco p2Lvl b then Just { fn: "\\sort", flag }
-            else if isLocalTco p2Lvl a && isLocalTco p1Lvl b then Just { fn: "\\rsort", flag }
-            else Nothing
-      _ -> Nothing
+      Nothing -> Nothing
     Nothing -> Nothing
+
+-- | Match `sortBy (\a b -> compare (f a) (f b))` or descending
+-- | `sortBy (\a b -> compare (f b) (f a))` for a pure primitive key projection `f`.
+matchCompareSortWithSpec :: TcoExpr -> Maybe SortWithSpec
+matchCompareSortWithSpec expr = do
+  { p1Id, p1Lvl, p2Id, p2Lvl, body } <- matchTwoArgAbs expr
+  { flag, left, right } <- matchComparePair body
+  if isPureKeyExpr left && isPureKeyExpr right then
+    if
+      countTcoLevel p2Lvl left == 0
+        && countTcoLevel p1Lvl right == 0
+        && countTcoLevel p1Lvl left > 0
+        && sameKeyShape p1Lvl p2Lvl left right then
+      Just { sortDir: "\\SORT_ASC", sortFlag: flag, keyAbs: { pId: p1Id, pLvl: p1Lvl, body: left } }
+    else if
+      countTcoLevel p1Lvl left == 0
+        && countTcoLevel p2Lvl right == 0
+        && countTcoLevel p2Lvl left > 0
+        && sameKeyShape p2Lvl p1Lvl left right then
+      Just
+        { sortDir: "\\SORT_DESC", sortFlag: flag, keyAbs: { pId: p2Id, pLvl: p2Lvl, body: left } }
+    else Nothing
+  else Nothing
+
+matchComparePair :: TcoExpr -> Maybe { flag :: String, left :: TcoExpr, right :: TcoExpr }
+matchComparePair body = case flattenAnyCall body of
+  Tuple head [ a, b ] | Just flag <- matchDirectCompareFlag head ->
+    Just { flag, left: a, right: b }
+  Tuple head [ lt, eq, gt, a, b ]
+    | isOrderingTriple lt eq gt, Just flag <- matchOrdImplFlag head ->
+        Just { flag, left: a, right: b }
+  _ -> Nothing
+
+isPureKeyExpr :: TcoExpr -> Boolean
+isPureKeyExpr e = case peelTco e of
+  Local _ _ -> true
+  Lit (LitInt _) -> true
+  Lit (LitString _) -> true
+  Lit (LitChar _) -> true
+  Lit (LitBoolean _) -> true
+  Accessor base (GetProp _) -> isPureKeyExpr base
+  Accessor base (GetCtorField _ _ _ _ _ _) -> isPureKeyExpr base
+  _ -> false
+
+sameKeyShape :: Level -> Level -> TcoExpr -> TcoExpr -> Boolean
+sameKeyShape l1 l2 e1 e2 = case peelTco e1, peelTco e2 of
+  Local _ a, Local _ b -> (a == l1 && b == l2) || (a /= l1 && b /= l2 && a == b)
+  Lit (LitInt a), Lit (LitInt b) -> a == b
+  Lit (LitString a), Lit (LitString b) -> a == b
+  Lit (LitChar a), Lit (LitChar b) -> a == b
+  Lit (LitBoolean a), Lit (LitBoolean b) -> a == b
+  Accessor b1 (GetProp p1), Accessor b2 (GetProp p2) -> p1 == p2 && sameKeyShape l1 l2 b1 b2
+  Accessor b1 (GetCtorField _ _ _ _ _ i1), Accessor b2 (GetCtorField _ _ _ _ _ i2) ->
+    i1 == i2 && sameKeyShape l1 l2 b1 b2
+  _, _ -> false
 
 matchDirectCompareFlag :: TcoExpr -> Maybe String
 matchDirectCompareFlag expr = case peelTco expr of
@@ -70,8 +128,8 @@ matchDirectCompareFlag expr = case peelTco expr of
 
 matchOrdImplFlag :: TcoExpr -> Maybe String
 matchOrdImplFlag head
-  | isQualified "Data.Ord" "ordIntImpl" head = Just "\\SORT_NUMERIC"
-  | isQualified "Data.Ord" "ordBooleanImpl" head = Just "\\SORT_NUMERIC"
+  | isQualified "Data.Ord" "ordIntImpl" head = Just "\\SORT_REGULAR"
+  | isQualified "Data.Ord" "ordBooleanImpl" head = Just "\\SORT_REGULAR"
   | isQualified "Data.Ord" "ordStringImpl" head = Just "\\SORT_STRING"
   | isQualified "Data.Ord" "ordCharImpl" head = Just "\\SORT_STRING"
   | otherwise = Nothing
@@ -128,6 +186,33 @@ matchCompareNubKind expr = case peelTco expr of
 lowerSortWith
   :: Translate -> TranslationContext -> Int -> String -> TcoExpr -> TcoExpr -> TranslationResult
 lowerSortWith translate ctx nextId sortFlag keyFn xs =
+  lowerSortWithCore translate ctx nextId "\\SORT_ASC" sortFlag (buildSortKeys keyFn) xs
+
+lowerSortWithSpec
+  :: Translate -> TranslationContext -> Int -> SortWithSpec -> TcoExpr -> TranslationResult
+lowerSortWithSpec translate ctx nextId spec xs =
+  lowerSortWithCore translate ctx nextId spec.sortDir spec.sortFlag
+    (\tr c b o k ix i -> buildInlineSortKeys tr c b o k ix i spec.keyAbs)
+    xs
+
+lowerSortWithCore
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> String
+  -> String
+  -> ( Translate
+       -> TranslationContext
+       -> Int
+       -> String
+       -> String
+       -> String
+       -> String
+       -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
+     )
+  -> TcoExpr
+  -> TranslationResult
+lowerSortWithCore translate ctx nextId sortDir sortFlag mkKeys xs =
   let
     resXs = translateValue translate ctx nextId xs
     baseId = resXs.nextId
@@ -136,7 +221,18 @@ lowerSortWith translate ctx nextId sortFlag keyFn xs =
     keysVar = "__sw_keys_" <> show baseId
     idxVar = "__sw_idx_" <> show baseId
     iVar = "__sw_i_" <> show baseId
-    keyBuild = buildSortKeys translate ctx baseId outVar keysVar idxVar iVar keyFn
+    keyBuild = mkKeys translate ctx baseId outVar keysVar idxVar iVar
+    msArgs =
+      if sortDir == "\\SORT_ASC" then
+        [ PhpVar keysVar, PhpRaw sortFlag, PhpVar idxVar, PhpRaw "\\SORT_ASC", PhpVar outVar ]
+      else
+        [ PhpVar keysVar
+        , PhpRaw sortDir
+        , PhpRaw sortFlag
+        , PhpVar idxVar
+        , PhpRaw "\\SORT_ASC"
+        , PhpVar outVar
+        ]
   in
     { stmts:
         resXs.stmts <> keyBuild.pre <>
@@ -147,13 +243,7 @@ lowerSortWith translate ctx nextId sortFlag keyFn xs =
               , PhpAssign idxVar (PhpArray [])
               , PhpAssign iVar (PhpInt 0)
               , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar)) keyBuild.loopBody
-              , PhpNamedCall "\\array_multisort"
-                  [ PhpVar keysVar
-                  , PhpRaw sortFlag
-                  , PhpVar idxVar
-                  , PhpRaw "\\SORT_ASC"
-                  , PhpVar outVar
-                  ]
+              , PhpNamedCall "\\array_multisort" msArgs
               ]
               []
           ]
@@ -162,33 +252,17 @@ lowerSortWith translate ctx nextId sortFlag keyFn xs =
     }
 
 buildSortKeys
-  :: Translate
+  :: TcoExpr
+  -> Translate
   -> TranslationContext
   -> Int
   -> String
   -> String
   -> String
   -> String
-  -> TcoExpr
   -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
-buildSortKeys translate ctx baseId outVar keysVar idxVar iVar keyFn = case matchOneArgAbs keyFn of
-  Just abs1 ->
-    let
-      oldX = localId abs1.pId abs1.pLvl
-      xVar = oldX <> "_" <> show (baseId + 1)
-      bodyCtx = (valueContext ctx)
-        { boundVars = Map.insert oldX xVar ctx.boundVars
-        , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
-        }
-      resK = translateValue translate bodyCtx (baseId + 2) abs1.body
-    in
-      { pre: []
-      , loopBody:
-          [ PhpAssign xVar (PhpArrayIndex (PhpVar outVar) (PhpVar iVar)) ]
-            <> resK.stmts
-            <> [ pushStmt keysVar resK.expr, pushStmt idxVar (PhpVar iVar), incStmt iVar ]
-      , nextId: resK.nextId
-      }
+buildSortKeys keyFn translate ctx baseId outVar keysVar idxVar iVar = case matchOneArgAbs keyFn of
+  Just abs1 -> buildInlineSortKeys translate ctx baseId outVar keysVar idxVar iVar abs1
   Nothing ->
     let
       resFn = translateValue translate ctx (baseId + 1) keyFn
@@ -203,6 +277,34 @@ buildSortKeys translate ctx baseId outVar keysVar idxVar iVar keyFn = case match
           ]
       , nextId: resFn.nextId + 1
       }
+
+buildInlineSortKeys
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> String
+  -> String
+  -> String
+  -> String
+  -> OneArgAbs
+  -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
+buildInlineSortKeys translate ctx baseId outVar keysVar idxVar iVar abs1 =
+  let
+    oldX = localId abs1.pId abs1.pLvl
+    xVar = oldX <> "_" <> show (baseId + 1)
+    bodyCtx = (valueContext ctx)
+      { boundVars = Map.insert oldX xVar ctx.boundVars
+      , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
+      }
+    resK = translateValue translate bodyCtx (baseId + 2) abs1.body
+  in
+    { pre: []
+    , loopBody:
+        [ PhpAssign xVar (PhpArrayIndex (PhpVar outVar) (PhpVar iVar)) ]
+          <> resK.stmts
+          <> [ pushStmt keysVar resK.expr, pushStmt idxVar (PhpVar iVar), incStmt iVar ]
+    , nextId: resK.nextId
+    }
 
 lowerNub :: Translate -> TranslationContext -> Int -> NubKind -> TcoExpr -> TranslationResult
 lowerNub translate ctx nextId nubKind xs =

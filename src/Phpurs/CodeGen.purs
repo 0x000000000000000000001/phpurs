@@ -357,7 +357,11 @@ runPhpPasses meta phpFile =
     unboxed = ReturnUnbox.optimize
       (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
     cleanedBranches = BranchClean.optimize meta.closedAdts unboxed
+    postTail = TailInline.optimizePostClean cleanedBranches
+    afterPostTail =
+      if Pipeline.refEq postTail cleanedBranches then cleanedBranches
+      else BranchClean.optimize meta.closedAdts postTail
     promoted = ScalarInduction.optimize
-      (PropPromote.optimize (RegexCursor.optimize cleanedBranches))
+      (PropPromote.optimize (RegexCursor.optimize afterPostTail))
   in
     StArrayHoist.optimize promoted

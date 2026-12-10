@@ -31,7 +31,8 @@ import Phpurs.CodeGen.Loops.ArrayLoops.List
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.ListFold (lowerListFoldl, lowerListZipWith)
 import Phpurs.CodeGen.Loops.ArrayLoops.Map
-  ( lowerArrayMap
+  ( lowerArrayBind
+  , lowerArrayMap
   , lowerArrayMapVar
   , lowerMapWithIndex
   , lowerMapWithIndexTuple
@@ -40,8 +41,10 @@ import Phpurs.CodeGen.Loops.ArrayLoops.SortNub
   ( lowerNub
   , lowerSortDirect
   , lowerSortWith
+  , lowerSortWithSpec
   , matchCompareNubKind
   , matchCompareSortSpec
+  , matchCompareSortWithSpec
   , matchOrdNubKind
   , matchOrdSortFlag
   )
@@ -102,11 +105,20 @@ dispatchQualifiedCall translate ctx nextId expr modName name args = case modName
   "Data.Foldable" -> dispatchFoldableCall translate ctx nextId name args
   "Data.Traversable" -> dispatchTraversableCall translate ctx nextId name args
   "Data.Unfoldable" -> dispatchUnfoldableCall translate ctx nextId name args
-  "Data.Eq" -> dispatchEqCall translate ctx nextId name args
+  "Data.Eq" -> case name, split3 args of
+    "eqArrayImpl", Just { a: eqFn, b: xs, c: ys, extra } ->
+      pure (applyExtraArgs translate ctx (lowerEqArrayImpl translate ctx nextId eqFn xs ys) extra)
+    _, _ -> Nothing
   "Data.Array" -> dispatchArrayCall translate ctx nextId name args
   "Data.Enum" -> dispatchEnumCall translate ctx nextId name args
   "Data.List.Types" -> dispatchListCall translate ctx nextId modName name args
   "Data.List" -> dispatchListCall translate ctx nextId modName name args
+  "Control.Bind" -> case name, split2 args of
+    "arrayBind", Just { a: xs, b: fn, extra } ->
+      map
+        (\abs1 -> applyExtraArgs translate ctx (lowerArrayBind translate ctx nextId xs abs1) extra)
+        (matchOneArgAbs fn)
+    _, _ -> Nothing
   "Control.Semigroupoid" -> dispatchComposeCall translate ctx nextId expr name args
   _ -> Nothing
 
@@ -206,15 +218,6 @@ dispatchUnfoldableCall translate ctx nextId name args = case name of
     _ -> Nothing
   _ -> Nothing
 
-dispatchEqCall
-  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
-dispatchEqCall translate ctx nextId name args = case name of
-  "eqArrayImpl" -> case split3 args of
-    Just { a: eqFn, b: xs, c: ys, extra } ->
-      pure (applyExtraArgs translate ctx (lowerEqArrayImpl translate ctx nextId eqFn xs ys) extra)
-    Nothing -> Nothing
-  _ -> Nothing
-
 dispatchArrayCall
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
 dispatchArrayCall translate ctx nextId name args = case name of
@@ -266,10 +269,16 @@ dispatchArrayScanOrOrder translate ctx nextId name args = case name of
         )
     Nothing -> Nothing
   "sortBy" -> case split2 args of
-    Just { a: cmpFn, b: xs, extra } -> do
-      spec <- matchCompareSortSpec cmpFn
-      pure
-        (applyExtraArgs translate ctx (lowerSortDirect translate ctx nextId spec xs) extra)
+    Just { a: cmpFn, b: xs, extra } -> case matchCompareSortSpec cmpFn of
+      Just spec ->
+        pure (applyExtraArgs translate ctx (lowerSortDirect translate ctx nextId spec xs) extra)
+      Nothing -> case matchCompareSortWithSpec cmpFn of
+        Just swSpec ->
+          pure
+            ( applyExtraArgs translate ctx (lowerSortWithSpec translate ctx nextId swSpec xs)
+                extra
+            )
+        Nothing -> Nothing
     Nothing -> Nothing
   "sortWith" -> case split3 args of
     Just { a: dictOrd, b: keyFn, c: xs, extra } -> do

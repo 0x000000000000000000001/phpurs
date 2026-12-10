@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (224 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (225 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -12,7 +12,7 @@ Generated from module headers by `npm run docs:source-map` (224 modules across 1
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 4 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 51 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
-| [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 57 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
+| [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 58 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 60 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
@@ -176,10 +176,11 @@ Pass orchestration, TCO and binding-group analysis, expression lowering, primiti
 | [`Phpurs.CodeGen.Loops.ArrayLoops.FoldFuse`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/FoldFuse.purs) | Fused single-pass `foldlArray` loop emitters for `mapWithIndex`, `arrayMap`, and `filterImpl` producers (shared with point-free `composeImpl` fusion). |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.FoldM`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/FoldM.purs) | Direct PHP `while` loop lowering for pure `Data.Foldable.foldM` over arrays (`Either`, `Maybe`, and `Identity` monads) with short-circuit exits. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.FoldMStep`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/FoldMStep.purs) | Step-body lowering for pure `Data.Foldable.foldM` over arrays (`Either`, `Maybe`, and `Identity` monads). |
+| [`Phpurs.CodeGen.Loops.ArrayLoops.FoldScalar`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/FoldScalar.purs) | Scalar record accumulator lowering and in-place COW `Data.Array.snoc` lowering for `Data.Foldable.foldlArray`. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.List`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/List.purs) | Direct PHP lowering for `Data.Enum.enumFromTo` (arrays and lists) and single-pass `Data.List` `map`/`filter` loops. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.ListFold`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/ListFold.purs) | Direct PHP `while` loop lowering for `Data.List.zipWith` and `foldl` over `Data.List` (including fusion with `zipWith` and `listMap`). |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Map`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Map.purs) | Direct PHP `while` loop lowering for `arrayMap` (with map-map fusion) and `mapWithIndexArray`. |
-| [`Phpurs.CodeGen.Loops.ArrayLoops.SortNub`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/SortNub.purs) | Direct PHP lowering for stable Schwartzian `sortWith` and $O(N)$ hash-based `nub`/`nubBy` over primitive `Int` and `String` arrays. |
+| [`Phpurs.CodeGen.Loops.ArrayLoops.SortNub`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/SortNub.purs) | Direct PHP lowering for stable Schwartzian `sortWith`/`sortBy`, direct primitive `sort`/`sortBy`, and $O(N)$ hash-based `nub`/`nubBy` over primitive `Int` and `String` arrays. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Support`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Support.purs) | Shared AST matchers, PHP statement builders, and tuple escape analysis for `Array` and `List` loop lowering. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.Traverse`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/Traverse.purs) | Direct PHP `while` loop lowering and deforestation for `Data.Traversable.traverseArrayImpl` over `Maybe` and `Either` applicatives, eliminating applicative closures, per-element `Just`/`Right` boxes, and short-circuiting immediately on the first `Nothing`/`Left`. |
 | [`Phpurs.CodeGen.Loops.ArrayLoops.TraverseStep`](../../src/Phpurs/CodeGen/Loops/ArrayLoops/TraverseStep.purs) | Step-body lowering and short-circuit dispatch for `Data.Traversable.traverseArrayImpl` over `Maybe` and `Either`. |

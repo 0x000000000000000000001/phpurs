@@ -16,6 +16,7 @@ import Data.Array as A
 import Data.Foldable (any)
 import Data.Maybe (Maybe(..))
 import Data.String as String
+import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (children, mapChildren)
 
@@ -25,11 +26,21 @@ charAtHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_char_at"
 lenHelper :: String
 lenHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_length"
 
+dropHelper :: String
+dropHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_drop"
+
 sliceDirectFn :: String
 sliceDirectFn = "\\Data\\String\\CodeUnits\\majData_majString_majCodemajUnits_slice__phpurs_exact"
 
 asciiPrefixHelper :: String
 asciiPrefixHelper = "\\Data\\String\\CodeUnits\\phpurs_cu_is_ascii_prefix"
+
+asciiCacheSlot :: String
+asciiCacheSlot = "__phpurs_ascii_s"
+
+asciiCacheHit :: String -> PhpExpr
+asciiCacheHit sVar =
+  PhpBinOp "===" (PhpVar sVar) (PhpBinOp "??" (PhpGlobalSlot asciiCacheSlot) PhpNull)
 
 isTcoLabel :: PhpExpr -> Boolean
 isTcoLabel = case _ of
@@ -38,7 +49,7 @@ isTcoLabel = case _ of
 
 tryHoistAsciiIndex :: Array String -> Array PhpExpr -> Array PhpExpr
 tryHoistAsciiIndex paramNames origBody = case A.findIndex isTcoLabel origBody of
-  Nothing -> origBody
+  Nothing -> map rewriteInlineAsciiCache origBody
   Just idx ->
     let
       prefix = A.take idx origBody
@@ -47,23 +58,27 @@ tryHoistAsciiIndex paramNames origBody = case A.findIndex isTcoLabel origBody of
       case A.uncons loopPart of
         Just { head: lbl@(PhpLabel _), tail } ->
           case A.find (\p -> isInvariantCharAtParam p prefix tail) paramNames of
-            Nothing -> origBody
+            Nothing -> map rewriteInlineAsciiCache origBody
             Just sVar ->
               let
                 lenVar = "__cu_len_" <> sVar
                 ascVar = "__cu_asc_" <> sVar
+                ascCheck = PhpBinOp "||"
+                  (asciiCacheHit sVar)
+                  (PhpNamedCall asciiPrefixHelper [ PhpVar sVar, PhpVar lenVar ])
                 initStmts =
                   [ PhpAssign lenVar (PhpNamedCall "\\strlen" [ PhpVar sVar ])
-                  , PhpAssign ascVar (PhpNamedCall asciiPrefixHelper [ PhpVar sVar, PhpVar lenVar ])
+                  , PhpAssign ascVar ascCheck
                   ]
                 rewrittenPrefix = map (rewriteLenExpr sVar lenVar ascVar) prefix
                 rewrittenTail = map (rewriteIndexedExpr sVar lenVar ascVar) tail
               in
                 if any hasControlFlow prefix then
-                  prefix <> initStmts <> [ lbl ] <> rewrittenTail
+                  map rewriteInlineAsciiCache prefix <> initStmts <> [ lbl ] <> rewrittenTail
                 else
-                  initStmts <> rewrittenPrefix <> [ lbl ] <> rewrittenTail
-        _ -> origBody
+                  initStmts <> map rewriteInlineAsciiCache rewrittenPrefix <> [ lbl ] <>
+                    rewrittenTail
+        _ -> map rewriteInlineAsciiCache origBody
 
 hasControlFlow :: PhpExpr -> Boolean
 hasControlFlow = case _ of
@@ -126,29 +141,74 @@ rewriteIndexedExpr sVar lenVar ascVar expr = case expr of
   PhpCompactFunction _ _ _ _ -> expr
   PhpNamedCall fn [ PhpVar v, idx ]
     | fn == charAtHelper && v == sVar && isSimpleIndex idx ->
-        let
-          inBounds = PhpBinOp "&&"
-            (PhpBinOp ">=" idx (PhpInt 0))
-            (PhpBinOp "<" idx (PhpVar lenVar))
-          asciiHit = PhpTernary inBounds (PhpArrayIndex (PhpVar sVar) idx) PhpNull
-        in
-          PhpTernary (PhpVar ascVar) asciiHit expr
+        PhpTernary (PhpVar ascVar) (asciiCharAt (PhpVar sVar) (PhpVar lenVar) idx) expr
+  PhpNamedCall fn [ PhpVar v, n ]
+    | fn == dropHelper && v == sVar && isSimpleIndex n ->
+        PhpTernary (PhpVar ascVar) (asciiDrop (PhpVar sVar) n) expr
   PhpNamedCall fn [ PhpVar v ] | fn == lenHelper && v == sVar ->
     PhpTernary (PhpVar ascVar) (PhpVar lenVar) expr
-  PhpCall (PhpGlobalVar (Just [ "Data", "String", "CodeUnits" ]) "slice") [ a, b, PhpVar v ]
-    | v == sVar && isSimpleIndex a && isSimpleIndex b ->
-        rewriteSlice sVar ascVar a b expr
-  PhpDirectCall fn [ a, b, PhpVar v ]
-    | fn == sliceDirectFn && v == sVar && isSimpleIndex a && isSimpleIndex b ->
-        rewriteSlice sVar ascVar a b expr
+  _ | Just { a, b, v } <- matchSliceCall expr, v == sVar, isSimpleIndex a, isSimpleIndex b ->
+    rewriteSlice sVar (PhpVar ascVar) a b expr
   other -> mapChildren (rewriteIndexedExpr sVar lenVar ascVar) other
 
-rewriteSlice :: String -> String -> PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr
-rewriteSlice sVar ascVar a b orig =
+rewriteInlineAsciiCache :: PhpExpr -> PhpExpr
+rewriteInlineAsciiCache expr = case expr of
+  PhpFunction caps args ret body ->
+    PhpFunction caps args ret (map rewriteInlineAsciiCache body)
+  PhpCompactFunction caps args ret body ->
+    PhpCompactFunction caps args ret (map rewriteInlineAsciiCache body)
+  PhpNamedCall fn [ PhpVar v, idx ]
+    | fn == charAtHelper && isSimpleIndex idx ->
+        let
+          lenE = PhpNamedCall "\\strlen" [ PhpVar v ]
+        in
+          PhpTernary (asciiCacheHit v) (asciiCharAt (PhpVar v) lenE idx) expr
+  PhpNamedCall fn [ PhpVar v, n ]
+    | fn == dropHelper && isSimpleIndex n ->
+        PhpTernary (asciiCacheHit v) (asciiDrop (PhpVar v) n) expr
+  PhpNamedCall fn [ PhpVar v ] | fn == lenHelper ->
+    PhpTernary (asciiCacheHit v) (PhpNamedCall "\\strlen" [ PhpVar v ]) expr
+  _ | Just { a, b, v } <- matchSliceCall expr, isSimpleIndex a, isSimpleIndex b ->
+    rewriteSlice v (asciiCacheHit v) a b expr
+  other -> mapChildren rewriteInlineAsciiCache other
+
+asciiCharAt :: PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr
+asciiCharAt sExpr lenExpr idx =
   let
-    nonNeg = PhpBinOp "&&" (PhpBinOp ">=" a (PhpInt 0)) (PhpBinOp ">" b a)
-    asciiSlice = PhpTernary nonNeg
-      (PhpNamedCall "\\substr" [ PhpVar sVar, a, PhpBinOp "-" b a ])
-      (PhpTernary (PhpBinOp "<=" b a) (PhpString "") orig)
+    inBounds = PhpBinOp "&&" (PhpBinOp ">=" idx (PhpInt 0)) (PhpBinOp "<" idx lenExpr)
   in
-    PhpTernary (PhpVar ascVar) asciiSlice orig
+    PhpTernary inBounds (PhpArrayIndex sExpr idx) PhpNull
+
+asciiDrop :: PhpExpr -> PhpExpr -> PhpExpr
+asciiDrop sExpr n =
+  PhpTernary (PhpBinOp "<=" n (PhpInt 0)) sExpr (PhpNamedCall "\\substr" [ sExpr, n ])
+
+matchSliceCall :: PhpExpr -> Maybe { a :: PhpExpr, b :: PhpExpr, v :: String }
+matchSliceCall expr = case expr of
+  PhpDirectCall fn [ a, b, PhpVar v ] | fn == sliceDirectFn -> Just { a, b, v }
+  PhpCall _ _ -> case flattenPhpCall expr of
+    Tuple (PhpGlobalVar (Just [ "Data", "String", "CodeUnits" ]) "slice") [ a, b, PhpVar v ] ->
+      Just { a, b, v }
+    _ -> Nothing
+  _ -> Nothing
+
+flattenPhpCall :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
+flattenPhpCall = case _ of
+  PhpCall fn args ->
+    let
+      Tuple head prev = flattenPhpCall fn
+    in
+      Tuple head (prev <> args)
+  other -> Tuple other []
+
+rewriteSlice :: String -> PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr
+rewriteSlice sVar ascCond a b orig =
+  let
+    nonNegBoth = PhpBinOp "&&" (PhpBinOp ">=" a (PhpInt 0)) (PhpBinOp ">=" b (PhpInt 0))
+    asciiSlice = PhpTernary nonNegBoth
+      ( PhpTernary (PhpBinOp "<=" b a) (PhpString "")
+          (PhpNamedCall "\\substr" [ PhpVar sVar, a, PhpBinOp "-" b a ])
+      )
+      orig
+  in
+    PhpTernary ascCond asciiSlice orig

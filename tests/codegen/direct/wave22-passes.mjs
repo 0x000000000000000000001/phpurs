@@ -307,9 +307,13 @@ test('ArrayLoops.SortNub: lowers Data.Array.sort and sortBy (asc/desc) with COW 
     { recursive: false, bindings: [sortDescInts] },
     { recursive: false, bindings: [sortNums] },
   ]);
-  assert.match(php, /\\sort\(\$__as_out_\d+, \\SORT_NUMERIC\)/, 'expected numeric sort');
+  assert.match(php, /\\sort\(\$__as_out_\d+, \\SORT_REGULAR\)/, 'expected regular int sort');
   assert.match(php, /\\sort\(\$__as_out_\d+, \\SORT_STRING\)/, 'expected string sort');
-  assert.match(php, /\\rsort\(\$__as_out_\d+, \\SORT_NUMERIC\)/, 'expected reversed numeric rsort');
+  assert.match(
+    php,
+    /\\rsort\(\$__as_out_\d+, \\SORT_REGULAR\)/,
+    'expected reversed regular int rsort',
+  );
   const sortNumsSlice = php.slice(php.indexOf('majDemo_sortmajNums'));
   assert.doesNotMatch(sortNumsSlice, /\\sort\(/, 'expected ordNumber refused from native \\sort');
 

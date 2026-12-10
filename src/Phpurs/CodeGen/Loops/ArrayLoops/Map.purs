@@ -1,7 +1,8 @@
 -- | Direct PHP `while` loop lowering for `arrayMap` (with map-map fusion) and
 -- | `mapWithIndexArray`.
 module Phpurs.CodeGen.Loops.ArrayLoops.Map
-  ( lowerArrayMap
+  ( lowerArrayBind
+  , lowerArrayMap
   , lowerArrayMapVar
   , lowerMapWithIndex
   , lowerMapWithIndexTuple
@@ -203,4 +204,51 @@ lowerMapWithIndexTuple translate ctx nextId xs =
           ]
     , expr: PhpVar outVar
     , nextId: baseId + 1
+    }
+
+lowerArrayBind
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> OneArgAbs -> TranslationResult
+lowerArrayBind translate ctx nextId xs abs1 =
+  let
+    resXs = translateValue translate ctx nextId xs
+    baseId = resXs.nextId
+    srcVar = "__al_src_" <> show baseId
+    lenVar = "__al_len_" <> show baseId
+    outVar = "__al_out_" <> show baseId
+    iVar = "__al_i_" <> show baseId
+    subVar = "__al_sub_" <> show baseId
+    slenVar = "__al_slen_" <> show baseId
+    jVar = "__al_j_" <> show baseId
+    oldP = localId abs1.pId abs1.pLvl
+    pVar = oldP <> "_" <> show (baseId + 1)
+    bodyCtx = (valueContext ctx)
+      { boundVars = Map.insert oldP pVar ctx.boundVars
+      , scalarRecordVars = Map.delete oldP ctx.scalarRecordVars
+      }
+    resBody = translateValue translate bodyCtx (baseId + 2) abs1.body
+  in
+    { stmts:
+        resXs.stmts <>
+          [ PhpAssign srcVar resXs.expr
+          , normalizeIterableStmt srcVar
+          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
+          , PhpAssign outVar (PhpArray [])
+          , PhpAssign iVar (PhpInt 0)
+          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
+              ( [ PhpAssign pVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
+                  <> resBody.stmts
+                  <>
+                    [ PhpAssign subVar resBody.expr
+                    , PhpAssign slenVar (PhpNamedCall "\\count" [ PhpVar subVar ])
+                    , PhpAssign jVar (PhpInt 0)
+                    , PhpWhile (PhpBinOp "<" (PhpVar jVar) (PhpVar slenVar))
+                        [ pushStmt outVar (PhpArrayIndex (PhpVar subVar) (PhpVar jVar))
+                        , incStmt jVar
+                        ]
+                    , incStmt iVar
+                    ]
+              )
+          ]
+    , expr: PhpVar outVar
+    , nextId: resBody.nextId
     }

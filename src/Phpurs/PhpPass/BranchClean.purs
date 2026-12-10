@@ -62,8 +62,10 @@ cleanBody closedAdts stmts0 =
       stripUnusedLabels
         ( foldTrichotomy
             ( foldSimpleBranches
-                ( reorderHotTagChains closedAdts
-                    (lowerTailBranches (stripDeadAfterJump (refineKnownTags closedAdts s)))
+                ( stripDeadAfterJump
+                    ( refineKnownTags closedAdts
+                        (reorderHotTagChains closedAdts (lowerTailBranches (stripDeadAfterJump s)))
+                    )
                 )
             )
         )

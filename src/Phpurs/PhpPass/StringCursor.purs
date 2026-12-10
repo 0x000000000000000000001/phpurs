@@ -37,28 +37,30 @@ import Phpurs.Printer.Context (exactSuffix)
 import Phpurs.Printer.Names (safeFuncName, safeName)
 
 optimize :: PhpFile -> PhpFile
-optimize file =
-  let
-    nsPrefix =
-      if A.null file.namespace then "\\"
-      else "\\" <> String.joinWith "\\" file.namespace <> "\\"
-    modKeyPrefix =
-      if A.null file.namespace then ""
-      else String.joinWith "_" file.namespace <> "_"
-    -- Map global key (e.g. `Mod_isIdentChar`) -> direct exact PHP function name
-    -- when proven to be a 1-arg `PhpNativeFunction` in the current module.
-    localUnaryFns = foldl
-      ( \acc d -> case d.expression of
-          PhpNativeFunction name args _ _
-            | A.length args == 1
-            , Map.lookup (safeName d.identifier) file.arities == Just 1 ->
-                Map.insert d.identifier (nsPrefix <> safeFuncName name <> exactSuffix) acc
-          _ -> acc
-      )
-      Map.empty
-      file.decls
-  in
-    file { decls = map (optimizeDecl modKeyPrefix localUnaryFns) file.decls }
+optimize file
+  | file.namespace == [ "Data", "String", "CodeUnits" ] = file
+  | otherwise =
+      let
+        nsPrefix =
+          if A.null file.namespace then "\\"
+          else "\\" <> String.joinWith "\\" file.namespace <> "\\"
+        modKeyPrefix =
+          if A.null file.namespace then ""
+          else String.joinWith "_" file.namespace <> "_"
+        -- Map global key (e.g. `Mod_isIdentChar`) -> direct exact PHP function name
+        -- when proven to be a 1-arg `PhpNativeFunction` in the current module.
+        localUnaryFns = foldl
+          ( \acc d -> case d.expression of
+              PhpNativeFunction name args _ _
+                | A.length args == 1
+                , Map.lookup (safeName d.identifier) file.arities == Just 1 ->
+                    Map.insert d.identifier (nsPrefix <> safeFuncName name <> exactSuffix) acc
+              _ -> acc
+          )
+          Map.empty
+          file.decls
+      in
+        file { decls = map (optimizeDecl modKeyPrefix localUnaryFns) file.decls }
 
 optimizeDecl :: String -> Map String String -> PhpDecl -> PhpDecl
 optimizeDecl modKeyPrefix localUnaryFns decl = case decl.expression of
@@ -182,8 +184,11 @@ buildFastPath modKeyPrefix localUnaryFns label p shape stagingInfo =
     suffixedAscii = suffixLabels "_sc_ascii" asciiLoopBody
     asciiGuard = PhpBinOp "||"
       (PhpBinOp "===" (PhpVar lenVar) (PhpInt 0))
-      ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_is_ascii_prefix"
-          [ PhpVar p, PhpVar lenVar ]
+      ( PhpBinOp "||"
+          (PhpBinOp "===" (PhpVar p) (PhpBinOp "??" (PhpGlobalSlot "__phpurs_ascii_s") PhpNull))
+          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_is_ascii_prefix"
+              [ PhpVar p, PhpVar lenVar ]
+          )
       )
   in
     [ PhpAssign lenVar (PhpNamedCall "\\strlen" [ PhpVar p ])

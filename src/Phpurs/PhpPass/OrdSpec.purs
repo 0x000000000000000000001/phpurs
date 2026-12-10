@@ -62,7 +62,7 @@ optimize file =
             pairClonesA = A.mapMaybe (buildCloneA OrdPair file.namespace localToId specA) fnList
             pairClonesB = A.mapMaybe (buildCloneB OrdPair file.namespace localToId specA specB)
               fnList
-            rewrittenDecls = map (guardDecl file.namespace specA specB) file.decls
+            rewrittenDecls = map (guardDecl file.namespace localToId specA specB) file.decls
           in
             clonesA <> clonesB <> pairClonesA <> pairClonesB <> rewrittenDecls
 

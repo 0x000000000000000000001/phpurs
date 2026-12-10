@@ -3,7 +3,9 @@
 -- | case-of-case commutation.
 module Phpurs.TastPass.Simplify.Branches
   ( commuteBranchApp
+  , foldConstBranches
   , simplifyIdentityBranchRewraps
+  , tryCollapseIdentityBranch
   , tryCommuteLetBranch
   ) where
 
@@ -35,7 +37,7 @@ import Phpurs.TastPass.Simplify.Support
   , peel
   , rewrapLetFrames
   )
-import PureScript.Backend.Optimizer.CoreFn (Ident, Qualified)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -89,6 +91,47 @@ simplifyIdentityBranchRewraps pairs =
   isFieldOf target i f = case peel f of
     Accessor s (GetCtorField _ _ _ _ _ idx) -> idx == i && isLocalLevel target s
     _ -> false
+
+-- | Collapse an exhaustive 2-arm closed-ADT branch where both arms return the
+-- | scrutinee local unchanged (e.g. `case x of Left _ -> x; Right _ -> x`).
+tryCollapseIdentityBranch :: Array (Pair NeutralExpr) -> Maybe NeutralExpr
+tryCollapseIdentityBranch = case _ of
+  [ Pair c1 e1, Pair c2 e2 ]
+    | PrimOp (Op1 (OpIsTag t1) s1) <- peel c1
+    , PrimOp (Op1 (OpIsTag t2) s2) <- peel c2
+    , Local _ l1 <- peel s1
+    , Local _ l2 <- peel s2
+    , l1 == l2
+    , isLocalLevel l1 e1
+    , isLocalLevel l1 e2
+    , isKnownTwoCtorPair t1 t2 -> Just e1
+  _ -> Nothing
+  where
+  isKnownTwoCtorPair a b = case a, b of
+    Qualified (Just (ModuleName m1)) (Ident n1), Qualified (Just (ModuleName m2)) (Ident n2)
+      | m1 == m2 && n1 /= n2 -> case m1 of
+          "Data.Maybe" -> (n1 == "Just" || n1 == "Nothing") && (n2 == "Just" || n2 == "Nothing")
+          "Data.Either" -> (n1 == "Left" || n1 == "Right") && (n2 == "Left" || n2 == "Right")
+          "Data.List.Types" -> (n1 == "Cons" || n1 == "Nil") && (n2 == "Cons" || n2 == "Nil")
+          "Data.Map.Internal" -> (n1 == "Node" || n1 == "Leaf") && (n2 == "Node" || n2 == "Leaf")
+          _ -> false
+    _, _ -> false
+
+foldConstBranches :: Array (Pair NeutralExpr) -> NeutralExpr -> Maybe NeutralExpr
+foldConstBranches pairs def = go false [] pairs
+  where
+  go changed kept remaining = case A.uncons remaining of
+    Nothing ->
+      if not changed then Nothing
+      else case NEA.fromArray kept of
+        Nothing -> Just def
+        Just ne -> Just (NeutralExpr (Branch ne def))
+    Just { head: p@(Pair cond arm), tail } -> case peel cond of
+      Lit (LitBoolean false) -> go true kept tail
+      Lit (LitBoolean true) -> case NEA.fromArray kept of
+        Nothing -> Just arm
+        Just ne -> Just (NeutralExpr (Branch ne arm))
+      _ -> go changed (A.snoc kept p) tail
 
 -- | Push a single-argument application into a `Branch` when every branch is
 -- | either `Fail` or a lambda (possibly wrapped in `Let` bindings) and at most

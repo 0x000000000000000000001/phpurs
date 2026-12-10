@@ -1,5 +1,11 @@
 -- | A single, bounded pass over native functions. Public entry points remain intact.
-module Phpurs.PhpPass.TailInline (optimize, simplifyReturns, bodyBudget, callerBudget) where
+module Phpurs.PhpPass.TailInline
+  ( optimize
+  , optimizePostClean
+  , simplifyReturns
+  , bodyBudget
+  , callerBudget
+  ) where
 
 import Prelude
 
@@ -59,6 +65,7 @@ type InlineCtx =
   , modulePrefix :: String
   , callerName :: String
   , indexed :: Map.Map String IndexedCandidate
+  , simpleArgsOnly :: Boolean
   }
 
 type VisitResult =
@@ -68,9 +75,23 @@ type VisitResult =
   }
 
 optimize :: PhpFile -> PhpFile
-optimize file =
+optimize = optimizeWith false
+
+-- | Post-`BranchClean` pass: inlines leaf helpers unlocked by branch/ternary
+-- | cleanup (including into `PhpPrivateFunction` callers) when all call-site
+-- | arguments are simple pure atoms, avoiding code bloat on nested calls.
+optimizePostClean :: PhpFile -> PhpFile
+optimizePostClean = optimizeWith true
+
+optimizeWith :: Boolean -> PhpFile -> PhpFile
+optimizeWith postClean file =
   if Map.isEmpty candidates then file
-  else file { decls = map (optimizeDecl file.namespace modulePrefix candidates) file.decls }
+  else
+    let
+      nextDecls = map (optimizeDecl postClean file.namespace modulePrefix candidates) file.decls
+    in
+      if Array.any _.changed nextDecls then file { decls = map _.decl nextDecls }
+      else file
   where
   modulePrefix = String.joinWith "_" file.namespace <> "_"
   candidates = collectCandidates file.decls
@@ -133,13 +154,21 @@ indexCandidates prefix candidates = Map.fromFoldable $ Array.mapWithIndex
   )
   (Map.toUnfoldable candidates :: Array (Tuple String Candidate))
 
-optimizeDecl :: Array String -> String -> Map.Map String Candidate -> PhpDecl -> PhpDecl
-optimizeDecl namespace modulePrefix candidates decl = case decl.expression of
+optimizeDecl
+  :: Boolean
+  -> Array String
+  -> String
+  -> Map.Map String Candidate
+  -> PhpDecl
+  -> { decl :: PhpDecl, changed :: Boolean }
+optimizeDecl postClean namespace modulePrefix candidates decl = case decl.expression of
   PhpNativeFunction name args ret body ->
     runInline PhpNativeFunction name args ret body
   PhpUncurriedFunction name args ret body ->
     runInline PhpUncurriedFunction name args ret body
-  _ -> decl
+  PhpPrivateFunction name args ret body | postClean ->
+    runInline PhpPrivateFunction name args ret body
+  _ -> { decl, changed: false }
   where
   runInline mk name args ret body =
     let
@@ -150,11 +179,13 @@ optimizeDecl namespace modulePrefix candidates decl = case decl.expression of
         , modulePrefix
         , callerName: name
         , indexed: indexCandidates prefix candidates
+        , simpleArgsOnly: postClean
         }
       result = visitStmts ctx callerBudget (simplifyReturns body)
     in
-      if result.changed then decl { expression = mk name args ret result.stmts }
-      else decl
+      if result.changed then
+        { decl: decl { expression = mk name args ret result.stmts }, changed: true }
+      else { decl, changed: false }
 
 unchanged :: Int -> PhpExpr -> VisitResult
 unchanged available stmt = { stmts: [ stmt ], remaining: available, changed: false }
@@ -199,14 +230,29 @@ inlineReturn ctx available stmt call =
       (\key -> if key == ctx.callerName then Nothing else Map.lookup key ctx.indexed)
   in
     case callee of
-      Just fn | Array.length actual == Array.length fn.args && fn.cost <= available ->
-        { stmts:
-            Array.zipWith (\arg value -> PhpAssign (fn.prefix <> arg.name) value) fn.args actual
-              <> map (rename fn.prefix) fn.body
-        , remaining: available - fn.cost
-        , changed: true
-        }
+      Just fn
+        | Array.length actual == Array.length fn.args
+        , fn.cost <= available
+        , not ctx.simpleArgsOnly || all isSimpleTailArg actual ->
+            { stmts:
+                Array.zipWith (\arg value -> PhpAssign (fn.prefix <> arg.name) value) fn.args actual
+                  <> map (rename fn.prefix) fn.body
+            , remaining: available - fn.cost
+            , changed: true
+            }
       _ -> unchanged available stmt
+
+isSimpleTailArg :: PhpExpr -> Boolean
+isSimpleTailArg = case _ of
+  PhpVar _ -> true
+  PhpInt _ -> true
+  PhpNumber _ -> true
+  PhpString _ -> true
+  PhpBoolean _ -> true
+  PhpNull -> true
+  PhpPropertyAccess base _ -> isSimpleTailArg base
+  PhpRecordAccess base _ -> isSimpleTailArg base
+  _ -> false
 
 visitSwitch
   :: InlineCtx

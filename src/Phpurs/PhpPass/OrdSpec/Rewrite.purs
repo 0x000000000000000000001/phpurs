@@ -29,6 +29,7 @@ import Phpurs.PhpPass.OrdSpec.Support
   , isOrdClass
   , matchCall2
   , matchPeerCall
+  , mentionsVarInExpr
   , modeSuffix
   , nativeCmpCheck
   , pairCloneSuffix
@@ -91,14 +92,16 @@ buildCloneB mode ns localToId specA specB fn = case Map.lookup fn.declId specB o
         }
 
 -- | Insert the single pointer-identity dispatch guard at the entry of an
--- | original function specialized in Phase A or Phase B.
+-- | original function specialized in Phase A or Phase B, or hoist dispatch into
+-- | a 2-statement dictionary-unwrapping wrapper calling a Phase A peer.
 guardDecl
   :: Array String
+  -> Map String String
   -> Map String SpecTarget
   -> Map String LeadingSpec
   -> PhpDecl
   -> PhpDecl
-guardDecl ns specA specB decl = case Map.lookup decl.identifier specA of
+guardDecl ns localToId specA specB decl = case Map.lookup decl.identifier specA of
   Just t -> case decl.expression of
     PhpNativeFunction name args ret body ->
       decl { expression = PhpNativeFunction name args ret (prependGuardA ns t args body) }
@@ -116,7 +119,52 @@ guardDecl ns specA specB decl = case Map.lookup decl.identifier specA of
       PhpPrivateFunction name args ret _ ->
         decl { expression = PhpPrivateFunction name args ret (prependGuardB ns b) }
       _ -> decl
-    Nothing -> decl
+    Nothing -> guardForwardWrapper ns localToId specA decl
+
+guardForwardWrapper
+  :: Array String -> Map String String -> Map String SpecTarget -> PhpDecl -> PhpDecl
+guardForwardWrapper ns localToId specA decl = case decl.expression of
+  PhpNativeFunction name args ret body ->
+    case tryGuardForwardBody ns localToId specA args body of
+      Just body' -> decl { expression = PhpNativeFunction name args ret body' }
+      Nothing -> decl
+  PhpUncurriedFunction name args ret body ->
+    case tryGuardForwardBody ns localToId specA args body of
+      Just body' -> decl { expression = PhpUncurriedFunction name args ret body' }
+      Nothing -> decl
+  _ -> decl
+
+tryGuardForwardBody
+  :: Array String
+  -> Map String String
+  -> Map String SpecTarget
+  -> Array { name :: String, type_ :: String }
+  -> Array PhpExpr
+  -> Maybe (Array PhpExpr)
+tryGuardForwardBody ns localToId specA args = case _ of
+  [ initStmt@(PhpAssign cVar rhs), retStmt@(PhpReturn call) ]
+    | Just dictParam <- matchCompareProp rhs
+    , A.any (\a -> a.name == dictParam) args
+    , not (A.any (\a -> a.name == cVar) args)
+    , Just { targetId, args: flatArgs } <- matchPeerCall ns localToId call
+    , Just t <- Map.lookup targetId specA
+    , A.length flatArgs == t.arity
+    , A.index flatArgs t.paramIdx == Just (PhpVar cVar) ->
+        let
+          otherArgs = dropAt t.paramIdx flatArgs
+          cloneTarget = PhpGlobalVar (Just ns) (t.localName <> cloneSuffix)
+          pairTarget = PhpGlobalVar (Just ns) (t.localName <> pairCloneSuffix)
+          guard = PhpIf (nativeCmpCheck cVar) [ PhpReturn (PhpCall cloneTarget otherArgs) ] []
+          pairGuard = PhpIf (pairCmpCheck cVar) [ PhpReturn (PhpCall pairTarget otherArgs) ] []
+        in
+          if A.any (mentionsVarInExpr cVar) otherArgs then Nothing
+          else Just [ initStmt, guard, pairGuard, retStmt ]
+  _ -> Nothing
+  where
+  matchCompareProp = case _ of
+    PhpRecordAccess (PhpVar v) "compare" -> Just v
+    PhpPropertyAccess (PhpVar v) "compare" -> Just v
+    _ -> Nothing
 
 prependGuardA
   :: Array String

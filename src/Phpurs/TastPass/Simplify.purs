@@ -30,7 +30,9 @@ import Phpurs.TastPass.Simplify.Algebra
   )
 import Phpurs.TastPass.Simplify.Branches
   ( commuteBranchApp
+  , foldConstBranches
   , simplifyIdentityBranchRewraps
+  , tryCollapseIdentityBranch
   , tryCommuteLetBranch
   )
 import Phpurs.TastPass.Simplify.Compose (tryLowerCompose)
@@ -54,7 +56,12 @@ import Phpurs.TastPass.Simplify.Inline
   )
 import Phpurs.TastPass.Simplify.JoinPoint (tryInlineJoinPointLet)
 import Phpurs.TastPass.Simplify.Lazy (tryFuseLazyLet, tryLowerForceDefer)
-import Phpurs.TastPass.Simplify.OrdDeforest (matchOrdImpl, ordTagOf, tryDeforestOrdLet)
+import Phpurs.TastPass.Simplify.OrdDeforest
+  ( matchOrdImpl
+  , ordTagOf
+  , tryDeforestOrdLet
+  , tryFoldTrichotomyBranch
+  )
 import Phpurs.TastPass.Simplify.Scope (countLevel, freeLevels, maxLevel, renameLevel)
 import Phpurs.TastPass.Simplify.SingleCall (tryInlineSingleCallLet)
 import Phpurs.TastPass.Simplify.Support
@@ -68,7 +75,7 @@ import Phpurs.TastPass.Simplify.Support
   , wrapLets
   )
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -371,25 +378,12 @@ stepBranch ctx fuel expr pairs def = case foldConstBranches (NEA.toArray pairs) 
       , CtorSaturated ctorMod _ _ ctorName [] <- peel thenExpr
       , ctorMod == tag || unwrap ctorName == unwrap (extractQualIdent tag) ->
           def
-    pairsArr ->
-      case simplifyIdentityBranchRewraps pairsArr of
-        Just pairsArr' -> case NEA.fromArray pairsArr' of
-          Just nePairs -> simplify ctx (fuel - 1) (NeutralExpr (Branch nePairs def))
+    pairsArr -> case tryCollapseIdentityBranch pairsArr of
+      Just idRes -> simplify ctx (fuel - 1) idRes
+      Nothing -> case tryFoldTrichotomyBranch pairsArr of
+        Just triRes -> simplify ctx (fuel - 1) triRes
+        Nothing -> case simplifyIdentityBranchRewraps pairsArr of
+          Just pairsArr' -> case NEA.fromArray pairsArr' of
+            Just nePairs -> simplify ctx (fuel - 1) (NeutralExpr (Branch nePairs def))
+            Nothing -> expr
           Nothing -> expr
-        Nothing -> expr
-
-foldConstBranches :: Array (Pair NeutralExpr) -> NeutralExpr -> Maybe NeutralExpr
-foldConstBranches pairs def = go false [] pairs
-  where
-  go changed kept remaining = case A.uncons remaining of
-    Nothing ->
-      if not changed then Nothing
-      else case NEA.fromArray kept of
-        Nothing -> Just def
-        Just ne -> Just (NeutralExpr (Branch ne def))
-    Just { head: p@(Pair cond arm), tail } -> case peel cond of
-      Lit (LitBoolean false) -> go true kept tail
-      Lit (LitBoolean true) -> case NEA.fromArray kept of
-        Nothing -> Just arm
-        Just ne -> Just (NeutralExpr (Branch ne arm))
-      _ -> go changed (A.snoc kept p) tail

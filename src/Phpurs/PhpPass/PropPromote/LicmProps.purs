@@ -255,6 +255,10 @@ peelLicmInits = go []
         case tryPeelLicm before lbl tail of
           Just res -> go (res.before' <> res.emitted) res.afterLoop
           Nothing -> go (A.snoc before head) tail
+      PhpWhile cond body ->
+        case tryPeelWhileLicm before cond body tail of
+          Just emitted -> go (before <> emitted) tail
+          Nothing -> go (A.snoc before (PhpWhile cond (peelLicmInits body))) tail
       other -> go (A.snoc before (mapSubBlocks peelLicmInits other)) tail
 
 type LicmPeelRes =
@@ -331,6 +335,36 @@ extractLicmExpr valVar flagVar = case _ of
   PhpIf (PhpUnaryOp "!" (PhpVar fv1))
     [ PhpAssign vv initExpr, PhpAssign fv2 (PhpBoolean true) ]
     [] | fv1 == flagVar && fv2 == flagVar && vv == valVar -> Just initExpr
+  _ -> Nothing
+
+tryPeelWhileLicm
+  :: Array PhpExpr -> PhpExpr -> Array PhpExpr -> Array PhpExpr -> Maybe (Array PhpExpr)
+tryPeelWhileLicm before cond body after
+  | not (isPureCond cond) = Nothing
+  | otherwise =
+      let
+        lbls = collectLabels body
+      in
+        if not (Set.isEmpty lbls) && (hasGotoTo lbls before || hasGotoTo lbls after) then Nothing
+        else do
+          guardIdx <- A.findIndex (isJust <<< extractNullLicmVar) body
+          guardStmt <- A.index body guardIdx
+          valVar <- extractNullLicmVar guardStmt
+          let
+            pre = A.take guardIdx body
+            post = A.drop (guardIdx + 1) body
+            restMod = Set.union (collectAssigned pre) (collectAssigned post)
+            reads = Set.delete valVar (collectReadVars guardStmt)
+          if
+            any isBranchOrExit pre || any (stmtMentionsVar valVar) pre
+              || Set.member valVar restMod
+              || not (Set.isEmpty (Set.intersection restMod reads)) then Nothing
+          else Just [ PhpIf cond [ guardStmt, PhpWhile cond (peelLicmInits (pre <> post)) ] [] ]
+
+extractNullLicmVar :: PhpExpr -> Maybe String
+extractNullLicmVar = case _ of
+  PhpIf (PhpBinOp "===" (PhpVar v) PhpNull) t []
+    | isJust (String.stripPrefix (Pattern "__phpurs_licm_") v) && not (A.null t) -> Just v
   _ -> Nothing
 
 isBranchOrExit :: PhpExpr -> Boolean

@@ -4,6 +4,7 @@ module Phpurs.TastPass.Simplify.OrdDeforest
   ( matchOrdImpl
   , ordTagOf
   , tryDeforestOrdLet
+  , tryFoldTrichotomyBranch
   ) where
 
 import Prelude
@@ -22,8 +23,8 @@ import Phpurs.TastPass.Simplify.Scope
   , mapNonShadowed
   , maxLevel
   )
-import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, isCheapPure, peel)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, isCheapPure, peel, samePurePath)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -90,14 +91,18 @@ tryDeforestLexOrd lvl ord1 body = case peel body of
         ord2 <- matchOrdImpl rhs2
         let
           fvs2 = Set.union (freeLevels ord2.left) (freeLevels ord2.right)
-          safe2 = isCheapPure ord2.left && isCheapPure ord2.right
+          safe2 = isPureRepeatable ord2.left && isPureRepeatable ord2.right
             && not (Set.member lvl fvs2)
             && not (Set.member lvl2 fvs2)
             && not (any (\l -> bindsLevel l inner) fvs2)
         if not safe2 then Nothing
         else
           let
-            nextLvl = max (maxLevel body) (maxLevel ord1.left + maxLevel ord1.right) + 1
+            nextLvl =
+              max (maxLevel body)
+                ( max (max (maxLevel ord1.left) (maxLevel ord1.right))
+                    (max (maxLevel ord2.left) (maxLevel ord2.right))
+                ) + 1
             leftAtomic = isAtomicSafe ord1.left inner
             rightAtomic = isAtomicSafe ord1.right inner
             lLvl = Level nextLvl
@@ -235,3 +240,104 @@ replaceOrdTags target op left right = go
       , l == target ->
           NeutralExpr (PrimOp (Op2 (op cmpOp) left right))
     other -> mapNonShadowed target go other
+
+isPureRepeatable :: NeutralExpr -> Boolean
+isPureRepeatable e = case peel e of
+  Accessor base (GetProp _) -> isPureRepeatable base
+  Accessor base (GetCtorField _ _ _ _ _ _) -> isPureRepeatable base
+  _ -> isCheapPure e
+
+data TotalOrdKind = TOInt | TOString | TOChar | TOBoolean
+
+derive instance Eq TotalOrdKind
+
+totalOrdOp :: TotalOrdKind -> BackendOperatorOrd -> BackendOperator2
+totalOrdOp = case _ of
+  TOInt -> OpIntOrd
+  TOString -> OpStringOrd
+  TOChar -> OpCharOrd
+  TOBoolean -> OpBooleanOrd
+
+matchTotalOrdCond
+  :: NeutralExpr
+  -> Maybe
+       { kind :: TotalOrdKind
+       , ord :: BackendOperatorOrd
+       , left :: NeutralExpr
+       , right :: NeutralExpr
+       }
+matchTotalOrdCond cond = case peel cond of
+  PrimOp (Op2 op left right)
+    | isPureAtom left && isPureAtom right -> case op of
+        OpIntOrd o | isStrictTrichotomy o -> Just { kind: TOInt, ord: o, left, right }
+        OpStringOrd o | isStrictTrichotomy o -> Just { kind: TOString, ord: o, left, right }
+        OpCharOrd o | isStrictTrichotomy o -> Just { kind: TOChar, ord: o, left, right }
+        OpBooleanOrd o | isStrictTrichotomy o -> Just { kind: TOBoolean, ord: o, left, right }
+        _ -> Nothing
+  _ -> Nothing
+  where
+  isStrictTrichotomy = case _ of
+    OpLt -> true
+    OpEq -> true
+    OpGt -> true
+    _ -> false
+
+isPureAtom :: NeutralExpr -> Boolean
+isPureAtom e = case peel e of
+  Local _ _ -> true
+  Lit (LitInt _) -> true
+  Lit (LitString _) -> true
+  Lit (LitChar _) -> true
+  Lit (LitBoolean _) -> true
+  Accessor base (GetProp _) -> isPureAtom base
+  Accessor base (GetCtorField _ _ _ _ _ _) -> isPureAtom base
+  _ -> false
+
+samePureAtom :: NeutralExpr -> NeutralExpr -> Boolean
+samePureAtom a b
+  | samePurePath a b = true
+  | otherwise = case peel a, peel b of
+      Lit (LitInt x), Lit (LitInt y) -> x == y
+      Lit (LitString x), Lit (LitString y) -> x == y
+      Lit (LitChar x), Lit (LitChar y) -> x == y
+      Lit (LitBoolean x), Lit (LitBoolean y) -> x == y
+      Var q1, Var q2 -> q1 == q2
+      _, _ -> false
+
+combineTwoOrds :: BackendOperatorOrd -> BackendOperatorOrd -> Maybe BackendOperatorOrd
+combineTwoOrds a b = case a, b of
+  OpLt, OpEq -> Just OpLte
+  OpEq, OpLt -> Just OpLte
+  OpGt, OpEq -> Just OpGte
+  OpEq, OpGt -> Just OpGte
+  OpLt, OpGt -> Just OpNotEq
+  OpGt, OpLt -> Just OpNotEq
+  _, _ -> Nothing
+
+-- | Fold a 3-arm total-order trichotomy (`<` / `===` / `>` on the same pure
+-- | `Int`/`String`/`Char`/`Boolean` operands): merges identical adjacent arms
+-- | (`min`/`max` -> 1-arm branch) and drops the redundant 3rd condition & `Fail`.
+tryFoldTrichotomyBranch :: Array (Pair NeutralExpr) -> Maybe NeutralExpr
+tryFoldTrichotomyBranch = case _ of
+  [ Pair c1 e1, Pair c2 e2, Pair c3 e3 ] -> do
+    m1 <- matchTotalOrdCond c1
+    m2 <- matchTotalOrdCond c2
+    m3 <- matchTotalOrdCond c3
+    let
+      sameKind = m1.kind == m2.kind && m1.kind == m3.kind
+      sameOps = samePureAtom m1.left m2.left && samePureAtom m1.left m3.left
+        && samePureAtom m1.right m2.right
+        && samePureAtom m1.right m3.right
+      allThree = m1.ord /= m2.ord && m1.ord /= m3.ord && m2.ord /= m3.ord
+    if not (sameKind && sameOps && allThree) then Nothing
+    else if samePureAtom e2 e3 then
+      Just (NeutralExpr (Branch (NEA.singleton (Pair c1 e1)) e2))
+    else case combineTwoOrds m1.ord m2.ord of
+      Just mergedOrd | samePureAtom e1 e2 ->
+        let
+          mergedCond = NeutralExpr (PrimOp (Op2 (totalOrdOp m1.kind mergedOrd) m1.left m1.right))
+        in
+          Just (NeutralExpr (Branch (NEA.singleton (Pair mergedCond e1)) e3))
+      _ ->
+        Just (NeutralExpr (Branch (NEA.cons' (Pair c1 e1) [ Pair c2 e2 ]) e3))
+  _ -> Nothing

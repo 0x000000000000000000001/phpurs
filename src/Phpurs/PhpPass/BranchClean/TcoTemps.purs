@@ -220,7 +220,10 @@ exprReadsVar target = go
     PhpVar v -> v == target
     PhpFunction caps _ _ body -> A.elem target caps || any go body
     PhpCompactFunction caps _ _ body -> A.elem target caps || any go body
-    PhpRaw _ -> true
+    PhpRaw s
+      | String.contains (Pattern "::$instance") s -> false
+      | s == "\"Failed pattern match at \" . __FILE__ . \":\" . __LINE__" -> false
+      | otherwise -> String.contains (Pattern "$") s
     other -> any go (localChildren other)
 
 isPureOrderFree :: PhpExpr -> Boolean

@@ -47,14 +47,23 @@ test('Wave 25A: CopyCompact removes dead __tco_var_ round-trips and compacts sin
         new Ast.PhpLabel('tco_loop_Demo_deadTco'),
         new Ast.PhpAssign('a', new Ast.PhpVar('__tco_var_Demo_deadTco_a')),
         new Ast.PhpAssign('b', new Ast.PhpVar('__tco_var_Demo_deadTco_b')),
-        new Ast.PhpAssign('s1', new Ast.PhpPropertyAccess(new Ast.PhpVar('a'), 'value0')),
-        new Ast.PhpAssign('s2', new Ast.PhpVar('b')),
-        new Ast.PhpReturn(new Ast.PhpNew(nodeCls, [new Ast.PhpVar('s1'), new Ast.PhpVar('s2')])),
+        new Ast.PhpIf(
+          new Ast.PhpInstanceOf(new Ast.PhpVar('a'), nodeCls),
+          [
+            new Ast.PhpAssign('s1', new Ast.PhpPropertyAccess(new Ast.PhpVar('a'), 'value0')),
+            new Ast.PhpAssign('s2', new Ast.PhpVar('b')),
+            new Ast.PhpReturn(
+              new Ast.PhpNew(nodeCls, [new Ast.PhpVar('s1'), new Ast.PhpVar('s2')]),
+            ),
+          ],
+          [],
+        ),
+        new Ast.PhpThrow(new Ast.PhpRaw('"Failed pattern match at " . __FILE__ . ":" . __LINE__')),
       ],
     ),
   };
 
-  // Multi-use CSE local must NOT be duplicated, and closure-captured vars must NOT be compacted.
+  // Multi-use CSE local must NOT be duplicated, and &-reference out-params must NOT be dropped.
   const f2 = {
     identifier: 'Demo_keepCse',
     expression: new Ast.PhpNativeFunction('Demo_keepCse', [{ name: 'x', type_: '' }], '', [
@@ -65,15 +74,30 @@ test('Wave 25A: CopyCompact removes dead __tco_var_ round-trips and compacts sin
     ]),
   };
 
-  const php = printFile(BranchClean.optimize(emptyMap)(makeFile(['Demo'], [f1, f2])));
+  const f3 = {
+    identifier: 'Demo_outParam',
+    expression: new Ast.PhpPrivateFunction(
+      'Demo_outParam',
+      [
+        { name: 'x', type_: '' },
+        { name: 'ro', type_: '&' },
+      ],
+      '',
+      [new Ast.PhpAssign('ro', new Ast.PhpVar('x')), new Ast.PhpReturn(new Ast.PhpInt(1))],
+    ),
+  };
+
+  const php = printFile(BranchClean.optimize(emptyMap)(makeFile(['Demo'], [f1, f2, f3])));
   const s1 = php.slice(php.indexOf('// Demo_deadTco'), php.indexOf('// Demo_keepCse'));
-  const s2 = php.slice(php.indexOf('// Demo_keepCse'));
+  const s2 = php.slice(php.indexOf('// Demo_keepCse'), php.indexOf('// Demo_outParam'));
+  const s3 = php.slice(php.indexOf('// Demo_outParam'));
 
   assert.doesNotMatch(
     s1,
     /__tco_var_/,
-    'dead __tco_var_ round-trip removed after unused label strip',
+    'dead __tco_var_ round-trip removed even when followed by Failed pattern match PhpRaw',
   );
+  assert.match(s3, /\$ro = \$x;/, 'by-reference out-parameter write preserved before return');
   assert.doesNotMatch(s1, /\$s1|\$s2/, 'single-use pure copies compacted into return');
   assert.match(s1, /return new \\Demo\\Demo_Node\(\(\$a\)->\{'value0'\}, \$b\);/);
   assert.match(s2, /\$shared = \(\$x\)->\{'value0'\};/, 'multi-use property CSE preserved');

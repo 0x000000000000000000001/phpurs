@@ -7,17 +7,25 @@ module Phpurs.CodeGen.Loops.ArrayLoops.ListFold
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.Support
-  ( consClass
+  ( appendConsNode
+  , consClass
   , matchCall2
   , matchCall3
   , nilInstance
   )
-import Phpurs.CodeGen.Loops.Common (OneArgAbs, TwoArgAbs, matchOneArgAbs, matchTwoArgAbs)
+import Phpurs.CodeGen.Loops.Common
+  ( OneArgAbs
+  , TwoArgAbs
+  , bindLoopVar
+  , bindLoopVars
+  , matchOneArgAbs
+  , matchTwoArgAbs
+  )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
@@ -28,12 +36,7 @@ bothConsCond curA curB =
     (PhpInstanceOf (PhpVar curA) consClass)
     (PhpInstanceOf (PhpVar curB) consClass)
 
-bindTwoVars :: TranslationContext -> String -> String -> String -> String -> TranslationContext
-bindTwoVars ctx old1 var1 old2 var2 = (valueContext ctx)
-  { boundVars = Map.insert old2 var2 (Map.insert old1 var1 ctx.boundVars)
-  , scalarRecordVars = Map.delete old2 (Map.delete old1 ctx.scalarRecordVars)
-  }
-
+-- | Lower `Data.List.zipWith` into a single forward pass with a dummy sentinel.
 lowerListZipWith
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerListZipWith translate ctx nextId zipAbs xs ys =
@@ -50,7 +53,7 @@ lowerListZipWith translate ctx nextId zipAbs xs ys =
     oldB = localId zipAbs.p2Id zipAbs.p2Lvl
     aVar = oldA <> "_" <> show (baseId + 1)
     bVar = oldB <> "_" <> show (baseId + 2)
-    bodyCtx = bindTwoVars ctx oldA aVar oldB bVar
+    bodyCtx = bindLoopVars [ Tuple oldA aVar, Tuple oldB bVar ] (valueContext ctx)
     resBody = translateValue translate bodyCtx (baseId + 3) zipAbs.body
   in
     { stmts:
@@ -64,11 +67,9 @@ lowerListZipWith translate ctx nextId zipAbs xs ys =
                 , PhpAssign bVar (PhpPropertyAccess (PhpVar curB) "value0")
                 ]
                   <> resBody.stmts
+                  <> appendConsNode nodeVar tailVar resBody.expr
                   <>
-                    [ PhpAssign nodeVar (PhpNew consClass [ resBody.expr, nilInstance ])
-                    , PhpAssignExpr (PhpPropertyAccess (PhpVar tailVar) "value1") (PhpVar nodeVar)
-                    , PhpAssign tailVar (PhpVar nodeVar)
-                    , PhpAssign curA (PhpPropertyAccess (PhpVar curA) "value1")
+                    [ PhpAssign curA (PhpPropertyAccess (PhpVar curA) "value1")
                     , PhpAssign curB (PhpPropertyAccess (PhpVar curB) "value1")
                     ]
               )
@@ -77,6 +78,8 @@ lowerListZipWith translate ctx nextId zipAbs xs ys =
     , nextId: resBody.nextId
     }
 
+-- | Lower `Data.List.Types.foldableList.foldl`, fusing `zipWith` and `listMap`
+-- | producers into a single traversal.
 lowerListFoldl
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerListFoldl translate ctx nextId foldAbs initArg xs =
@@ -113,12 +116,12 @@ lowerListFoldlZipWith translate ctx resInit foldAbs zipAbs xsA xsB =
     oldB = localId zipAbs.p2Id zipAbs.p2Lvl
     aVar = oldA <> "_" <> show (baseId + 1)
     bVar = oldB <> "_" <> show (baseId + 2)
-    zipCtx = bindTwoVars ctx oldA aVar oldB bVar
+    zipCtx = bindLoopVars [ Tuple oldA aVar, Tuple oldB bVar ] (valueContext ctx)
     resZip = translateValue translate zipCtx (baseId + 3) zipAbs.body
     oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
     oldX = localId foldAbs.p2Id foldAbs.p2Lvl
     xVar = oldX <> "_" <> show resZip.nextId
-    foldCtx = bindTwoVars ctx oldAcc accVar oldX xVar
+    foldCtx = bindLoopVars [ Tuple oldAcc accVar, Tuple oldX xVar ] (valueContext ctx)
     resFold = translateValue translate foldCtx (resZip.nextId + 1) foldAbs.body
   in
     { stmts:
@@ -160,15 +163,12 @@ lowerListFoldlMap translate ctx resInit foldAbs mapAbs srcList =
     curVar = "__ll_cur_" <> show baseId
     oldM = localId mapAbs.pId mapAbs.pLvl
     mVar = oldM <> "_" <> show (baseId + 1)
-    mapCtx = (valueContext ctx)
-      { boundVars = Map.insert oldM mVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldM ctx.scalarRecordVars
-      }
+    mapCtx = bindLoopVar oldM mVar (valueContext ctx)
     resMap = translateValue translate mapCtx (baseId + 2) mapAbs.body
     oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
     oldX = localId foldAbs.p2Id foldAbs.p2Lvl
     xVar = oldX <> "_" <> show resMap.nextId
-    foldCtx = bindTwoVars ctx oldAcc accVar oldX xVar
+    foldCtx = bindLoopVars [ Tuple oldAcc accVar, Tuple oldX xVar ] (valueContext ctx)
     resFold = translateValue translate foldCtx (resMap.nextId + 1) foldAbs.body
   in
     { stmts:
@@ -206,7 +206,7 @@ lowerListFoldlPlain translate ctx resInit foldAbs xs =
     oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
     oldX = localId foldAbs.p2Id foldAbs.p2Lvl
     xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = bindTwoVars ctx oldAcc accVar oldX xVar
+    bodyCtx = bindLoopVars [ Tuple oldAcc accVar, Tuple oldX xVar ] (valueContext ctx)
     resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
   in
     { stmts:

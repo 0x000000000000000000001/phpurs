@@ -1,42 +1,38 @@
--- | Direct PHP lowering for stable Schwartzian `sortWith`/`sortBy`, direct
--- | primitive `sort`/`sortBy`, and $O(N)$ hash-based `nub`/`nubBy` over
--- | primitive `Int` and `String` arrays.
-module Phpurs.CodeGen.Loops.ArrayLoops.SortNub
-  ( NubKind(..)
-  , SortSpec
-  , SortWithSpec
-  , lowerNub
-  , lowerSortDirect
+-- | Direct PHP lowering for primitive `Data.Array.sort`/`sortBy` and stable
+-- | Schwartzian `sortWith`/`sortBy` key projections via `\sort`, `\rsort`, and
+-- | `\array_multisort`.
+module Phpurs.CodeGen.Loops.ArrayLoops.Sort
+  ( lowerSortDirect
   , lowerSortWith
   , lowerSortWithSpec
-  , matchCompareNubKind
   , matchCompareSortSpec
   , matchCompareSortWithSpec
-  , matchOrdNubKind
   , matchOrdSortFlag
   ) where
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Loops.ArrayLoops.Support (incStmt, normalizeIterableStmt, pushStmt)
+import Phpurs.CodeGen.Loops.ArrayLoops.Support (isOrderingTriple)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
+  , bindLoopVar
   , countTcoLevel
   , flattenAnyCall
+  , incStmt
   , isLocalTco
   , isQualified
   , matchOneArgAbs
   , matchTwoArgAbs
   , peelTco
+  , pushStmt
   )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level)
 
@@ -44,14 +40,31 @@ type SortSpec = { fn :: String, flag :: String }
 
 type SortWithSpec = { sortDir :: String, sortFlag :: String, keyAbs :: OneArgAbs }
 
-matchOrdSortFlag :: TcoExpr -> Maybe String
-matchOrdSortFlag expr
-  | isQualified "Data.Ord" "ordInt" expr = Just "\\SORT_REGULAR"
-  | isQualified "Data.Ord" "ordBoolean" expr = Just "\\SORT_REGULAR"
-  | isQualified "Data.Ord" "ordString" expr = Just "\\SORT_STRING"
-  | isQualified "Data.Ord" "ordChar" expr = Just "\\SORT_STRING"
+type SortKeyVars =
+  { baseId :: Int
+  , outVar :: String
+  , keysVar :: String
+  , idxVar :: String
+  , iVar :: String
+  }
+
+-- | Map primitive `Data.Ord` dictionaries (or their `*Impl` functions) to PHP
+-- | sort flags. `ordString`/`ordChar` MUST use `\SORT_STRING` (not `\SORT_REGULAR`,
+-- | which compares numeric strings numerically in PHP), and `ordNumber` is
+-- | intentionally excluded for NaN/float ordering safety.
+matchOrdSortFlagSuffix :: String -> TcoExpr -> Maybe String
+matchOrdSortFlagSuffix suffix expr
+  | isQualified "Data.Ord" ("ordInt" <> suffix) expr = Just "\\SORT_REGULAR"
+  | isQualified "Data.Ord" ("ordBoolean" <> suffix) expr = Just "\\SORT_REGULAR"
+  | isQualified "Data.Ord" ("ordString" <> suffix) expr = Just "\\SORT_STRING"
+  | isQualified "Data.Ord" ("ordChar" <> suffix) expr = Just "\\SORT_STRING"
   | otherwise = Nothing
 
+-- | Match a primitive `Data.Ord` dictionary safe for direct PHP sorting.
+matchOrdSortFlag :: TcoExpr -> Maybe String
+matchOrdSortFlag = matchOrdSortFlagSuffix ""
+
+-- | Match direct ascending (`\sort`) or descending (`\rsort`) comparators for `sortBy`.
 matchCompareSortSpec :: TcoExpr -> Maybe SortSpec
 matchCompareSortSpec expr = case matchDirectCompareFlag expr of
   Just flag -> Just { fn: "\\sort", flag }
@@ -92,7 +105,7 @@ matchComparePair body = case flattenAnyCall body of
   Tuple head [ a, b ] | Just flag <- matchDirectCompareFlag head ->
     Just { flag, left: a, right: b }
   Tuple head [ lt, eq, gt, a, b ]
-    | isOrderingTriple lt eq gt, Just flag <- matchOrdImplFlag head ->
+    | isOrderingTriple lt eq gt, Just flag <- matchOrdSortFlagSuffix "Impl" head ->
         Just { flag, left: a, right: b }
   _ -> Nothing
 
@@ -123,29 +136,12 @@ matchDirectCompareFlag :: TcoExpr -> Maybe String
 matchDirectCompareFlag expr = case peelTco expr of
   Accessor dict (GetProp "compare") -> matchOrdSortFlag dict
   _ -> case flattenAnyCall expr of
-    Tuple head [ lt, eq, gt ] | isOrderingTriple lt eq gt -> matchOrdImplFlag head
+    Tuple head [ lt, eq, gt ] | isOrderingTriple lt eq gt -> matchOrdSortFlagSuffix "Impl" head
     _ -> Nothing
 
-matchOrdImplFlag :: TcoExpr -> Maybe String
-matchOrdImplFlag head
-  | isQualified "Data.Ord" "ordIntImpl" head = Just "\\SORT_REGULAR"
-  | isQualified "Data.Ord" "ordBooleanImpl" head = Just "\\SORT_REGULAR"
-  | isQualified "Data.Ord" "ordStringImpl" head = Just "\\SORT_STRING"
-  | isQualified "Data.Ord" "ordCharImpl" head = Just "\\SORT_STRING"
-  | otherwise = Nothing
-
-isOrderingTriple :: TcoExpr -> TcoExpr -> TcoExpr -> Boolean
-isOrderingTriple lt eq gt =
-  isCtor "Data.Ordering" "LT" lt
-    && isCtor "Data.Ordering" "EQ" eq
-    && isCtor "Data.Ordering" "GT" gt
-  where
-  isCtor modName ctorName e = case peelTco e of
-    Var (Qualified (Just (ModuleName m)) (Ident n)) -> m == modName && n == ctorName
-    CtorSaturated (Qualified (Just (ModuleName m)) (Ident n)) _ _ _ [] ->
-      m == modName && n == ctorName
-    _ -> false
-
+-- | Lower primitive `sort`/`sortBy` directly via PHP `\sort`/`\rsort`.
+-- | Assigning `$out = $xs` preserves PHP COW (zero copy when uniquely owned,
+-- | safe copy if aliased), and `count($out) > 1` skips trivial inputs.
 lowerSortDirect
   :: Translate -> TranslationContext -> Int -> SortSpec -> TcoExpr -> TranslationResult
 lowerSortDirect translate ctx nextId spec xs =
@@ -165,36 +161,25 @@ lowerSortDirect translate ctx nextId spec xs =
     , nextId: baseId + 1
     }
 
-data NubKind = NubInt | NubString
-
-matchOrdNubKind :: TcoExpr -> Maybe NubKind
-matchOrdNubKind expr
-  | isQualified "Data.Ord" "ordInt" expr = Just NubInt
-  | isQualified "Data.Ord" "ordString" expr = Just NubString
-  | otherwise = Nothing
-
-matchCompareNubKind :: TcoExpr -> Maybe NubKind
-matchCompareNubKind expr = case peelTco expr of
-  Accessor dict (GetProp "compare") -> matchOrdNubKind dict
-  _ -> case flattenAnyCall expr of
-    Tuple head [ lt, eq, gt ] | isOrderingTriple lt eq gt ->
-      if isQualified "Data.Ord" "ordIntImpl" head then Just NubInt
-      else if isQualified "Data.Ord" "ordStringImpl" head then Just NubString
-      else Nothing
-    _ -> Nothing
-
+-- | Lower `Data.Array.sortWith dict keyFn xs` via stable Schwartzian `\array_multisort`.
 lowerSortWith
   :: Translate -> TranslationContext -> Int -> String -> TcoExpr -> TcoExpr -> TranslationResult
 lowerSortWith translate ctx nextId sortFlag keyFn xs =
   lowerSortWithCore translate ctx nextId "\\SORT_ASC" sortFlag (buildSortKeys keyFn) xs
 
+-- | Lower recognized key-projection `sortBy` calls (ascending or descending)
+-- | via stable Schwartzian `\array_multisort`.
 lowerSortWithSpec
   :: Translate -> TranslationContext -> Int -> SortWithSpec -> TcoExpr -> TranslationResult
 lowerSortWithSpec translate ctx nextId spec xs =
   lowerSortWithCore translate ctx nextId spec.sortDir spec.sortFlag
-    (\tr c b o k ix i -> buildInlineSortKeys tr c b o k ix i spec.keyAbs)
+    (\tr c vars -> buildInlineSortKeys tr c vars spec.keyAbs)
     xs
 
+-- | Emit stable Schwartzian `\array_multisort`. The secondary `$idx` array is
+-- | always sorted `\SORT_ASC` (even when primary keys sort `\SORT_DESC`) to
+-- | preserve original order on equal keys, and `count($out) > 1` skips work on
+-- | 0- and 1-element arrays.
 lowerSortWithCore
   :: Translate
   -> TranslationContext
@@ -203,11 +188,7 @@ lowerSortWithCore
   -> String
   -> ( Translate
        -> TranslationContext
-       -> Int
-       -> String
-       -> String
-       -> String
-       -> String
+       -> SortKeyVars
        -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
      )
   -> TcoExpr
@@ -216,38 +197,46 @@ lowerSortWithCore translate ctx nextId sortDir sortFlag mkKeys xs =
   let
     resXs = translateValue translate ctx nextId xs
     baseId = resXs.nextId
-    outVar = "__sw_out_" <> show baseId
+    vars =
+      { baseId
+      , outVar: "__sw_out_" <> show baseId
+      , keysVar: "__sw_keys_" <> show baseId
+      , idxVar: "__sw_idx_" <> show baseId
+      , iVar: "__sw_i_" <> show baseId
+      }
     lenVar = "__sw_len_" <> show baseId
-    keysVar = "__sw_keys_" <> show baseId
-    idxVar = "__sw_idx_" <> show baseId
-    iVar = "__sw_i_" <> show baseId
-    keyBuild = mkKeys translate ctx baseId outVar keysVar idxVar iVar
+    keyBuild = mkKeys translate ctx vars
     msArgs =
       if sortDir == "\\SORT_ASC" then
-        [ PhpVar keysVar, PhpRaw sortFlag, PhpVar idxVar, PhpRaw "\\SORT_ASC", PhpVar outVar ]
+        [ PhpVar vars.keysVar
+        , PhpRaw sortFlag
+        , PhpVar vars.idxVar
+        , PhpRaw "\\SORT_ASC"
+        , PhpVar vars.outVar
+        ]
       else
-        [ PhpVar keysVar
+        [ PhpVar vars.keysVar
         , PhpRaw sortDir
         , PhpRaw sortFlag
-        , PhpVar idxVar
+        , PhpVar vars.idxVar
         , PhpRaw "\\SORT_ASC"
-        , PhpVar outVar
+        , PhpVar vars.outVar
         ]
   in
     { stmts:
         resXs.stmts <> keyBuild.pre <>
-          [ PhpAssign outVar resXs.expr
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar outVar ])
+          [ PhpAssign vars.outVar resXs.expr
+          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar vars.outVar ])
           , PhpIf (PhpBinOp ">" (PhpVar lenVar) (PhpInt 1))
-              [ PhpAssign keysVar (PhpArray [])
-              , PhpAssign idxVar (PhpArray [])
-              , PhpAssign iVar (PhpInt 0)
-              , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar)) keyBuild.loopBody
+              [ PhpAssign vars.keysVar (PhpArray [])
+              , PhpAssign vars.idxVar (PhpArray [])
+              , PhpAssign vars.iVar (PhpInt 0)
+              , PhpWhile (PhpBinOp "<" (PhpVar vars.iVar) (PhpVar lenVar)) keyBuild.loopBody
               , PhpNamedCall "\\array_multisort" msArgs
               ]
               []
           ]
-    , expr: PhpVar outVar
+    , expr: PhpVar vars.outVar
     , nextId: keyBuild.nextId
     }
 
@@ -255,25 +244,21 @@ buildSortKeys
   :: TcoExpr
   -> Translate
   -> TranslationContext
-  -> Int
-  -> String
-  -> String
-  -> String
-  -> String
+  -> SortKeyVars
   -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
-buildSortKeys keyFn translate ctx baseId outVar keysVar idxVar iVar = case matchOneArgAbs keyFn of
-  Just abs1 -> buildInlineSortKeys translate ctx baseId outVar keysVar idxVar iVar abs1
+buildSortKeys keyFn translate ctx vars = case matchOneArgAbs keyFn of
+  Just abs1 -> buildInlineSortKeys translate ctx vars abs1
   Nothing ->
     let
-      resFn = translateValue translate ctx (baseId + 1) keyFn
+      resFn = translateValue translate ctx (vars.baseId + 1) keyFn
       fnVar = "__sw_fn_" <> show resFn.nextId
     in
       { pre: resFn.stmts <> [ PhpAssign fnVar resFn.expr ]
       , loopBody:
-          [ pushStmt keysVar
-              (PhpCall (PhpVar fnVar) [ PhpArrayIndex (PhpVar outVar) (PhpVar iVar) ])
-          , pushStmt idxVar (PhpVar iVar)
-          , incStmt iVar
+          [ pushStmt vars.keysVar
+              (PhpCall (PhpVar fnVar) [ PhpArrayIndex (PhpVar vars.outVar) (PhpVar vars.iVar) ])
+          , pushStmt vars.idxVar (PhpVar vars.iVar)
+          , incStmt vars.iVar
           ]
       , nextId: resFn.nextId + 1
       }
@@ -281,74 +266,24 @@ buildSortKeys keyFn translate ctx baseId outVar keysVar idxVar iVar = case match
 buildInlineSortKeys
   :: Translate
   -> TranslationContext
-  -> Int
-  -> String
-  -> String
-  -> String
-  -> String
+  -> SortKeyVars
   -> OneArgAbs
   -> { pre :: Array PhpExpr, loopBody :: Array PhpExpr, nextId :: Int }
-buildInlineSortKeys translate ctx baseId outVar keysVar idxVar iVar abs1 =
+buildInlineSortKeys translate ctx vars abs1 =
   let
     oldX = localId abs1.pId abs1.pLvl
-    xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
-      }
-    resK = translateValue translate bodyCtx (baseId + 2) abs1.body
+    xVar = oldX <> "_" <> show (vars.baseId + 1)
+    bodyCtx = bindLoopVar oldX xVar (valueContext ctx)
+    resK = translateValue translate bodyCtx (vars.baseId + 2) abs1.body
   in
     { pre: []
     , loopBody:
-        [ PhpAssign xVar (PhpArrayIndex (PhpVar outVar) (PhpVar iVar)) ]
+        [ PhpAssign xVar (PhpArrayIndex (PhpVar vars.outVar) (PhpVar vars.iVar)) ]
           <> resK.stmts
-          <> [ pushStmt keysVar resK.expr, pushStmt idxVar (PhpVar iVar), incStmt iVar ]
+          <>
+            [ pushStmt vars.keysVar resK.expr
+            , pushStmt vars.idxVar (PhpVar vars.iVar)
+            , incStmt vars.iVar
+            ]
     , nextId: resK.nextId
-    }
-
-lowerNub :: Translate -> TranslationContext -> Int -> NubKind -> TcoExpr -> TranslationResult
-lowerNub translate ctx nextId nubKind xs =
-  let
-    resXs = translateValue translate ctx nextId xs
-    baseId = resXs.nextId
-    srcVar = "__nb_src_" <> show baseId
-    lenVar = "__nb_len_" <> show baseId
-    outVar = "__nb_out_" <> show baseId
-    seenVar = "__nb_seen_" <> show baseId
-    iVar = "__nb_i_" <> show baseId
-    vVar = "__nb_v_" <> show baseId
-    kVar = "__nb_k_" <> show baseId
-    loopBody = case nubKind of
-      NubInt ->
-        [ PhpAssign vVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar))
-        , PhpIf (PhpRaw ("!isset($" <> seenVar <> "[$" <> vVar <> "])"))
-            [ PhpAssignExpr (PhpRaw ("$" <> seenVar <> "[$" <> vVar <> "]")) (PhpBoolean true)
-            , pushStmt outVar (PhpVar vVar)
-            ]
-            []
-        , incStmt iVar
-        ]
-      NubString ->
-        [ PhpAssign vVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar))
-        , PhpAssign kVar (PhpBinOp "." (PhpRaw "\"\\0\"") (PhpVar vVar))
-        , PhpIf (PhpRaw ("!isset($" <> seenVar <> "[$" <> kVar <> "])"))
-            [ PhpAssignExpr (PhpRaw ("$" <> seenVar <> "[$" <> kVar <> "]")) (PhpBoolean true)
-            , pushStmt outVar (PhpVar vVar)
-            ]
-            []
-        , incStmt iVar
-        ]
-  in
-    { stmts:
-        resXs.stmts <>
-          [ PhpAssign srcVar resXs.expr
-          , normalizeIterableStmt srcVar
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign seenVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar)) loopBody
-          ]
-    , expr: PhpVar outVar
-    , nextId: baseId + 1
     }

@@ -1,15 +1,12 @@
 -- | PHP signatures and runtime arity derived from typed optimizer expressions.
 module Phpurs.CodeGen.Types
-  ( FunctionType
-  , exprTypeToPhpType
+  ( exprTypeToPhpType
   , extractFuncType
   , getExprRetType
   , getRetType
   , getRetTypeWith
-  , isKnownDataAdt
   , isNonNullArrayElem
   , isNonNullSTPeekElem
-  , nonCallableMarker
   , remainingArity
   , zipArgsWithTypes
   ) where
@@ -21,6 +18,7 @@ import Data.Array.NonEmpty (toArray)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
+import Phpurs.PhpAst (PhpParam, nonCallableMarker)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..))
 import PureScript.Backend.Optimizer.Syntax as Syn
@@ -39,18 +37,12 @@ extractFuncType (TcoExpr _ (Syn.Typed ty inner)) = case unwrapForAll ty of
   flattenFuncType args ret = { fArgs: args, fRet: ret }
 extractFuncType _ = Nothing
 
-zipArgsWithTypes :: Array String -> Maybe FunctionType -> Array { name :: String, type_ :: String }
+zipArgsWithTypes :: Array String -> Maybe FunctionType -> Array PhpParam
 zipArgsWithTypes names = case _ of
   Just { fArgs } -> Array.mapWithIndex
     (\index name -> { name, type_: exprTypeToPhpType (fromMaybe Any (Array.index fArgs index)) })
     names
   Nothing -> map (\name -> { name, type_: "" }) names
-
--- | Internal return-type marker indicating that `ExprType` proves the return
--- | value is never a PureScript function/callable, while omitting a PHP return
--- | type declaration at the signature boundary.
-nonCallableMarker :: String
-nonCallableMarker = "!noncallable"
 
 getRetType :: Int -> Maybe FunctionType -> String
 getRetType = getRetTypeWith Set.empty
@@ -119,21 +111,23 @@ isNonNullElemType knownDataAdts = case _ of
   ADT name _ _ -> isKnownDataAdt name || Set.member name knownDataAdts
   _ -> false
 
-isNonNullArrayElem :: Set String -> TcoExpr -> TcoExpr -> Boolean
-isNonNullArrayElem knownDataAdts val xs = hasNonNull val || hasNonNull xs
+anyTypedMatch :: (ExprType -> Boolean) -> TcoExpr -> Boolean
+anyTypedMatch matchTy = go
   where
-  hasNonNull (TcoExpr _ (Syn.Typed ty inner)) = matchTy ty || hasNonNull inner
-  hasNonNull _ = false
+  go (TcoExpr _ (Syn.Typed ty inner)) = matchTy ty || go inner
+  go _ = false
+
+isNonNullArrayElem :: Set String -> TcoExpr -> TcoExpr -> Boolean
+isNonNullArrayElem knownDataAdts val xs = anyTypedMatch matchTy val || anyTypedMatch matchTy xs
+  where
   matchTy = case _ of
     ADT "Data.Maybe.Maybe" _ [ elem ] -> isNonNullElemType knownDataAdts elem
     Array elem -> isNonNullElemType knownDataAdts elem
     _ -> false
 
 isNonNullSTPeekElem :: Set String -> TcoExpr -> TcoExpr -> Boolean
-isNonNullSTPeekElem knownDataAdts val xs = hasNonNull val || hasNonNull xs
+isNonNullSTPeekElem knownDataAdts val xs = anyTypedMatch matchTy val || anyTypedMatch matchTy xs
   where
-  hasNonNull (TcoExpr _ (Syn.Typed ty inner)) = matchTy ty || hasNonNull inner
-  hasNonNull _ = false
   matchTy = case _ of
     ADT "Data.Maybe.Maybe" _ [ elem ] -> isNonNullElemType knownDataAdts elem
     ADT _ _ [ _, ADT "Data.Maybe.Maybe" _ [ elem ] ] -> isNonNullElemType knownDataAdts elem

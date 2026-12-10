@@ -1,7 +1,9 @@
 -- | Direct PHP loop lowering and deforestation for pure `Array` and `List`
--- | traversals (`arrayMap`, `mapWithIndexArray`, `foldlArray`, `foldrArray`,
--- | `filterImpl`, `zipWithImpl`, `unzip`, `mapMaybe`, `anyImpl`, `allImpl`,
--- | `sortWith`, `nub`, `foldM`, `enumFromTo`) and `composeImpl` fusion.
+-- | traversals (`arrayMap`, `mapWithIndexArray`, `arrayBind`, `foldlArray`,
+-- | `foldrArray`, `foldM`, `traverseArrayImpl`, `unfoldrArrayImpl`, `eqArray`,
+-- | `eqArrayImpl`, `filterImpl`, `zipWithImpl`, `unzip`, `mapMaybe`, `anyImpl`,
+-- | `allImpl`, `sort`, `sortBy`, `sortWith`, `nub`, `nubBy`, `enumFromTo`,
+-- | `Data.List` `map`/`filter`/`foldl`/`zipWith`) and `composeImpl` fusion.
 module Phpurs.CodeGen.Loops.ArrayLoops
   ( translateArrayLoopCall
   ) where
@@ -37,15 +39,17 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Map
   , lowerMapWithIndex
   , lowerMapWithIndexTuple
   )
-import Phpurs.CodeGen.Loops.ArrayLoops.SortNub
+import Phpurs.CodeGen.Loops.ArrayLoops.Nub
   ( lowerNub
-  , lowerSortDirect
+  , matchCompareNubKind
+  , matchOrdNubKind
+  )
+import Phpurs.CodeGen.Loops.ArrayLoops.Sort
+  ( lowerSortDirect
   , lowerSortWith
   , lowerSortWithSpec
-  , matchCompareNubKind
   , matchCompareSortSpec
   , matchCompareSortWithSpec
-  , matchOrdNubKind
   , matchOrdSortFlag
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.Support
@@ -77,6 +81,8 @@ import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
 
+-- | Attempt direct PHP loop lowering for a saturated `Array`, `List`, or
+-- | `composeImpl` call, applying any trailing over-applied arguments.
 translateArrayLoopCall
   :: Translate -> TranslationContext -> Int -> TcoExpr -> Maybe TranslationResult
 translateArrayLoopCall translate ctx nextId expr =
@@ -87,8 +93,16 @@ translateArrayLoopCall translate ctx nextId expr =
       Var (Qualified (Just (ModuleName modName)) (Ident name)) ->
         dispatchQualifiedCall translate ctx nextId expr modName name args
       Accessor dict (GetProp prop) ->
-        dispatchListAccessorCall translate ctx nextId dict prop args
+        dispatchAccessorCall translate ctx nextId dict prop args
       _ -> Nothing
+
+withExtra
+  :: Translate
+  -> TranslationContext
+  -> Array TcoExpr
+  -> TranslationResult
+  -> Maybe TranslationResult
+withExtra translate ctx extra res = Just (applyExtraArgs translate ctx res extra)
 
 dispatchQualifiedCall
   :: Translate
@@ -107,17 +121,16 @@ dispatchQualifiedCall translate ctx nextId expr modName name args = case modName
   "Data.Unfoldable" -> dispatchUnfoldableCall translate ctx nextId name args
   "Data.Eq" -> case name, split3 args of
     "eqArrayImpl", Just { a: eqFn, b: xs, c: ys, extra } ->
-      pure (applyExtraArgs translate ctx (lowerEqArrayImpl translate ctx nextId eqFn xs ys) extra)
+      withExtra translate ctx extra (lowerEqArrayImpl translate ctx nextId eqFn xs ys)
     _, _ -> Nothing
   "Data.Array" -> dispatchArrayCall translate ctx nextId name args
   "Data.Enum" -> dispatchEnumCall translate ctx nextId name args
   "Data.List.Types" -> dispatchListCall translate ctx nextId modName name args
   "Data.List" -> dispatchListCall translate ctx nextId modName name args
   "Control.Bind" -> case name, split2 args of
-    "arrayBind", Just { a: xs, b: fn, extra } ->
-      map
-        (\abs1 -> applyExtraArgs translate ctx (lowerArrayBind translate ctx nextId xs abs1) extra)
-        (matchOneArgAbs fn)
+    "arrayBind", Just { a: xs, b: fn, extra } -> do
+      abs1 <- matchOneArgAbs fn
+      withExtra translate ctx extra (lowerArrayBind translate ctx nextId xs abs1)
     _, _ -> Nothing
   "Control.Semigroupoid" -> dispatchComposeCall translate ctx nextId expr name args
   _ -> Nothing
@@ -133,18 +146,16 @@ dispatchMapCall
 dispatchMapCall translate ctx nextId modName name args = case modName, name of
   "Data.Functor", "arrayMap" -> case split2 args of
     Just { a: fn, b: xs, extra } -> case matchOneArgAbs fn of
-      Just abs1 ->
-        pure (applyExtraArgs translate ctx (lowerArrayMap translate ctx nextId abs1 xs) extra)
+      Just abs1 -> withExtra translate ctx extra (lowerArrayMap translate ctx nextId abs1 xs)
       Nothing | isTopLevelVar fn ->
-        pure (applyExtraArgs translate ctx (lowerArrayMapVar translate ctx nextId fn xs) extra)
+        withExtra translate ctx extra (lowerArrayMapVar translate ctx nextId fn xs)
       _ -> Nothing
     Nothing -> Nothing
   "Data.FunctorWithIndex", "mapWithIndexArray" -> case split2 args of
     Just { a: fn, b: xs, extra } -> case matchTwoArgAbs fn of
-      Just abs2 ->
-        pure (applyExtraArgs translate ctx (lowerMapWithIndex translate ctx nextId abs2 xs) extra)
+      Just abs2 -> withExtra translate ctx extra (lowerMapWithIndex translate ctx nextId abs2 xs)
       Nothing | isTupleCtor fn ->
-        pure (applyExtraArgs translate ctx (lowerMapWithIndexTuple translate ctx nextId xs) extra)
+        withExtra translate ctx extra (lowerMapWithIndexTuple translate ctx nextId xs)
       _ -> Nothing
     Nothing -> Nothing
   _, _ -> Nothing
@@ -155,46 +166,30 @@ dispatchFoldableCall translate ctx nextId name args = case name of
   "foldlArray" -> case split3 args of
     Just { a: fn, b: initArg, c: xs, extra } -> case matchTwoArgAbs fn of
       Just abs2 ->
-        pure
-          ( applyExtraArgs translate ctx (lowerFoldlArray translate ctx nextId abs2 initArg xs)
-              extra
-          )
+        withExtra translate ctx extra (lowerFoldlArray translate ctx nextId abs2 initArg xs)
       Nothing | isTopLevelVar fn ->
-        pure
-          ( applyExtraArgs translate ctx (lowerFoldlArrayVar translate ctx nextId fn initArg xs)
-              extra
-          )
+        withExtra translate ctx extra (lowerFoldlArrayVar translate ctx nextId fn initArg xs)
       _ -> Nothing
     Nothing -> Nothing
   "foldrArray" -> case split3 args of
     Just { a: fn, b: initArg, c: xs, extra } -> case matchTwoArgAbs fn of
       Just abs2 ->
-        pure
-          ( applyExtraArgs translate ctx (lowerFoldrArray translate ctx nextId abs2 initArg xs)
-              extra
-          )
+        withExtra translate ctx extra (lowerFoldrArray translate ctx nextId abs2 initArg xs)
       Nothing | isTopLevelVar fn ->
-        pure
-          ( applyExtraArgs translate ctx (lowerFoldrArrayVar translate ctx nextId fn initArg xs)
-              extra
-          )
+        withExtra translate ctx extra (lowerFoldrArrayVar translate ctx nextId fn initArg xs)
       _ -> Nothing
     Nothing -> Nothing
   "foldM" -> case split5 args of
     Just { a: dictFold, b: dictMonad, c: fn, d: initArg, e: xs, extra }
       | isQualified "Data.Foldable" "foldableArray" dictFold -> do
           mKind <- matchFoldMKind dictMonad
-          let lowered = lowerFoldMArray translate ctx nextId mKind fn initArg xs
-          pure (applyExtraArgs translate ctx lowered extra)
+          withExtra translate ctx extra (lowerFoldMArray translate ctx nextId mKind fn initArg xs)
     _ -> Nothing
   "foldl" -> case split4 args of
     Just { a: dict, b: fn, c: initArg, d: xs, extra }
       | isQualified "Data.List.Types" "foldableList" dict -> do
           abs2 <- matchTwoArgAbs fn
-          pure
-            ( applyExtraArgs translate ctx (lowerListFoldl translate ctx nextId abs2 initArg xs)
-                extra
-            )
+          withExtra translate ctx extra (lowerListFoldl translate ctx nextId abs2 initArg xs)
     _ -> Nothing
   _ -> Nothing
 
@@ -204,7 +199,7 @@ dispatchTraversableCall translate ctx nextId name args = case name of
   "traverseArrayImpl" -> case split5 args of
     Just { a: applyE, b: mapE, c: pureE, d: fn, e: xs, extra } -> do
       kind <- matchTraverseKind applyE mapE pureE
-      pure (applyExtraArgs translate ctx (lowerTraverseArray translate ctx nextId kind fn xs) extra)
+      withExtra translate ctx extra (lowerTraverseArray translate ctx nextId kind fn xs)
     Nothing -> Nothing
   _ -> Nothing
 
@@ -214,7 +209,7 @@ dispatchUnfoldableCall translate ctx nextId name args = case name of
   "unfoldrArrayImpl" -> case split6 args of
     Just { a: isNoth, b: fromJ, c: fstE, d: sndE, e: fn, f: seed, extra }
       | isStandardUnfoldHelpers isNoth fromJ fstE sndE ->
-          pure (applyExtraArgs translate ctx (lowerUnfoldrArray translate ctx nextId fn seed) extra)
+          withExtra translate ctx extra (lowerUnfoldrArray translate ctx nextId fn seed)
     _ -> Nothing
   _ -> Nothing
 
@@ -224,25 +219,24 @@ dispatchArrayCall translate ctx nextId name args = case name of
   "filterImpl" -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerFilter translate ctx nextId abs1 xs) extra)
+      withExtra translate ctx extra (lowerFilter translate ctx nextId abs1 xs)
     Nothing -> Nothing
   "zipWithImpl" -> case split3 args of
     Just { a: fn, b: xs, c: ys, extra } -> case matchTwoArgAbs fn of
-      Just abs2 ->
-        pure (applyExtraArgs translate ctx (lowerZipWith translate ctx nextId abs2 xs ys) extra)
+      Just abs2 -> withExtra translate ctx extra (lowerZipWith translate ctx nextId abs2 xs ys)
       Nothing | isTupleCtor fn ->
-        pure (applyExtraArgs translate ctx (lowerZipTuple translate ctx nextId xs ys) extra)
+        withExtra translate ctx extra (lowerZipTuple translate ctx nextId xs ys)
       Nothing | isTopLevelVar fn ->
-        pure (applyExtraArgs translate ctx (lowerZipWithVar translate ctx nextId fn xs ys) extra)
+        withExtra translate ctx extra (lowerZipWithVar translate ctx nextId fn xs ys)
       _ -> Nothing
     Nothing -> Nothing
   "unzip" -> case Array.uncons args of
     Just { head: xs, tail: extra } ->
-      pure (applyExtraArgs translate ctx (lowerUnzip translate ctx nextId xs) extra)
+      withExtra translate ctx extra (lowerUnzip translate ctx nextId xs)
     Nothing -> Nothing
   "mapMaybe" -> case split2 args of
     Just { a: fn, b: xs, extra } ->
-      pure (applyExtraArgs translate ctx (lowerMapMaybe translate ctx nextId fn xs) extra)
+      withExtra translate ctx extra (lowerMapMaybe translate ctx nextId fn xs)
     Nothing -> Nothing
   _ -> dispatchArrayScanOrOrder translate ctx nextId name args
 
@@ -252,49 +246,39 @@ dispatchArrayScanOrOrder translate ctx nextId name args = case name of
   "anyImpl" -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerAnyAll translate ctx nextId true abs1 xs) extra)
+      withExtra translate ctx extra (lowerAnyAll translate ctx nextId true abs1 xs)
     Nothing -> Nothing
   "allImpl" -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerAnyAll translate ctx nextId false abs1 xs) extra)
+      withExtra translate ctx extra (lowerAnyAll translate ctx nextId false abs1 xs)
     Nothing -> Nothing
   "sort" -> case split2 args of
     Just { a: dictOrd, b: xs, extra } -> do
       flag <- matchOrdSortFlag dictOrd
-      pure
-        ( applyExtraArgs translate ctx
-            (lowerSortDirect translate ctx nextId { fn: "\\sort", flag } xs)
-            extra
-        )
+      withExtra translate ctx extra (lowerSortDirect translate ctx nextId { fn: "\\sort", flag } xs)
     Nothing -> Nothing
   "sortBy" -> case split2 args of
     Just { a: cmpFn, b: xs, extra } -> case matchCompareSortSpec cmpFn of
-      Just spec ->
-        pure (applyExtraArgs translate ctx (lowerSortDirect translate ctx nextId spec xs) extra)
-      Nothing -> case matchCompareSortWithSpec cmpFn of
-        Just swSpec ->
-          pure
-            ( applyExtraArgs translate ctx (lowerSortWithSpec translate ctx nextId swSpec xs)
-                extra
-            )
-        Nothing -> Nothing
+      Just spec -> withExtra translate ctx extra (lowerSortDirect translate ctx nextId spec xs)
+      Nothing -> do
+        swSpec <- matchCompareSortWithSpec cmpFn
+        withExtra translate ctx extra (lowerSortWithSpec translate ctx nextId swSpec xs)
     Nothing -> Nothing
   "sortWith" -> case split3 args of
     Just { a: dictOrd, b: keyFn, c: xs, extra } -> do
       sortFlag <- matchOrdSortFlag dictOrd
-      pure
-        (applyExtraArgs translate ctx (lowerSortWith translate ctx nextId sortFlag keyFn xs) extra)
+      withExtra translate ctx extra (lowerSortWith translate ctx nextId sortFlag keyFn xs)
     Nothing -> Nothing
   "nub" -> case split2 args of
     Just { a: dictOrd, b: xs, extra } -> do
       nubKind <- matchOrdNubKind dictOrd
-      pure (applyExtraArgs translate ctx (lowerNub translate ctx nextId nubKind xs) extra)
+      withExtra translate ctx extra (lowerNub translate ctx nextId nubKind xs)
     Nothing -> Nothing
   "nubBy" -> case split2 args of
     Just { a: cmpFn, b: xs, extra } -> do
       nubKind <- matchCompareNubKind cmpFn
-      pure (applyExtraArgs translate ctx (lowerNub translate ctx nextId nubKind xs) extra)
+      withExtra translate ctx extra (lowerNub translate ctx nextId nubKind xs)
     Nothing -> Nothing
   _ -> Nothing
 
@@ -305,15 +289,9 @@ dispatchEnumCall translate ctx nextId name args = case name of
     Just { a: dictEnum, b: dictUnfold, c: lo, d: hi, extra }
       | isQualified "Data.Enum" "enumInt" dictEnum ->
           if isQualified "Data.Unfoldable1" "unfoldable1Array" dictUnfold then
-            pure
-              ( applyExtraArgs translate ctx (lowerEnumFromToIntArray translate ctx nextId lo hi)
-                  extra
-              )
+            withExtra translate ctx extra (lowerEnumFromToIntArray translate ctx nextId lo hi)
           else if isQualified "Data.List.Types" "unfoldable1List" dictUnfold then
-            pure
-              ( applyExtraArgs translate ctx (lowerEnumFromToIntList translate ctx nextId lo hi)
-                  extra
-              )
+            withExtra translate ctx extra (lowerEnumFromToIntList translate ctx nextId lo hi)
           else Nothing
     _ -> Nothing
   _ -> Nothing
@@ -330,17 +308,17 @@ dispatchListCall translate ctx nextId modName name args = case modName, name of
   "Data.List.Types", "listMap" -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
+      withExtra translate ctx extra (lowerListMap translate ctx nextId abs1 xs)
     Nothing -> Nothing
   "Data.List", "filter" -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerListFilter translate ctx nextId abs1 xs) extra)
+      withExtra translate ctx extra (lowerListFilter translate ctx nextId abs1 xs)
     Nothing -> Nothing
   "Data.List", "zipWith" -> case split3 args of
     Just { a: fn, b: xs, c: ys, extra } -> do
       abs2 <- matchTwoArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerListZipWith translate ctx nextId abs2 xs ys) extra)
+      withExtra translate ctx extra (lowerListZipWith translate ctx nextId abs2 xs ys)
     Nothing -> Nothing
   _, _ -> Nothing
 
@@ -355,7 +333,7 @@ dispatchComposeCall
 dispatchComposeCall translate ctx nextId expr name args = case name of
   "composeImpl" -> case split3 args of
     Just { a: f, b: g, c: x, extra } ->
-      Just (applyExtraArgs translate ctx (lowerCompose3 translate ctx nextId f g x) extra)
+      withExtra translate ctx extra (lowerCompose3 translate ctx nextId f g x)
     Nothing -> case split2 args of
       Just { a: f, b: g, extra: [] } ->
         case tryFuseCompose translate ctx nextId expr f g of
@@ -364,7 +342,7 @@ dispatchComposeCall translate ctx nextId expr name args = case name of
       _ -> Nothing
   _ -> Nothing
 
-dispatchListAccessorCall
+dispatchAccessorCall
   :: Translate
   -> TranslationContext
   -> Int
@@ -372,25 +350,21 @@ dispatchListAccessorCall
   -> String
   -> Array TcoExpr
   -> Maybe TranslationResult
-dispatchListAccessorCall translate ctx nextId dict prop args = case prop of
+dispatchAccessorCall translate ctx nextId dict prop args = case prop of
   "foldl" | isQualified "Data.List.Types" "foldableList" dict -> case split3 args of
     Just { a: fn, b: initArg, c: xs, extra } -> do
       abs2 <- matchTwoArgAbs fn
-      pure
-        (applyExtraArgs translate ctx (lowerListFoldl translate ctx nextId abs2 initArg xs) extra)
+      withExtra translate ctx extra (lowerListFoldl translate ctx nextId abs2 initArg xs)
     Nothing -> Nothing
   "map" | isQualified "Data.List.Types" "functorList" dict -> case split2 args of
     Just { a: fn, b: xs, extra } -> do
       abs1 <- matchOneArgAbs fn
-      pure (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
+      withExtra translate ctx extra (lowerListMap translate ctx nextId abs1 xs)
     Nothing -> Nothing
   "eq" -> case flattenAnyCall dict of
     Tuple head [ elemDict ] | isQualified "Data.Eq" "eqArray" head -> case split2 args of
       Just { a: xs, b: ys, extra } ->
-        pure
-          ( applyExtraArgs translate ctx (lowerEqArrayDict translate ctx nextId elemDict xs ys)
-              extra
-          )
+        withExtra translate ctx extra (lowerEqArrayDict translate ctx nextId elemDict xs ys)
       Nothing -> Nothing
     _ -> Nothing
   _ -> Nothing

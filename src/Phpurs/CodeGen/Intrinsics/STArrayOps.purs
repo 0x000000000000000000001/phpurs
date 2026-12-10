@@ -1,8 +1,7 @@
 -- | Low-level PHP lowering for `Data.Array.ST` operations on both unboxed
 -- | local arrays and boxed `(object)["value" => ...]` `STArray` handles.
 module Phpurs.CodeGen.Intrinsics.STArrayOps
-  ( ResolvedArr
-  , lowerClone
+  ( lowerClone
   , lowerFreeze
   , lowerPeekBoxed
   , lowerPoke
@@ -20,12 +19,13 @@ import Prelude
 import Data.Array as Array
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
-import Phpurs.CodeGen.Intrinsics.STArrayEscape (peelT)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
+import Phpurs.CodeGen.TcoHelpers (inBoundsCheck, justClass, nothingInstance, peelType)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Names (safeName)
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
@@ -39,11 +39,12 @@ type ResolvedArr =
   }
 
 resolveSTArray :: Translate -> TranslationContext -> Int -> TcoExpr -> ResolvedArr
-resolveSTArray translate ctx nextId xs = case peelT xs of
-  Local ident level
+resolveSTArray translate ctx nextId xs = case peelType xs of
+  TcoExpr _ (Local ident level)
     | Just uVar <- Map.lookup (localId ident level) ctx.unboxedSTArrays ->
         { stmts: []
         , arrExpr: PhpVar uVar
+        -- Append-LHS `$u[]` is matched by `PhpPass.StArrayHoist`.
         , pushLhs: PhpRaw ("$" <> uVar <> "[]")
         , indexLhs: \iVar -> PhpArrayIndex (PhpVar uVar) (PhpVar iVar)
         , nextId
@@ -83,14 +84,12 @@ lowerPeekBoxed translate ctx nextId iArg xs =
     arr = resolveSTArray translate ctx resI.nextId xs
     uid = arr.nextId
     iVar = "__st_i_" <> show uid
-    inBounds = PhpBinOp "&&"
-      (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-      (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ arr.arrExpr ]))
+    inBounds = inBoundsCheck (PhpVar iVar) arr.arrExpr
   in
     { stmts: resI.stmts <> arr.stmts <> [ PhpAssign iVar resI.expr ]
     , expr: PhpTernary inBounds
-        (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpArrayIndex arr.arrExpr (PhpVar iVar) ])
-        (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
+        (PhpNew justClass [ PhpArrayIndex arr.arrExpr (PhpVar iVar) ])
+        nothingInstance
     , nextId: uid + 1
     }
 
@@ -102,8 +101,8 @@ lowerPopOrShiftBoxed translate ctx nextId phpFn xs =
   in
     { stmts: arr.stmts
     , expr: PhpTernary (PhpBinOp ">" (PhpNamedCall "\\count" [ arr.arrExpr ]) (PhpInt 0))
-        (PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpNamedCall phpFn [ arr.arrExpr ] ])
-        (PhpRaw "\\Data\\Maybe\\Data_Maybe_Nothing::$instance")
+        (PhpNew justClass [ PhpNamedCall phpFn [ arr.arrExpr ] ])
+        nothingInstance
     , nextId: arr.nextId
     }
 
@@ -132,9 +131,7 @@ lowerPoke translate ctx nextId needRes iArg valArg xs =
       Just _ -> []
       Nothing -> [ PhpAssign iVar resI.expr ]
     okVar = "__st_ok_" <> show uid
-    inBounds = PhpBinOp "&&"
-      (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-      (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ arr.arrExpr ]))
+    inBounds = inBoundsCheck (PhpVar iVar) arr.arrExpr
     writeStmt = PhpAssignExpr (arr.indexLhs iVar) resV.expr
   in
     if needRes then
@@ -166,8 +163,8 @@ lowerPush translate ctx nextId needRes valArg xs =
 
 lowerPushAll
   :: Translate -> TranslationContext -> Int -> Boolean -> TcoExpr -> TcoExpr -> TranslationResult
-lowerPushAll translate ctx nextId needRes asArg xs = case peelT asArg of
-  Lit (LitArray elems) | Array.null elems ->
+lowerPushAll translate ctx nextId needRes asArg xs = case peelType asArg of
+  TcoExpr _ (Lit (LitArray elems)) | Array.null elems ->
     let
       arr = resolveSTArray translate ctx nextId xs
     in
@@ -175,7 +172,9 @@ lowerPushAll translate ctx nextId needRes asArg xs = case peelT asArg of
       , expr: if needRes then PhpNamedCall "\\count" [ arr.arrExpr ] else PhpNull
       , nextId: arr.nextId
       }
-  Lit (LitArray elems) | Array.length elems <= 32 ->
+  -- `\array_push` returns the new array count directly, so `needRes` does not
+  -- need a separate `\count` call on this variadic literal fast path.
+  TcoExpr _ (Lit (LitArray elems)) | Array.length elems <= Budget.stArrayPushLiteralMax ->
     let
       resElems = translateValues translate ctx nextId elems
       arr = resolveSTArray translate ctx resElems.nextId xs
@@ -192,6 +191,7 @@ lowerPushAll translate ctx nextId needRes asArg xs = case peelT asArg of
       asVar = "__st_as_" <> show uid
       pushStmt = PhpIf (PhpBinOp "===" arr.arrExpr (PhpArray []))
         [ PhpAssignExpr arr.arrExpr (PhpVar asVar) ]
+        -- PHP spread syntax `...$arr` has no dedicated `PhpAst` node.
         [ PhpNamedCall "\\array_push" [ arr.arrExpr, PhpRaw ("...$" <> asVar) ] ]
     in
       { stmts: resAs.stmts <> arr.stmts <> [ PhpAssign asVar resAs.expr, pushStmt ]

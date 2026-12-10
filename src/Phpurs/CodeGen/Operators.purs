@@ -10,10 +10,11 @@ module Phpurs.CodeGen.Operators
 import Prelude
 
 import Data.Int (toNumber)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Phpurs.Budget as Budget
+import Phpurs.CodeGen.TcoHelpers (qualifyCtorName)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -35,18 +36,12 @@ translateOperator1 operator expr = case operator of
   OpIntBitNot -> PhpUnaryOp "~" expr
   OpIntNegate -> PhpUnaryOp "-" expr
   OpNumberNegate -> PhpUnaryOp "-" expr
-  OpArrayLength -> PhpNamedCall "count" [ expr ]
+  OpArrayLength -> PhpNamedCall "\\count" [ expr ]
   OpIsTag (Qualified mbMod (Ident tag)) ->
     let
-      safeTag = String.replaceAll (Pattern "'") (Replacement "_prime_") tag
       className = case mbMod of
-        Just (ModuleName name) ->
-          "\\" <> String.replaceAll (Pattern ".") (Replacement "\\") name
-            <> "\\"
-            <> String.replaceAll (Pattern ".") (Replacement "_") name
-            <> "_"
-            <> safeTag
-        Nothing -> safeTag
+        Just (ModuleName name) -> qualifyCtorName name tag
+        Nothing -> String.replaceAll (Pattern "'") (Replacement "_prime_") tag
     in
       PhpInstanceOf expr className
 
@@ -66,7 +61,7 @@ translateOperator2 operator left right = case operator of
   OpIntBitShiftRight -> PhpBinOp ">>" (wrapInt32IfNeeded left) (maskShift right)
   OpIntBitZeroFillShiftRight ->
     let
-      u32 = PhpBinOp "&" left (PhpRaw "0xffffffff")
+      u32 = PhpBinOp "&" left uint32Mask
       shift = maskShift right
       shifted = PhpBinOp ">>" u32 shift
     in
@@ -91,8 +86,18 @@ translateOperator2 operator left right = case operator of
   where
   binary symbol = PhpBinOp symbol left right
 
+-- | Unsigned 32-bit mask `0xffffffff`; PureScript `Int` is signed 32-bit and
+-- | cannot represent `4294967295` as a `PhpInt`.
+uint32Mask :: PhpExpr
+uint32Mask = PhpRaw "0xffffffff"
+
 wrapInt32 :: PhpExpr -> PhpExpr
 wrapInt32 expr = PhpBinOp ">>" (PhpBinOp "<<" expr (PhpInt 32)) (PhpInt 32)
+
+unwrapInt32 :: PhpExpr -> Maybe PhpExpr
+unwrapInt32 = case _ of
+  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> Just inner
+  _ -> Nothing
 
 translateIntMultiply :: PhpExpr -> PhpExpr -> PhpExpr
 translateIntMultiply left right = case left, right of
@@ -106,12 +111,8 @@ translateIntMultiply left right = case left, right of
       -- Otherwise keep float64 multiplication to preserve exact PureScript/JS Int semantics.
       mbL = intAbsBound left
       mbR = intAbsBound right
-      lSmall = case mbL of
-        Just _ -> true
-        Nothing -> false
-      rSmall = case mbR of
-        Just _ -> true
-        Nothing -> false
+      lSmall = isJust mbL
+      rSmall = isJust mbR
       l = if lSmall then left else wrapInt32IfNeeded left
       r = if rSmall then right else wrapInt32IfNeeded right
       fitsInt32 = case mbL, mbR of
@@ -124,28 +125,29 @@ translateIntMultiply left right = case left, right of
         (PhpUnaryOp "(int) " (PhpBinOp "*" (PhpUnaryOp "(float) " l) (PhpUnaryOp "(float) " r)))
 
 intAbsBound :: PhpExpr -> Maybe Int
-intAbsBound = case _ of
-  PhpInt k
-    | k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
-        Just (if k < 0 then -k else k)
-  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> intAbsBound inner
-  PhpBinOp "%" _ (PhpInt k)
-    | k /= 0 && k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
-        Just ((if k < 0 then -k else k) - 1)
-  PhpBinOp "&" _ (PhpInt m)
-    | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
-  PhpBinOp "&" (PhpInt m) _
-    | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
-  PhpBinOp "+" a b -> do
-    ba <- intAbsBound a
-    bb <- intAbsBound b
-    if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
-  PhpBinOp "-" a b -> do
-    ba <- intAbsBound a
-    bb <- intAbsBound b
-    if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
-  PhpUnaryOp "-" a -> intAbsBound a
-  _ -> Nothing
+intAbsBound expr = case unwrapInt32 expr of
+  Just inner -> intAbsBound inner
+  Nothing -> case expr of
+    PhpInt k
+      | k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
+          Just (if k < 0 then -k else k)
+    PhpBinOp "%" _ (PhpInt k)
+      | k /= 0 && k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
+          Just ((if k < 0 then -k else k) - 1)
+    PhpBinOp "&" _ (PhpInt m)
+      | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
+    PhpBinOp "&" (PhpInt m) _
+      | m >= 0 && m <= Budget.int32SafeMulBound -> Just m
+    PhpBinOp "+" a b -> do
+      ba <- intAbsBound a
+      bb <- intAbsBound b
+      if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
+    PhpBinOp "-" a b -> do
+      ba <- intAbsBound a
+      bb <- intAbsBound b
+      if ba + bb <= Budget.int32SafeMulBound then Just (ba + bb) else Nothing
+    PhpUnaryOp "-" a -> intAbsBound a
+    _ -> Nothing
 
 isNonNegInt31Mask :: PhpExpr -> Boolean
 isNonNegInt31Mask = case _ of
@@ -153,20 +155,22 @@ isNonNegInt31Mask = case _ of
   _ -> false
 
 isPureSimple :: PhpExpr -> Boolean
-isPureSimple = case _ of
-  PhpVar _ -> true
-  PhpInt _ -> true
-  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> isPureSimple inner
-  _ -> false
+isPureSimple expr = case unwrapInt32 expr of
+  Just inner -> isPureSimple inner
+  Nothing -> case expr of
+    PhpVar _ -> true
+    PhpInt _ -> true
+    _ -> false
 
 wrapInt32IfNeeded :: PhpExpr -> PhpExpr
-wrapInt32IfNeeded expr = case expr of
-  PhpInt _ -> expr
-  PhpBinOp ">>" (PhpBinOp "<<" _ (PhpInt 32)) (PhpInt 32) -> expr
-  PhpBinOp ">>" (PhpBinOp "&" _ (PhpRaw "0xffffffff")) (PhpInt k) | k > 0 -> expr
-  PhpBinOp "&" a b | isNonNegInt31Mask a || isNonNegInt31Mask b -> expr
-  _ | Just _ <- intAbsBound expr -> expr
-  _ -> wrapInt32 expr
+wrapInt32IfNeeded expr
+  | isJust (unwrapInt32 expr) = expr
+  | otherwise = case expr of
+      PhpInt _ -> expr
+      PhpBinOp ">>" (PhpBinOp "&" _ mask) (PhpInt k) | mask == uint32Mask && k > 0 -> expr
+      PhpBinOp "&" a b | isNonNegInt31Mask a || isNonNegInt31Mask b -> expr
+      _ | isJust (intAbsBound expr) -> expr
+      _ -> wrapInt32 expr
 
 maskShift :: PhpExpr -> PhpExpr
 maskShift = case _ of

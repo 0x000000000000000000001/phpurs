@@ -1,15 +1,13 @@
 -- | Emit module-level constructor classes, native functions and initialized
 -- | values after binding-group analysis. Expression lowering owns local scope.
 module Phpurs.CodeGen.Declarations
-  ( translateBindingGroup
-  , translateBindingGroupWith
+  ( translateBindingGroupWith
   , translateConstructors
   ) where
 
 import Prelude
 
 import Data.Array as Array
-import Data.Array.NonEmpty as NEA
 import Data.Foldable (any)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
@@ -18,10 +16,11 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Bindings (AnalyzedBindingGroup, extractUncurriedAbs, isDirectUncurriedAbs)
-import Phpurs.CodeGen.Context (TranslationContext, initialContext)
+import Phpurs.CodeGen.Context (LoopContext, TranslationContext, initialContext)
 import Phpurs.CodeGen.Effects (isAllEffectBranch, isEffectNode)
 import Phpurs.CodeGen.Expr (translateExpr, wrapInStmts)
 import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
+import Phpurs.CodeGen.TcoHelpers (flattenAnyCall, peelType, qualifyCtorName)
 import Phpurs.CodeGen.Types
   ( exprTypeToPhpType
   , extractFuncType
@@ -29,12 +28,11 @@ import Phpurs.CodeGen.Types
   , remainingArity
   , zipArgsWithTypes
   )
-import Phpurs.PhpPass.CompactLoops as CompactLoops
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
+import Phpurs.PhpPass.CompactLoops as CompactLoops
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (DataDecl, Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
-import PureScript.Backend.Optimizer.Syntax as Syn
 
 translateConstructors :: String -> Set String -> Array DataDecl -> Array String
 translateConstructors modPrefix privateConstructors dataDecls =
@@ -78,79 +76,71 @@ translateConstructors modPrefix privateConstructors dataDecls =
     )
     dataDecls
 
-type ExtractedFn = { args :: Array String, body :: TcoExpr, fvs :: Array String }
-
-translateBindingGroup :: String -> Boolean -> AnalyzedBindingGroup -> Array PhpDecl
-translateBindingGroup moduleName allowDirect =
-  translateBindingGroupWith moduleName allowDirect Set.empty
+type ExtractedFn = { args :: Array String, body :: TcoExpr }
 
 translateBindingGroupWith
   :: String -> Boolean -> Set String -> AnalyzedBindingGroup -> Array PhpDecl
-translateBindingGroupWith moduleName allowDirect knownDataAdts group = case group.bindings of
-  [ Tuple (Ident name) expr ] | group.recursive ->
-    translateRecursiveBinding moduleName allowDirect knownDataAdts name expr
-  _ | group.recursive ->
-    Array.concatMap
-      ( \(Tuple (Ident name) expr) -> translateMutualMember moduleName allowDirect knownDataAdts
-          name
-          expr
-      )
-      group.bindings
-  _ -> Array.concatMap
-    ( \(Tuple (Ident name) expr) -> translateBinding
-        ((initialContext moduleName) { allowDirect = allowDirect, knownDataAdts = knownDataAdts })
-        (moduleName <> "_" <> name)
-        expr
-    )
-    group.bindings
-
-translateMutualMember :: String -> Boolean -> Set String -> String -> TcoExpr -> Array PhpDecl
-translateMutualMember moduleName allowDirect knownDataAdts name expr =
+translateBindingGroupWith rawModuleName allowDirect knownDataAdts group =
   let
-    identifier = moduleName <> "_" <> name
-    ctx = (initialContext moduleName) { allowDirect = allowDirect, knownDataAdts = knownDataAdts }
+    baseCtx = (initialContext rawModuleName)
+      { allowDirect = allowDirect, knownDataAdts = knownDataAdts }
+    identOf name = baseCtx.moduleName <> "_" <> name
   in
-    case extractUncurriedAbs expr of
-      Just fn
-        | Just effBody <- matchEffectDeferBody fn.body
-        , not (isDirectUncurriedAbs expr)
-        , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
-            translateEffectLoopBinding (ctx { recursiveVars = [ identifier ] }) identifier expr fn
-              effBody
-      _ -> translateBinding ctx identifier expr
+    case group.bindings of
+      [ Tuple (Ident name) expr ] | group.recursive ->
+        translateRecursiveBinding baseCtx (identOf name) expr
+      _ | group.recursive ->
+        Array.concatMap
+          (\(Tuple (Ident name) expr) -> translateMutualMember baseCtx (identOf name) expr)
+          group.bindings
+      _ ->
+        Array.concatMap
+          (\(Tuple (Ident name) expr) -> translateBinding baseCtx (identOf name) expr)
+          group.bindings
 
-translateRecursiveBinding :: String -> Boolean -> Set String -> String -> TcoExpr -> Array PhpDecl
-translateRecursiveBinding moduleName allowDirect knownDataAdts name expr =
+translateMutualMember :: TranslationContext -> String -> TcoExpr -> Array PhpDecl
+translateMutualMember ctx identifier expr =
+  case matchEffectLoop identifier expr of
+    Just { fn, effBody } ->
+      translateEffectLoopBinding (ctx { recursiveVars = [ identifier ] }) identifier expr fn effBody
+    Nothing -> translateBinding ctx identifier expr
+
+translateRecursiveBinding :: TranslationContext -> String -> TcoExpr -> Array PhpDecl
+translateRecursiveBinding baseCtx identifier expr =
   let
-    identifier = moduleName <> "_" <> name
-    ctx = (initialContext moduleName)
-      { allowDirect = allowDirect
-      , recursiveVars = [ identifier ]
-      , knownDataAdts = knownDataAdts
-      }
+    ctx = baseCtx { recursiveVars = [ identifier ] }
   in
-    case extractUncurriedAbs expr of
-      Just fn ->
-        case matchEffectDeferBody fn.body of
-          Just effBody
-            | not (isDirectUncurriedAbs expr)
-            , hasSelfEffectTailCall identifier (Array.length fn.args) effBody ->
-                translateEffectLoopBinding ctx identifier expr fn effBody
-          _ -> translatePureLoopBinding ctx identifier expr fn
-      Nothing -> translateBinding ctx identifier expr
+    case matchEffectLoop identifier expr of
+      Just { fn, effBody } -> translateEffectLoopBinding ctx identifier expr fn effBody
+      Nothing -> case extractUncurriedAbs expr of
+        Just fn -> translatePureLoopBinding ctx identifier expr fn
+        Nothing -> translateBinding ctx identifier expr
+
+matchEffectLoop :: String -> TcoExpr -> Maybe { fn :: ExtractedFn, effBody :: TcoExpr }
+matchEffectLoop identifier expr = do
+  fn <- extractUncurriedAbs expr
+  if isDirectUncurriedAbs expr then Nothing
+  else do
+    effBody <- matchEffectDeferBody fn.body
+    if hasSelfEffectTailCall identifier (Array.length fn.args) effBody then Just { fn, effBody }
+    else Nothing
+
+buildLoopContext
+  :: TranslationContext -> String -> Array String -> TcoExpr -> Boolean -> LoopContext
+buildLoopContext ctx identifier params body effectLoop =
+  { ident: identifier
+  , params
+  , varPrefix: "__tco_var_" <> identifier <> "_"
+  , labelName: "tco_loop_" <> identifier
+  , direct: ctx.allowDirect && not (containsNestedLoop body)
+  , effectLoop
+  }
 
 translateEffectLoopBinding
   :: TranslationContext -> String -> TcoExpr -> ExtractedFn -> TcoExpr -> Array PhpDecl
 translateEffectLoopBinding ctx identifier expr fn effBody =
   let
-    loop =
-      { ident: identifier
-      , params: fn.args
-      , varPrefix: "__tco_var_" <> identifier <> "_"
-      , labelName: "tco_loop_" <> identifier
-      , direct: ctx.allowDirect && not (containsNestedLoop effBody)
-      , effectLoop: true
-      }
+    loop = buildLoopContext ctx identifier fn.args effBody true
     result = translateExpr
       (ctx { loops = [ loop ], isTail = true, inEffectBlock = true, inEffectTail = true })
       0
@@ -169,14 +159,7 @@ translateEffectLoopBinding ctx identifier expr fn effBody =
 translatePureLoopBinding :: TranslationContext -> String -> TcoExpr -> ExtractedFn -> Array PhpDecl
 translatePureLoopBinding ctx identifier expr fn =
   let
-    loop =
-      { ident: identifier
-      , params: fn.args
-      , varPrefix: "__tco_var_" <> identifier <> "_"
-      , labelName: "tco_loop_" <> identifier
-      , direct: ctx.allowDirect && not (containsNestedLoop fn.body)
-      , effectLoop: false
-      }
+    loop = buildLoopContext ctx identifier fn.args fn.body false
     result = translateExpr (ctx { loops = [ loop ], isTail = true }) 0 fn.body
     types = extractFuncType expr
     params = zipArgsWithTypes fn.args types
@@ -226,11 +209,7 @@ translateCtorBinding
   -> Array PhpDecl
 translateCtorBinding ctx identifier expr ctor =
   let
-    safeCtorName = String.replaceAll (Pattern "'") (Replacement "_prime_") ctor.name
-    absClass = "\\" <> String.replaceAll (Pattern "_") (Replacement "\\") ctx.moduleName <> "\\"
-      <> ctx.moduleName
-      <> "_"
-      <> safeCtorName
+    absClass = qualifyCtorName ctx.rawModuleName ctor.name
     types = extractFuncType expr
     params = zipArgsWithTypes ctor.fields types
     returnType = getRetTypeWith ctx.knownDataAdts (Array.length ctor.fields) types
@@ -275,49 +254,28 @@ matchEffectDeferBody :: TcoExpr -> Maybe TcoExpr
 matchEffectDeferBody e@(TcoExpr _ syntax) = case syntax of
   EffectDefer inner -> Just inner
   Typed _ inner -> matchEffectDeferBody inner
-  Syn.TypeApp inner _ -> matchEffectDeferBody inner
+  TypeApp inner _ -> matchEffectDeferBody inner
   _ | isEffectNode e || isAllEffectBranch e -> Just e
   _ -> Nothing
 
 hasSelfEffectTailCall :: String -> Int -> TcoExpr -> Boolean
 hasSelfEffectTailCall targetIdent arity = go
   where
-  go e@(TcoExpr _ syntax) = case syntax of
-    Typed _ inner -> go inner
-    Syn.TypeApp inner _ -> go inner
-    Let _ _ _ body -> go body
-    EffectBind _ _ _ cont -> go cont
-    Branch pairs def -> any (\(Pair _ b) -> go b) pairs || go def
-    App _ _ ->
-      let
-        Tuple head args = flattenAppExpr e
-      in
-        Array.length args == arity && isTargetVar head
-    UncurriedApp _ _ ->
-      let
-        Tuple head args = flattenAppExpr e
-      in
-        Array.length args == arity && isTargetVar head
+  go expr = case peelType expr of
+    TcoExpr _ (Let _ _ _ body) -> go body
+    TcoExpr _ (EffectBind _ _ _ cont) -> go cont
+    TcoExpr _ (Branch pairs def) -> any (\(Pair _ b) -> go b) pairs || go def
+    peeled@(TcoExpr _ (App _ _)) -> matchesTargetCall peeled
+    peeled@(TcoExpr _ (UncurriedApp _ _)) -> matchesTargetCall peeled
     _ -> false
 
-  flattenAppExpr e@(TcoExpr _ s) = case s of
-    Typed _ inner -> flattenAppExpr inner
-    Syn.TypeApp inner _ -> flattenAppExpr inner
-    App fn args ->
-      let
-        Tuple h earlier = flattenAppExpr fn
-      in
-        Tuple h (earlier <> NEA.toArray args)
-    UncurriedApp fn args ->
-      let
-        Tuple h earlier = flattenAppExpr fn
-      in
-        Tuple h (earlier <> args)
-    _ -> Tuple e []
+  matchesTargetCall e =
+    let
+      Tuple head args = flattenAnyCall e
+    in
+      Array.length args == arity && isTargetVar head
 
-  isTargetVar (TcoExpr _ s) = case s of
-    Typed _ inner -> isTargetVar inner
-    Syn.TypeApp inner _ -> isTargetVar inner
-    Var (Qualified (Just (ModuleName m)) (Ident n)) ->
+  isTargetVar expr = case peelType expr of
+    TcoExpr _ (Var (Qualified (Just (ModuleName m)) (Ident n))) ->
       (String.replaceAll (Pattern ".") (Replacement "_") m <> "_" <> n) == targetIdent
     _ -> false

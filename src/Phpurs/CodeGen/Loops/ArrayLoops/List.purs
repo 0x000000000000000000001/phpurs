@@ -1,5 +1,5 @@
 -- | Direct PHP lowering for `Data.Enum.enumFromTo` (arrays and lists) and
--- | single-pass `Data.List` `map`/`filter` loops.
+-- | single-pass `Data.List` `map`/`filter` loops (with `map <<< filter` fusion).
 module Phpurs.CodeGen.Loops.ArrayLoops.List
   ( lowerEnumFromToIntArray
   , lowerEnumFromToIntList
@@ -9,22 +9,22 @@ module Phpurs.CodeGen.Loops.ArrayLoops.List
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.Support
-  ( consClass
-  , decStmt
-  , incStmt
+  ( appendConsNode
+  , consClass
   , matchCall2
   , nilInstance
   )
-import Phpurs.CodeGen.Loops.Common (OneArgAbs, matchOneArgAbs)
+import Phpurs.CodeGen.Loops.Common (OneArgAbs, bindLoopVar, decStmt, incStmt, matchOneArgAbs)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 
+-- | Lower `Data.Enum.enumFromTo enumInt unfoldable1Array lo hi` to PHP `\range`,
+-- | which natively handles both ascending (`lo <= hi`) and descending ranges.
 lowerEnumFromToIntArray
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerEnumFromToIntArray translate ctx nextId lo hi =
@@ -37,6 +37,9 @@ lowerEnumFromToIntArray translate ctx nextId lo hi =
     , nextId: resHi.nextId
     }
 
+-- | Lower `Data.Enum.enumFromTo enumInt unfoldable1List lo hi` by building
+-- | `Cons` cells backwards from `hi` toward `lo` in one pass with zero reversal
+-- | or dummy sentinel allocation.
 lowerEnumFromToIntList
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerEnumFromToIntList translate ctx nextId lo hi =
@@ -72,6 +75,8 @@ lowerEnumFromToIntList translate ctx nextId lo hi =
     , nextId: baseId + 1
     }
 
+-- | Lower `Data.List.Types.listMap` in a single forward pass using a dummy
+-- | sentinel `Cons(null, Nil)`, fusing `listMap <<< filter` when adjacent.
 lowerListMap
   :: Translate -> TranslationContext -> Int -> OneArgAbs -> TcoExpr -> TranslationResult
 lowerListMap translate ctx nextId mapAbs xs =
@@ -80,13 +85,6 @@ lowerListMap translate ctx nextId mapAbs xs =
       lowerListMapFilter translate ctx nextId mapAbs predAbs innerXs
     _ ->
       lowerListMapPlain translate ctx nextId mapAbs xs
-
-appendConsNode :: String -> String -> PhpExpr -> Array PhpExpr
-appendConsNode nodeVar tailVar valExpr =
-  [ PhpAssign nodeVar (PhpNew consClass [ valExpr, nilInstance ])
-  , PhpAssignExpr (PhpPropertyAccess (PhpVar tailVar) "value1") (PhpVar nodeVar)
-  , PhpAssign tailVar (PhpVar nodeVar)
-  ]
 
 lowerListMapFilter
   :: Translate
@@ -105,17 +103,9 @@ lowerListMapFilter translate ctx nextId mapAbs predAbs innerXs =
     tailVar = "__ll_tail_" <> show baseId
     nodeVar = "__ll_node_" <> show baseId
     elVar = "__ll_el_" <> show baseId
-    oldP = localId predAbs.pId predAbs.pLvl
-    predCtx = (valueContext ctx)
-      { boundVars = Map.insert oldP elVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldP ctx.scalarRecordVars
-      }
+    predCtx = bindLoopVar (localId predAbs.pId predAbs.pLvl) elVar (valueContext ctx)
     resPred = translateValue translate predCtx (baseId + 1) predAbs.body
-    oldM = localId mapAbs.pId mapAbs.pLvl
-    mapCtx = (valueContext ctx)
-      { boundVars = Map.insert oldM elVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldM ctx.scalarRecordVars
-      }
+    mapCtx = bindLoopVar (localId mapAbs.pId mapAbs.pLvl) elVar (valueContext ctx)
     resMap = translateValue translate mapCtx resPred.nextId mapAbs.body
   in
     { stmts:
@@ -150,10 +140,7 @@ lowerListMapPlain translate ctx nextId mapAbs xs =
     nodeVar = "__ll_node_" <> show baseId
     oldX = localId mapAbs.pId mapAbs.pLvl
     xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
-      }
+    bodyCtx = bindLoopVar oldX xVar (valueContext ctx)
     resBody = translateValue translate bodyCtx (baseId + 2) mapAbs.body
   in
     { stmts:
@@ -172,6 +159,7 @@ lowerListMapPlain translate ctx nextId mapAbs xs =
     , nextId: resBody.nextId
     }
 
+-- | Lower `Data.List.filter` in a single forward pass using a dummy sentinel.
 lowerListFilter
   :: Translate -> TranslationContext -> Int -> OneArgAbs -> TcoExpr -> TranslationResult
 lowerListFilter translate ctx nextId predAbs xs =
@@ -184,10 +172,7 @@ lowerListFilter translate ctx nextId predAbs xs =
     nodeVar = "__ll_node_" <> show baseId
     oldX = localId predAbs.pId predAbs.pLvl
     xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
-      }
+    bodyCtx = bindLoopVar oldX xVar (valueContext ctx)
     resCond = translateValue translate bodyCtx (baseId + 2) predAbs.body
   in
     { stmts:

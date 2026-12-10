@@ -1,6 +1,7 @@
--- | Direct PHP loop lowering for `Effect`/`ST` loop primitives (`forE`, `foreachE`,
--- | `whileE`, `untilE`, `ST.for`, `ST.foreach`, `ST.while`, `ST.run`,
--- | `unsafePerformEffect`) and `tailRecM` loops in `Effect`/`ST`.
+-- | Direct PHP loop and effect-block lowering for `Effect`/`ST` primitives:
+-- | `forE`/`ST.for`, `foreachE`/`ST.foreach`, `whileE`/`ST.while`, `untilE`,
+-- | `ST.run`, `unsafePerformEffect`, `try`, `catchException`, `tailRecM`,
+-- | `foldM`, `traverseArrayImpl`, and `Foreign.Object.ST.poke`.
 module Phpurs.CodeGen.Loops.EffectLoops
   ( module SupportReexport
   , module TailRecReexport
@@ -27,6 +28,12 @@ import Phpurs.CodeGen.Loops.EffectLoops.Support (discardEffectStmt) as SupportRe
 import Phpurs.CodeGen.Loops.EffectLoops.Support (unwrapDefer)
 import Phpurs.CodeGen.Loops.EffectLoops.TailRec (translateDirectTailRec)
 import Phpurs.CodeGen.Loops.EffectLoops.TailRec (tryTranslateTailRecBind, tryTranslateTailRecLet) as TailRecReexport
+import Phpurs.CodeGen.TcoHelpers
+  ( isEffectOrStApplicative
+  , isEffectOrStMonad
+  , isEffectOrStMonadRec
+  , isFoldableArray
+  )
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
@@ -95,41 +102,6 @@ dispatchEffectNamedCall translate ctx nextId modName name args = case modName, n
         Just (translateTraverseEffect translate ctx nextId fn xs)
   _, _, _ -> Nothing
 
-isEffectOrStApplicative :: TcoExpr -> TcoExpr -> TcoExpr -> Boolean
-isEffectOrStApplicative applyE mapE pureE =
-  ( isProp "Effect" "applyEffect" "apply" applyE
-      && isProp "Effect" "functorEffect" "map" mapE
-      && isProp "Effect" "applicativeEffect" "pure" pureE
-  )
-    ||
-      ( isProp "Control.Monad.ST.Internal" "applyST" "apply" applyE
-          && isProp "Control.Monad.ST.Internal" "functorST" "map" mapE
-          && isProp "Control.Monad.ST.Internal" "applicativeST" "pure" pureE
-      )
-  where
-  isProp modName dictName field e = case peelTco e of
-    Accessor d (GetProp f) | f == field -> case peelTco d of
-      Var (Qualified (Just (ModuleName m)) (Ident n)) -> m == modName && n == dictName
-      _ -> false
-    _ -> false
-
-isEffectOrStMonadRec :: TcoExpr -> Boolean
-isEffectOrStMonadRec d = case peelTco d of
-  Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "monadRecEffect")) -> true
-  Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadRecST")) -> true
-  _ -> false
-
-isFoldableArray :: TcoExpr -> Boolean
-isFoldableArray d = case peelTco d of
-  Var (Qualified (Just (ModuleName "Data.Foldable")) (Ident "foldableArray")) -> true
-  _ -> false
-
-isEffectOrStMonad :: TcoExpr -> Boolean
-isEffectOrStMonad d = case peelTco d of
-  Var (Qualified (Just (ModuleName "Effect")) (Ident "monadEffect")) -> true
-  Var (Qualified (Just (ModuleName "Control.Monad.ST.Internal")) (Ident "monadST")) -> true
-  _ -> false
-
 translateRunEffect :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
 translateRunEffect translate ctx nextId eff =
   let
@@ -154,6 +126,8 @@ translateRunEffect translate ctx nextId eff =
 
 -- | Lower `Foreign.Object.ST.poke k v m` inside an Effect/ST block directly
 -- | into property assignment with NUL/`\x01` key escaping (zero thunk closure).
+-- | Kept in `EffectLoops` because `Terms.purs` dispatches effect-block
+-- | lowerings (`ctx.inEffectBlock`) ahead of pure primitive intrinsics.
 translateForeignObjectPoke
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 translateForeignObjectPoke translate ctx nextId kExpr vExpr objExpr =

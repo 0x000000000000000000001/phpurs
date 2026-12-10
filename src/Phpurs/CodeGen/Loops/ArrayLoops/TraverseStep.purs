@@ -1,37 +1,29 @@
 -- | Step-body lowering and short-circuit dispatch for
 -- | `Data.Traversable.traverseArrayImpl` over `Maybe` and `Either`.
 module Phpurs.CodeGen.Loops.ArrayLoops.TraverseStep
-  ( TraverseKind(..)
-  , TravTarget
+  ( TravTarget
+  , TraverseKind(..)
   , dynamicDispatch
-  , isCtor1
   , translateTravStep
   ) where
 
 import Prelude
 
-import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext)
-import Phpurs.CodeGen.Expr.Support (Translate, totalUsagesOf, translateValue)
-import Phpurs.CodeGen.Loops.ArrayLoops.Support (pushStmt)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common
-  ( failMsgStmt
-  , flattenAnyCall
-  , isQualified
+  ( StepOut
+  , isCtor0
+  , isCtor1
   , justClass
   , leftClass
   , nothingInstance
-  , peelTco
+  , pushStmt
+  , translatePureStep
   )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr, TcoRef(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
-import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 
 data TraverseKind = TravMaybe | TravEither
 
@@ -43,14 +35,8 @@ type TravTarget =
   , doneLabel :: String
   }
 
-isCtor1 :: String -> String -> TcoExpr -> Maybe TcoExpr
-isCtor1 mn cn e = case peelTco e of
-  CtorSaturated (Qualified (Just (ModuleName m)) (Ident i)) _ _ _ [ Tuple _ v ]
-    | m == mn && i == cn -> Just v
-  _ -> case flattenAnyCall e of
-    Tuple head [ v ] | isQualified mn cn head -> Just v
-    _ -> Nothing
-
+-- | Emit runtime short-circuit check and push for a dynamic `Maybe`/`Either`
+-- | element result stored in `$rVar`.
 dynamicDispatch :: TravTarget -> String -> Array PhpExpr
 dynamicDispatch target rVar = case target.kind of
   TravMaybe ->
@@ -66,60 +52,13 @@ dynamicDispatch target rVar = case target.kind of
     , pushStmt target.outVar (PhpPropertyAccess (PhpVar rVar) "value0")
     ]
 
-translateTravStep
-  :: Translate
-  -> TranslationContext
-  -> TravTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateTravStep translate ctx target nextId expr = case peelTco expr of
-  Let ident lvl val body ->
-    if totalUsagesOf (TcoLocal ident lvl) (tcoAnalysisOf body) == 0 then
-      translateTravStep translate ctx target nextId body
-    else
-      let
-        oldName = localId ident lvl
-        varName = oldName <> "_" <> show nextId
-        resVal = translateValue translate ctx nextId val
-        newCtx = ctx
-          { boundVars = Map.insert oldName varName ctx.boundVars
-          , scalarRecordVars = Map.delete oldName ctx.scalarRecordVars
-          }
-        resBody = translateTravStep translate newCtx target (resVal.nextId + 1) body
-      in
-        { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-        , nextId: resBody.nextId
-        }
-  Branch pairs def ->
-    let
-      acc = foldl
-        ( \a (Pair condExpr branchBody) ->
-            let
-              resCond = translateValue translate ctx a.nextId condExpr
-              resB = translateTravStep translate ctx target resCond.nextId branchBody
-            in
-              { stmts: a.stmts <> resCond.stmts <> [ PhpIf resCond.expr resB.stmts [] ]
-              , nextId: resB.nextId
-              }
-        )
-        { stmts: [], nextId }
-        (NEA.toArray pairs)
-      resDef = translateTravStep translate ctx target acc.nextId def
-    in
-      { stmts: acc.stmts <> resDef.stmts, nextId: resDef.nextId }
-  Fail msg ->
-    { stmts: [ failMsgStmt msg ], nextId }
-  _ ->
-    translateTravLeaf translate ctx target nextId expr
+-- | Lower an inline `traverseArrayImpl` step body into flat `goto` statements,
+-- | deforesting saturated `Just`/`Nothing` and `Right`/`Left` leaves.
+translateTravStep :: Translate -> TranslationContext -> TravTarget -> Int -> TcoExpr -> StepOut
+translateTravStep translate ctx target nextId =
+  translatePureStep translate ctx nextId (\c nid e -> translateTravLeaf translate c target nid e)
 
-translateTravLeaf
-  :: Translate
-  -> TranslationContext
-  -> TravTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+translateTravLeaf :: Translate -> TranslationContext -> TravTarget -> Int -> TcoExpr -> StepOut
 translateTravLeaf translate ctx target nextId expr = case target.kind of
   TravMaybe
     | Just v <- isCtor1 "Data.Maybe" "Just" expr ->
@@ -129,7 +68,7 @@ translateTravLeaf translate ctx target nextId expr = case target.kind of
           { stmts: res.stmts <> [ pushStmt target.outVar res.expr, PhpGoto target.nextLabel ]
           , nextId: res.nextId
           }
-    | isQualified "Data.Maybe" "Nothing" expr || isNothingCtor expr ->
+    | isCtor0 "Data.Maybe" "Nothing" expr ->
         { stmts: [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ], nextId }
   TravEither
     | Just v <- isCtor1 "Data.Either" "Right" expr ->
@@ -160,7 +99,3 @@ translateTravLeaf translate ctx target nextId expr = case target.kind of
             [ PhpGoto target.nextLabel ]
       , nextId: res.nextId + 1
       }
-  where
-  isNothingCtor e = case peelTco e of
-    CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) _ _ _ [] -> true
-    _ -> false

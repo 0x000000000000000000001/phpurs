@@ -7,14 +7,24 @@ module Phpurs.CodeGen.Context
   , TranslationResult
   , TranslatedValues
   , UnboxedMaybe(..)
+  , bindLocalVar
+  , bindLocalVars
+  , clearDeforested
   , initialContext
+  , shadowLocalVar
+  , shadowLocalVars
   , valueContext
   ) where
 
+import Prelude
+
+import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Set (Set)
 import Data.Set as Set
+import Data.String (Pattern(..), Replacement(..), replaceAll)
+import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr)
 
 -- | Representation of a deforested `Data.Maybe.Maybe` local variable.
@@ -41,12 +51,13 @@ type LoopContext =
 -- | Lexical scope and evaluation position for one expression. A value operand
 -- | starts outside the enclosing tail/effect position; binding bodies inherit it.
 type TranslationContext =
-  { moduleName :: String
+  { moduleName :: String -- Underscored global-key spelling, e.g. `Data_Maybe`.
+  , rawModuleName :: String -- Dotted PureScript module name, e.g. `Data.Maybe`.
   , recursiveVars :: Array String
   , boundVars :: Map String String -- Optimizer local IDs -> renamed PHP locals.
   , scalarRecordVars :: Map String (Map String String) -- Local IDs -> prop -> scalar PHP local.
-  -- Unboxed Maybe locals.
-  , nullableMaybeVars :: Map String UnboxedMaybe
+  -- Deforested `Maybe` locals (`NullableMaybe`, `NonNegMaybe`, `FlaggedMaybe`).
+  , unboxedMaybeVars :: Map String UnboxedMaybe
   -- Non-escaping local STArray bindings stored directly as plain PHP arrays.
   , unboxedSTArrays :: Map String String
   , loops :: Array LoopContext
@@ -57,14 +68,16 @@ type TranslationContext =
   , knownDataAdts :: Set String -- Real `data` ADTs (never erased newtypes) in scope.
   }
 
--- | The module name uses the PHP global-key spelling, e.g. `Data_Maybe`.
+-- | Accepts a dotted PureScript module name (e.g. `Data.Maybe`) and derives
+-- | the underscored global-key spelling alongside it.
 initialContext :: String -> TranslationContext
-initialContext moduleName =
-  { moduleName
+initialContext rawModuleName =
+  { moduleName: replaceAll (Pattern ".") (Replacement "_") rawModuleName
+  , rawModuleName
   , recursiveVars: []
   , boundVars: Map.empty
   , scalarRecordVars: Map.empty
-  , nullableMaybeVars: Map.empty
+  , unboxedMaybeVars: Map.empty
   , unboxedSTArrays: Map.empty
   , loops: []
   , isTail: false
@@ -76,3 +89,36 @@ initialContext moduleName =
 
 valueContext :: TranslationContext -> TranslationContext
 valueContext ctx = ctx { loops = [], isTail = false, inEffectBlock = false, inEffectTail = false }
+
+-- | Drop any deforested representation associated with a shadowed local key
+-- | (including synthetic `.value0` uncons projections).
+shadowLocalVar :: String -> TranslationContext -> TranslationContext
+shadowLocalVar oldKey ctx = ctx
+  { scalarRecordVars = Map.delete oldKey (Map.delete (oldKey <> ".value0") ctx.scalarRecordVars)
+  , unboxedMaybeVars = Map.delete oldKey ctx.unboxedMaybeVars
+  , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
+  }
+
+shadowLocalVars :: Array String -> TranslationContext -> TranslationContext
+shadowLocalVars = flip (foldl (flip shadowLocalVar))
+
+-- | Bind an optimizer local key to a renamed PHP variable and shadow any outer
+-- | deforested representation for that key.
+bindLocalVar :: String -> String -> TranslationContext -> TranslationContext
+bindLocalVar oldKey newVar ctx =
+  let
+    shadowed = shadowLocalVar oldKey ctx
+  in
+    shadowed { boundVars = Map.insert oldKey newVar shadowed.boundVars }
+
+bindLocalVars :: Array (Tuple String String) -> TranslationContext -> TranslationContext
+bindLocalVars = flip (foldl (\c (Tuple k v) -> bindLocalVar k v c))
+
+-- | Clear all deforested local representations across a closure boundary where
+-- | `closureCaptures` captures original TAST names rather than synthetic slots.
+clearDeforested :: TranslationContext -> TranslationContext
+clearDeforested ctx = ctx
+  { scalarRecordVars = Map.empty
+  , unboxedMaybeVars = Map.empty
+  , unboxedSTArrays = Map.empty
+  }

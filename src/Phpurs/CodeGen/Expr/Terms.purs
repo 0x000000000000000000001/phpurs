@@ -16,20 +16,24 @@ module Phpurs.CodeGen.Expr.Terms
 import Prelude
 
 import Data.Array as Array
-import Data.Array.NonEmpty (toArray)
-import Data.Array.NonEmpty as NEA
+import Data.Array.NonEmpty (NonEmptyArray, toArray)
 import Data.Foldable (foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
+import Phpurs.CodeGen.Context
+  ( TranslationContext
+  , TranslationResult
+  , clearDeforested
+  , valueContext
+  )
 import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures
-  , flattenApp
+  , peelLocalName
   , renameLocal
   , translateValue
   , translateValues
@@ -41,6 +45,7 @@ import Phpurs.CodeGen.Loops.ArrayLoops (translateArrayLoopCall)
 import Phpurs.CodeGen.Loops.EffectLoops (translateEffectLoopCall)
 import Phpurs.CodeGen.Loops.PureLoops (translatePureRecCall)
 import Phpurs.CodeGen.Tco (findTailTarget, translateTailJump)
+import Phpurs.CodeGen.TcoHelpers (flattenApp, peelType)
 import Phpurs.CodeGen.Types (extractFuncType, getExprRetType, getRetTypeWith, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
@@ -75,7 +80,7 @@ translateLit translate ctx nextId lit =
     LitRecord rec ->
       let
         acc = foldl
-          ( \a (Prop key val@(TcoExpr _ _)) ->
+          ( \a (Prop key val) ->
               let
                 res = translateValue translate ctx a.nextId val
               in
@@ -107,7 +112,7 @@ translateApp
   -> Int
   -> TcoExpr
   -> TcoExpr
-  -> NEA.NonEmptyArray TcoExpr
+  -> NonEmptyArray TcoExpr
   -> TranslationResult
 translateApp translate ctx nextId tcoExpr fn args =
   let
@@ -176,8 +181,9 @@ translateUncurriedApp translate ctx nextId tcoExpr fn args =
                 _ -> Nothing
             in
               case tailTarget of
-                Just loop -> translateTailJump loop resArgs
-                Nothing ->
+                Just loop | Array.length resArgs.exprs == Array.length loop.params ->
+                  translateTailJump loop resArgs
+                _ ->
                   { stmts: resFn.stmts <> resArgs.stmts
                   , expr: PhpCall resFn.expr resArgs.exprs
                   , nextId: resArgs.nextId
@@ -208,7 +214,7 @@ translateAbs
   -> TranslationContext
   -> Int
   -> TcoExpr
-  -> NEA.NonEmptyArray (Tuple (Maybe Ident) Level)
+  -> NonEmptyArray (Tuple (Maybe Ident) Level)
   -> TcoExpr
   -> TranslationResult
 translateAbs translate ctx nextId tcoExpr args body =
@@ -217,6 +223,8 @@ translateAbs translate ctx nextId tcoExpr args body =
   in
     buildClosure translate ctx nextId tcoExpr flattened.args flattened.body false
   where
+  -- Keep the outer `Typed` wrapper on non-`Abs` bodies so `getExprRetType`
+  -- can still read the return type annotation when building the closure.
   flattenNestedAbs acc expr@(TcoExpr _ syntax) = case syntax of
     Abs more inner ->
       flattenNestedAbs (acc <> map (\(Tuple mbI lvl) -> localId mbI lvl) (toArray more)) inner
@@ -265,18 +273,12 @@ buildClosure translate ctx nextId tcoExpr argsArray body isEffect =
   let
     useVars = closureCaptures ctx tcoExpr
     bodyBound = foldl (flip Map.delete) ctx.boundVars argsArray
-    bodyScalars = foldl (flip Map.delete) ctx.scalarRecordVars argsArray
-    resBody = translate
-      ( (valueContext ctx)
-          { boundVars = bodyBound
-          , scalarRecordVars = bodyScalars
-          , unboxedSTArrays = Map.empty
-          , isTail = not isEffect
-          , inEffectBlock = isEffect
-          }
-      )
-      nextId
-      body
+    bodyCtx = (clearDeforested (valueContext ctx))
+      { boundVars = bodyBound
+      , isTail = not isEffect
+      , inEffectBlock = isEffect
+      }
+    resBody = translate bodyCtx nextId body
     types = extractFuncType tcoExpr
     argsWithTypes = zipArgsWithTypes argsArray types
     rawRetType = getRetTypeWith ctx.knownDataAdts (Array.length argsArray) types
@@ -301,8 +303,8 @@ translateAccessor
   -> BackendAccessor
   -> TranslationResult
 translateAccessor translate ctx nextId e acc =
-  case acc, peelAcc e of
-    GetProp prop, Accessor inner (GetCtorField _ _ _ _ "value0" 0)
+  case acc, peelType e of
+    GetProp prop, TcoExpr _ (Accessor inner (GetCtorField _ _ _ _ "value0" 0))
       | Just localName <- peelLocalName inner
       , Just fields <- Map.lookup (localName <> ".value0") ctx.scalarRecordVars
       , Just scalarVar <- Map.lookup prop fields ->
@@ -324,16 +326,7 @@ translateAccessor translate ctx nextId e acc =
             GetCtorField _ _ _ _ prop _ ->
               { stmts: res.stmts, expr: PhpPropertyAccess res.expr prop, nextId: res.nextId }
   where
-  peelAcc (TcoExpr _ syntax) = case syntax of
-    Typed _ inner -> peelAcc inner
-    TypeApp inner _ -> peelAcc inner
-    other -> other
   scalarFieldName = case _ of
     GetProp prop -> Just prop
     GetCtorField _ _ _ _ prop _ -> Just prop
-    _ -> Nothing
-  peelLocalName (TcoExpr _ syntax) = case syntax of
-    Typed _ inner -> peelLocalName inner
-    TypeApp inner _ -> peelLocalName inner
-    Local ident level -> Just (localId ident level)
     _ -> Nothing

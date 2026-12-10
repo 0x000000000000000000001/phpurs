@@ -1,10 +1,8 @@
--- | Shared helpers for direct intrinsic lowering: expression peeling, simple
--- | operand binding and primitive `Data.Ord` comparison lowering.
+-- | Shared helpers for direct intrinsic lowering: simple operand binding,
+-- | primitive `Data.Ord` comparison lowering and `Data.Semiring` `Int` ops.
 module Phpurs.CodeGen.Intrinsics.Common
-  ( BoundExpr
-  , bindSimple
+  ( bindSimple
   , isPrimOrdImpl
-  , peelExpr
   , translatePrimOrdImpl
   , translateSemiringIntrinsic
   ) where
@@ -15,21 +13,12 @@ import Data.Maybe (Maybe(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValues)
 import Phpurs.CodeGen.Operators (translateOperator2)
+import Phpurs.CodeGen.TcoHelpers (exactGlobalFn)
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
-import PureScript.Backend.Optimizer.Syntax
-  ( BackendOperator2(..)
-  , BackendOperatorNum(..)
-  , BackendSyntax(..)
-  )
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.Syntax (BackendOperator2(..), BackendOperatorNum(..))
 
 type BoundExpr = { stmts :: Array PhpExpr, ref :: PhpExpr, nextId :: Int }
-
-peelExpr :: TcoExpr -> BackendSyntax TcoExpr
-peelExpr (TcoExpr _ s) = case s of
-  Typed _ inner -> peelExpr inner
-  TypeApp inner _ -> peelExpr inner
-  other -> other
 
 bindSimple :: Int -> String -> PhpExpr -> BoundExpr
 bindSimple nid prefix e = case e of
@@ -87,58 +76,62 @@ translateSemiringIntrinsic
 translateSemiringIntrinsic translate ctx nextId fnName args
   | ctx.moduleName == "Data_Semiring" = Nothing
   | otherwise = case fnName, args of
-      "intAdd", [ aArg, bArg ] ->
-        let
-          res = translateValues translate ctx nextId [ aArg, bArg ]
-        in
-          case res.exprs of
-            [ aExpr, bExpr ] ->
-              let
-                ra = bindSimple res.nextId "__ia_l_" aExpr
-                rb = bindSimple ra.nextId "__ia_r_" bExpr
-                resVar = "__ia_v_" <> show rb.nextId
-                bothInt = PhpBinOp "&&"
-                  (PhpNamedCall "\\is_int" [ ra.ref ])
-                  (PhpNamedCall "\\is_int" [ rb.ref ])
-                fallback = PhpNamedCall
-                  "\\Data\\Semiring\\majData_majSemiring_intmajAdd__phpurs_exact"
-                  [ ra.ref, rb.ref ]
-              in
-                Just
-                  { stmts: res.stmts <> ra.stmts <> rb.stmts
-                      <>
-                        [ PhpIf bothInt [ PhpAssign resVar (PhpBinOp "+" ra.ref rb.ref) ]
-                            [ PhpAssign resVar PhpNull ]
-                        , PhpIf (PhpUnaryOp "!" (PhpNamedCall "\\is_int" [ PhpVar resVar ]))
-                            [ PhpAssign resVar fallback ]
-                            []
-                        ]
-                  , expr: PhpVar resVar
-                  , nextId: rb.nextId + 1
-                  }
-            _ -> Nothing
-      "intMul", [ aArg, bArg ] ->
-        let
-          res = translateValues translate ctx nextId [ aArg, bArg ]
-        in
-          case res.exprs of
-            [ aExpr, bExpr ] ->
-              let
-                ra = bindSimple res.nextId "__im_l_" aExpr
-                rb = bindSimple ra.nextId "__im_r_" bExpr
-                bothInt = PhpBinOp "&&"
-                  (PhpNamedCall "\\is_int" [ ra.ref ])
-                  (PhpNamedCall "\\is_int" [ rb.ref ])
-                fallback = PhpNamedCall
-                  "\\Data\\Semiring\\majData_majSemiring_intmajMul__phpurs_exact"
-                  [ ra.ref, rb.ref ]
-              in
-                Just
-                  { stmts: res.stmts <> ra.stmts <> rb.stmts
-                  , expr: PhpTernary bothInt
-                      (translateOperator2 (OpIntNum OpMultiply) ra.ref rb.ref)
-                      fallback
-                  , nextId: rb.nextId
-                  }
-            _ -> Nothing
+      "intAdd", [ aArg, bArg ] -> lowerIntAdd translate ctx nextId aArg bArg
+      "intMul", [ aArg, bArg ] -> lowerIntMul translate ctx nextId aArg bArg
       _, _ -> Nothing
+
+lowerIntAdd
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> Maybe TranslationResult
+lowerIntAdd translate ctx nextId aArg bArg =
+  let
+    res = translateValues translate ctx nextId [ aArg, bArg ]
+  in
+    case res.exprs of
+      [ aExpr, bExpr ] ->
+        let
+          ra = bindSimple res.nextId "__ia_l_" aExpr
+          rb = bindSimple ra.nextId "__ia_r_" bExpr
+          resVar = "__ia_v_" <> show rb.nextId
+          bothInt = PhpBinOp "&&"
+            (PhpNamedCall "\\is_int" [ ra.ref ])
+            (PhpNamedCall "\\is_int" [ rb.ref ])
+          fallback = PhpNamedCall (exactGlobalFn "Data.Semiring" "intAdd") [ ra.ref, rb.ref ]
+        in
+          Just
+            { stmts: res.stmts <> ra.stmts <> rb.stmts
+                <>
+                  [ PhpIf bothInt [ PhpAssign resVar (PhpBinOp "+" ra.ref rb.ref) ]
+                      [ PhpAssign resVar PhpNull ]
+                  , PhpIf (PhpUnaryOp "!" (PhpNamedCall "\\is_int" [ PhpVar resVar ]))
+                      [ PhpAssign resVar fallback ]
+                      []
+                  ]
+            , expr: PhpVar resVar
+            , nextId: rb.nextId + 1
+            }
+      _ -> Nothing
+
+lowerIntMul
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> Maybe TranslationResult
+lowerIntMul translate ctx nextId aArg bArg =
+  let
+    res = translateValues translate ctx nextId [ aArg, bArg ]
+  in
+    case res.exprs of
+      [ aExpr, bExpr ] ->
+        let
+          ra = bindSimple res.nextId "__im_l_" aExpr
+          rb = bindSimple ra.nextId "__im_r_" bExpr
+          bothInt = PhpBinOp "&&"
+            (PhpNamedCall "\\is_int" [ ra.ref ])
+            (PhpNamedCall "\\is_int" [ rb.ref ])
+          fallback = PhpNamedCall (exactGlobalFn "Data.Semiring" "intMul") [ ra.ref, rb.ref ]
+        in
+          Just
+            { stmts: res.stmts <> ra.stmts <> rb.stmts
+            , expr: PhpTernary bothInt
+                (translateOperator2 (OpIntNum OpMultiply) ra.ref rb.ref)
+                fallback
+            , nextId: rb.nextId
+            }
+      _ -> Nothing

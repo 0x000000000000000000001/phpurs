@@ -8,13 +8,14 @@ module Phpurs.CodeGen.Loops.EffectLoops.TailRec
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.Support (Translate, totalUsagesOf, translateValue)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
+  , bindCalleeIfComplex
+  , bindLoopVar
   , doneClass
   , failedPatternMatchStmt
   , loopClass
@@ -34,6 +35,7 @@ import PureScript.Backend.Optimizer.CoreFn (Ident)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (Level)
 
+-- | Lower a direct `tailRecM stepFn initArg` call inside an Effect/ST block.
 translateDirectTailRec
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 translateDirectTailRec translate ctx nextId stepFn initArg =
@@ -71,7 +73,7 @@ tryTranslateTailRecLet translate ctx nextId stepId stepLvl stepVal core
         pure (finishDoneCont translate ctx res.nextId res.resVar res.stmts matched.doneCont)
 
 -- | Lower an inlined or polymorphic `tailRecM` core (`Effect` or `ST`) into a
--- | direct `while ($step instanceof Loop)` loop with zero `Ref` allocation.
+-- | direct `while ($step instanceof Loop)` or `goto` loop with zero `Ref` allocation.
 tryTranslateTailRecBind
   :: Translate
   -> TranslationContext
@@ -111,10 +113,10 @@ lowerInlinedStepTailRecBlock translate ctx nextId inl =
     target = { paramVar, loopLabel, resVar, doneLabel }
     initCtx = (valueContext ctx) { inEffectBlock = true }
     resInit = translateTailRecStep translate initCtx target (nextId + 2) inl.initStep
-    loopBound = case inl.param of
-      Just p -> Map.insert (localId p.id p.lvl) paramVar ctx.boundVars
-      Nothing -> ctx.boundVars
-    loopCtx = (valueContext ctx) { boundVars = loopBound, inEffectBlock = true }
+    loopCtx = case inl.param of
+      Just p -> (bindLoopVar (localId p.id p.lvl) paramVar (valueContext ctx))
+        { inEffectBlock = true }
+      Nothing -> initCtx
     resLoop = translateTailRecStep translate loopCtx target resInit.nextId inl.loopStep
   in
     { stmts:
@@ -142,10 +144,7 @@ lowerInlineTailRecBlock translate ctx nextId abs1 initArg =
     resInit = translateValue translate ctx (nextId + 1) initArg
     oldParam = localId abs1.pId abs1.pLvl
     paramVar = oldParam <> "_" <> show resInit.nextId
-    stepCtx = (valueContext ctx)
-      { boundVars = Map.insert oldParam paramVar ctx.boundVars
-      , inEffectBlock = true
-      }
+    stepCtx = (bindLoopVar oldParam paramVar (valueContext ctx)) { inEffectBlock = true }
     target = { paramVar, loopLabel, resVar, doneLabel }
     resStep = translateTailRecStep translate stepCtx target (resInit.nextId + 1) abs1.body
   in
@@ -176,19 +175,13 @@ lowerDynamicTailRecBlock translate ctx nextId stepFn initArg =
     baseId = resInit.nextId
     stepVar = "__trec_step_" <> show baseId
     resVar = "__trec_res_" <> show baseId
-    fnNeedBind = case resFn.expr of
-      PhpVar _ -> false
-      PhpGlobalVar _ _ -> false
-      _ -> true
-    fnVarName = "__trec_fn_" <> show baseId
-    fnBindStmts = if fnNeedBind then [ PhpAssign fnVarName resFn.expr ] else []
-    fnExpr = if fnNeedBind then PhpVar fnVarName else resFn.expr
+    callee = bindCalleeIfComplex ("__trec_fn_" <> show baseId) resFn.expr
     runStep argExpr =
       PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
-        [ PhpCall fnExpr [ argExpr ] ]
+        [ PhpCall callee.expr [ argExpr ] ]
   in
     { stmts:
-        resFn.stmts <> fnBindStmts <> resInit.stmts <>
+        resFn.stmts <> callee.stmts <> resInit.stmts <>
           [ PhpAssign stepVar (runStep resInit.expr)
           , PhpWhile (PhpInstanceOf (PhpVar stepVar) loopClass)
               [ PhpAssign stepVar (runStep (PhpPropertyAccess (PhpVar stepVar) "value0")) ]
@@ -215,8 +208,8 @@ finishDoneCont translate ctx nextId resVar loopBlock = case _ of
   DoneLet bindId bindLvl rest ->
     let
       oldName = localId bindId bindLvl
-      newBound = Map.insert oldName resVar ctx.boundVars
-      resRest = translate (ctx { boundVars = newBound, inEffectBlock = true }) nextId rest
+      restCtx = (bindLoopVar oldName resVar ctx) { inEffectBlock = true }
+      resRest = translate restCtx nextId rest
     in
       { stmts: loopBlock <> resRest.stmts
       , expr: executeIfOpaque rest resRest.expr
@@ -226,8 +219,8 @@ finishDoneCont translate ctx nextId resVar loopBlock = case _ of
     let
       oldName = localId finalId finalLvl
       finalVar = oldName <> "_" <> show nextId
-      newBound = Map.insert oldName finalVar ctx.boundVars
-      resCont = translate (ctx { boundVars = newBound, inEffectBlock = true }) (nextId + 1) cont
+      contCtx = (bindLoopVar oldName finalVar ctx) { inEffectBlock = true }
+      resCont = translate contCtx (nextId + 1) cont
     in
       { stmts: loopBlock <> [ PhpAssign finalVar (PhpNew doneClass [ PhpVar resVar ]) ] <>
           resCont.stmts

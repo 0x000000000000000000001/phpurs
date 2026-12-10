@@ -9,15 +9,15 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Zip
 
 import Prelude
 
-import Data.Map as Map
+import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Loops.ArrayLoops.Support (incStmt, pushStmt, tupleClass)
-import Phpurs.CodeGen.Loops.Common (TwoArgAbs)
+import Phpurs.CodeGen.Loops.Common (TwoArgAbs, bindLoopVars, incStmt, pushStmt, tupleClass)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 
+-- | Lower `Data.Array.zipWithImpl` for an inline 2-arg abstraction.
 lowerZipWith
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerZipWith translate ctx nextId zipAbs xs ys =
@@ -25,83 +25,41 @@ lowerZipWith translate ctx nextId zipAbs xs ys =
     resXs = translateValue translate ctx nextId xs
     resYs = translateValue translate ctx resXs.nextId ys
     baseId = resYs.nextId
-    xsVar = "__al_xs_" <> show baseId
-    ysVar = "__al_ys_" <> show baseId
-    lenVar = "__al_len_" <> show baseId
-    outVar = "__al_out_" <> show baseId
-    iVar = "__al_i_" <> show baseId
     oldA = localId zipAbs.p1Id zipAbs.p1Lvl
     oldB = localId zipAbs.p2Id zipAbs.p2Lvl
     aVar = oldA <> "_" <> show (baseId + 1)
     bVar = oldB <> "_" <> show (baseId + 2)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldB bVar (Map.insert oldA aVar ctx.boundVars)
-      , scalarRecordVars = Map.delete oldB (Map.delete oldA ctx.scalarRecordVars)
-      }
+    bodyCtx = bindLoopVars [ Tuple oldA aVar, Tuple oldB bVar ] (valueContext ctx)
     resBody = translateValue translate bodyCtx (baseId + 3) zipAbs.body
   in
-    { stmts:
-        resXs.stmts <> resYs.stmts <>
-          [ PhpAssign xsVar resXs.expr
-          , PhpAssign ysVar resYs.expr
-          , PhpAssign lenVar
-              ( PhpNamedCall "\\min"
-                  [ PhpNamedCall "\\count" [ PhpVar xsVar ]
-                  , PhpNamedCall "\\count" [ PhpVar ysVar ]
-                  ]
-              )
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              ( [ PhpAssign aVar (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar))
-                , PhpAssign bVar (PhpArrayIndex (PhpVar ysVar) (PhpVar iVar))
-                ]
-                  <> resBody.stmts
-                  <> [ pushStmt outVar resBody.expr, incStmt iVar ]
-              )
-          ]
-    , expr: PhpVar outVar
-    , nextId: resBody.nextId
-    }
+    emitZipLoop baseId (resXs.stmts <> resYs.stmts) resXs.expr resYs.expr resBody.nextId
+      \xsVar ysVar outVar iVar ->
+        [ PhpAssign aVar (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar))
+        , PhpAssign bVar (PhpArrayIndex (PhpVar ysVar) (PhpVar iVar))
+        ]
+          <> resBody.stmts
+          <> [ pushStmt outVar resBody.expr, incStmt iVar ]
 
+-- | Lower `Data.Array.zipWithImpl Tuple xs ys` directly without curried wrapper calls.
 lowerZipTuple :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerZipTuple translate ctx nextId xs ys =
   let
     resXs = translateValue translate ctx nextId xs
     resYs = translateValue translate ctx resXs.nextId ys
     baseId = resYs.nextId
-    xsVar = "__al_xs_" <> show baseId
-    ysVar = "__al_ys_" <> show baseId
-    lenVar = "__al_len_" <> show baseId
-    outVar = "__al_out_" <> show baseId
-    iVar = "__al_i_" <> show baseId
   in
-    { stmts:
-        resXs.stmts <> resYs.stmts <>
-          [ PhpAssign xsVar resXs.expr
-          , PhpAssign ysVar resYs.expr
-          , PhpAssign lenVar
-              ( PhpNamedCall "\\min"
-                  [ PhpNamedCall "\\count" [ PhpVar xsVar ]
-                  , PhpNamedCall "\\count" [ PhpVar ysVar ]
-                  ]
-              )
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              [ pushStmt outVar
-                  ( PhpNew tupleClass
-                      [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)
-                      , PhpArrayIndex (PhpVar ysVar) (PhpVar iVar)
-                      ]
-                  )
-              , incStmt iVar
-              ]
-          ]
-    , expr: PhpVar outVar
-    , nextId: baseId + 1
-    }
+    emitZipLoop baseId (resXs.stmts <> resYs.stmts) resXs.expr resYs.expr (baseId + 1)
+      \xsVar ysVar outVar iVar ->
+        [ pushStmt outVar
+            ( PhpNew tupleClass
+                [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)
+                , PhpArrayIndex (PhpVar ysVar) (PhpVar iVar)
+                ]
+            )
+        , incStmt iVar
+        ]
 
+-- | Lower `Data.Array.zipWithImpl fn xs ys` when `fn` is a top-level function ref.
 lowerZipWithVar
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 lowerZipWithVar translate ctx nextId fn xs ys =
@@ -110,6 +68,29 @@ lowerZipWithVar translate ctx nextId fn xs ys =
     resXs = translateValue translate ctx resFn.nextId xs
     resYs = translateValue translate ctx resXs.nextId ys
     baseId = resYs.nextId
+  in
+    emitZipLoop baseId (resFn.stmts <> resXs.stmts <> resYs.stmts) resXs.expr resYs.expr
+      (baseId + 1)
+      \xsVar ysVar outVar iVar ->
+        [ pushStmt outVar
+            ( PhpCall resFn.expr
+                [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)
+                , PhpArrayIndex (PhpVar ysVar) (PhpVar iVar)
+                ]
+            )
+        , incStmt iVar
+        ]
+
+emitZipLoop
+  :: Int
+  -> Array PhpExpr
+  -> PhpExpr
+  -> PhpExpr
+  -> Int
+  -> (String -> String -> String -> String -> Array PhpExpr)
+  -> TranslationResult
+emitZipLoop baseId preStmts xsExpr ysExpr finalNextId mkBody =
+  let
     xsVar = "__al_xs_" <> show baseId
     ysVar = "__al_ys_" <> show baseId
     lenVar = "__al_len_" <> show baseId
@@ -117,9 +98,9 @@ lowerZipWithVar translate ctx nextId fn xs ys =
     iVar = "__al_i_" <> show baseId
   in
     { stmts:
-        resFn.stmts <> resXs.stmts <> resYs.stmts <>
-          [ PhpAssign xsVar resXs.expr
-          , PhpAssign ysVar resYs.expr
+        preStmts <>
+          [ PhpAssign xsVar xsExpr
+          , PhpAssign ysVar ysExpr
           , PhpAssign lenVar
               ( PhpNamedCall "\\min"
                   [ PhpNamedCall "\\count" [ PhpVar xsVar ]
@@ -129,19 +110,13 @@ lowerZipWithVar translate ctx nextId fn xs ys =
           , PhpAssign outVar (PhpArray [])
           , PhpAssign iVar (PhpInt 0)
           , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              [ pushStmt outVar
-                  ( PhpCall resFn.expr
-                      [ PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)
-                      , PhpArrayIndex (PhpVar ysVar) (PhpVar iVar)
-                      ]
-                  )
-              , incStmt iVar
-              ]
+              (mkBody xsVar ysVar outVar iVar)
           ]
     , expr: PhpVar outVar
-    , nextId: baseId + 1
+    , nextId: finalNextId
     }
 
+-- | Lower `Data.Array.unzip xs` into a single `while` pass building both arrays.
 lowerUnzip :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
 lowerUnzip translate ctx nextId xs =
   let

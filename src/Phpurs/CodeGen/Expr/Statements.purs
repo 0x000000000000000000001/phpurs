@@ -5,25 +5,29 @@ module Phpurs.CodeGen.Expr.Statements
   , translateEffectDefer
   , translateEffectPure
   , translateLet
-  , translateLetRec
   ) where
 
 import Prelude
 
 import Data.Array as Array
-import Data.Array.NonEmpty (toArray)
-import Data.Array.NonEmpty as NEA
+import Data.Array.NonEmpty (NonEmptyArray, toArray)
 import Data.Foldable (foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple)
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
-import Phpurs.CodeGen.Effects (executeIfOpaque, isBranchOrFail)
-import Phpurs.CodeGen.Expr.LetRec as LetRec
+import Phpurs.CodeGen.Context
+  ( TranslationContext
+  , TranslationResult
+  , bindLocalVar
+  , clearDeforested
+  , valueContext
+  )
+import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.MaybeDeforest (tryTranslateNullableMaybeLet)
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , closureCaptures
+  , effectArmExpr
+  , effectBodyExpr
   , isSimpleBindingValue
   , totalUsagesOf
   , translateValue
@@ -36,7 +40,7 @@ import Phpurs.CodeGen.Loops.EffectLoops
   , tryTranslateTailRecLet
   )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr, TcoRef(..), tcoAnalysisOf)
 import PureScript.Backend.Optimizer.CoreFn (Ident)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (Level, Pair(..))
@@ -83,29 +87,13 @@ translateDefaultLet translate ctx nextId ident level val body =
             oldVarName <> "_slot"
       _ -> oldVarName <> "_" <> show nextId
     resVal = translateValue translate ctx nextId val
-    nextCtx = ctx
-      { boundVars = Map.insert oldVarName varName ctx.boundVars
-      , nullableMaybeVars = Map.delete oldVarName ctx.nullableMaybeVars
-      , scalarRecordVars = Map.delete oldVarName ctx.scalarRecordVars
-      , unboxedSTArrays = Map.delete oldVarName ctx.unboxedSTArrays
-      }
+    nextCtx = bindLocalVar oldVarName varName ctx
     resBody = translate nextCtx (resVal.nextId + 1) body
   in
     { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
     , expr: resBody.expr
     , nextId: resBody.nextId
     }
-
-translateLetRec
-  :: Translate
-  -> TranslationContext
-  -> Int
-  -> TcoExpr
-  -> Level
-  -> NEA.NonEmptyArray (Tuple Ident TcoExpr)
-  -> TcoExpr
-  -> TranslationResult
-translateLetRec = LetRec.translateLetRec
 
 translateEffectBind
   :: Translate
@@ -151,28 +139,16 @@ translateDefaultEffectBind translate ctx nextId ident level val body =
       let
         oldVarName = localId ident level
         varName = oldVarName <> "_" <> show nextId
-        resBody = translate
-          ( ctx
-              { boundVars = Map.insert oldVarName varName ctx.boundVars
-              , nullableMaybeVars = Map.delete oldVarName ctx.nullableMaybeVars
-              , scalarRecordVars = Map.delete oldVarName ctx.scalarRecordVars
-              , unboxedSTArrays = Map.delete oldVarName ctx.unboxedSTArrays
-              , inEffectBlock = true
-              , inEffectTail = true
-              }
-          )
-          (resVal.nextId + 1)
-          body
+        nextCtx = (bindLocalVar oldVarName varName ctx)
+          { inEffectBlock = true
+          , inEffectTail = true
+          }
+        resBody = translate nextCtx (resVal.nextId + 1) body
       in
         { stmts: resVal.stmts <> [ PhpAssign varName valExpr ] <> resBody.stmts
         , expr: effectBodyExpr body resBody
         , nextId: resBody.nextId
         }
-
-effectBodyExpr :: TcoExpr -> TranslationResult -> PhpExpr
-effectBodyExpr body resBody = case Array.last resBody.stmts of
-  Just (PhpGoto _) -> resBody.expr
-  _ -> executeIfOpaque body resBody.expr
 
 translateEffectPure
   :: Translate
@@ -192,9 +168,8 @@ translateEffectDefer
   -> TranslationResult
 translateEffectDefer translate ctx nextId tcoExpr e =
   let
-    res = translate ((valueContext ctx) { inEffectBlock = true, unboxedSTArrays = Map.empty })
-      nextId
-      e
+    bodyCtx = (clearDeforested (valueContext ctx)) { inEffectBlock = true }
+    res = translate bodyCtx nextId e
     useVars = closureCaptures ctx tcoExpr
   in
     { stmts: []
@@ -202,16 +177,11 @@ translateEffectDefer translate ctx nextId tcoExpr e =
     , nextId: res.nextId
     }
 
-effectArmExpr :: TranslationContext -> TcoExpr -> TranslationResult -> PhpExpr
-effectArmExpr ctx body resBody =
-  if not ctx.inEffectBlock || isBranchOrFail body then resBody.expr
-  else effectBodyExpr body resBody
-
 translateBranch
   :: Translate
   -> TranslationContext
   -> Int
-  -> NEA.NonEmptyArray (Pair TcoExpr)
+  -> NonEmptyArray (Pair TcoExpr)
   -> TcoExpr
   -> TranslationResult
 translateBranch translate ctx nextId pairs def =
@@ -221,7 +191,7 @@ translateBranch translate ctx nextId pairs def =
     tmpVar = "__t" <> show resDef.nextId
     labelName = "end_branch_" <> show resDef.nextId
     accPairs = foldl
-      ( \acc (Pair condExpr@(TcoExpr _ _cond) bodyExpr@(TcoExpr _ _body)) ->
+      ( \acc (Pair condExpr bodyExpr) ->
           let
             resCond = translateValue translate ctx acc.nextId condExpr
             resBody = translate ctx resCond.nextId bodyExpr
@@ -260,18 +230,32 @@ extractComplementaryTernary tmpVar ifNodes defStmts = case ifNodes, defStmts of
   _, _ -> Nothing
 
 isSimpleComplementary :: PhpExpr -> PhpExpr -> Boolean
-isSimpleComplementary a b = case a, b of
-  PhpUnaryOp "!" (PhpVar v1), PhpVar v2 -> v1 == v2
-  PhpVar v1, PhpUnaryOp "!" (PhpVar v2) -> v1 == v2
-  PhpBinOp "===" (PhpVar v1) r1, PhpBinOp "!==" (PhpVar v2) r2 ->
-    v1 == v2 && r1 == r2 && isTrivialCmpRhs r1
-  PhpBinOp "!==" (PhpVar v1) r1, PhpBinOp "===" (PhpVar v2) r2 ->
-    v1 == v2 && r1 == r2 && isTrivialCmpRhs r1
-  PhpBinOp "<" (PhpVar v1) (PhpInt n1), PhpBinOp ">=" (PhpVar v2) (PhpInt n2) ->
-    v1 == v2 && n1 == n2
-  PhpBinOp ">=" (PhpVar v1) (PhpInt n1), PhpBinOp "<" (PhpVar v2) (PhpInt n2) ->
-    v1 == v2 && n1 == n2
-  _, _ -> false
+isSimpleComplementary a b = case a of
+  PhpUnaryOp "!" (PhpVar v1) -> case b of
+    PhpVar v2 -> v1 == v2
+    _ -> false
+  PhpVar v1 -> case b of
+    PhpUnaryOp "!" (PhpVar v2) -> v1 == v2
+    _ -> false
+  PhpBinOp op1 (PhpVar v1) r1 -> case b of
+    PhpBinOp op2 (PhpVar v2) r2 -> v1 == v2 && isComplementaryBinOp op1 r1 op2 r2
+    _ -> false
+  _ -> false
+
+isComplementaryBinOp :: String -> PhpExpr -> String -> PhpExpr -> Boolean
+isComplementaryBinOp op1 r1 op2 r2 = case op1 of
+  "===" -> op2 == "!==" && r1 == r2 && isTrivialCmpRhs r1
+  "!==" -> op2 == "===" && r1 == r2 && isTrivialCmpRhs r1
+  "<" -> op2 == ">=" && isSamePhpInt r1 r2
+  ">=" -> op2 == "<" && isSamePhpInt r1 r2
+  _ -> false
+
+isSamePhpInt :: PhpExpr -> PhpExpr -> Boolean
+isSamePhpInt r1 r2 = case r1 of
+  PhpInt n1 -> case r2 of
+    PhpInt n2 -> n1 == n2
+    _ -> false
+  _ -> false
 
 isTrivialCmpRhs :: PhpExpr -> Boolean
 isTrivialCmpRhs = case _ of

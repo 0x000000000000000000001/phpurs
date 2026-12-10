@@ -1,4 +1,4 @@
--- | Deforest nullable/non-negative `Data.Maybe` let-bindings produced by
+-- | Deforest `Data.Maybe` let-bindings produced by `Data.Array.{index,indexImpl}`,
 -- | `Data.String.CodeUnits` searches and `Data.Enum.charToEnum`.
 module Phpurs.CodeGen.Expr.MaybeDeforest
   ( tryTranslateNullableMaybeLet
@@ -7,19 +7,30 @@ module Phpurs.CodeGen.Expr.MaybeDeforest
 import Prelude
 
 import Data.Array.NonEmpty (toArray)
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
-import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
-import Phpurs.CodeGen.Intrinsics.STArrayEscape (isMaybeJust, isMaybeNothing, onlyUsesMaybeTagAndVal)
+import Phpurs.CodeGen.Expr.Support
+  ( Translate
+  , bindUnboxedMaybe
+  , onlyUsesMaybeTagAndVal
+  , translateValue
+  , translateValues
+  )
+import Phpurs.CodeGen.TcoHelpers
+  ( exactGlobalFn
+  , inBoundsCheck
+  , isMaybeJust
+  , isMaybeNothing
+  , justClass
+  , peelType
+  )
 import Phpurs.CodeGen.Types (isNonNullArrayElem)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
-import PureScript.Backend.Optimizer.Syntax as Syn
 
 type NullableCallSpec =
   { helper :: String
@@ -29,8 +40,9 @@ type NullableCallSpec =
   , nonNegative :: Boolean
   }
 
--- | Deforest `let x = Data.String.CodeUnits.{charAt, indexOf, indexOf', lastIndexOf, lastIndexOf'} ...`
--- | and `let x = Data.Enum.charToEnum ... in body` when `x` is only inspected via
+-- | Deforest `let x = ... in body` for `Data.Array.{index, indexImpl}`,
+-- | `Data.String.CodeUnits.{charAt, indexOf, indexOf', lastIndexOf, lastIndexOf'}`
+-- | and `Data.Enum.charToEnum` when `x` is only inspected via
 -- | `OpIsTag Data.Maybe.{Just,Nothing}` and `x.value0` without escaping or being
 -- | captured by closures. Eliminates `new Data_Maybe_Just(...)` allocations.
 tryTranslateNullableMaybeLet
@@ -43,7 +55,7 @@ tryTranslateNullableMaybeLet
   -> TcoExpr
   -> Maybe TranslationResult
 tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
-  if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
+  if not (onlyUsesMaybeTagAndVal ctx.inEffectBlock ident level body) then Nothing
   else case matchArrayIndex val of
     Just { xs, idx } | ctx.moduleName /= "Data_Array" ->
       Just (emitArrayIndexLet translate ctx nextId ident level val xs idx body)
@@ -74,12 +86,7 @@ emitArrayIndexLet translate ctx nextId ident level val xs idx body =
     if isNonNullArrayElem ctx.knownDataAdts val xs then
       let
         valVar = "__ai_v_" <> show uid
-        nextCtx = ctx
-          { nullableMaybeVars = Map.insert oldKey (NullableMaybe valVar) ctx.nullableMaybeVars
-          , scalarRecordVars =
-              Map.insert oldKey (Map.insert "value0" valVar Map.empty) ctx.scalarRecordVars
-          , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
-          }
+        nextCtx = bindUnboxedMaybe oldKey (NullableMaybe valVar) valVar ctx
         resBody = translate nextCtx (uid + 1) body
       in
         { stmts: resXs.stmts <> resI.stmts
@@ -106,17 +113,9 @@ emitFlaggedArrayIndexLet translate ctx oldKey uid resXs resI body =
     iVar = "__ai_i_" <> show uid
     okVar = "__ai_ok_" <> show uid
     valVar = "__ai_v_" <> show uid
-    nextCtx = ctx
-      { nullableMaybeVars = Map.insert oldKey (FlaggedMaybe { flagVar: okVar, valVar })
-          ctx.nullableMaybeVars
-      , scalarRecordVars =
-          Map.insert oldKey (Map.insert "value0" valVar Map.empty) ctx.scalarRecordVars
-      , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
-      }
+    nextCtx = bindUnboxedMaybe oldKey (FlaggedMaybe { flagVar: okVar, valVar }) valVar ctx
     resBody = translate nextCtx (uid + 1) body
-    inBounds = PhpBinOp "&&"
-      (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-      (PhpBinOp "<" (PhpVar iVar) (PhpNamedCall "\\count" [ PhpVar xsVar ]))
+    inBounds = inBoundsCheck (PhpVar iVar) (PhpVar xsVar)
     setupStmts =
       [ PhpAssign xsVar resXs.expr
       , PhpAssign iVar resI.expr
@@ -131,13 +130,14 @@ emitFlaggedArrayIndexLet translate ctx oldKey uid resXs resI body =
     }
 
 matchArrayIndex :: TcoExpr -> Maybe { xs :: TcoExpr, idx :: TcoExpr }
-matchArrayIndex e = case peelMaybe e of
-  UncurriedApp fn [ justE, nothingE, xs, idx ]
-    | Var (Qualified (Just (ModuleName "Data.Array")) (Ident "indexImpl")) <- peelMaybe fn
+matchArrayIndex e = case peelType e of
+  TcoExpr _ (UncurriedApp fn [ justE, nothingE, xs, idx ])
+    | TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array")) (Ident "indexImpl"))) <-
+        peelType fn
     , isMaybeJust justE
     , isMaybeNothing nothingE -> Just { xs, idx }
-  App fn args
-    | Var (Qualified (Just (ModuleName "Data.Array")) (Ident "index")) <- peelMaybe fn
+  TcoExpr _ (App fn args)
+    | TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array")) (Ident "index"))) <- peelType fn
     , [ xs, idx ] <- toArray args -> Just { xs, idx }
   _ -> Nothing
 
@@ -158,24 +158,17 @@ emitCharToEnumLet translate ctx nextId ident level cArg body =
     chVar = "__ce_ch_" <> show uid
     fbVar = "__ce_fb_" <> show uid
     oldKey = localId ident level
-    nextCtx = ctx
-      { nullableMaybeVars = Map.insert oldKey (NullableMaybe chVar) ctx.nullableMaybeVars
-      , scalarRecordVars =
-          Map.insert oldKey (Map.insert "value0" chVar Map.empty) ctx.scalarRecordVars
-      , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
-      }
+    nextCtx = bindUnboxedMaybe oldKey (NullableMaybe chVar) chVar ctx
     resBody = translate nextCtx (uid + 1) body
     inAscii = PhpBinOp "&&" (PhpBinOp ">=" (PhpVar cVar) (PhpInt 0))
       (PhpBinOp "<" (PhpVar cVar) (PhpInt Budget.asciiLimit))
     decodeStmt = PhpIf inAscii
       [ PhpAssign chVar (PhpNamedCall "\\chr" [ PhpVar cVar ]) ]
       [ PhpAssign fbVar
-          ( PhpNamedCall "\\Data\\Enum\\majData_majEnum_charmajTomajEnum__phpurs_exact"
-              [ PhpVar cVar ]
-          )
+          (PhpNamedCall (exactGlobalFn "Data.Enum" "charToEnum") [ PhpVar cVar ])
       , PhpAssign chVar
           ( PhpTernary
-              (PhpInstanceOf (PhpVar fbVar) "\\Data\\Maybe\\Data_Maybe_Just")
+              (PhpInstanceOf (PhpVar fbVar) justClass)
               (PhpPropertyAccess (PhpVar fbVar) "value0")
               PhpNull
           )
@@ -206,12 +199,7 @@ emitNullableCallLet translate ctx nextId ident level body spec =
     varName = spec.prefix <> show resArgs.nextId
     oldKey = localId ident level
     unboxed = if spec.nonNegative then NonNegMaybe varName else NullableMaybe varName
-    nextCtx = ctx
-      { nullableMaybeVars = Map.insert oldKey unboxed ctx.nullableMaybeVars
-      , scalarRecordVars =
-          Map.insert oldKey (Map.insert "value0" varName Map.empty) ctx.scalarRecordVars
-      , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
-      }
+    nextCtx = bindUnboxedMaybe oldKey unboxed varName ctx
     resBody = translate nextCtx (resArgs.nextId + 1) body
   in
     { stmts: resArgs.stmts <> [ PhpAssign varName (PhpNamedCall spec.helper callArgs) ]
@@ -220,23 +208,18 @@ emitNullableCallLet translate ctx nextId ident level body spec =
     , nextId: resBody.nextId
     }
 
-peelMaybe :: TcoExpr -> BackendSyntax TcoExpr
-peelMaybe (TcoExpr _ s) = case s of
-  Typed _ inner -> peelMaybe inner
-  Syn.TypeApp inner _ -> peelMaybe inner
-  other -> other
-
 matchCharToEnum :: TcoExpr -> Maybe TcoExpr
-matchCharToEnum e = case peelMaybe e of
-  App fn args
-    | Var (Qualified (Just (ModuleName "Data.Enum")) (Ident "charToEnum")) <- peelMaybe fn
+matchCharToEnum e = case peelType e of
+  TcoExpr _ (App fn args)
+    | TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Enum")) (Ident "charToEnum"))) <-
+        peelType fn
     , [ cArg ] <- toArray args -> Just cArg
   _ -> Nothing
 
 matchNullableCall :: TcoExpr -> Maybe NullableCallSpec
-matchNullableCall e = case peelMaybe e of
-  App fn args -> case peelMaybe fn, toArray args of
-    Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident name)), xs ->
+matchNullableCall e = case peelType e of
+  TcoExpr _ (App fn args) -> case peelType fn, toArray args of
+    TcoExpr _ (Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident name))), xs ->
       case name, xs of
         "charAt", [ iArg, sArg ] ->
           Just (nullableSpec "phpurs_cu_char_at" [ iArg, sArg ] true "__cu_ch_" false)

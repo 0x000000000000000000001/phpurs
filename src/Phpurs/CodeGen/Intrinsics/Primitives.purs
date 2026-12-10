@@ -15,18 +15,26 @@ import Phpurs.CodeGen.Intrinsics.CodeUnits (translateCodeUnitsIntrinsic)
 import Phpurs.CodeGen.Intrinsics.Common
   ( bindSimple
   , isPrimOrdImpl
-  , peelExpr
   , translatePrimOrdImpl
   , translateSemiringIntrinsic
   )
-import Phpurs.CodeGen.Intrinsics.RecordLazy
-  ( translateLazyIntrinsic
-  , translateRecordBuilderIntrinsic
+import Phpurs.CodeGen.Intrinsics.Lazy (translateLazyIntrinsic)
+import Phpurs.CodeGen.Intrinsics.Record
+  ( translateRecordBuilderIntrinsic
   , translateRecordUnsafeIntrinsic
   )
 import Phpurs.CodeGen.Intrinsics.Strings (translateStringIntrinsic)
+import Phpurs.CodeGen.TcoHelpers
+  ( exactGlobalFn
+  , justClass
+  , leftClass
+  , peelType
+  , qualifyCtorName
+  , rightClass
+  , tupleClass
+  )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
@@ -37,11 +45,11 @@ translatePrimitiveIntrinsic
   -> TcoExpr
   -> Array TcoExpr
   -> Maybe TranslationResult
-translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelExpr flatFn of
-  Var (Qualified (Just (ModuleName modName)) (Ident fnName)) ->
+translatePrimitiveIntrinsic translate ctx nextId flatFn flatArgs = case peelType flatFn of
+  TcoExpr _ (Var (Qualified (Just (ModuleName modName)) (Ident fnName))) ->
     dispatchPrimitiveMod translate ctx nextId modName fnName flatArgs
-  UncurriedApp innerFn [ lt, eq, gt ]
-    | Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) <- peelExpr innerFn
+  TcoExpr _ (UncurriedApp innerFn [ lt, eq, gt ])
+    | TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name))) <- peelType innerFn
     , isPrimOrdImpl name
     , [ x, y ] <- flatArgs ->
         translatePrimOrdImpl translate ctx nextId name lt eq gt x y
@@ -76,6 +84,9 @@ dispatchPrimitiveMod translate ctx nextId modName fnName flatArgs = case modName
   "Record.Builder" -> translateRecordBuilderIntrinsic translate ctx nextId fnName flatArgs
   _ -> translateStringIntrinsic translate ctx nextId modName fnName flatArgs
 
+-- | `toCharCode` and `fromCharCode` are foreign FFI functions and `charToEnum`
+-- | does not call itself, so lowering them inside `Data.Enum` cannot self-recurse
+-- | and keeps `enumChar.succ`/`pred` on the ASCII `\ord`/`\chr` fast path.
 translateEnumIntrinsic
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
 translateEnumIntrinsic translate ctx nextId fnName args = case fnName, args of
@@ -90,8 +101,7 @@ lowerToCharCode translate ctx nextId arg =
     resArg = translateValue translate ctx nextId arg
     bindArg = bindSimple resArg.nextId "__cc_" resArg.expr
     b0Var = "__b0_" <> show bindArg.nextId
-    fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_tomajCharmajCode__phpurs_exact"
-      [ bindArg.ref ]
+    fallback = PhpNamedCall (exactGlobalFn "Data.Enum" "toCharCode") [ bindArg.ref ]
   in
     { stmts: resArg.stmts <> bindArg.stmts
         <> [ PhpAssign b0Var (PhpNamedCall "\\ord" [ PhpArrayIndex bindArg.ref (PhpInt 0) ]) ]
@@ -109,8 +119,7 @@ lowerFromCharCode translate ctx nextId arg =
     inAscii = PhpBinOp "&&"
       (PhpBinOp ">=" bindArg.ref (PhpInt 0))
       (PhpBinOp "<" bindArg.ref (PhpInt Budget.asciiLimit))
-    fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_frommajCharmajCode__phpurs_exact"
-      [ bindArg.ref ]
+    fallback = PhpNamedCall (exactGlobalFn "Data.Enum" "fromCharCode") [ bindArg.ref ]
   in
     { stmts: resArg.stmts <> bindArg.stmts
     , expr: PhpTernary inAscii (PhpNamedCall "\\chr" [ bindArg.ref ]) fallback
@@ -125,9 +134,8 @@ lowerCharToEnum translate ctx nextId arg =
     inAscii = PhpBinOp "&&"
       (PhpBinOp ">=" bindArg.ref (PhpInt 0))
       (PhpBinOp "<" bindArg.ref (PhpInt Budget.asciiLimit))
-    justAscii = PhpNew "\\Data\\Maybe\\Data_Maybe_Just" [ PhpNamedCall "\\chr" [ bindArg.ref ] ]
-    fallback = PhpNamedCall "\\Data\\Enum\\majData_majEnum_charmajTomajEnum__phpurs_exact"
-      [ bindArg.ref ]
+    justAscii = PhpNew justClass [ PhpNamedCall "\\chr" [ bindArg.ref ] ]
+    fallback = PhpNamedCall (exactGlobalFn "Data.Enum" "charToEnum") [ bindArg.ref ]
   in
     { stmts: resArg.stmts <> bindArg.stmts
     , expr: PhpTernary inAscii justAscii fallback
@@ -144,15 +152,15 @@ translateCtorIntrinsic
   -> Maybe TranslationResult
 translateCtorIntrinsic translate ctx nextId modName fnName args = case modName, fnName, args of
   "Data.Tuple", "Tuple", [ aArg, bArg ] | ctx.moduleName /= "Data_Tuple" ->
-    Just (lowerCtor2 translate ctx nextId "\\Data\\Tuple\\Data_Tuple_Tuple" aArg bArg)
+    Just (lowerCtor2 translate ctx nextId tupleClass aArg bArg)
   "Data.List.Types", "Cons", [ aArg, bArg ] | ctx.moduleName /= "Data_List_Types" ->
-    Just (lowerCtor2 translate ctx nextId "\\Data\\List\\Types\\Data_List_Types_Cons" aArg bArg)
+    Just (lowerCtor2 translate ctx nextId (qualifyCtorName "Data.List.Types" "Cons") aArg bArg)
   "Data.Maybe", "Just", [ aArg ] | ctx.moduleName /= "Data_Maybe" ->
-    Just (lowerCtor1 translate ctx nextId "\\Data\\Maybe\\Data_Maybe_Just" aArg)
+    Just (lowerCtor1 translate ctx nextId justClass aArg)
   "Data.Either", "Left", [ aArg ] | ctx.moduleName /= "Data_Either" ->
-    Just (lowerCtor1 translate ctx nextId "\\Data\\Either\\Data_Either_Left" aArg)
+    Just (lowerCtor1 translate ctx nextId leftClass aArg)
   "Data.Either", "Right", [ aArg ] | ctx.moduleName /= "Data_Either" ->
-    Just (lowerCtor1 translate ctx nextId "\\Data\\Either\\Data_Either_Right" aArg)
+    Just (lowerCtor1 translate ctx nextId rightClass aArg)
   _, _, _ -> Nothing
 
 lowerCtor1 :: Translate -> TranslationContext -> Int -> String -> TcoExpr -> TranslationResult

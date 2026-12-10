@@ -7,15 +7,23 @@ module Phpurs.CodeGen.Expr.LetRec
 import Prelude
 
 import Data.Array as Array
-import Data.Array.NonEmpty (toArray)
-import Data.Array.NonEmpty as NEA
+import Data.Array.NonEmpty (NonEmptyArray, toArray)
 import Data.Foldable (foldMap, foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
+import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Bindings (extractUncurriedAbs)
-import Phpurs.CodeGen.Context (LoopContext, TranslationContext, TranslationResult)
+import Phpurs.CodeGen.Context
+  ( LoopContext
+  , TranslatedValues
+  , TranslationContext
+  , TranslationResult
+  , bindLocalVars
+  , clearDeforested
+  )
 import Phpurs.CodeGen.Expr.Support
   ( Translate
   , captureVariable
@@ -25,8 +33,11 @@ import Phpurs.CodeGen.Expr.Support
   , translateValues
   )
 import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
+import Phpurs.CodeGen.TcoHelpers (flattenApp, peelType)
 import Phpurs.CodeGen.Types (extractFuncType, getRetTypeWith, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.FreeVars (freeVars)
+import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
 import PureScript.Backend.Optimizer.CoreFn (Ident)
@@ -37,7 +48,7 @@ type LoopBinding =
   { ident :: Ident
   , name :: String
   , value :: TcoExpr
-  , fn :: { args :: Array String, body :: TcoExpr, fvs :: Array String }
+  , fn :: { args :: Array String, body :: TcoExpr }
   }
 
 translateLetRec
@@ -46,7 +57,7 @@ translateLetRec
   -> Int
   -> TcoExpr
   -> Level
-  -> NEA.NonEmptyArray (Tuple Ident TcoExpr)
+  -> NonEmptyArray (Tuple Ident TcoExpr)
   -> TcoExpr
   -> TranslationResult
 translateLetRec translate ctx nextId tcoExpr lvl binds body =
@@ -60,12 +71,8 @@ translateLetRec translate ctx nextId tcoExpr lvl binds body =
             { oldName, newName: oldName <> "_" <> show nextId }
       )
       bindings
-    newBound = foldl (\acc pair -> Map.insert pair.oldName pair.newName acc) ctx.boundVars
-      oldNewPairs
-    recCtx = ctx
-      { recursiveVars = ctx.recursiveVars <> map _.newName oldNewPairs
-      , boundVars = newBound
-      }
+    recCtx = (bindLocalVars (map (\p -> Tuple p.oldName p.newName) oldNewPairs) ctx)
+      { recursiveVars = ctx.recursiveVars <> map _.newName oldNewPairs }
     initStmts = map (\pair -> PhpAssign pair.newName PhpNull) oldNewPairs
     -- Loop lowering handles a single recursive function. Match that shape
     -- directly rather than constructing and searching a singleton loop table.
@@ -111,10 +118,6 @@ tryEmitInlineLoop translate ctx recCtx nextId lb initArgs =
     inlineParams = Array.mapWithIndex
       (\i p -> p <> "_il_" <> show nextId <> "_" <> show i)
       lb.fn.args
-    inlineBound = foldl
-      (\m (Tuple oldP newP) -> Map.insert oldP newP m)
-      recCtx.boundVars
-      (Array.zip lb.fn.args inlineParams)
     inlineLoop =
       { ident: lb.name
       , params: inlineParams
@@ -123,16 +126,13 @@ tryEmitInlineLoop translate ctx recCtx nextId lb initArgs =
       , direct: ctx.allowDirect && not (containsNestedLoop lb.fn.body)
       , effectLoop: false
       }
-    resInline = translate
-      ( recCtx
-          { boundVars = inlineBound
-          , loops = [ inlineLoop ]
-          , isTail = true
-          , inEffectBlock = false
-          }
-      )
-      resInit.nextId
-      lb.fn.body
+    inlineCtx = (bindLocalVars (Array.zip lb.fn.args inlineParams) recCtx)
+      { loops = [ inlineLoop ]
+      , isTail = true
+      , inEffectBlock = false
+      , inEffectTail = false
+      }
+    resInline = translate inlineCtx resInit.nextId lb.fn.body
   in
     if not (mentionsVar lb.name resInline.stmts) && not (mentionsVar lb.name [ resInline.expr ]) then
       Just (buildInlineLoopResult inlineLoop inlineParams resInit resInline)
@@ -141,7 +141,7 @@ tryEmitInlineLoop translate ctx recCtx nextId lb initArgs =
 buildInlineLoopResult
   :: LoopContext
   -> Array String
-  -> { stmts :: Array PhpExpr, exprs :: Array PhpExpr, nextId :: Int }
+  -> TranslatedValues
   -> TranslationResult
   -> TranslationResult
 buildInlineLoopResult inlineLoop inlineParams resInit resInline =
@@ -182,17 +182,21 @@ emitLoopClosure translate ctx recCtx nextId initStmts lb body =
       , effectLoop: false
       }
     loopBound = foldl (flip Map.delete) recCtx.boundVars lb.fn.args
-    resFnBody = translate
-      (recCtx { boundVars = loopBound, loops = [ loop ], isTail = true, inEffectBlock = false })
-      nextId
-      lb.fn.body
+    fnBodyCtx = (clearDeforested recCtx)
+      { boundVars = loopBound
+      , loops = [ loop ]
+      , isTail = true
+      , inEffectBlock = false
+      , inEffectTail = false
+      }
+    resFnBody = translate fnBodyCtx (nextId + 1) lb.fn.body
     loopBodyStmts = wrapLoopBody loop resFnBody
     allCaptures = loopClosureCaptures ctx recCtx lb loopBodyStmts
     types = extractFuncType lb.value
     params = zipArgsWithTypes lb.fn.args types
     returnType = getRetTypeWith ctx.knownDataAdts (Array.length lb.fn.args) types
     wrapper = PhpAssign lb.name (PhpFunction allCaptures params returnType loopBodyStmts)
-    resBody = translate recCtx (nextId + 1) body
+    resBody = translate recCtx resFnBody.nextId body
   in
     { stmts: initStmts <> [ wrapper ] <> resBody.stmts
     , expr: resBody.expr
@@ -203,9 +207,10 @@ loopClosureCaptures
   :: TranslationContext -> TranslationContext -> LoopBinding -> Array PhpExpr -> Array String
 loopClosureCaptures ctx recCtx lb loopBodyStmts =
   let
+    fvs = Array.fromFoldable (freeVars lb.value)
     mappedFvs = Array.filter
       (\v -> not (Array.elem v lb.fn.args) && (v /= lb.name || mentionsVar lb.name loopBodyStmts))
-      (map (renameLocal recCtx) lb.fn.fvs)
+      (map (renameLocal recCtx) fvs)
     captures = Array.nub (map (captureVariable recCtx) mappedFvs)
     outerLoopCaptures = foldMap
       ( \outer -> map
@@ -219,43 +224,32 @@ loopClosureCaptures ctx recCtx lb loopBodyStmts =
 extractImmediateSelfCall :: Ident -> Level -> Int -> TcoExpr -> Maybe (Array TcoExpr)
 extractImmediateSelfCall ident lvl arity body =
   if totalUsagesOf (TcoLocal (Just ident) lvl) (tcoAnalysisOf body) /= 1 then Nothing
-  else case peelTco body of
-    App _ _ ->
+  else case peelType body of
+    TcoExpr _ (App _ _) ->
       let
-        Tuple head allArgs = collectFlatTcoApps body
+        Tuple head allArgs = flattenApp body
       in
         if Array.length allArgs == arity && isSelfLocal ident lvl head then Just allArgs
         else Nothing
-    UncurriedApp fnExpr args
+    TcoExpr _ (UncurriedApp fnExpr args)
       | Array.length args == arity && isSelfLocal ident lvl fnExpr -> Just args
     _ -> Nothing
 
-collectFlatTcoApps :: TcoExpr -> Tuple TcoExpr (Array TcoExpr)
-collectFlatTcoApps e = case peelTco e of
-  App fnExpr args ->
-    let
-      Tuple h earlier = collectFlatTcoApps fnExpr
-    in
-      Tuple h (earlier <> toArray args)
-  _ -> Tuple e []
-
-peelTco :: TcoExpr -> BackendSyntax TcoExpr
-peelTco (TcoExpr _ s) = case s of
-  Typed _ inner -> peelTco inner
-  TypeApp inner _ -> peelTco inner
-  _ -> s
-
 isSelfLocal :: Ident -> Level -> TcoExpr -> Boolean
-isSelfLocal targetId targetLvl expr = case peelTco expr of
-  Local (Just id) l -> id == targetId && l == targetLvl
-  Local Nothing l -> l == targetLvl
+isSelfLocal targetId targetLvl expr = case peelType expr of
+  TcoExpr _ (Local (Just id) l) -> id == targetId && l == targetLvl
+  TcoExpr _ (Local Nothing l) -> l == targetLvl
   _ -> false
 
 mentionsVar :: String -> Array PhpExpr -> Boolean
 mentionsVar target = Array.any go
   where
+  safeTarget = safeName target
   go = case _ of
     PhpVar v -> v == target
+    PhpRaw raw ->
+      String.contains (Pattern ("$" <> target)) raw
+        || String.contains (Pattern ("$" <> safeTarget)) raw
     PhpFunction caps _ _ body ->
       Array.any (\c -> c == target || c == ("&" <> target)) caps || Array.any go body
     PhpCompactFunction caps _ _ body ->

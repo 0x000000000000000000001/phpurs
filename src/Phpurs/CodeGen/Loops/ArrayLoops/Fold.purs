@@ -1,4 +1,5 @@
--- | Direct PHP `while` loop lowering for `foldlArray` (with producer fusion)
+-- | Direct PHP `while` loop lowering for `foldlArray` (with producer fusion,
+-- | `\array_sum` fast path, scalar-record replacement, and COW `snoc` pushes)
 -- | and `foldrArray`, for both inline lambdas and top-level function references.
 module Phpurs.CodeGen.Loops.ArrayLoops.Fold
   ( lowerFoldlArray
@@ -9,27 +10,20 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Fold
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.FoldFuse
   ( FoldLoopResult
-  , emitFoldlArrayMap
-  , emitFoldlFilter
-  , emitFoldlMapWithIndex
-  , emitFoldlMapWithIndexTuple
+  , emitFoldProducer
+  , matchFoldProducer2
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.FoldScalar (tryLowerOptimizedFoldl)
-import Phpurs.CodeGen.Loops.ArrayLoops.Support
-  ( decStmt
-  , incStmt
-  , isTupleCtor
-  , matchCall2
-  )
-import Phpurs.CodeGen.Loops.Common (TwoArgAbs, matchOneArgAbs, matchTwoArgAbs)
+import Phpurs.CodeGen.Loops.ArrayLoops.Support (isNonListIterableCond)
+import Phpurs.CodeGen.Loops.Common (TwoArgAbs, bindLoopVars, decStmt, incStmt, peelTco)
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator(..)
@@ -39,44 +33,24 @@ import PureScript.Backend.Optimizer.Syntax
   , Level
   )
 
+-- | Lower `Data.Foldable.foldlArray foldAbs initArg xs`, fusing known upstream
+-- | producers or applying specialized scalar-record / `snoc` / `\array_sum`
+-- | lowerings before falling back to a plain `while` loop.
 lowerFoldlArray
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerFoldlArray translate ctx nextId foldAbs initArg xs =
-  let
-    resInit = translateValue translate ctx nextId initArg
-  in
-    case matchCall2 "Data.FunctorWithIndex" "mapWithIndexArray" xs of
-      Just { a: mapFn, b: innerXs } | isTupleCtor mapFn ->
-        let
-          resXs = translateValue translate ctx resInit.nextId innerXs
-          loopRes = emitFoldlMapWithIndexTuple translate ctx resXs.nextId foldAbs resInit.expr
-            resXs.expr
-        in
-          finishFusedFold resInit resXs loopRes
-      Just { a: mapFn, b: innerXs } | Just mapAbs <- matchTwoArgAbs mapFn ->
-        let
-          resXs = translateValue translate ctx resInit.nextId innerXs
-          loopRes = emitFoldlMapWithIndex translate ctx resXs.nextId foldAbs mapAbs resInit.expr
-            resXs.expr
-        in
-          finishFusedFold resInit resXs loopRes
-      _ -> case matchCall2 "Data.Functor" "arrayMap" xs of
-        Just { a: mapFn, b: innerXs } | Just mapAbs <- matchOneArgAbs mapFn ->
-          let
-            resXs = translateValue translate ctx resInit.nextId innerXs
-            loopRes = emitFoldlArrayMap translate ctx resXs.nextId foldAbs mapAbs resInit.expr
-              resXs.expr
-          in
-            finishFusedFold resInit resXs loopRes
-        _ -> case matchCall2 "Data.Array" "filterImpl" xs of
-          Just { a: predFn, b: innerXs } | Just predAbs <- matchOneArgAbs predFn ->
-            let
-              resXs = translateValue translate ctx resInit.nextId innerXs
-              loopRes = emitFoldlFilter translate ctx resXs.nextId foldAbs predAbs resInit.expr
-                resXs.expr
-            in
-              finishFusedFold resInit resXs loopRes
-          _ -> lowerFoldlArrayPlain translate ctx nextId resInit foldAbs initArg xs
+  case matchFoldProducer2 xs of
+    Just { producer, source } ->
+      let
+        resInit = translateValue translate ctx nextId initArg
+        resXs = translateValue translate ctx resInit.nextId source
+        loopRes = emitFoldProducer translate ctx resXs.nextId producer foldAbs resInit.expr
+          resXs.expr
+      in
+        finishFusedFold resInit resXs loopRes
+    Nothing -> case tryLowerOptimizedFoldl translate ctx nextId foldAbs initArg xs of
+      Just optRes -> optRes
+      Nothing -> lowerFoldlArrayPlain translate ctx nextId foldAbs initArg xs
 
 finishFusedFold :: TranslationResult -> TranslationResult -> FoldLoopResult -> TranslationResult
 finishFusedFold resInit resXs loopRes =
@@ -89,16 +63,16 @@ lowerFoldlArrayPlain
   :: Translate
   -> TranslationContext
   -> Int
-  -> TranslationResult
   -> TwoArgAbs
   -> TcoExpr
   -> TcoExpr
   -> TranslationResult
-lowerFoldlArrayPlain translate ctx origNextId resInit foldAbs initArg xs =
-  case tryLowerArraySum translate ctx resInit foldAbs xs true of
-    Just sumRes -> sumRes
-    Nothing -> case tryLowerOptimizedFoldl translate ctx origNextId foldAbs initArg xs of
-      Just optRes -> optRes
+lowerFoldlArrayPlain translate ctx nextId foldAbs initArg xs =
+  let
+    resInit = translateValue translate ctx nextId initArg
+  in
+    case tryLowerArraySum translate ctx resInit foldAbs xs true of
+      Just sumRes -> sumRes
       Nothing ->
         let
           resXs = translateValue translate ctx resInit.nextId xs
@@ -110,10 +84,7 @@ lowerFoldlArrayPlain translate ctx origNextId resInit foldAbs initArg xs =
           oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
           oldX = localId foldAbs.p2Id foldAbs.p2Lvl
           xVar = oldX <> "_" <> show (baseId + 1)
-          bodyCtx = (valueContext ctx)
-            { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
-            , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
-            }
+          bodyCtx = bindLoopVars [ Tuple oldAcc accVar, Tuple oldX xVar ] (valueContext ctx)
           resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
         in
           { stmts:
@@ -132,6 +103,11 @@ lowerFoldlArrayPlain translate ctx origNextId resInit foldAbs initArg xs =
           , nextId: resBody.nextId
           }
 
+-- | Lower `foldl (+)` / `foldr (+)` over `Int` arrays and `foldl (+) 0.0` over
+-- | `Number` arrays to PHP `\array_sum`. For `Number`, `0.0 + \array_sum($xs)`
+-- | is required because PHP `\array_sum([])` returns `int(0)` rather than
+-- | `float(0.0)`, and `isLeft` must be `true` because float addition is not
+-- | associative.
 tryLowerArraySum
   :: Translate
   -> TranslationContext
@@ -165,21 +141,18 @@ tryLowerArraySum translate ctx resInit foldAbs xs isLeft =
 data SumOpKind = OpIntAddKind | OpNumAddKind
 
 matchSumOp :: Level -> Level -> TcoExpr -> Maybe SumOpKind
-matchSumOp l1 l2 body = case stripTypedTco body of
+matchSumOp l1 l2 body = case peelTco body of
   PrimOp (Op2 (OpIntNum OpAdd) a b) | isPairLocals l1 l2 a b -> Just OpIntAddKind
   PrimOp (Op2 (OpNumberNum OpAdd) a b) | isPairLocals l1 l2 a b -> Just OpNumAddKind
   _ -> Nothing
 
 isPairLocals :: Level -> Level -> TcoExpr -> TcoExpr -> Boolean
-isPairLocals l1 l2 a b = case stripTypedTco a, stripTypedTco b of
+isPairLocals l1 l2 a b = case peelTco a, peelTco b of
   Local _ la, Local _ lb -> (la == l1 && lb == l2) || (la == l2 && lb == l1)
   _, _ -> false
 
-stripTypedTco :: TcoExpr -> BackendSyntax TcoExpr
-stripTypedTco (TcoExpr _ syntax) = case syntax of
-  Typed _ inner -> stripTypedTco inner
-  _ -> syntax
-
+-- | Lower `foldlArray fn initArg xs` for a top-level function ref `fn`, falling
+-- | back to `Data.Foldable.foldlArray` if `$src` is not a dense PHP list.
 lowerFoldlArrayVar
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 lowerFoldlArrayVar translate ctx nextId fn initArg xs =
@@ -197,8 +170,7 @@ lowerFoldlArrayVar translate ctx nextId fn initArg xs =
         resFn.stmts <> resInit.stmts <> resXs.stmts <>
           [ PhpAssign accVar resInit.expr
           , PhpAssign srcVar resXs.expr
-          , PhpIf
-              (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
+          , PhpIf (isNonListIterableCond srcVar)
               [ PhpAssign accVar
                   ( PhpCall (PhpGlobalVar (Just [ "Data", "Foldable" ]) "foldlArray")
                       [ resFn.expr, PhpVar accVar, PhpVar srcVar ]
@@ -219,6 +191,8 @@ lowerFoldlArrayVar translate ctx nextId fn initArg xs =
     , nextId: baseId + 1
     }
 
+-- | Lower `Data.Foldable.foldrArray foldAbs initArg xs` (using `\array_sum` for
+-- | integer addition or a reverse-indexed `while` loop otherwise).
 lowerFoldrArray
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
 lowerFoldrArray translate ctx nextId foldAbs initArg xs =
@@ -237,10 +211,7 @@ lowerFoldrArray translate ctx nextId foldAbs initArg xs =
           oldX = localId foldAbs.p1Id foldAbs.p1Lvl
           oldAcc = localId foldAbs.p2Id foldAbs.p2Lvl
           xVar = oldX <> "_" <> show (baseId + 1)
-          bodyCtx = (valueContext ctx)
-            { boundVars = Map.insert oldAcc accVar (Map.insert oldX xVar ctx.boundVars)
-            , scalarRecordVars = Map.delete oldAcc (Map.delete oldX ctx.scalarRecordVars)
-            }
+          bodyCtx = bindLoopVars [ Tuple oldX xVar, Tuple oldAcc accVar ] (valueContext ctx)
           resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
         in
           { stmts:
@@ -259,6 +230,8 @@ lowerFoldrArray translate ctx nextId foldAbs initArg xs =
           , nextId: resBody.nextId
           }
 
+-- | Lower `foldrArray fn initArg xs` for a top-level function ref `fn`, falling
+-- | back to `Data.Foldable.foldrArray` if `$src` is not a dense PHP list.
 lowerFoldrArrayVar
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 lowerFoldrArrayVar translate ctx nextId fn initArg xs =
@@ -275,8 +248,7 @@ lowerFoldrArrayVar translate ctx nextId fn initArg xs =
         resFn.stmts <> resInit.stmts <> resXs.stmts <>
           [ PhpAssign accVar resInit.expr
           , PhpAssign srcVar resXs.expr
-          , PhpIf
-              (PhpRaw ("!(\\is_array($" <> srcVar <> ") && \\array_is_list($" <> srcVar <> "))"))
+          , PhpIf (isNonListIterableCond srcVar)
               [ PhpAssign accVar
                   ( PhpCall (PhpGlobalVar (Just [ "Data", "Foldable" ]) "foldrArray")
                       [ resFn.expr, PhpVar accVar, PhpVar srcVar ]

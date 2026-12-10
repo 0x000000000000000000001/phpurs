@@ -1,40 +1,41 @@
--- | Translate one typed optimizer expression while threading lexical scope,
--- | tail/effect position and temporary names through its children. Record
--- | update fusion stays beside expression translation because they recurse
--- | together and must share evaluation order and the temporary counter.
+-- | Entry point for typed-expression lowering: defers explicit effect nodes
+-- | outside effect blocks and dispatches each syntax form to its rule module.
 module Phpurs.CodeGen.Expr (translateExpr, wrapInStmts) where
 
 import Prelude
 
 import Data.Array as Array
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
+import Phpurs.CodeGen.Context
+  ( TranslationContext
+  , TranslationResult
+  , clearDeforested
+  , valueContext
+  )
 import Phpurs.CodeGen.Effects (isEffectNode)
-import Phpurs.CodeGen.Expr.Statements as Statements
+import Phpurs.CodeGen.Expr.LetRec as LetRec
 import Phpurs.CodeGen.Expr.Prims as Prims
+import Phpurs.CodeGen.Expr.Statements as Statements
+import Phpurs.CodeGen.Expr.Support (closureCaptures, wrapInStmts) as Support
 import Phpurs.CodeGen.Expr.Terms as Terms
 import Phpurs.CodeGen.Expr.Update as Update
-import Phpurs.CodeGen.Expr.Support as Support
-import Phpurs.CodeGen.Expr.Support (closureCaptures)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
-import PureScript.Backend.Optimizer.Syntax as Syn
 
 wrapInStmts :: Array String -> Array PhpExpr -> PhpExpr -> PhpExpr
 wrapInStmts = Support.wrapInStmts
 
--- | Lower sibling operands in order, sharing a single temporary counter.
--- | A closed record whose every field is updated can be built directly. The
--- | old object is never mutated; nested updates must target the expected field
--- | of the same root. Open rows, partial updates and ambiguous paths keep the
--- | existing clone path.
+-- | Translate a typed optimizer expression while threading lexical scope,
+-- | tail/effect position and the temporary-variable counter. Explicit effect
+-- | nodes appearing in value position are deferred into a zero-argument thunk.
 translateExpr :: TranslationContext -> Int -> TcoExpr -> TranslationResult
 translateExpr ctx nextId tcoExpr
   | isEffectNode tcoExpr && not ctx.inEffectBlock =
       let
-        res = translateExpr (ctx { isTail = false, inEffectBlock = true }) nextId tcoExpr
-        useVars = Array.nub (closureCaptures ctx tcoExpr)
+        bodyCtx = (clearDeforested (valueContext ctx)) { inEffectBlock = true }
+        res = translateExpr bodyCtx nextId tcoExpr
+        useVars = Array.nub (Support.closureCaptures ctx tcoExpr)
       in
         { stmts: []
         , expr: PhpFunction useVars [] "" (res.stmts <> [ PhpReturn res.expr ])
@@ -59,7 +60,7 @@ translateSyntax ctx nextId tcoExpr@(TcoExpr _ syntax) = case syntax of
   Let ident level val body ->
     Statements.translateLet translateExpr ctx nextId ident level val body
   LetRec lvl binds body ->
-    Statements.translateLetRec translateExpr ctx nextId tcoExpr lvl binds body
+    LetRec.translateLetRec translateExpr ctx nextId tcoExpr lvl binds body
   EffectBind ident level val body ->
     Statements.translateEffectBind translateExpr ctx nextId tcoExpr ident level val body
   EffectPure e -> Statements.translateEffectPure translateExpr ctx nextId e
@@ -75,6 +76,6 @@ translateSyntax ctx nextId tcoExpr@(TcoExpr _ syntax) = case syntax of
   PrimOp op -> Prims.translatePrimOp translateExpr ctx nextId op
   PrimEffect effect -> Prims.translatePrimEffect translateExpr ctx nextId effect
   PrimUndefined -> Prims.translatePrimUndefined translateExpr nextId
-  Syn.TypeApp a _ -> Prims.translateTypeApp translateExpr ctx nextId a
+  TypeApp a _ -> Prims.translateTypeApp translateExpr ctx nextId a
   Fail msg -> Prims.translateFail translateExpr nextId msg
   Typed ty _ -> Update.translateTyped translateExpr ctx nextId ty tcoExpr

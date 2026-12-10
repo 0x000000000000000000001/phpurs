@@ -1,5 +1,5 @@
--- | Direct lowering for Data.String.{Regex, Common, CodePoints} intrinsics
--- | and algebraic fusion of `Data.Array.length (Data.String.Common.split ...)`.
+-- | Direct lowering for `Data.String.{Common, CodePoints}` (and dispatch to
+-- | `Data.String.Regex`) plus algebraic fusion of `length (split sep s)`.
 module Phpurs.CodeGen.Intrinsics.Strings
   ( translateStringIntrinsic
   , tryTranslateSplitLength
@@ -10,7 +10,10 @@ import Prelude
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
-import Phpurs.CodeGen.Expr.Support (Translate, flattenApp, translateValue)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
+import Phpurs.CodeGen.Intrinsics.Common (bindSimple)
+import Phpurs.CodeGen.Intrinsics.Regex (translateRegexIntrinsic)
+import Phpurs.CodeGen.TcoHelpers (flattenApp, peelType)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
@@ -33,87 +36,6 @@ translateStringIntrinsic translate ctx nextId modName fnName flatArgs =
     "Data.String.CodePoints" | ctx.moduleName /= "Data_String_CodePoints" ->
       translateCodePointsIntrinsic translate ctx nextId fnName flatArgs
     _ -> Nothing
-
-translateRegexIntrinsic
-  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
-translateRegexIntrinsic translate ctx nextId fnName args = case fnName, args of
-  "match", [ rArg, sArg ] ->
-    Just
-      ( lowerRegex2 translate ctx nextId rArg sArg
-          (\r s -> PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_match" [ r, s ])
-      )
-  "search", [ rArg, sArg ] ->
-    Just
-      ( lowerRegex2 translate ctx nextId rArg sArg
-          (\r s -> PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_search" [ r, s ])
-      )
-  "test", [ rArg, sArg ] ->
-    Just
-      ( lowerRegex2 translate ctx nextId rArg sArg
-          ( \r s -> PhpBinOp "===" (PhpNamedCall "\\preg_match" [ PhpRecordAccess r "pcre", s ])
-              (PhpInt 1)
-          )
-      )
-  "replace'", [ rArg, fArg, sArg ] ->
-    Just
-      ( lowerRegex3 translate ctx nextId "__rx_f_" rArg fArg sArg
-          (\r f s -> PhpNamedCall "\\Data\\String\\Regex\\phpurs_regex_replace_by" [ r, f, s ])
-      )
-  "replace", [ rArg, repArg, sArg ] ->
-    Just
-      ( lowerRegex3 translate ctx nextId "__rx_p_" rArg repArg sArg
-          ( \r rep s ->
-              PhpNamedCall "\\preg_replace"
-                [ PhpRecordAccess r "pcre"
-                , rep
-                , s
-                , PhpTernary (PhpRecordAccess r "isGlobal") (PhpInt (-1)) (PhpInt 1)
-                ]
-          )
-      )
-  _, _ -> Nothing
-
-lowerRegex2
-  :: Translate
-  -> TranslationContext
-  -> Int
-  -> TcoExpr
-  -> TcoExpr
-  -> (PhpExpr -> PhpExpr -> PhpExpr)
-  -> TranslationResult
-lowerRegex2 translate ctx nextId rArg sArg mkExpr =
-  let
-    resR = translateValue translate ctx nextId rArg
-    br = bindSimple resR.nextId "__rx_r_" resR.expr
-    resS = translateValue translate ctx br.nextId sArg
-  in
-    { stmts: resR.stmts <> br.stmts <> resS.stmts
-    , expr: mkExpr br.ref resS.expr
-    , nextId: resS.nextId
-    }
-
-lowerRegex3
-  :: Translate
-  -> TranslationContext
-  -> Int
-  -> String
-  -> TcoExpr
-  -> TcoExpr
-  -> TcoExpr
-  -> (PhpExpr -> PhpExpr -> PhpExpr -> PhpExpr)
-  -> TranslationResult
-lowerRegex3 translate ctx nextId midPrefix rArg midArg sArg mkExpr =
-  let
-    resR = translateValue translate ctx nextId rArg
-    br = bindSimple resR.nextId "__rx_r_" resR.expr
-    resM = translateValue translate ctx br.nextId midArg
-    bm = bindSimple resM.nextId midPrefix resM.expr
-    resS = translateValue translate ctx bm.nextId sArg
-  in
-    { stmts: resR.stmts <> br.stmts <> resM.stmts <> bm.stmts <> resS.stmts
-    , expr: mkExpr br.ref bm.ref resS.expr
-    , nextId: resS.nextId
-    }
 
 translateCommonIntrinsic
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
@@ -146,32 +68,43 @@ translateCommonIntrinsic translate ctx nextId fnName args = case fnName, args of
         , nextId: resXs.nextId
         }
   "trim", [ sArg ] ->
-    let
-      resS = translateValue translate ctx nextId sArg
-    in
-      Just { stmts: resS.stmts, expr: PhpNamedCall "\\trim" [ resS.expr ], nextId: resS.nextId }
+    Just (lowerUnaryString translate ctx nextId sArg (\s -> PhpNamedCall "\\trim" [ s ]))
   "toLower", [ sArg ] ->
-    let
-      resS = translateValue translate ctx nextId sArg
-    in
-      Just
-        { stmts: resS.stmts
-        , expr: PhpNamedCall "\\mb_strtolower" [ resS.expr, PhpString "UTF-8" ]
-        , nextId: resS.nextId
-        }
+    Just
+      ( lowerUnaryString translate ctx nextId sArg
+          (\s -> PhpNamedCall "\\mb_strtolower" [ s, PhpString "UTF-8" ])
+      )
   "toUpper", [ sArg ] ->
-    let
-      resS = translateValue translate ctx nextId sArg
-    in
-      Just
-        { stmts: resS.stmts
-        , expr: PhpNamedCall "\\mb_strtoupper" [ resS.expr, PhpString "UTF-8" ]
-        , nextId: resS.nextId
-        }
+    Just
+      ( lowerUnaryString translate ctx nextId sArg
+          (\s -> PhpNamedCall "\\mb_strtoupper" [ s, PhpString "UTF-8" ])
+      )
   _, _ -> Nothing
+
+lowerUnaryString
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> (PhpExpr -> PhpExpr) -> TranslationResult
+lowerUnaryString translate ctx nextId sArg mkExpr =
+  let
+    resS = translateValue translate ctx nextId sArg
+  in
+    { stmts: resS.stmts, expr: mkExpr resS.expr, nextId: resS.nextId }
 
 lowerSplit :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerSplit translate ctx nextId sepArg sArg =
+  lowerSplitDispatch translate ctx nextId sepArg sArg
+    (\s -> PhpNamedCall "\\str_split" [ s ])
+    (\sep s -> PhpNamedCall "\\explode" [ sep, s ])
+
+lowerSplitDispatch
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> TcoExpr
+  -> TcoExpr
+  -> (PhpExpr -> PhpExpr)
+  -> (PhpExpr -> PhpExpr -> PhpExpr)
+  -> TranslationResult
+lowerSplitDispatch translate ctx nextId sepArg sArg onEmpty onNonEmpty =
   let
     resSep = translateValue translate ctx nextId sepArg
     bSep = bindSimple resSep.nextId "__sc_p_" resSep.expr
@@ -179,13 +112,10 @@ lowerSplit translate ctx nextId sepArg sArg =
   in
     case bSep.ref of
       PhpString "" ->
-        { stmts: resSep.stmts <> resS.stmts
-        , expr: PhpNamedCall "\\str_split" [ resS.expr ]
-        , nextId: resS.nextId
-        }
+        { stmts: resSep.stmts <> resS.stmts, expr: onEmpty resS.expr, nextId: resS.nextId }
       PhpString _ ->
         { stmts: resSep.stmts <> resS.stmts
-        , expr: PhpNamedCall "\\explode" [ bSep.ref, resS.expr ]
+        , expr: onNonEmpty bSep.ref resS.expr
         , nextId: resS.nextId
         }
       _ ->
@@ -194,8 +124,8 @@ lowerSplit translate ctx nextId sepArg sArg =
         in
           { stmts: resSep.stmts <> bSep.stmts <> resS.stmts <> bs.stmts
           , expr: PhpTernary (PhpBinOp "===" bSep.ref (PhpString ""))
-              (PhpNamedCall "\\str_split" [ bs.ref ])
-              (PhpNamedCall "\\explode" [ bSep.ref, bs.ref ])
+              (onEmpty bs.ref)
+              (onNonEmpty bSep.ref bs.ref)
           , nextId: bs.nextId
           }
 
@@ -305,62 +235,15 @@ tryTranslateSplitLength translate ctx nextId expr
   | ctx.moduleName == "Data_String_Common" = Nothing
   | otherwise = case flattenApp expr of
       Tuple flatFn [ sepArg, sArg ]
-        | Var (Qualified (Just (ModuleName "Data.String.Common")) (Ident "split")) <-
-            peelExpr flatFn ->
-            let
-              resSep = translateValue translate ctx nextId sepArg
-              bSep = bindSimple resSep.nextId "__sc_p_" resSep.expr
-              resS = translateValue translate ctx bSep.nextId sArg
-            in
-              case bSep.ref of
-                PhpString "" ->
-                  Just
-                    { stmts: resSep.stmts <> resS.stmts
-                    , expr: PhpNamedCall "\\strlen" [ resS.expr ]
-                    , nextId: resS.nextId
-                    }
-                PhpString _ ->
-                  Just
-                    { stmts: resSep.stmts <> resS.stmts
-                    , expr: PhpBinOp "+"
-                        (PhpNamedCall "\\substr_count" [ resS.expr, bSep.ref ])
-                        (PhpInt 1)
-                    , nextId: resS.nextId
-                    }
-                _ ->
-                  let
-                    bs = bindSimple resS.nextId "__sc_s_" resS.expr
-                  in
-                    Just
-                      { stmts: resSep.stmts <> bSep.stmts <> resS.stmts <> bs.stmts
-                      , expr: PhpTernary (PhpBinOp "===" bSep.ref (PhpString ""))
-                          (PhpNamedCall "\\strlen" [ bs.ref ])
-                          ( PhpBinOp "+"
-                              (PhpNamedCall "\\substr_count" [ bs.ref, bSep.ref ])
-                              (PhpInt 1)
-                          )
-                      , nextId: bs.nextId
-                      }
+        | TcoExpr _ (Var (Qualified (Just (ModuleName "Data.String.Common")) (Ident "split"))) <-
+            peelType flatFn ->
+            Just
+              ( lowerSplitDispatch translate ctx nextId sepArg sArg
+                  (\s -> PhpNamedCall "\\strlen" [ s ])
+                  (\sep s -> PhpBinOp "+" (PhpNamedCall "\\substr_count" [ s, sep ]) (PhpInt 1))
+              )
       _ -> Nothing
 
 -- | Raw 1-byte PHP literal `"\xed"`, the WTF-8 lead byte of isolated surrogates.
 surrogateLeadByte :: PhpExpr
 surrogateLeadByte = PhpRaw "\"\\xed\""
-
-peelExpr :: TcoExpr -> BackendSyntax TcoExpr
-peelExpr (TcoExpr _ s) = case s of
-  Typed _ inner -> peelExpr inner
-  TypeApp inner _ -> peelExpr inner
-  other -> other
-
-bindSimple :: Int -> String -> PhpExpr -> { stmts :: Array PhpExpr, ref :: PhpExpr, nextId :: Int }
-bindSimple nid prefix e = case e of
-  PhpVar _ -> { stmts: [], ref: e, nextId: nid }
-  PhpInt _ -> { stmts: [], ref: e, nextId: nid }
-  PhpNumber _ -> { stmts: [], ref: e, nextId: nid }
-  PhpString _ -> { stmts: [], ref: e, nextId: nid }
-  _ ->
-    let
-      v = prefix <> show nid
-    in
-      { stmts: [ PhpAssign v e ], ref: PhpVar v, nextId: nid + 1 }

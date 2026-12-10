@@ -1,5 +1,5 @@
--- | Direct PHP `while` loop lowering for `Data.Foldable.foldM` over arrays in
--- | `Effect` and `ST`.
+-- | Direct PHP `while` loop lowering for `Data.Foldable.foldM` and
+-- | `Data.Traversable.traverseArrayImpl` over arrays in `Effect` and `ST`.
 module Phpurs.CodeGen.Loops.EffectLoops.FoldM
   ( translateFoldMEffect
   , translateTraverseEffect
@@ -7,13 +7,21 @@ module Phpurs.CodeGen.Loops.EffectLoops.FoldM
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple(..))
+import Data.Tuple (Tuple(..), snd)
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Loops.Common (OneArgAbs, TwoArgAbs, matchOneArgAbs, matchTwoArgAbs)
+import Phpurs.CodeGen.Loops.Common
+  ( OneArgAbs
+  , TwoArgAbs
+  , bindLoopVar
+  , bindLoopVars
+  , incStmt
+  , matchOneArgAbs
+  , matchTwoArgAbs
+  , pushStmt
+  )
 import Phpurs.CodeGen.Loops.EffectLoops.Support (unwrapDefer)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.RuntimeNames as RuntimeNames
@@ -26,7 +34,14 @@ type FoldMVars =
   , srcVar :: String
   , lenVar :: String
   , iVar :: String
-  , incI :: PhpExpr
+  }
+
+type TraverseVars =
+  { baseId :: Int
+  , srcVar :: String
+  , lenVar :: String
+  , outVar :: String
+  , iVar :: String
   }
 
 -- | Lower `Data.Foldable.foldM foldableArray (monadEffect | monadST) fn init xs`
@@ -44,14 +59,12 @@ translateFoldMEffect translate ctx nextId fn initArg xs =
     resInit = translateValue translate ctx nextId initArg
     resXs = translateValue translate ctx resInit.nextId xs
     baseId = resXs.nextId
-    iVar = "__efm_i_" <> show baseId
     vars =
       { baseId
       , accVar: "__efm_acc_" <> show baseId
       , srcVar: "__efm_src_" <> show baseId
       , lenVar: "__efm_len_" <> show baseId
-      , iVar
-      , incI: PhpAssign iVar (PhpBinOp "+" (PhpVar iVar) (PhpInt 1))
+      , iVar: "__efm_i_" <> show baseId
       }
   in
     case matchTwoArgAbs fn of
@@ -68,15 +81,13 @@ translateFoldMEffectInline
   -> TranslationResult
 translateFoldMEffectInline translate ctx vars resInit resXs abs2 =
   let
-    Tuple _ innerBody = unwrapDefer abs2.body
+    innerBody = snd (unwrapDefer abs2.body)
     oldAcc = localId abs2.p1Id abs2.p1Lvl
     oldX = localId abs2.p2Id abs2.p2Lvl
     xVar = oldX <> "_" <> show (vars.baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar (Map.insert oldAcc vars.accVar ctx.boundVars)
-      , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
-      , inEffectBlock = true
-      }
+    bodyCtx =
+      (bindLoopVars [ Tuple oldAcc vars.accVar, Tuple oldX xVar ] (valueContext ctx))
+        { inEffectBlock = true }
     resBody = translate bodyCtx (vars.baseId + 2) innerBody
     bodyExpr = executeIfOpaque innerBody resBody.expr
   in
@@ -89,7 +100,7 @@ translateFoldMEffectInline translate ctx vars resInit resXs abs2 =
           , PhpWhile (PhpBinOp "<" (PhpVar vars.iVar) (PhpVar vars.lenVar))
               ( [ PhpAssign xVar (PhpArrayIndex (PhpVar vars.srcVar) (PhpVar vars.iVar)) ]
                   <> resBody.stmts
-                  <> [ PhpAssign vars.accVar bodyExpr, vars.incI ]
+                  <> [ PhpAssign vars.accVar bodyExpr, incStmt vars.iVar ]
               )
           ]
     , expr: PhpVar vars.accVar
@@ -125,7 +136,7 @@ translateFoldMEffectDynamic translate ctx vars resInit resXs fn =
                           ]
                       ]
                   )
-              , vars.incI
+              , incStmt vars.iVar
               ]
           ]
     , expr: PhpVar vars.accVar
@@ -140,91 +151,74 @@ translateTraverseEffect translate ctx nextId fn xs =
   let
     resXs = translateValue translate ctx nextId xs
     baseId = resXs.nextId
-    srcVar = "__etr_src_" <> show baseId
-    lenVar = "__etr_len_" <> show baseId
-    outVar = "__etr_out_" <> show baseId
-    iVar = "__etr_i_" <> show baseId
-    incI = PhpAssign iVar (PhpBinOp "+" (PhpVar iVar) (PhpInt 1))
+    vars =
+      { baseId
+      , srcVar: "__etr_src_" <> show baseId
+      , lenVar: "__etr_len_" <> show baseId
+      , outVar: "__etr_out_" <> show baseId
+      , iVar: "__etr_i_" <> show baseId
+      }
   in
     case matchOneArgAbs fn of
-      Just abs1 -> translateTraverseEffectInline translate ctx baseId srcVar lenVar outVar iVar incI
-        resXs
-        abs1
-      Nothing -> translateTraverseEffectDynamic translate ctx baseId srcVar lenVar outVar iVar incI
-        resXs
-        fn
+      Just abs1 -> translateTraverseEffectInline translate ctx vars resXs abs1
+      Nothing -> translateTraverseEffectDynamic translate ctx vars resXs fn
 
 translateTraverseEffectInline
   :: Translate
   -> TranslationContext
-  -> Int
-  -> String
-  -> String
-  -> String
-  -> String
-  -> PhpExpr
+  -> TraverseVars
   -> TranslationResult
   -> OneArgAbs
   -> TranslationResult
-translateTraverseEffectInline translate ctx baseId srcVar lenVar outVar iVar incI resXs abs1 =
+translateTraverseEffectInline translate ctx vars resXs abs1 =
   let
-    Tuple _ innerBody = unwrapDefer abs1.body
+    innerBody = snd (unwrapDefer abs1.body)
     oldX = localId abs1.pId abs1.pLvl
-    xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldX ctx.scalarRecordVars
-      , inEffectBlock = true
-      }
-    resBody = translate bodyCtx (baseId + 2) innerBody
+    xVar = oldX <> "_" <> show (vars.baseId + 1)
+    bodyCtx = (bindLoopVar oldX xVar (valueContext ctx)) { inEffectBlock = true }
+    resBody = translate bodyCtx (vars.baseId + 2) innerBody
     bodyExpr = executeIfOpaque innerBody resBody.expr
-    pushOut = PhpAssignExpr (PhpRaw ("$" <> outVar <> "[]")) bodyExpr
   in
     { stmts:
         resXs.stmts <>
-          [ PhpAssign srcVar resXs.expr
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
+          [ PhpAssign vars.srcVar resXs.expr
+          , PhpAssign vars.lenVar (PhpNamedCall "\\count" [ PhpVar vars.srcVar ])
+          , PhpAssign vars.outVar (PhpArray [])
+          , PhpAssign vars.iVar (PhpInt 0)
+          , PhpWhile (PhpBinOp "<" (PhpVar vars.iVar) (PhpVar vars.lenVar))
+              ( [ PhpAssign xVar (PhpArrayIndex (PhpVar vars.srcVar) (PhpVar vars.iVar)) ]
                   <> resBody.stmts
-                  <> [ pushOut, incI ]
+                  <> [ pushStmt vars.outVar bodyExpr, incStmt vars.iVar ]
               )
           ]
-    , expr: PhpVar outVar
+    , expr: PhpVar vars.outVar
     , nextId: resBody.nextId
     }
 
 translateTraverseEffectDynamic
   :: Translate
   -> TranslationContext
-  -> Int
-  -> String
-  -> String
-  -> String
-  -> String
-  -> PhpExpr
+  -> TraverseVars
   -> TranslationResult
   -> TcoExpr
   -> TranslationResult
-translateTraverseEffectDynamic translate ctx baseId srcVar lenVar outVar iVar incI resXs fn =
+translateTraverseEffectDynamic translate ctx vars resXs fn =
   let
-    resFn = translateValue translate ctx (baseId + 1) fn
+    resFn = translateValue translate ctx (vars.baseId + 1) fn
     fnVar = "__etr_fn_" <> show resFn.nextId
     callExpr = PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect)
-      [ PhpCall (PhpVar fnVar) [ PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ] ]
-    pushOut = PhpAssignExpr (PhpRaw ("$" <> outVar <> "[]")) callExpr
+      [ PhpCall (PhpVar fnVar) [ PhpArrayIndex (PhpVar vars.srcVar) (PhpVar vars.iVar) ] ]
   in
     { stmts:
         resXs.stmts <> resFn.stmts <>
           [ PhpAssign fnVar resFn.expr
-          , PhpAssign srcVar resXs.expr
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar)) [ pushOut, incI ]
+          , PhpAssign vars.srcVar resXs.expr
+          , PhpAssign vars.lenVar (PhpNamedCall "\\count" [ PhpVar vars.srcVar ])
+          , PhpAssign vars.outVar (PhpArray [])
+          , PhpAssign vars.iVar (PhpInt 0)
+          , PhpWhile (PhpBinOp "<" (PhpVar vars.iVar) (PhpVar vars.lenVar))
+              [ pushStmt vars.outVar callExpr, incStmt vars.iVar ]
           ]
-    , expr: PhpVar outVar
+    , expr: PhpVar vars.outVar
     , nextId: resFn.nextId + 1
     }

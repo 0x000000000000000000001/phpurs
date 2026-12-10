@@ -17,18 +17,18 @@ import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (LoopContext, TranslationContext, TranslationResult, TranslatedValues)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..)) as Syn
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
 -- | A loop can use its parameters as registers only when no nested TCO loop
 -- | can capture those registers by reference. Buffered loops keep the old
 -- | temporary/slot protocol.
 containsNestedLoop :: TcoExpr -> Boolean
 containsNestedLoop (TcoExpr _ syntax) = case syntax of
-  Syn.LetRec _ bindings body ->
+  LetRec _ bindings body ->
     any (\(Tuple _ value) -> (unwrap (tcoAnalysisOf value)).role.isLoop) bindings
       || any (\(Tuple _ value) -> containsNestedLoop value) bindings
       || containsNestedLoop body
-  other -> any containsNestedLoop (Array.fromFoldable other)
+  other -> any containsNestedLoop other
 
 findTailTarget :: TranslationContext -> String -> Maybe LoopContext
 findTailTarget ctx ident =

@@ -10,23 +10,19 @@ module Phpurs.CodeGen.Loops.EffectLoops.Iterators
 
 import Prelude
 
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple(..))
+import Data.Tuple (Tuple(..), snd)
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Effects (executeIfOpaque, isEffectNode)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Loops.Common (OneArgAbs, matchOneArgAbs)
-import Phpurs.CodeGen.Loops.EffectLoops.Support
-  ( discardEffectStmt
-  , isInertPhpExpr
-  , unwrapDefer
-  )
+import Phpurs.CodeGen.Loops.Common (OneArgAbs, bindLoopVar, incStmt, matchOneArgAbs)
+import Phpurs.CodeGen.Loops.EffectLoops.Support (discardEffectStmt, unwrapDefer)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
 
+-- | Lower `Effect.forE` / `ST.for` into a native PHP `while` loop.
 translateForLoop
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 translateForLoop translate ctx nextId lo hi fn =
@@ -53,19 +49,11 @@ translateForInline translate ctx idAfterHi hiVar resLo resHi abs1 =
   let
     oldName = localId abs1.pId abs1.pLvl
     idxVar = oldName <> "_" <> show idAfterHi
-    Tuple wasDefer innerBody = unwrapDefer abs1.body
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldName idxVar ctx.boundVars
-      , inEffectBlock = true
-      }
+    innerBody = snd (unwrapDefer abs1.body)
+    bodyCtx = (bindLoopVar oldName idxVar (valueContext ctx)) { inEffectBlock = true }
     resBody = translate bodyCtx (idAfterHi + 1) innerBody
-    execStmt =
-      if wasDefer then
-        if isInertPhpExpr resBody.expr then [] else [ resBody.expr ]
-      else discardEffectStmt innerBody resBody.expr
-    loopStmts =
-      resBody.stmts <> execStmt <>
-        [ PhpAssign idxVar (PhpBinOp "+" (PhpVar idxVar) (PhpInt 1)) ]
+    execStmt = discardEffectStmt innerBody resBody.expr
+    loopStmts = resBody.stmts <> execStmt <> [ incStmt idxVar ]
   in
     { stmts:
         resLo.stmts <> resHi.stmts <>
@@ -99,15 +87,13 @@ translateForDynamic translate ctx idAfterHi hiVar resLo resHi fn =
           [ PhpAssign hiVar resHi.expr
           , PhpAssign fnVar resFn.expr
           , PhpAssign idxVar resLo.expr
-          , PhpWhile (PhpBinOp "<" (PhpVar idxVar) (PhpVar hiVar))
-              [ callStmt
-              , PhpAssign idxVar (PhpBinOp "+" (PhpVar idxVar) (PhpInt 1))
-              ]
+          , PhpWhile (PhpBinOp "<" (PhpVar idxVar) (PhpVar hiVar)) [ callStmt, incStmt idxVar ]
           ]
     , expr: PhpNull
     , nextId: resFn.nextId + 1
     }
 
+-- | Lower `Effect.foreachE` / `ST.foreach` into an indexed PHP `while` loop.
 translateForeachLoop
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 translateForeachLoop translate ctx nextId xs fn =
@@ -137,21 +123,15 @@ translateForeachInline translate ctx idAfter { xsVar, lenVar, idxVar } resXs abs
   let
     oldName = localId abs1.pId abs1.pLvl
     elemVar = oldName <> "_" <> show idAfter
-    Tuple wasDefer innerBody = unwrapDefer abs1.body
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldName elemVar ctx.boundVars
-      , inEffectBlock = true
-      }
+    innerBody = snd (unwrapDefer abs1.body)
+    bodyCtx = (bindLoopVar oldName elemVar (valueContext ctx)) { inEffectBlock = true }
     resBody = translate bodyCtx (idAfter + 1) innerBody
-    execStmt =
-      if wasDefer then
-        if isInertPhpExpr resBody.expr then [] else [ resBody.expr ]
-      else discardEffectStmt innerBody resBody.expr
+    execStmt = discardEffectStmt innerBody resBody.expr
     loopStmts =
       [ PhpAssign elemVar (PhpArrayIndex (PhpVar xsVar) (PhpVar idxVar)) ]
         <> resBody.stmts
         <> execStmt
-        <> [ PhpAssign idxVar (PhpBinOp "+" (PhpVar idxVar) (PhpInt 1)) ]
+        <> [ incStmt idxVar ]
   in
     { stmts:
         resXs.stmts <>
@@ -185,15 +165,13 @@ translateForeachDynamic translate ctx idAfter { xsVar, lenVar, idxVar } resXs fn
           , PhpAssign fnVar resFn.expr
           , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar xsVar ])
           , PhpAssign idxVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar idxVar) (PhpVar lenVar))
-              [ callStmt
-              , PhpAssign idxVar (PhpBinOp "+" (PhpVar idxVar) (PhpInt 1))
-              ]
+          , PhpWhile (PhpBinOp "<" (PhpVar idxVar) (PhpVar lenVar)) [ callStmt, incStmt idxVar ]
           ]
     , expr: PhpNull
     , nextId: resFn.nextId + 1
     }
 
+-- | Lower `Effect.whileE` / `ST.while` into a guarded PHP `while` loop.
 translateWhileLoop
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 translateWhileLoop translate ctx nextId cond body =
@@ -206,7 +184,7 @@ translateWhileLoop translate ctx nextId cond body =
     condPrep = prepareWhilePart translate ctx "__eff_cfn_" condInline (nextId + 1) cond
     bodyPrep = prepareWhilePart translate ctx "__eff_bfn_" bodyInline condPrep.nextId body
     resCond = evalWhileCond translate ctx condInner condPrep.fnVar bodyPrep.nextId
-    resBody = evalWhileBody translate ctx bodyDefer bodyInner bodyPrep.fnVar resCond.nextId
+    resBody = evalWhileBody translate ctx bodyInner bodyPrep.fnVar resCond.nextId
   in
     { stmts:
         condPrep.preStmts <> bodyPrep.preStmts <>
@@ -262,26 +240,22 @@ evalWhileCond translate ctx condInner mbFnVar nid = case mbFnVar of
 evalWhileBody
   :: Translate
   -> TranslationContext
-  -> Boolean
   -> TcoExpr
   -> Maybe String
   -> Int
   -> { stmts :: Array PhpExpr, nextId :: Int }
-evalWhileBody translate ctx bodyDefer bodyInner mbFnVar nid = case mbFnVar of
+evalWhileBody translate ctx bodyInner mbFnVar nid = case mbFnVar of
   Nothing ->
     let
       r = translate ((valueContext ctx) { inEffectBlock = true }) nid bodyInner
-      execStmt =
-        if bodyDefer then
-          if isInertPhpExpr r.expr then [] else [ r.expr ]
-        else discardEffectStmt bodyInner r.expr
     in
-      { stmts: r.stmts <> execStmt, nextId: r.nextId }
+      { stmts: r.stmts <> discardEffectStmt bodyInner r.expr, nextId: r.nextId }
   Just bVar ->
     { stmts: [ PhpNamedCall (RuntimeNames.qualified RuntimeNames.executeEffect) [ PhpVar bVar ] ]
     , nextId: nid
     }
 
+-- | Lower `Effect.untilE` into a `while (!$done)` loop.
 translateUntilLoop :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
 translateUntilLoop translate ctx nextId body =
   let

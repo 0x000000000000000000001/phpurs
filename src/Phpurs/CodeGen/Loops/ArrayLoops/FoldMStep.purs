@@ -1,190 +1,102 @@
--- | Step-body lowering for pure `Data.Foldable.foldM` over arrays (`Either`,
--- | `Maybe`, and `Identity` monads).
+-- | Step-body lowering and short-circuit dispatch for pure `Data.Foldable.foldM`
+-- | over arrays in `Either` and `Maybe`.
 module Phpurs.CodeGen.Loops.ArrayLoops.FoldMStep
-  ( FoldMKind(..)
-  , FoldMStepTarget
+  ( ShortCircuitMonad(..)
+  , emitFoldMDynamicDispatch
   , translateFoldMStep
   ) where
 
 import Prelude
 
-import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext)
-import Phpurs.CodeGen.Expr.Support (Translate, totalUsagesOf, translateValue)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common
-  ( failMsgStmt
+  ( StepOut
+  , isCtor0
+  , isCtor1
   , leftClass
   , nothingClass
   , nothingInstance
-  , peelTco
+  , translatePureStep
   )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr, TcoRef(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
-import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 
-data FoldMKind = FoldMEither | FoldMMaybe | FoldMIdentity
+data ShortCircuitMonad = ScEither | ScMaybe
 
 type FoldMStepTarget =
-  { mKind :: FoldMKind
+  { mKind :: ShortCircuitMonad
   , accVar :: String
   , resVar :: String
   , nextLabel :: String
   , doneLabel :: String
   }
 
+-- | Emit runtime short-circuit check and payload extraction for a dynamic
+-- | `Either`/`Maybe` step result stored in `$stepVar`.
+emitFoldMDynamicDispatch
+  :: ShortCircuitMonad -> String -> String -> String -> String -> Array PhpExpr
+emitFoldMDynamicDispatch mKind stepVar accVar resVar doneLabel = case mKind of
+  ScEither ->
+    [ PhpIf (PhpInstanceOf (PhpVar stepVar) leftClass)
+        [ PhpAssign resVar (PhpVar stepVar), PhpGoto doneLabel ]
+        []
+    , PhpAssign accVar (PhpPropertyAccess (PhpVar stepVar) "value0")
+    ]
+  ScMaybe ->
+    [ PhpIf (PhpInstanceOf (PhpVar stepVar) nothingClass)
+        [ PhpAssign resVar nothingInstance, PhpGoto doneLabel ]
+        []
+    , PhpAssign accVar (PhpPropertyAccess (PhpVar stepVar) "value0")
+    ]
+
+-- | Lower an inline `foldM` step body into flat `goto` statements, deforesting
+-- | saturated `Right`/`Left` and `Just`/`Nothing` leaves.
 translateFoldMStep
-  :: Translate
-  -> TranslationContext
-  -> FoldMStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateFoldMStep translate ctx target nextId expr = case peelTco expr of
-  Let ident lvl val body ->
-    translateFoldMLet translate ctx target nextId ident lvl val body
-  Branch pairs def ->
-    translateFoldMBranch translate ctx target nextId pairs def
-  Fail msg ->
-    { stmts: [ failMsgStmt msg ], nextId }
-  other ->
-    translateFoldMLeaf translate ctx target nextId expr other
-
-translateFoldMLet
-  :: Translate
-  -> TranslationContext
-  -> FoldMStepTarget
-  -> Int
-  -> Maybe Ident
-  -> Level
-  -> TcoExpr
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateFoldMLet translate ctx target nextId ident lvl val body =
-  if totalUsagesOf (TcoLocal ident lvl) (tcoAnalysisOf body) == 0 then
-    translateFoldMStep translate ctx target nextId body
-  else
-    let
-      oldName = localId ident lvl
-      varName = oldName <> "_" <> show nextId
-      resVal = translateValue translate ctx nextId val
-      newCtx = ctx
-        { boundVars = Map.insert oldName varName ctx.boundVars
-        , scalarRecordVars = Map.delete oldName ctx.scalarRecordVars
-        }
-      resBody = translateFoldMStep translate newCtx target (resVal.nextId + 1) body
-    in
-      { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-      , nextId: resBody.nextId
-      }
-
-translateFoldMBranch
-  :: Translate
-  -> TranslationContext
-  -> FoldMStepTarget
-  -> Int
-  -> NEA.NonEmptyArray (Pair TcoExpr)
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateFoldMBranch translate ctx target nextId pairs def =
-  let
-    acc = foldl
-      ( \a (Pair condExpr branchBody) ->
-          let
-            resCond = translateValue translate ctx a.nextId condExpr
-            resB = translateFoldMStep translate ctx target resCond.nextId branchBody
-          in
-            { stmts: a.stmts <> resCond.stmts <> [ PhpIf resCond.expr resB.stmts [] ]
-            , nextId: resB.nextId
-            }
-      )
-      { stmts: [], nextId }
-      (NEA.toArray pairs)
-    resDef = translateFoldMStep translate ctx target acc.nextId def
-  in
-    { stmts: acc.stmts <> resDef.stmts, nextId: resDef.nextId }
+  :: Translate -> TranslationContext -> FoldMStepTarget -> Int -> TcoExpr -> StepOut
+translateFoldMStep translate ctx target nextId =
+  translatePureStep translate ctx nextId (\c nid e -> translateFoldMLeaf translate c target nid e)
 
 translateFoldMLeaf
-  :: Translate
-  -> TranslationContext
-  -> FoldMStepTarget
-  -> Int
-  -> TcoExpr
-  -> BackendSyntax TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateFoldMLeaf translate ctx target nextId expr other = case target.mKind, other of
-  FoldMEither,
-  CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Right")) _ _ _
-    [ Tuple _ v ] ->
+  :: Translate -> TranslationContext -> FoldMStepTarget -> Int -> TcoExpr -> StepOut
+translateFoldMLeaf translate ctx target nextId expr = case target.mKind of
+  ScEither
+    | Just v <- isCtor1 "Data.Either" "Right" expr ->
+        let
+          res = translateValue translate ctx nextId v
+        in
+          { stmts: res.stmts <> [ PhpAssign target.accVar res.expr, PhpGoto target.nextLabel ]
+          , nextId: res.nextId
+          }
+    | Just e <- isCtor1 "Data.Either" "Left" expr ->
+        let
+          res = translateValue translate ctx nextId e
+        in
+          { stmts: res.stmts <>
+              [ PhpAssign target.resVar (PhpNew leftClass [ res.expr ]), PhpGoto target.doneLabel ]
+          , nextId: res.nextId
+          }
+  ScMaybe
+    | Just v <- isCtor1 "Data.Maybe" "Just" expr ->
+        let
+          res = translateValue translate ctx nextId v
+        in
+          { stmts: res.stmts <> [ PhpAssign target.accVar res.expr, PhpGoto target.nextLabel ]
+          , nextId: res.nextId
+          }
+    | isCtor0 "Data.Maybe" "Nothing" expr ->
+        { stmts: [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ]
+        , nextId
+        }
+  _ ->
     let
-      res = translateValue translate ctx nextId v
+      res = translateValue translate ctx nextId expr
+      tmp = "__fm_dyn_" <> show res.nextId
+      dispatch = emitFoldMDynamicDispatch target.mKind tmp target.accVar target.resVar
+        target.doneLabel
     in
-      { stmts: res.stmts <> [ PhpAssign target.accVar res.expr, PhpGoto target.nextLabel ]
-      , nextId: res.nextId
+      { stmts: res.stmts <> [ PhpAssign tmp res.expr ] <> dispatch
+          <> [ PhpGoto target.nextLabel ]
+      , nextId: res.nextId + 1
       }
-  FoldMEither,
-  CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Left")) _ _ _
-    [ Tuple _ e ] ->
-    let
-      res = translateValue translate ctx nextId e
-    in
-      { stmts: res.stmts <>
-          [ PhpAssign target.resVar (PhpNew leftClass [ res.expr ]), PhpGoto target.doneLabel ]
-      , nextId: res.nextId
-      }
-  FoldMMaybe,
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) _ _ _
-    [ Tuple _ v ] ->
-    let
-      res = translateValue translate ctx nextId v
-    in
-      { stmts: res.stmts <> [ PhpAssign target.accVar res.expr, PhpGoto target.nextLabel ]
-      , nextId: res.nextId
-      }
-  FoldMMaybe,
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) _ _ _ [] ->
-    { stmts: [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ]
-    , nextId
-    }
-  _, _ ->
-    translateFoldMDynamicStep translate ctx target nextId expr
-
-translateFoldMDynamicStep
-  :: Translate
-  -> TranslationContext
-  -> FoldMStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateFoldMDynamicStep translate ctx target nextId expr =
-  let
-    res = translateValue translate ctx nextId expr
-    tmp = "__fm_dyn_" <> show res.nextId
-    stmts = case target.mKind of
-      FoldMEither ->
-        res.stmts <>
-          [ PhpAssign tmp res.expr
-          , PhpIf (PhpInstanceOf (PhpVar tmp) leftClass)
-              [ PhpAssign target.resVar (PhpVar tmp), PhpGoto target.doneLabel ]
-              []
-          , PhpAssign target.accVar (PhpPropertyAccess (PhpVar tmp) "value0")
-          , PhpGoto target.nextLabel
-          ]
-      FoldMMaybe ->
-        res.stmts <>
-          [ PhpAssign tmp res.expr
-          , PhpIf (PhpInstanceOf (PhpVar tmp) nothingClass)
-              [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ]
-              []
-          , PhpAssign target.accVar (PhpPropertyAccess (PhpVar tmp) "value0")
-          , PhpGoto target.nextLabel
-          ]
-      FoldMIdentity ->
-        res.stmts <> [ PhpAssign target.accVar res.expr, PhpGoto target.nextLabel ]
-  in
-    { stmts, nextId: res.nextId + 1 }

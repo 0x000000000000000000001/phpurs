@@ -18,6 +18,9 @@ import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
   , applyExtraArgs
+  , bindCalleeIfComplex
+  , bindLoopVar
+  , bindScalarLoopVar
   , doneClass
   , failedPatternMatchStmt
   , flattenAnyCall
@@ -30,15 +33,18 @@ import Phpurs.CodeGen.Loops.Common
   , peelTco
   , rightClass
   )
-import Phpurs.CodeGen.Loops.PureLoops.State (emitScalarInit, findScalarRecordKeys)
+import Phpurs.CodeGen.Loops.PureLoops.State (findScalarRecordKeys)
 import Phpurs.CodeGen.Loops.PureLoops.Step (translatePureRecStep)
 import Phpurs.CodeGen.Loops.PureLoops.Support (LoopState(..), PureRecCall, PureRecKind(..))
+import Phpurs.CodeGen.Loops.ScalarRecord (emitScalarInit)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
 
+-- | Lower saturated pure `tailRec`/`tailRecM` calls into flat PHP `goto`/`while`
+-- | loops, preserving any over-applied trailing arguments.
 translatePureRecCall
   :: Translate -> TranslationContext -> Int -> TcoExpr -> Maybe TranslationResult
 translatePureRecCall translate ctx nextId expr = do
@@ -51,6 +57,8 @@ translatePureRecCall translate ctx nextId expr = do
         lowerDynamicPureRec translate ctx nextId call.kind call.stepFn call.initArg
   pure (applyExtraArgs translate ctx lowered call.extraArgs)
 
+-- | Recognize saturated calls to `tailRec`, `tailRecM dict`, or `dict.tailRecM`
+-- | for `Identity`, `Either`, and `Maybe`.
 matchPureRecCall :: TcoExpr -> Maybe PureRecCall
 matchPureRecCall expr =
   let
@@ -137,10 +145,7 @@ lowerInlineScalarRec translate ctx nextId kind oldParam loopLabel resVar doneLab
     fieldMap = foldl (\m f -> Map.insert f.key f.var m) Map.empty fields
     initId = baseId + Array.length fields
     initRes = emitScalarInit translate ctx initId fields fieldMap initArg
-    stepCtx = (valueContext ctx)
-      { boundVars = Map.delete oldParam ctx.boundVars
-      , scalarRecordVars = Map.insert oldParam fieldMap ctx.scalarRecordVars
-      }
+    stepCtx = bindScalarLoopVar oldParam fieldMap (valueContext ctx)
     target = { kind, loopState: ScalarRecord fields fieldMap, loopLabel, resVar, doneLabel }
     stepRes = translatePureRecStep translate stepCtx target initRes.nextId body
   in
@@ -169,10 +174,7 @@ lowerInlineBoxedRec translate ctx nextId kind oldParam loopLabel resVar doneLabe
   let
     resInit = translateValue translate ctx (nextId + 1) initArg
     paramVar = oldParam <> "_" <> show resInit.nextId
-    stepCtx = (valueContext ctx)
-      { boundVars = Map.insert oldParam paramVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldParam ctx.scalarRecordVars
-      }
+    stepCtx = bindLoopVar oldParam paramVar (valueContext ctx)
     target = { kind, loopState: BoxedParam paramVar, loopLabel, resVar, doneLabel }
     stepRes = translatePureRecStep translate stepCtx target (resInit.nextId + 1) body
   in
@@ -201,17 +203,11 @@ lowerDynamicPureRec translate ctx nextId kind stepFn initArg =
     baseId = resInit.nextId
     stepVar = "__prec_step_" <> show baseId
     resVar = "__prec_res_" <> show baseId
-    fnNeedBind = case resFn.expr of
-      PhpVar _ -> false
-      PhpGlobalVar _ _ -> false
-      _ -> true
-    fnVarName = "__prec_fn_" <> show baseId
-    fnBindStmts = if fnNeedBind then [ PhpAssign fnVarName resFn.expr ] else []
-    fnExpr = if fnNeedBind then PhpVar fnVarName else resFn.expr
-    initCall = PhpCall fnExpr [ resInit.expr ]
-    loopStmts = buildDynamicLoopStmts kind stepVar resVar fnExpr initCall
+    callee = bindCalleeIfComplex ("__prec_fn_" <> show baseId) resFn.expr
+    initCall = PhpCall callee.expr [ resInit.expr ]
+    loopStmts = buildDynamicLoopStmts kind stepVar resVar callee.expr initCall
   in
-    { stmts: resFn.stmts <> fnBindStmts <> resInit.stmts <> loopStmts
+    { stmts: resFn.stmts <> callee.stmts <> resInit.stmts <> loopStmts
     , expr: PhpVar resVar
     , nextId: baseId + 1
     }
@@ -232,6 +228,9 @@ buildDynamicLoopStmts kind stepVar resVar fnExpr initCall = case kind of
   RecMaybe ->
     buildWrappedWhileLoop stepVar resVar fnExpr initCall nothingClass nothingInstance justClass
 
+-- | Emit a flat `while` loop for a non-inline `Either`/`Maybe` `tailRecM` step
+-- | function: iterate while wrapped in `wrapClass(Loop _)`, short-circuit on
+-- | `shortClass`, and re-wrap `Done` in `wrapClass`.
 buildWrappedWhileLoop
   :: String -> String -> PhpExpr -> PhpExpr -> String -> PhpExpr -> String -> Array PhpExpr
 buildWrappedWhileLoop stepVar resVar fnExpr initCall shortClass shortVal wrapClass =

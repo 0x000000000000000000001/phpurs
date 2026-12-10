@@ -3,7 +3,6 @@
 module Phpurs.CodeGen.Bindings
   ( AnalyzedBindingGroup
   , analyzeBindings
-  , isSafeRecursiveInit
   , extractUncurriedAbs
   , isDirectUncurriedAbs
   ) where
@@ -15,12 +14,10 @@ import Data.Array.NonEmpty (fromArray, toArray)
 import Data.Foldable (all, foldl)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpAst.FreeVars (freeVars)
 import PureScript.Backend.Optimizer.Codegen.Tco as Tco
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident, ModuleName, Prop(..), Qualified(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..)) as Syn
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
 type AnalyzedBindingGroup =
@@ -80,33 +77,24 @@ isSafeRecursiveInit currentModule group = go
     App _ _ -> all independent expr
     UncurriedApp _ _ -> all independent expr
     Typed _ a -> go a
-    Syn.TypeApp a _ -> go a
+    TypeApp a _ -> go a
     _ -> false
 
   independent (Tco.TcoExpr _ expr) = case expr of
     Var (Qualified (Just mn) ident) | mn == currentModule -> not (Array.elem ident group)
     _ -> all independent expr
 
-extractUncurriedAbs
-  :: Tco.TcoExpr -> Maybe { args :: Array String, body :: Tco.TcoExpr, fvs :: Array String }
-extractUncurriedAbs tcoExpr@(Tco.TcoExpr _ syntax) = case syntax of
+extractUncurriedAbs :: Tco.TcoExpr -> Maybe { args :: Array String, body :: Tco.TcoExpr }
+extractUncurriedAbs (Tco.TcoExpr _ syntax) = case syntax of
   UncurriedAbs args body ->
-    Just
-      { args: map (\(Tuple mbI lvl) -> localId mbI lvl) args
-      , body
-      , fvs: Array.fromFoldable (freeVars tcoExpr)
-      }
+    Just { args: map (\(Tuple mbI lvl) -> localId mbI lvl) args, body }
   Abs args body ->
     let
       thisArgs = map (\(Tuple mbI lvl) -> localId mbI lvl) (toArray args)
     in
       case extractUncurriedAbs body of
-        Just inner -> Just
-          { args: thisArgs <> inner.args
-          , body: inner.body
-          , fvs: Array.nub (Array.fromFoldable (freeVars tcoExpr) <> inner.fvs)
-          }
-        Nothing -> Just { args: thisArgs, body, fvs: Array.fromFoldable (freeVars tcoExpr) }
+        Just inner -> Just { args: thisArgs <> inner.args, body: inner.body }
+        Nothing -> Just { args: thisArgs, body }
   Typed _ inner -> extractUncurriedAbs inner
   _ -> Nothing
 

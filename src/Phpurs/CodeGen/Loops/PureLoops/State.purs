@@ -1,9 +1,8 @@
--- | Scalar replacement analysis and loop-state initialization/update emission
--- | for pure `Control.Monad.Rec.Class` loops.
+-- | Scalar replacement analysis and parallel loop-state jump emission for pure
+-- | `Control.Monad.Rec.Class` loops (`tailRec`, `tailRecM`).
 module Phpurs.CodeGen.Loops.PureLoops.State
   ( emitLoopJump
   , emitLoopJumpExpr
-  , emitScalarInit
   , findScalarRecordKeys
   ) where
 
@@ -14,65 +13,27 @@ import Data.Array.NonEmpty as NEA
 import Data.Foldable (all, foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Set (Set)
+import Data.Maybe (Maybe(..))
 import Data.Set as Set
-import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Loops.Common (countTcoLevel, isLocalTco, peelTco)
-import Phpurs.CodeGen.Loops.PureLoops.Support
-  ( LoopState(..)
-  , PureRecKind(..)
-  , ScalarField
+import Phpurs.CodeGen.Loops.Common (StepOut, isCtor1, peelTco)
+import Phpurs.CodeGen.Loops.PureLoops.Support (LoopState(..), PureRecKind(..))
+import Phpurs.CodeGen.Loops.ScalarRecord
+  ( ScalarField
+  , collectRecordPropAccesses
+  , emitRecordUnpack
   , matchRecordProps
   , propsMatchKeys
+  , recordKeySet
   )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Prop(..), Qualified(..))
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level, Pair(..))
-import PureScript.Backend.Optimizer.Syntax as Syn
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.CoreFn (Prop(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
 
--- | Initialize scalarized loop-state variables directly from a record literal
--- | when possible (zero allocation), or by unpacking an arbitrary record value
--- | once before loop entry.
-emitScalarInit
-  :: Translate
-  -> TranslationContext
-  -> Int
-  -> Array ScalarField
-  -> Map String String
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-emitScalarInit translate ctx nextId fields fieldMap initArg =
-  case matchRecordProps initArg of
-    Just props | propsMatchKeys props fieldMap ->
-      foldl
-        ( \acc (Prop k v) ->
-            let
-              resV = translateValue translate ctx acc.nextId v
-              targetVar = fromMaybe "" (Map.lookup k fieldMap)
-            in
-              { stmts: acc.stmts <> resV.stmts <> [ PhpAssign targetVar resV.expr ]
-              , nextId: resV.nextId
-              }
-        )
-        { stmts: [], nextId }
-        props
-    _ ->
-      let
-        resInit = translateValue translate ctx nextId initArg
-        initVar = "__sr_init_" <> show resInit.nextId
-        unpackStmts = map
-          (\f -> PhpAssign f.var (PhpRecordAccess (PhpVar initVar) f.key))
-          fields
-      in
-        { stmts: resInit.stmts <> [ PhpAssign initVar resInit.expr ] <> unpackStmts
-        , nextId: resInit.nextId + 1
-        }
-
--- | Emit parallel loop-state update and jump to `loopLabel`.
+-- | Emit a loop-state update (with parallel temp-var commit for scalarized
+-- | records so simultaneous swaps stay sound) and jump to `loopLabel`.
 emitLoopJump
   :: Translate
   -> TranslationContext
@@ -80,7 +41,7 @@ emitLoopJump
   -> String
   -> Int
   -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+  -> StepOut
 emitLoopJump translate ctx loopState loopLabel nextId nextArg = case loopState of
   BoxedParam paramVar ->
     let
@@ -100,22 +61,24 @@ emitScalarRecordJump
   -> String
   -> Int
   -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+  -> StepOut
 emitScalarRecordJump translate ctx fields fieldMap loopLabel nextId nextArg =
   case matchRecordProps nextArg of
     Just props | propsMatchKeys props fieldMap ->
       let
         evaluated = foldl
-          ( \acc (Prop k v) ->
-              let
-                resV = translateValue translate ctx acc.nextId v
-                tmpVar = "__sr_next_" <> show resV.nextId
-                targetVar = fromMaybe "" (Map.lookup k fieldMap)
-              in
-                { stmts: acc.stmts <> resV.stmts <> [ PhpAssign tmpVar resV.expr ]
-                , commits: Array.snoc acc.commits (PhpAssign targetVar (PhpVar tmpVar))
-                , nextId: resV.nextId + 1
-                }
+          ( \acc (Prop k v) -> case Map.lookup k fieldMap of
+              -- `propsMatchKeys` guarantees every key exists in `fieldMap`.
+              Nothing -> acc
+              Just targetVar ->
+                let
+                  resV = translateValue translate ctx acc.nextId v
+                  tmpVar = "__sr_next_" <> show resV.nextId
+                in
+                  { stmts: acc.stmts <> resV.stmts <> [ PhpAssign tmpVar resV.expr ]
+                  , commits: Array.snoc acc.commits (PhpAssign targetVar (PhpVar tmpVar))
+                  , nextId: resV.nextId + 1
+                  }
           )
           { stmts: [], commits: [], nextId }
           props
@@ -127,20 +90,18 @@ emitScalarRecordJump translate ctx fields fieldMap loopLabel nextId nextArg =
       let
         res = translateValue translate ctx nextId nextArg
         dynVar = "__sr_dyn_" <> show res.nextId
-        unpackStmts = map
-          (\f -> PhpAssign f.var (PhpRecordAccess (PhpVar dynVar) f.key))
-          fields
       in
         { stmts:
             res.stmts
               <> [ PhpAssign dynVar res.expr ]
-              <> unpackStmts
+              <> emitRecordUnpack dynVar fields
               <> [ PhpGoto loopLabel ]
         , nextId: res.nextId + 1
         }
 
-emitLoopJumpExpr
-  :: LoopState -> String -> Int -> PhpExpr -> { stmts :: Array PhpExpr, nextId :: Int }
+-- | Emit a loop-state update from an already-translated PHP payload expression
+-- | (used when a dynamic `Step` value is unpacked at runtime) and jump.
+emitLoopJumpExpr :: LoopState -> String -> Int -> PhpExpr -> StepOut
 emitLoopJumpExpr loopState loopLabel nextId payloadExpr = case loopState of
   BoxedParam paramVar ->
     { stmts: [ PhpAssign paramVar payloadExpr, PhpGoto loopLabel ]
@@ -149,17 +110,17 @@ emitLoopJumpExpr loopState loopLabel nextId payloadExpr = case loopState of
   ScalarRecord fields _ ->
     let
       dynVar = "__sr_dyn_" <> show nextId
-      unpackStmts = map
-        (\f -> PhpAssign f.var (PhpRecordAccess (PhpVar dynVar) f.key))
-        fields
     in
-      { stmts: [ PhpAssign dynVar payloadExpr ] <> unpackStmts <> [ PhpGoto loopLabel ]
+      { stmts: [ PhpAssign dynVar payloadExpr ] <> emitRecordUnpack dynVar fields
+          <> [ PhpGoto loopLabel ]
       , nextId: nextId + 1
       }
 
+-- | Verify that `paramLvl` never escapes `body` and that every `Loop` payload
+-- | constructs a record with the same non-empty key set covering all accesses.
 findScalarRecordKeys :: PureRecKind -> Level -> TcoExpr -> Maybe (Array String)
 findScalarRecordKeys kind paramLvl body = do
-  accessedProps <- collectParamProps paramLvl body
+  accessedProps <- collectRecordPropAccesses paramLvl body
   let payloads = collectLoopPayloads kind body
   first <- Array.head payloads
   firstKeys <- recordKeySet first
@@ -171,48 +132,6 @@ findScalarRecordKeys kind paramLvl body = do
   else
     Nothing
 
-recordKeySet :: TcoExpr -> Maybe (Set String)
-recordKeySet expr = do
-  props <- matchRecordProps expr
-  let keys = map (\(Prop k _) -> k) props
-  let keySet = Set.fromFoldable keys
-  if Set.size keySet == Array.length props then Just keySet else Nothing
-
--- | Collect all properties accessed on `paramLvl`. Returns `Nothing` if
--- | `paramLvl` escapes anywhere (used outside `GetProp`, or captured inside a
--- | nested closure / effect thunk / recursive binding).
-collectParamProps :: Level -> TcoExpr -> Maybe (Set String)
-collectParamProps target expr@(TcoExpr _ syntax) = case syntax of
-  Typed _ inner -> collectParamProps target inner
-  Syn.TypeApp inner _ -> collectParamProps target inner
-  Accessor base (GetProp prop) | isLocalTco target base ->
-    Just (Set.singleton prop)
-  Local _ l | l == target ->
-    Nothing
-  Let _ l val body -> do
-    s1 <- collectParamProps target val
-    if l == target then Just s1
-    else Set.union s1 <$> collectParamProps target body
-  EffectBind _ l val body -> do
-    s1 <- collectParamProps target val
-    if l == target then Just s1
-    else Set.union s1 <$> collectParamProps target body
-  Abs _ _ ->
-    if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  UncurriedAbs _ _ ->
-    if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  UncurriedEffectAbs _ _ ->
-    if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  EffectDefer _ ->
-    if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  LetRec _ _ _ ->
-    if countTcoLevel target expr == 0 then Just Set.empty else Nothing
-  other ->
-    foldl
-      (\mbAcc child -> Set.union <$> mbAcc <*> collectParamProps target child)
-      (Just Set.empty)
-      other
-
 collectLoopPayloads :: PureRecKind -> TcoExpr -> Array TcoExpr
 collectLoopPayloads kind expr = case peelTco expr of
   Let _ _ _ body -> collectLoopPayloads kind body
@@ -220,24 +139,11 @@ collectLoopPayloads kind expr = case peelTco expr of
     Array.concatMap (\(Pair _ b) -> collectLoopPayloads kind b) (NEA.toArray pairs)
       <> collectLoopPayloads kind def
   Fail _ -> []
-  other -> case kind, other of
-    RecPure,
-    CtorSaturated (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "Loop")) _ _ _
-      [ Tuple _ arg ] ->
-      [ arg ]
-    RecEither,
-    CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Right")) _ _ _
-      [ Tuple _ inner ] ->
-      extractLoopArg inner
-    RecMaybe,
-    CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) _ _ _
-      [ Tuple _ inner ] ->
-      extractLoopArg inner
-    _, _ -> []
-
-extractLoopArg :: TcoExpr -> Array TcoExpr
-extractLoopArg inner = case peelTco inner of
-  CtorSaturated (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "Loop")) _ _ _
-    [ Tuple _ arg ] ->
-    [ arg ]
-  _ -> []
+  _ -> case kind of
+    RecPure -> Array.fromFoldable (isCtor1 "Control.Monad.Rec.Class" "Loop" expr)
+    RecEither -> case isCtor1 "Data.Either" "Right" expr of
+      Just inner -> Array.fromFoldable (isCtor1 "Control.Monad.Rec.Class" "Loop" inner)
+      Nothing -> []
+    RecMaybe -> case isCtor1 "Data.Maybe" "Just" expr of
+      Just inner -> Array.fromFoldable (isCtor1 "Control.Monad.Rec.Class" "Loop" inner)
+      Nothing -> []

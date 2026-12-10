@@ -6,90 +6,34 @@ module Phpurs.CodeGen.Loops.PureLoops.Step
 
 import Prelude
 
-import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
-import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext)
-import Phpurs.CodeGen.Expr.Support (Translate, totalUsagesOf, translateValue)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common
-  ( doneClass
-  , failMsgStmt
+  ( StepOut
+  , doneClass
   , failedPatternMatchStmt
+  , isCtor0
+  , isCtor1
   , justClass
   , leftClass
   , loopClass
   , nothingClass
   , nothingInstance
-  , peelTco
   , rightClass
+  , translatePureStep
   )
 import Phpurs.CodeGen.Loops.PureLoops.State (emitLoopJump, emitLoopJumpExpr)
 import Phpurs.CodeGen.Loops.PureLoops.Support (PureRecKind(..), PureStepTarget)
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr, TcoRef(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
-import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 
+-- | Lower a pure `tailRec`/`tailRecM` step body into flat `goto` statements,
+-- | deforesting saturated `Loop`/`Done`/`Right`/`Left`/`Just`/`Nothing` leaves.
 translatePureRecStep
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translatePureRecStep translate ctx target nextId expr = case peelTco expr of
-  Let ident lvl val body ->
-    if totalUsagesOf (TcoLocal ident lvl) (tcoAnalysisOf body) == 0 then
-      translatePureRecStep translate ctx target nextId body
-    else
-      let
-        oldName = localId ident lvl
-        varName = oldName <> "_" <> show nextId
-        resVal = translateValue translate ctx nextId val
-        newCtx = ctx
-          { boundVars = Map.insert oldName varName ctx.boundVars
-          , scalarRecordVars = Map.delete oldName ctx.scalarRecordVars
-          }
-        resBody = translatePureRecStep translate newCtx target (resVal.nextId + 1) body
-      in
-        { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-        , nextId: resBody.nextId
-        }
-  Branch pairs def ->
-    translatePureRecBranch translate ctx target nextId pairs def
-  Fail msg ->
-    { stmts: [ failMsgStmt msg ], nextId }
-  _ ->
-    emitPureRecLeaf translate ctx target nextId expr
-
-translatePureRecBranch
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> NEA.NonEmptyArray (Pair TcoExpr)
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translatePureRecBranch translate ctx target nextId pairs def =
-  let
-    acc = foldl
-      ( \a (Pair condExpr branchBody) ->
-          let
-            resCond = translateValue translate ctx a.nextId condExpr
-            resB = translatePureRecStep translate ctx target resCond.nextId branchBody
-          in
-            { stmts: a.stmts <> resCond.stmts <> [ PhpIf resCond.expr resB.stmts [] ]
-            , nextId: resB.nextId
-            }
-      )
-      { stmts: [], nextId }
-      (NEA.toArray pairs)
-    resDef = translatePureRecStep translate ctx target acc.nextId def
-  in
-    { stmts: acc.stmts <> resDef.stmts, nextId: resDef.nextId }
+  :: Translate -> TranslationContext -> PureStepTarget -> Int -> TcoExpr -> StepOut
+translatePureRecStep translate ctx target nextId =
+  translatePureStep translate ctx nextId (\c nid e -> emitPureRecLeaf translate c target nid e)
 
 wrapDone :: PureRecKind -> PhpExpr -> PhpExpr
 wrapDone kind v = case kind of
@@ -97,86 +41,60 @@ wrapDone kind v = case kind of
   RecEither -> PhpNew rightClass [ v ]
   RecMaybe -> PhpNew justClass [ v ]
 
-emitPureRecLeaf
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+emitPureRecLeaf :: Translate -> TranslationContext -> PureStepTarget -> Int -> TcoExpr -> StepOut
 emitPureRecLeaf translate ctx target nextId val = case target.kind of
   RecPure -> emitStepInner translate ctx target nextId val
   RecEither -> emitEitherLeaf translate ctx target nextId val
   RecMaybe -> emitMaybeLeaf translate ctx target nextId val
 
-emitStepInner
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-emitStepInner translate ctx target nextId inner = case peelTco inner of
-  CtorSaturated (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "Loop")) _ _ _
-    [ Tuple _ nextArg ] ->
-    emitLoopJump translate ctx target.loopState target.loopLabel nextId nextArg
-  CtorSaturated (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "Done")) _ _ _
-    [ Tuple _ doneVal ] ->
-    let
-      res = translateValue translate ctx nextId doneVal
-    in
-      { stmts: res.stmts
-          <> [ PhpAssign target.resVar (wrapDone target.kind res.expr), PhpGoto target.doneLabel ]
-      , nextId: res.nextId
+emitStepInner :: Translate -> TranslationContext -> PureStepTarget -> Int -> TcoExpr -> StepOut
+emitStepInner translate ctx target nextId inner
+  | Just nextArg <- isCtor1 "Control.Monad.Rec.Class" "Loop" inner =
+      emitLoopJump translate ctx target.loopState target.loopLabel nextId nextArg
+  | Just doneVal <- isCtor1 "Control.Monad.Rec.Class" "Done" inner =
+      let
+        res = translateValue translate ctx nextId doneVal
+      in
+        { stmts: res.stmts
+            <> [ PhpAssign target.resVar (wrapDone target.kind res.expr), PhpGoto target.doneLabel ]
+        , nextId: res.nextId
+        }
+  | otherwise =
+      let
+        res = translateValue translate ctx nextId inner
+      in
+        emitDynamicStepDispatch target res.stmts res.expr res.nextId
+
+emitEitherLeaf :: Translate -> TranslationContext -> PureStepTarget -> Int -> TcoExpr -> StepOut
+emitEitherLeaf translate ctx target nextId val
+  | Just inner <- isCtor1 "Data.Either" "Right" val =
+      emitStepInner translate ctx target nextId inner
+  | Just errVal <- isCtor1 "Data.Either" "Left" val =
+      let
+        res = translateValue translate ctx nextId errVal
+      in
+        { stmts: res.stmts <>
+            [ PhpAssign target.resVar (PhpNew leftClass [ res.expr ]), PhpGoto target.doneLabel ]
+        , nextId: res.nextId
+        }
+  | otherwise =
+      emitDynamicWrappedStep translate ctx target nextId val leftClass Nothing rightClass
+
+emitMaybeLeaf :: Translate -> TranslationContext -> PureStepTarget -> Int -> TcoExpr -> StepOut
+emitMaybeLeaf translate ctx target nextId val
+  | Just inner <- isCtor1 "Data.Maybe" "Just" val =
+      emitStepInner translate ctx target nextId inner
+  | isCtor0 "Data.Maybe" "Nothing" val =
+      { stmts: [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ]
+      , nextId
       }
-  _ ->
-    let
-      res = translateValue translate ctx nextId inner
-    in
-      emitDynamicStepDispatch target res.stmts res.expr res.nextId
+  | otherwise =
+      emitDynamicWrappedStep translate ctx target nextId val nothingClass (Just nothingInstance)
+        justClass
 
-emitEitherLeaf
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-emitEitherLeaf translate ctx target nextId val = case peelTco val of
-  CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Right")) _ _ _
-    [ Tuple _ inner ] ->
-    emitStepInner translate ctx target nextId inner
-  CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Left")) _ _ _
-    [ Tuple _ errVal ] ->
-    let
-      res = translateValue translate ctx nextId errVal
-    in
-      { stmts: res.stmts <>
-          [ PhpAssign target.resVar (PhpNew leftClass [ res.expr ]), PhpGoto target.doneLabel ]
-      , nextId: res.nextId
-      }
-  _ ->
-    emitDynamicWrappedStep translate ctx target nextId val leftClass Nothing rightClass
-
-emitMaybeLeaf
-  :: Translate
-  -> TranslationContext
-  -> PureStepTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-emitMaybeLeaf translate ctx target nextId val = case peelTco val of
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) _ _ _
-    [ Tuple _ inner ] ->
-    emitStepInner translate ctx target nextId inner
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) _ _ _ [] ->
-    { stmts: [ PhpAssign target.resVar nothingInstance, PhpGoto target.doneLabel ]
-    , nextId
-    }
-  _ ->
-    emitDynamicWrappedStep translate ctx target nextId val nothingClass (Just nothingInstance)
-      justClass
-
+-- | Emit runtime dispatch for a dynamic `Either`/`Maybe`-wrapped `Step` leaf:
+-- | short-circuit on `shortClass` (`Left`/`Nothing`), unpack `wrapClass`
+-- | (`Right`/`Just`) into `Loop` or `Done`, and fail on unexpected shapes.
 emitDynamicWrappedStep
   :: Translate
   -> TranslationContext
@@ -186,7 +104,7 @@ emitDynamicWrappedStep
   -> String
   -> Maybe PhpExpr
   -> String
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+  -> StepOut
 emitDynamicWrappedStep translate ctx target nextId val shortClass mbShortVal wrapClass =
   let
     res = translateValue translate ctx nextId val
@@ -203,9 +121,7 @@ emitDynamicWrappedStep translate ctx target nextId val shortClass mbShortVal wra
               [ PhpAssign target.resVar shortVal, PhpGoto target.doneLabel ]
               []
           , PhpIf (PhpInstanceOf (PhpVar tmp) wrapClass)
-              [ PhpIf (PhpInstanceOf innerVal loopClass)
-                  jumpRes.stmts
-                  []
+              [ PhpIf (PhpInstanceOf innerVal loopClass) jumpRes.stmts []
               , PhpIf (PhpInstanceOf innerVal doneClass)
                   [ PhpAssign target.resVar
                       (PhpNew wrapClass [ PhpPropertyAccess innerVal "value0" ])
@@ -219,12 +135,9 @@ emitDynamicWrappedStep translate ctx target nextId val shortClass mbShortVal wra
     , nextId: jumpRes.nextId
     }
 
-emitDynamicStepDispatch
-  :: PureStepTarget
-  -> Array PhpExpr
-  -> PhpExpr
-  -> Int
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+-- | Emit runtime dispatch for an unwrapped dynamic `Step` expression (`Loop`
+-- | jumps back to `loopLabel`, `Done` writes `resVar` and jumps to `doneLabel`).
+emitDynamicStepDispatch :: PureStepTarget -> Array PhpExpr -> PhpExpr -> Int -> StepOut
 emitDynamicStepDispatch target preStmts stepExpr nid =
   let
     tmp = "__prec_step_" <> show nid
@@ -234,9 +147,7 @@ emitDynamicStepDispatch target preStmts stepExpr nid =
     { stmts:
         preStmts <>
           [ PhpAssign tmp stepExpr
-          , PhpIf (PhpInstanceOf (PhpVar tmp) loopClass)
-              jumpRes.stmts
-              []
+          , PhpIf (PhpInstanceOf (PhpVar tmp) loopClass) jumpRes.stmts []
           , PhpIf (PhpInstanceOf (PhpVar tmp) doneClass)
               [ PhpAssign target.resVar
                   (wrapDone target.kind (PhpPropertyAccess (PhpVar tmp) "value0"))

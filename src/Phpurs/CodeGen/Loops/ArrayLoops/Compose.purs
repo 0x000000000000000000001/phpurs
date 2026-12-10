@@ -9,32 +9,28 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Compose
 import Prelude
 
 import Data.Array as Array
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
-import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
+import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support (Translate, closureCaptures, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.FoldFuse
   ( FoldLoopResult
-  , emitFoldlArrayMap
-  , emitFoldlFilter
-  , emitFoldlMapWithIndex
-  , emitFoldlMapWithIndexTuple
+  , emitFoldProducer
+  , matchFoldProducer1
   )
-import Phpurs.CodeGen.Loops.ArrayLoops.Support
-  ( incStmt
-  , isTupleCtor
-  , matchCall1
-  , matchCall2
-  , normalizeIterableStmt
-  , pushStmt
+import Phpurs.CodeGen.Loops.ArrayLoops.Map (emitFusedMapMapStmts)
+import Phpurs.CodeGen.Loops.ArrayLoops.Support (matchCall1, matchCall2)
+import Phpurs.CodeGen.Loops.Common
+  ( OneArgAbs
+  , bindCalleeIfComplex
+  , matchOneArgAbs
+  , matchTwoArgAbs
   )
-import Phpurs.CodeGen.Loops.Common (OneArgAbs, TwoArgAbs, matchOneArgAbs, matchTwoArgAbs)
 import Phpurs.CodeGen.Types (extractFuncType, getRetType)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
-import PureScript.Backend.Optimizer.FreeVars (localId)
 
+-- | Lower saturated `composeImpl f g x` directly into `$f($g($x))`.
 lowerCompose3
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 lowerCompose3 translate ctx nextId f g x =
@@ -48,6 +44,9 @@ lowerCompose3 translate ctx nextId f g x =
     , nextId: resX.nextId
     }
 
+-- | Attempt to fuse a point-free 2-arg `composeImpl outer inner` pipeline
+-- | (`foldlArray <<< map/filter/mapWithIndex` or `arrayMap <<< arrayMap`) into
+-- | a single-pass closure.
 tryFuseCompose
   :: Translate
   -> TranslationContext
@@ -58,8 +57,12 @@ tryFuseCompose
   -> Maybe TranslationResult
 tryFuseCompose translate ctx nextId wholeExpr outer inner =
   case matchCall2 "Data.Foldable" "foldlArray" outer of
-    Just { a: foldFn, b: initArg } | Just foldAbs <- matchTwoArgAbs foldFn ->
-      tryFuseComposeFoldl translate ctx nextId wholeExpr foldAbs initArg inner
+    Just { a: foldFn, b: initArg } | Just foldAbs <- matchTwoArgAbs foldFn -> do
+      producer <- matchFoldProducer1 inner
+      pure
+        ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
+            (\c nid iv sv -> emitFoldProducer translate c nid producer foldAbs iv sv)
+        )
     _ ->
       case matchCall1 "Data.Functor" "arrayMap" outer, matchCall1 "Data.Functor" "arrayMap" inner of
         Just outerFn, Just innerFn
@@ -67,41 +70,6 @@ tryFuseCompose translate ctx nextId wholeExpr outer inner =
           , Just innerAbs <- matchOneArgAbs innerFn ->
               Just (lowerFusedComposeMapMap translate ctx nextId wholeExpr outerAbs innerAbs)
         _, _ -> Nothing
-
-tryFuseComposeFoldl
-  :: Translate
-  -> TranslationContext
-  -> Int
-  -> TcoExpr
-  -> TwoArgAbs
-  -> TcoExpr
-  -> TcoExpr
-  -> Maybe TranslationResult
-tryFuseComposeFoldl translate ctx nextId wholeExpr foldAbs initArg inner =
-  case matchCall1 "Data.FunctorWithIndex" "mapWithIndexArray" inner of
-    Just mapFn | isTupleCtor mapFn ->
-      Just
-        ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-            (\c nid iv sv -> emitFoldlMapWithIndexTuple translate c nid foldAbs iv sv)
-        )
-    Just mapFn | Just mapAbs <- matchTwoArgAbs mapFn ->
-      Just
-        ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-            (\c nid iv sv -> emitFoldlMapWithIndex translate c nid foldAbs mapAbs iv sv)
-        )
-    _ -> case matchCall1 "Data.Functor" "arrayMap" inner of
-      Just mapFn | Just mapAbs <- matchOneArgAbs mapFn ->
-        Just
-          ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-              (\c nid iv sv -> emitFoldlArrayMap translate c nid foldAbs mapAbs iv sv)
-          )
-      _ -> case matchCall1 "Data.Array" "filterImpl" inner of
-        Just predFn | Just predAbs <- matchOneArgAbs predFn ->
-          Just
-            ( buildFusedFoldClosure translate ctx nextId wholeExpr initArg
-                (\c nid iv sv -> emitFoldlFilter translate c nid foldAbs predAbs iv sv)
-            )
-        _ -> Nothing
 
 lowerFusedComposeMapMap
   :: Translate
@@ -114,44 +82,25 @@ lowerFusedComposeMapMap
 lowerFusedComposeMapMap translate ctx nextId wholeExpr outerAbs innerAbs =
   let
     xsVar = "__al_xs_" <> show nextId
-    baseId = nextId + 1
-    lenVar = "__al_len_" <> show baseId
-    outVar = "__al_out_" <> show baseId
-    iVar = "__al_i_" <> show baseId
-    oldIn = localId innerAbs.pId innerAbs.pLvl
-    inVar = oldIn <> "_" <> show (baseId + 1)
-    inCtx = (valueContext ctx)
-      { boundVars = Map.insert oldIn inVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldIn ctx.scalarRecordVars
-      }
-    resIn = translateValue translate inCtx (baseId + 2) innerAbs.body
-    oldOut = localId outerAbs.pId outerAbs.pLvl
-    outP = oldOut <> "_" <> show resIn.nextId
-    outCtx = (valueContext ctx)
-      { boundVars = Map.insert oldOut outP ctx.boundVars
-      , scalarRecordVars = Map.delete oldOut ctx.scalarRecordVars
-      }
-    resOut = translateValue translate outCtx (resIn.nextId + 1) outerAbs.body
+    fused = emitFusedMapMapStmts translate ctx (nextId + 1) xsVar outerAbs innerAbs
     useVars = closureCaptures ctx wholeExpr
-    fnBody =
-      [ normalizeIterableStmt xsVar
-      , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar xsVar ])
-      , PhpAssign outVar (PhpArray [])
-      , PhpAssign iVar (PhpInt 0)
-      , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-          ( [ PhpAssign inVar (PhpArrayIndex (PhpVar xsVar) (PhpVar iVar)) ]
-              <> resIn.stmts
-              <> [ PhpAssign outP resIn.expr ]
-              <> resOut.stmts
-              <> [ pushStmt outVar resOut.expr, incStmt iVar ]
-          )
-      , PhpReturn (PhpVar outVar)
-      ]
   in
     { stmts: []
-    , expr: PhpFunction useVars [ { name: xsVar, type_: "" } ] "" fnBody
-    , nextId: resOut.nextId
+    , expr: PhpFunction useVars [ { name: xsVar, type_: "" } ] ""
+        (fused.stmts <> [ PhpReturn (PhpVar fused.outVar) ])
+    , nextId: fused.nextId
     }
+
+-- | Constants and globals that need neither pre-binding nor closure capture.
+isClosureConstantExpr :: PhpExpr -> Boolean
+isClosureConstantExpr = case _ of
+  PhpInt _ -> true
+  PhpNumber _ -> true
+  PhpString _ -> true
+  PhpBoolean _ -> true
+  PhpNull -> true
+  PhpGlobalVar _ _ -> true
+  _ -> false
 
 buildFusedFoldClosure
   :: Translate
@@ -166,14 +115,7 @@ buildFusedFoldClosure translate ctx nextId wholeExpr initArg emitLoop =
     resInit = translateValue translate ctx nextId initArg
     baseId = resInit.nextId
     xsVar = "__al_xs_" <> show baseId
-    initNeedBind = case resInit.expr of
-      PhpInt _ -> false
-      PhpNumber _ -> false
-      PhpString _ -> false
-      PhpBoolean _ -> false
-      PhpNull -> false
-      PhpGlobalVar _ _ -> false
-      _ -> true
+    initNeedBind = not (isClosureConstantExpr resInit.expr)
     initVar = "__al_init_" <> show baseId
     initStmts =
       if initNeedBind then resInit.stmts <> [ PhpAssign initVar resInit.expr ] else resInit.stmts
@@ -192,6 +134,8 @@ buildFusedFoldClosure translate ctx nextId wholeExpr initArg emitLoop =
     , nextId: loopRes.nextId
     }
 
+-- | Lower un-fused 2-arg `composeImpl f g` into a direct closure preserving
+-- | the inferred PHP return type hint for downstream native-call optimization.
 lowerCompose2
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
 lowerCompose2 translate ctx nextId wholeExpr f g =
@@ -200,23 +144,15 @@ lowerCompose2 translate ctx nextId wholeExpr f g =
     resG = translateValue translate ctx resF.nextId g
     baseId = resG.nextId
     xVar = "__cmp_x_" <> show baseId
-    bindOperand suffix expr = case expr of
-      PhpVar v -> { stmts: [], ref: expr, cap: Just v }
-      PhpGlobalVar _ _ -> { stmts: [], ref: expr, cap: Nothing }
-      _ ->
-        let
-          tmp = "__cmp_" <> suffix <> "_" <> show baseId
-        in
-          { stmts: [ PhpAssign tmp expr ], ref: PhpVar tmp, cap: Just tmp }
-    bf = bindOperand "f" resF.expr
-    bg = bindOperand "g" resG.expr
-    caps = Array.fromFoldable $ Set.fromFoldable $ Array.catMaybes [ bf.cap, bg.cap ]
+    bf = bindCalleeIfComplex ("__cmp_f_" <> show baseId) resF.expr
+    bg = bindCalleeIfComplex ("__cmp_g_" <> show baseId) resG.expr
+    caps = Array.fromFoldable $ Set.fromFoldable $ Array.catMaybes [ bf.captureVar, bg.captureVar ]
     retType = case getRetType 1 (extractFuncType wholeExpr) of
       "" -> getRetType 1 (extractFuncType f)
       r -> r
   in
     { stmts: resF.stmts <> resG.stmts <> bf.stmts <> bg.stmts
     , expr: PhpFunction caps [ { name: xVar, type_: "" } ] retType
-        [ PhpReturn (PhpCall bf.ref [ PhpCall bg.ref [ PhpVar xVar ] ]) ]
+        [ PhpReturn (PhpCall bf.expr [ PhpCall bg.expr [ PhpVar xVar ] ]) ]
     , nextId: baseId + 1
     }

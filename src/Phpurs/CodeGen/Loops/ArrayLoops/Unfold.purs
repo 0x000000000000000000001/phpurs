@@ -9,36 +9,34 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Unfold
 import Prelude
 
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
-import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
-import Phpurs.CodeGen.Expr.Support (Translate, totalUsagesOf, translateValue)
-import Phpurs.CodeGen.Loops.ArrayLoops.Support (pushStmt)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
-  , failMsgStmt
-  , flattenAnyCall
-  , isLocalTco
+  , StepOut
+  , bindCalleeIfComplex
+  , bindLoopVar
+  , isCtor0
+  , isCtor1
+  , isCtor2
+  , isCtorField0
+  , isCtorTag
   , isQualified
   , justClass
   , matchOneArgAbs
   , peelTco
+  , pushStmt
+  , translatePureStep
   )
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr, TcoRef(..), tcoAnalysisOf)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax
-  ( BackendAccessor(..)
-  , BackendOperator(..)
-  , BackendOperator1(..)
-  , BackendSyntax(..)
-  , Level
-  , Pair(..)
-  )
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
 
+-- | Verify that `unfoldrArrayImpl` receives the standard `Data.Maybe` /
+-- | `Data.Tuple` accessors (`isNothing`, `fromJust` or its inlined branch,
+-- | `fst`, `snd`) so the helper calls can be safely deforested.
 isStandardUnfoldHelpers :: TcoExpr -> TcoExpr -> TcoExpr -> TcoExpr -> Boolean
 isStandardUnfoldHelpers isNoth fromJ fstE sndE =
   isQualified "Data.Maybe" "isNothing" isNoth
@@ -52,23 +50,11 @@ isStandardFromJust expr
   | Just abs1 <- matchOneArgAbs expr = case peelTco abs1.body of
       Branch pairs def -> case NEA.toArray pairs, peelTco def of
         [ Pair cond body ], Fail _ ->
-          isJustTag abs1.pLvl cond && isJustField0 abs1.pLvl body
+          isCtorTag "Data.Maybe" "Just" abs1.pLvl cond
+            && isCtorField0 "Data.Maybe" "Just" abs1.pLvl body
         _, _ -> false
       _ -> false
   | otherwise = false
-
-isJustTag :: Level -> TcoExpr -> Boolean
-isJustTag lvl e = case peelTco e of
-  PrimOp (Op1 (OpIsTag (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just"))) arg) ->
-    isLocalTco lvl arg
-  _ -> false
-
-isJustField0 :: Level -> TcoExpr -> Boolean
-isJustField0 lvl e = case peelTco e of
-  Accessor arg
-    (GetCtorField (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) _ _ _ _ 0) ->
-    isLocalTco lvl arg
-  _ -> false
 
 type UnfoldTarget =
   { stateVar :: String
@@ -77,6 +63,7 @@ type UnfoldTarget =
   , doneLabel :: String
   }
 
+-- | Lower `Data.Unfoldable.unfoldrArrayImpl` into a flat `while (true)` loop.
 lowerUnfoldrArray
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerUnfoldrArray translate ctx nextId fn seed =
@@ -105,11 +92,10 @@ lowerUnfoldInline
 lowerUnfoldInline translate ctx target baseId resSeed abs1 =
   let
     oldS = localId abs1.pId abs1.pLvl
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldS target.stateVar ctx.boundVars
-      , scalarRecordVars = Map.delete oldS ctx.scalarRecordVars
-      }
-    stepRes = translateUnfoldStep translate bodyCtx target (baseId + 1) abs1.body
+    bodyCtx = bindLoopVar oldS target.stateVar (valueContext ctx)
+    stepRes = translatePureStep translate bodyCtx (baseId + 1)
+      (\c nid e -> translateUnfoldLeaf translate c target nid e)
+      abs1.body
   in
     { stmts:
         resSeed.stmts <>
@@ -133,115 +119,38 @@ lowerUnfoldDynamic
 lowerUnfoldDynamic translate ctx target baseId resSeed fn =
   let
     resFn = translateValue translate ctx (baseId + 1) fn
-    isGlobalFn = case resFn.expr of
-      PhpGlobalVar _ _ -> true
-      _ -> false
-    fnVar = "__uf_fn_" <> show resFn.nextId
+    callee = bindCalleeIfComplex ("__uf_fn_" <> show resFn.nextId) resFn.expr
     mVar = "__uf_m_" <> show resFn.nextId
     tVar = "__uf_t_" <> show resFn.nextId
-    fnAssign = if isGlobalFn then [] else [ PhpAssign fnVar resFn.expr ]
-    stepCall =
-      if isGlobalFn then PhpCall resFn.expr [ PhpVar target.stateVar ]
-      else PhpCall (PhpVar fnVar) [ PhpVar target.stateVar ]
+    stepCall = PhpCall callee.expr [ PhpVar target.stateVar ]
   in
     { stmts:
-        resSeed.stmts <> resFn.stmts <> fnAssign <>
+        resSeed.stmts <> resFn.stmts <> callee.stmts <>
           [ PhpAssign target.outVar (PhpArray [])
           , PhpAssign target.stateVar resSeed.expr
-          , PhpWhile (PhpBoolean true)
-              [ PhpAssign mVar stepCall
-              , PhpIf (PhpUnaryOp "!" (PhpInstanceOf (PhpVar mVar) justClass))
-                  [ PhpGoto target.doneLabel ]
-                  []
-              , PhpAssign tVar (PhpPropertyAccess (PhpVar mVar) "value0")
-              , pushStmt target.outVar (PhpPropertyAccess (PhpVar tVar) "value0")
-              , PhpAssign target.stateVar (PhpPropertyAccess (PhpVar tVar) "value1")
-              ]
+          , PhpWhile (PhpBoolean true) (emitDynamicUnfoldStep target mVar tVar stepCall)
           , PhpLabel target.doneLabel
           ]
     , expr: PhpVar target.outVar
     , nextId: resFn.nextId + 1
     }
 
-translateUnfoldStep
-  :: Translate
-  -> TranslationContext
-  -> UnfoldTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
-translateUnfoldStep translate ctx target nextId expr = case peelTco expr of
-  Let ident lvl val body ->
-    if totalUsagesOf (TcoLocal ident lvl) (tcoAnalysisOf body) == 0 then
-      translateUnfoldStep translate ctx target nextId body
-    else
-      let
-        oldName = localId ident lvl
-        varName = oldName <> "_" <> show nextId
-        resVal = translateValue translate ctx nextId val
-        newCtx = ctx
-          { boundVars = Map.insert oldName varName ctx.boundVars
-          , scalarRecordVars = Map.delete oldName ctx.scalarRecordVars
-          }
-        resBody = translateUnfoldStep translate newCtx target (resVal.nextId + 1) body
-      in
-        { stmts: resVal.stmts <> [ PhpAssign varName resVal.expr ] <> resBody.stmts
-        , nextId: resBody.nextId
-        }
-  Branch pairs def ->
-    let
-      acc = foldl
-        ( \a (Pair condExpr branchBody) ->
-            let
-              resCond = translateValue translate ctx a.nextId condExpr
-              resB = translateUnfoldStep translate ctx target resCond.nextId branchBody
-            in
-              { stmts: a.stmts <> resCond.stmts <> [ PhpIf resCond.expr resB.stmts [] ]
-              , nextId: resB.nextId
-              }
-        )
-        { stmts: [], nextId }
-        (NEA.toArray pairs)
-      resDef = translateUnfoldStep translate ctx target acc.nextId def
-    in
-      { stmts: acc.stmts <> resDef.stmts, nextId: resDef.nextId }
-  Fail msg ->
-    { stmts: [ failMsgStmt msg ], nextId }
-  _ ->
-    translateUnfoldLeaf translate ctx target nextId expr
+emitDynamicUnfoldStep :: UnfoldTarget -> String -> String -> PhpExpr -> Array PhpExpr
+emitDynamicUnfoldStep target mVar tVar stepExpr =
+  [ PhpAssign mVar stepExpr
+  , PhpIf (PhpUnaryOp "!" (PhpInstanceOf (PhpVar mVar) justClass))
+      [ PhpGoto target.doneLabel ]
+      []
+  , PhpAssign tVar (PhpPropertyAccess (PhpVar mVar) "value0")
+  , pushStmt target.outVar (PhpPropertyAccess (PhpVar tVar) "value0")
+  , PhpAssign target.stateVar (PhpPropertyAccess (PhpVar tVar) "value1")
+  ]
 
-matchJustArg :: TcoExpr -> Maybe TcoExpr
-matchJustArg e = case peelTco e of
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Just")) _ _ _ [ Tuple _ v ] ->
-    Just v
-  _ -> case flattenAnyCall e of
-    Tuple head [ v ] | isQualified "Data.Maybe" "Just" head -> Just v
-    _ -> Nothing
-
-isNothingVal :: TcoExpr -> Boolean
-isNothingVal e = case peelTco e of
-  CtorSaturated (Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) _ _ _ [] -> true
-  _ -> isQualified "Data.Maybe" "Nothing" e
-
-matchTupleArgs :: TcoExpr -> Maybe { fst :: TcoExpr, snd :: TcoExpr }
-matchTupleArgs e = case peelTco e of
-  CtorSaturated (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) _ _ _
-    [ Tuple _ a, Tuple _ b ] -> Just { fst: a, snd: b }
-  _ -> case flattenAnyCall e of
-    Tuple head [ a, b ] | isQualified "Data.Tuple" "Tuple" head -> Just { fst: a, snd: b }
-    _ -> Nothing
-
-translateUnfoldLeaf
-  :: Translate
-  -> TranslationContext
-  -> UnfoldTarget
-  -> Int
-  -> TcoExpr
-  -> { stmts :: Array PhpExpr, nextId :: Int }
+translateUnfoldLeaf :: Translate -> TranslationContext -> UnfoldTarget -> Int -> TcoExpr -> StepOut
 translateUnfoldLeaf translate ctx target nextId expr
-  | isNothingVal expr =
+  | isCtor0 "Data.Maybe" "Nothing" expr =
       { stmts: [ PhpGoto target.doneLabel ], nextId }
-  | Just inner <- matchJustArg expr = case matchTupleArgs inner of
+  | Just inner <- isCtor1 "Data.Maybe" "Just" expr = case isCtor2 "Data.Tuple" "Tuple" inner of
       Just { fst, snd } ->
         let
           resFst = translateValue translate ctx nextId fst
@@ -276,15 +185,8 @@ translateUnfoldLeaf translate ctx target nextId expr
         tVar = "__uf_t_" <> show resM.nextId
       in
         { stmts:
-            resM.stmts <>
-              [ PhpAssign mVar resM.expr
-              , PhpIf (PhpUnaryOp "!" (PhpInstanceOf (PhpVar mVar) justClass))
-                  [ PhpGoto target.doneLabel ]
-                  []
-              , PhpAssign tVar (PhpPropertyAccess (PhpVar mVar) "value0")
-              , pushStmt target.outVar (PhpPropertyAccess (PhpVar tVar) "value0")
-              , PhpAssign target.stateVar (PhpPropertyAccess (PhpVar tVar) "value1")
-              , PhpGoto target.nextLabel
-              ]
+            resM.stmts
+              <> emitDynamicUnfoldStep target mVar tVar resM.expr
+              <> [ PhpGoto target.nextLabel ]
         , nextId: resM.nextId + 1
         }

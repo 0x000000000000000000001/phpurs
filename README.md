@@ -25,7 +25,7 @@ Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
 ## Try it and delete it (no global install)
 
-Run a zero-dependency PureScript-to-PHP project in a temporary folder without touching `~/.local/bin` or your `PATH`:
+Install in a temporary folder without touching `~/.local/bin` or your `PATH`:
 
 ```bash
 mkdir -p /tmp/phpurs-try && cd /tmp/phpurs-try

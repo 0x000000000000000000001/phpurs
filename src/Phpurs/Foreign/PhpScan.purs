@@ -3,9 +3,7 @@
 -- | top-level `function` / `const` declarations, extracts PHP 8 attributes,
 -- | `use` aliases, parameter types, and strips `<?php` / `declare` / `namespace`.
 module Phpurs.Foreign.PhpScan
-  ( isIdiomaticPhp
-  , parseIdiomaticPhp
-  , tryParseIdiomaticPhp
+  ( tryParseIdiomaticPhp
   , module PublicDecls
   , module PublicTokens
   ) where
@@ -15,13 +13,13 @@ import Prelude
 import Data.Array as Array
 import Data.Char (toCharCode)
 import Data.List (List(..))
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
-import Data.String.CodeUnits as CU
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.Foreign.PhpScanDecls (Extracted, ParsedPhpFfi, extractDecls)
-import Phpurs.Foreign.PhpScanDecls (ParsedPhpFfi, PhpConstDecl, PhpFuncDecl, PhpParamDecl) as PublicDecls
+import Phpurs.Foreign.PhpScanDecls (ParsedPhpFfi, PhpConstDecl, PhpFuncDecl) as PublicDecls
 import Phpurs.Foreign.PhpScanTokens
   ( Span
   , Tok
@@ -32,9 +30,19 @@ import Phpurs.Foreign.PhpScanTokens
   )
 import Phpurs.Foreign.PhpScanTokens (resolvePhpType) as PublicTokens
 
+-- | Raw string indexing operates on UTF-16 code units under JS (`PhpScan.js`)
+-- | and UTF-8 bytes under Go (`PhpScan.go`). Both backends agree on token
+-- | boundaries because every PHP lexical delimiter is 7-bit ASCII (`< 128`),
+-- | all non-ASCII bytes/code-units are `>= Budget.asciiLimit` (so they never
+-- | alias an ASCII delimiter), and `rawSlice` only consumes offsets produced
+-- | by `rawLen`/`rawCodeAt` in the same encoding.
 foreign import rawLen :: String -> Int
 foreign import rawCodeAt :: String -> Int -> Int
 foreign import rawSlice :: String -> Int -> Int -> String
+
+symCodes :: Array Int
+symCodes = map toCharCode
+  [ '(', ')', '{', '}', '[', ']', ';', ',', '=', ':', '?', '|', '&', '\\' ]
 
 isIdentStart :: Int -> Boolean
 isIdentStart c = c == toCharCode '_' || (c >= toCharCode 'A' && c <= toCharCode 'Z')
@@ -50,9 +58,6 @@ isSpace c = c == toCharCode ' ' || c == toCharCode '\t' || c == toCharCode '\n' 
 
 isSymChar :: Int -> Boolean
 isSymChar c = Array.elem c symCodes
-  where
-  symCodes = map toCharCode
-    [ '(', ')', '{', '}', '[', ']', ';', ',', '=', ':', '?', '|', '&', '\\' ]
 
 tokenize :: String -> Array Tok
 tokenize src = toArrayRev (go 0 Nil)
@@ -196,11 +201,6 @@ skipHeredoc src len i =
         if trimmed == label || trimmed == label <> ";" then lineEnd
         else findClosing label lineEnd
 
--- | True when a PHP FFI file uses idiomatic top-level `function`/`const`
--- | declarations rather than legacy `$exports[...]` or top-level `return [...]`.
-isIdiomaticPhp :: String -> Boolean
-isIdiomaticPhp = isJust <<< tryParseIdiomaticPhp
-
 -- | Single-pass idiomatic detection and parsing: returns `Just` when the PHP
 -- | FFI file uses idiomatic top-level `function`/`const` declarations without
 -- | legacy `$exports[...]` or top-level `return`.
@@ -217,11 +217,6 @@ tryParseIdiomaticPhp src =
         if Array.null extracted.functions && Array.null extracted.consts then Nothing
         else Just (buildParsedPhp src extracted)
 
--- | Parse an idiomatic PHP FFI file: strip `<?php`, `declare(...)`, and
--- | `namespace ...`, extract `use` aliases and top-level functions/constants.
-parseIdiomaticPhp :: String -> ParsedPhpFfi
-parseIdiomaticPhp src = buildParsedPhp src (extractDecls (rawSlice src) (tokenize src))
-
 buildParsedPhp :: String -> Extracted -> ParsedPhpFfi
 buildParsedPhp src extracted =
   { body: String.trim (stripPhpTags (stripSpans src extracted.stripSpans))
@@ -234,17 +229,14 @@ stripPhpTags :: String -> String
 stripPhpTags src =
   let
     trimmed = String.trim src
-    noOpen =
-      if CU.take 5 trimmed == "<?php" then CU.drop 5 trimmed
-      else if CU.take 2 trimmed == "<?" then CU.drop 2 trimmed
-      else trimmed
-    trimmed2 = String.trim noOpen
+    noOpen = case String.stripPrefix (Pattern "<?php") trimmed of
+      Just rest -> rest
+      Nothing -> fromMaybe trimmed (String.stripPrefix (Pattern "<?") trimmed)
   in
-    if CU.drop (CU.length trimmed2 - 2) trimmed2 == "?>" then
-      CU.take (CU.length trimmed2 - 2) trimmed2
-    else noOpen
+    fromMaybe noOpen (String.stripSuffix (Pattern "?>") (String.trim noOpen))
 
--- | Remove exact source spans (`declare(...)` / `namespace ...`) from `src`.
+-- | Remove exact source spans (`declare(...)`, `namespace ...`, or stripped
+-- | `const` attributes) from `src`.
 stripSpans :: String -> Array Span -> String
 stripSpans src spans =
   if Array.null spans then src

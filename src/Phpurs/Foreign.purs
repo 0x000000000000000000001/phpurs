@@ -1,7 +1,7 @@
 -- | Prepare a module's foreign exports and their public PHP calling wrappers.
 module Phpurs.Foreign
-  ( ForeignModule
-  , genForeignModule
+  ( genForeignModule
+  , module PublicTypes
   ) where
 
 import Prelude
@@ -10,22 +10,26 @@ import Data.Array as Array
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, isNothing)
+import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.Foreign.Idiomatic
-  ( conversionFor
+import Phpurs.Foreign.Conversion (ForeignModule) as PublicTypes
+import Phpurs.Foreign.Conversion
+  ( ForeignModule
+  , arityEntry
+  , conversionFor
+  , exactWrapperNames
   , flattenFuncType
-  , genIdiomaticForeign
+  , missingForeignExpr
   )
+import Phpurs.Foreign.Idiomatic (genIdiomaticForeign)
 import Phpurs.Foreign.Legacy (ForeignBinding, genNativeWrapper)
 import Phpurs.Foreign.PhpScan (tryParseIdiomaticPhp)
-import Phpurs.PhpAst (PhpExpr(..), foreignValueArity)
-import Phpurs.Printer (printExpr, safeFuncName, safeName)
-import Phpurs.Printer.Context (exactSuffix)
+import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Names (safeFuncName, safeName)
+import Phpurs.Printer.Expr (printExpr)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName(..))
-
-type ForeignModule = { arities :: Map String Int, code :: String, errors :: Array String }
 
 -- | Keep arities and wrappers together so both use the same flattened foreign
 -- | signature. Source is the original FFI file, including its optional PHP tag.
@@ -61,32 +65,16 @@ prepareLegacyBinding name phpModName ffiBaseVar declaredArity (Tuple (Ident iden
     , funcName: safeFuncName fullName
     , ffiBaseVar
     , exportKey: printExpr Map.empty (PhpString ident)
-    , missingForeign: "throw new \\RuntimeException("
-        <> printExpr Map.empty (PhpString ("Missing PHP FFI export: " <> name <> "." <> ident))
-        <> ")"
+    , missingForeign: missingForeignExpr name ident
     , signature
     }
-
-legacyArityEntry :: (ForeignBinding -> Boolean) -> ForeignBinding -> Tuple String Int
-legacyArityEntry hasExactFor binding =
-  Tuple binding.globalKey
-    ( if Array.null binding.signature.args then foreignValueArity
-      else
-        let
-          n = Array.length binding.signature.args
-        in
-          if hasExactFor binding then n else -(n) - 1
-    )
 
 genLegacyForeignModule :: String -> Map Ident (Maybe ExprType) -> String -> ForeignModule
 genLegacyForeignModule name bindings source =
   let
     phpModName = String.replaceAll (Pattern ".") (Replacement "_") name
     ffiBase = "$ffi_" <> phpModName
-    ffiCode = String.trim
-      ( String.replace (Pattern "<?php\n") (Replacement "")
-          (String.replace (Pattern "<?php") (Replacement "") source)
-      )
+    ffiCode = String.trim (String.replace (Pattern "<?php") (Replacement "") source)
     hasSource = ffiCode /= ""
     sourceExports =
       if hasSource then Array.concatMap exportsOfLine (String.split (Pattern "\n") source)
@@ -100,11 +88,9 @@ genLegacyForeignModule name bindings source =
     ffiBaseVar = if hasSource then Just ffiBase else Nothing
     prepared = map (prepareLegacyBinding name phpModName ffiBaseVar declaredArity)
       (Map.toUnfoldable bindings :: Array _)
-    allFuncNames = map _.funcName prepared
-    hasExactFor binding =
-      not (Array.null binding.signature.args)
-        && not (Array.elem (binding.funcName <> exactSuffix) allFuncNames)
-    mappings = String.joinWith "\n" (map (\b -> genNativeWrapper (hasExactFor b) b) prepared)
+    exactNames = exactWrapperNames prepared
+    mappings = String.joinWith "\n"
+      (map (\b -> genNativeWrapper (Set.member b.funcName exactNames) b) prepared)
     code =
       if hasSource then
         ffiBase <> " = \\call_user_func(function() {\n  $exports = [];\n"
@@ -114,21 +100,23 @@ genLegacyForeignModule name bindings source =
           <> "\n"
       else mappings <> (if mappings /= "" then "\n" else "")
   in
-    { errors: validate name prepared source
-    , arities: Map.fromFoldable (map (legacyArityEntry hasExactFor) prepared)
+    { errors: validate name prepared source sourceExports dynamicExports
+    , arities: Map.fromFoldable (map (arityEntry exactNames) prepared)
     , code
     }
 
 -- | Check fragment syntax and statically known arities before emission.
--- | Missing keys are diagnosed only when their generated wrappers are used. Conditional
--- | assignments keep runtime demand-driven semantics and are reported as
--- | dynamic: the key is accepted, arity is not checked.
+-- | Missing keys are diagnosed only when their generated wrappers are used.
+-- | Conditional assignments keep runtime demand-driven semantics and are
+-- | reported as dynamic: the key is accepted, arity is not checked.
 validate
   :: String
   -> Array ForeignBinding
   -> String
+  -> Array ExportEntry
+  -> Boolean
   -> Array String
-validate name bindings source =
+validate name bindings source exports dynamic =
   if String.trim source == "" then []
   else
     let
@@ -140,13 +128,8 @@ validate name bindings source =
             [ name <> ": FFI fragment must not contain `namespace`" ]
           else []
         ]
-      exports = Array.concatMap exportsOfLine (String.split (Pattern "\n") source)
-      keys = map _.key exports
-      expected = map _.identName bindings
-      matched = Array.any (\key -> Array.elem key expected) keys
-      -- Loop-generated tables (`$exports["mkEffectFn$i"]`) cannot be checked
-      -- key by key; the runtime wrapper still reports missing exports.
-      dynamic = Array.any (\entry -> String.contains (Pattern "$") entry.key) exports
+      expected = Set.fromFoldable (map _.identName bindings)
+      matched = Array.any (\entry -> Set.member entry.key expected) exports
       arityError binding =
         case Array.find (\entry -> entry.key == binding.identName) exports of
           Just entry
@@ -191,28 +174,17 @@ exportsOfLine line =
 arityOf :: String -> Maybe Int
 arityOf line
   | String.contains (Pattern "if (") line = Nothing
-  | otherwise = case String.indexOf (Pattern "function") line of
+  | otherwise = do
       -- The export may alias a variable or a constant; arity is only
       -- checkable when the assignment contains a function literal.
-      Nothing -> Nothing
-      Just index ->
-        let
-          rest = String.drop (index + 8) line
-        in
-          case String.indexOf (Pattern "(") rest of
-            Nothing -> Nothing
-            Just open ->
-              let
-                afterOpen = String.drop (open + 1) rest
-              in
-                case String.indexOf (Pattern ")") afterOpen of
-                  Nothing -> Nothing
-                  Just close ->
-                    let
-                      params = String.take close afterOpen
-                    in
-                      if String.contains (Pattern "...") params then Nothing
-                      else Just
-                        ( if String.trim params == "" then 0
-                          else Array.length (String.split (Pattern ",") params)
-                        )
+      index <- String.indexOf (Pattern "function") line
+      let rest = String.drop (index + 8) line
+      open <- String.indexOf (Pattern "(") rest
+      let afterOpen = String.drop (open + 1) rest
+      close <- String.indexOf (Pattern ")") afterOpen
+      let params = String.take close afterOpen
+      if String.contains (Pattern "...") params then Nothing
+      else Just
+        ( if String.trim params == "" then 0
+          else Array.length (String.split (Pattern ",") params)
+        )

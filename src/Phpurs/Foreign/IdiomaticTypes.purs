@@ -1,28 +1,17 @@
--- | Type adaptation, contract classification and declaration matching for
--- | idiomatic PHP FFI bindings.
+-- | Contract classification, cancellation detection, declaration matching,
+-- | callback adaptation, and static validation for idiomatic PHP FFI bindings.
 module Phpurs.Foreign.IdiomaticTypes
   ( CancelMode(..)
   , Contract(..)
-  , Conversion(..)
-  , ForeignSignature
   , IdiomaticBinding
   , MatchedDecl(..)
-  , adaptAssign
-  , adaptAssignInline
-  , adaptReturn
-  , applyConversion
   , buildUseClause
   , callbackArgExpr
   , classifyContract
-  , conversionCallable
-  , conversionFor
   , detectCancelMode
-  , flattenFuncType
-  , formatIdiomaticParam
   , isUnitType
   , isVoidPhpReturn
   , matchDecl
-  , stripForAll
   , validateBinding
   ) where
 
@@ -30,16 +19,16 @@ import Prelude
 
 import Data.Array as Array
 import Data.Map (Map)
-import Data.Maybe (Maybe(..), fromMaybe, isJust)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
-import Phpurs.CodeGen.Types (exprTypeToPhpType)
+import Phpurs.Foreign.Conversion (ForeignSignature, flattenFuncType, stripForAll)
 import Phpurs.Foreign.PhpScan (ParsedPhpFfi, PhpConstDecl, PhpFuncDecl, resolvePhpType)
 import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..))
 
-type ForeignSignature = { args :: Array ExprType, ret :: ExprType }
-
+-- | Prepared metadata for one PureScript foreign import bound to an idiomatic
+-- | PHP FFI file.
 type IdiomaticBinding =
   { identName :: String
   , modName :: String
@@ -53,20 +42,15 @@ type IdiomaticBinding =
   , cancelMode :: CancelMode
   }
 
--- | Boundary adaptation derived from the foreign import type.
-data Conversion
-  = ConvertDirect String
-  | ConvertAdaptFn Int
-  | ConvertEffect Conversion
-  | ConvertPromise Conversion
-  | ConvertAff Conversion
-
+-- | Calling convention expected by the PureScript foreign import type.
 data Contract
   = PureContract ExprType
   | EffectContract ExprType
   | AffContract ExprType
   | UncurriedContract (Array ExprType) ExprType
 
+-- | Cooperative cancellation parameter injected into idiomatic `EffectFnAff`
+-- | implementations, when the PHP function declares one as parameter 0.
 data CancelMode
   = NoCancel
   | CancelToken
@@ -74,74 +58,19 @@ data CancelMode
 
 derive instance eqCancelMode :: Eq CancelMode
 
+-- | Result of matching a PureScript foreign identifier against parsed PHP
+-- | top-level `function` and `const` declarations.
 data MatchedDecl
   = MatchFunc PhpFuncDecl
   | MatchConst PhpConstDecl
   | MatchMissing
   | MatchDuplicate
 
-conversionFor :: ExprType -> Maybe Conversion
-conversionFor ty = case stripForAll ty of
-  Any -> Just (ConvertDirect RuntimeNames.value)
-  Record _ -> Just (ConvertDirect RuntimeNames.record)
-  Array inner -> case conversionFor inner of
-    Just (ConvertDirect _) -> Just (ConvertDirect RuntimeNames.value)
-    _ -> Nothing
-  ADT _ fqn [ inner ]
-    | fqn == [ "Effect", "Effect" ] -> ConvertEffect <$> conversionFor inner
-    | fqn == [ "Promise", "Internal", "Promise" ] -> ConvertPromise <$> conversionFor inner
-    | fqn == [ "Effect", "Aff", "Compat", "EffectFnAff" ] -> ConvertAff <$> conversionFor inner
-  Func _ _ ->
-    let
-      flat = flattenFuncType ty
-      arity = Array.length flat.args
-      retNeedsConvert = isJust (conversionFor flat.ret)
-    in
-      if arity >= 2 || retNeedsConvert then
-        Just (ConvertAdaptFn (if retNeedsConvert then 0 else arity))
-      else
-        Nothing
-  _ -> Nothing
+cancelTokenLower :: String
+cancelTokenLower = String.toLower RuntimeNames.cancelTokenClass
 
-applyConversion :: Conversion -> String -> String
-applyConversion conversion expr = case conversion of
-  ConvertDirect helper -> "\\" <> helper <> "(" <> expr <> ")"
-  ConvertAdaptFn 0 -> "\\" <> RuntimeNames.adaptFn <> "(" <> expr <> ")"
-  ConvertAdaptFn arity -> "\\" <> RuntimeNames.adaptFn <> "(" <> expr <> ", " <> show arity <> ")"
-  ConvertEffect inner -> "\\" <> RuntimeNames.effectMap <> "(" <> expr <> ", "
-    <> conversionCallable inner
-    <> ")"
-  ConvertPromise inner -> "\\" <> RuntimeNames.promiseMap <> "(" <> expr <> ", "
-    <> conversionCallable inner
-    <> ")"
-  ConvertAff inner -> "\\" <> RuntimeNames.affMap <> "(" <> expr <> ", "
-    <> conversionCallable inner
-    <> ")"
-
-conversionCallable :: Conversion -> String
-conversionCallable conversion = case conversion of
-  ConvertDirect helper -> "'" <> helper <> "'"
-  ConvertAdaptFn 0 -> "'" <> RuntimeNames.adaptFn <> "'"
-  _ -> "function($__value) { return " <> applyConversion conversion "$__value" <> "; }"
-
-adaptReturn :: ExprType -> String -> String
-adaptReturn ty expr = case conversionFor ty of
-  Just conversion -> applyConversion conversion expr
-  Nothing -> expr
-
-stripForAll :: ExprType -> ExprType
-stripForAll (ForAll _ t) = stripForAll t
-stripForAll t = t
-
-flattenFuncType :: ExprType -> ForeignSignature
-flattenFuncType ty = case stripForAll ty of
-  Func args ret ->
-    let
-      inner = flattenFuncType ret
-    in
-      { args: args <> inner.args, ret: inner.ret }
-  other -> { args: [], ret: other }
-
+-- | Classify a flattened foreign signature into its pure, `Effect`,
+-- | `EffectFnAff`, or uncurried `FnN`/`EffectFnN` calling contract.
 classifyContract :: String -> Array ExprType -> ExprType -> Contract
 classifyContract modName outerArgs ret = case stripForAll ret of
   ADT _ fqn [ inner ]
@@ -166,47 +95,55 @@ splitUncurried typeArgs fallback = case Array.init typeArgs, Array.last typeArgs
   Just args, Just ret -> UncurriedContract args ret
   _, _ -> fallback
 
+-- | True when a PureScript type denotes `Unit`.
 isUnitType :: ExprType -> Boolean
 isUnitType ty = case stripForAll ty of
   Unit -> true
   ADT _ [ "Data", "Unit", "Unit" ] [] -> true
   _ -> false
 
+-- | True when a PHP function declaration specifies a `: void` return type.
 isVoidPhpReturn :: PhpFuncDecl -> Boolean
 isVoidPhpReturn fn = String.toLower (String.trim fn.returnType) == "void"
 
+-- | Detect whether the first PHP parameter requests a cancellation token
+-- | (`PhpursCancelToken` or `Amp\Cancellation`), injected automatically by
+-- | generated `EffectFnAff` wrappers rather than passed from PureScript.
 detectCancelMode :: Map String String -> PhpFuncDecl -> CancelMode
 detectCancelMode aliases fn = case Array.head fn.params of
   Nothing -> NoCancel
-  Just p -> case String.toLower (resolvePhpType aliases p.rawType) of
-    "amp\\cancellation" -> CancelAmp
-    "phpurscanceltoken" -> CancelToken
-    _ -> NoCancel
+  Just p ->
+    let
+      resolved = String.toLower (resolvePhpType aliases p.rawType)
+    in
+      if resolved == "amp\\cancellation" then CancelAmp
+      else if resolved == cancelTokenLower then CancelToken
+      else NoCancel
 
+-- | Match a PureScript foreign identifier against parsed PHP declarations,
+-- | preferring an exact name match and falling back to case-insensitive lookup.
 matchDecl :: ParsedPhpFfi -> String -> MatchedDecl
-matchDecl parsed ident =
-  let
-    exactFuncs = Array.filter (\f -> f.exportName == ident) parsed.functions
-    exactConsts = Array.filter (\c -> c.exportName == ident) parsed.consts
-    exactCount = Array.length exactFuncs + Array.length exactConsts
-  in
-    if exactCount > 1 then MatchDuplicate
-    else case Array.head exactFuncs, Array.head exactConsts of
-      Just f, _ -> MatchFunc f
-      _, Just c -> MatchConst c
-      Nothing, Nothing ->
-        let
-          lower = String.toLower ident
-          ciFuncs = Array.filter (\f -> String.toLower f.exportName == lower) parsed.functions
-          ciConsts = Array.filter (\c -> String.toLower c.exportName == lower) parsed.consts
-          ciCount = Array.length ciFuncs + Array.length ciConsts
-        in
-          if ciCount > 1 then MatchDuplicate
-          else case Array.head ciFuncs, Array.head ciConsts of
-            Just f, _ -> MatchFunc f
-            _, Just c -> MatchConst c
-            Nothing, Nothing -> MatchMissing
+matchDecl parsed ident = case matchBy (_ == ident) of
+  MatchMissing ->
+    let
+      lower = String.toLower ident
+    in
+      matchBy (\name -> String.toLower name == lower)
+  found -> found
+  where
+  matchBy pred =
+    let
+      funcs = Array.filter (pred <<< _.exportName) parsed.functions
+      consts = Array.filter (pred <<< _.exportName) parsed.consts
+    in
+      if Array.length funcs + Array.length consts > 1 then MatchDuplicate
+      else case Array.head funcs, Array.head consts of
+        Just f, _ -> MatchFunc f
+        _, Just c -> MatchConst c
+        Nothing, Nothing -> MatchMissing
 
+-- | Adapt argument `i` when passing a PureScript callback returning `Effect`
+-- | into idiomatic PHP so invoking the callback executes the returned thunk.
 callbackArgExpr :: Int -> ExprType -> String
 callbackArgExpr i ty =
   let
@@ -226,29 +163,13 @@ callbackArgExpr i ty =
       "static function (...$__cb_args) use (" <> v <> ") { $__eff = (" <> v
         <> ")(...$__cb_args); return \\is_callable($__eff) ? $__eff() : $__eff; }"
 
+-- | Build a PHP `use ($v0, ...)` capture list for `n` wrapper parameters.
 buildUseClause :: Int -> String
 buildUseClause n =
   if n <= 0 then ""
   else " use (" <> String.joinWith ", " (map (\i -> "$v" <> show i) (Array.range 0 (n - 1))) <> ")"
 
-adaptAssign :: ExprType -> String
-adaptAssign ty = case conversionFor ty of
-  Nothing -> ""
-  Just conv -> "  $__ret = " <> applyConversion conv "$__ret" <> ";\n"
-
-adaptAssignInline :: ExprType -> String
-adaptAssignInline ty = case conversionFor ty of
-  Nothing -> ""
-  Just conv -> "$__ret = " <> applyConversion conv "$__ret" <> "; "
-
-formatIdiomaticParam :: Boolean -> Int -> ExprType -> String
-formatIdiomaticParam withDefault i ty =
-  let
-    phpTy = exprTypeToPhpType ty
-  in
-    (if phpTy == "" || i > 0 then "" else phpTy <> " ") <> "$v" <> show i
-      <> (if withDefault && i > 0 then " = null" else "")
-
+-- | Validate arity and declaration-kind compatibility for an idiomatic binding.
 validateBinding :: IdiomaticBinding -> Array String
 validateBinding b = case b.matched of
   MatchMissing -> []
@@ -269,12 +190,10 @@ validateBinding b = case b.matched of
       maxArity =
         if Array.any _.isVariadic effParams then Nothing
         else Just (Array.length effParams)
-      arityErr =
-        if expected < minArity || fromMaybe false (map (expected > _) maxArity) then
-          [ b.modName <> "." <> b.identName <> ": expected " <> show expected
-              <> " parameters, found "
-              <> show (Array.length effParams)
-          ]
-        else []
     in
-      arityErr
+      if expected < minArity || fromMaybe false (map (expected > _) maxArity) then
+        [ b.modName <> "." <> b.identName <> ": expected " <> show expected
+            <> " parameters, found "
+            <> show (Array.length effParams)
+        ]
+      else []

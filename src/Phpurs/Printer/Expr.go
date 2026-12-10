@@ -1,7 +1,6 @@
 package Phpurs_Printer_Expr
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -10,6 +9,9 @@ func ShowInt32Impl(i int64) string {
 	return strconv.FormatInt(int64(int32(i)), 10)
 }
 
+// EscapePhpStringImpl escapes characters special inside PHP double-quoted
+// literals. Go strings are UTF-8, so lone UTF-16 surrogates never appear as
+// decoded runes (unlike Expr.js, which encodes unpaired UTF-16 surrogates).
 func EscapePhpStringImpl(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))
@@ -22,14 +24,7 @@ func EscapePhpStringImpl(s string) string {
 		case '$':
 			out.WriteString(`\$`)
 		default:
-			if r >= 0xd800 && r <= 0xdfff {
-				b1 := 0xe0 | (r >> 12)
-				b2 := 0x80 | ((r >> 6) & 0x3f)
-				b3 := 0x80 | (r & 0x3f)
-				fmt.Fprintf(&out, `\x%X\x%X\x%X`, b1, b2, b3)
-			} else {
-				out.WriteRune(r)
-			}
+			out.WriteRune(r)
 		}
 	}
 	return out.String()

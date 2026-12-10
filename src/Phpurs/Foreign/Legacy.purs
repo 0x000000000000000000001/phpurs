@@ -9,16 +9,15 @@ import Prelude
 import Data.Array as Array
 import Data.Maybe (Maybe(..))
 import Data.String as String
-import Phpurs.CodeGen.Types (exprTypeToPhpType)
-import Phpurs.Foreign.Idiomatic
-  ( ForeignSignature
-  , adaptReturn
-  , applyConversion
-  , conversionFor
+import Phpurs.Foreign.Conversion (ForeignSignature, adaptAssign, adaptReturn)
+import Phpurs.Foreign.Wrapper
+  ( genOverApp
+  , genPublicWrapper
+  , genZeroArgGetter
+  , globalSlotExpr
+  , wrapperParts
   )
-import Phpurs.Printer.Context (exactSuffix)
-import Phpurs.RuntimeNames as RuntimeNames
-import PureScript.Backend.Optimizer.CoreFn (ExprType)
+import Phpurs.PhpAst (exactSuffix)
 
 -- | The export key and native function name have different PHP escaping rules.
 -- | A missing FFI base means the wrapper has no export table to capture.
@@ -32,33 +31,16 @@ type ForeignBinding =
   , signature :: ForeignSignature
   }
 
-formatLegacyParam :: Boolean -> Int -> ExprType -> String
-formatLegacyParam withDefault i ty =
-  let
-    phpTy = exprTypeToPhpType ty
-  in
-    (if phpTy == "" || i > 0 then "" else phpTy <> " ") <> "$v" <> show i
-      <> (if withDefault && i > 0 then " = null" else "")
-
 genZeroArgNativeWrapper :: ForeignBinding -> String
 genZeroArgNativeWrapper { globalKey, funcName, ffiBaseVar, exportKey, missingForeign, signature } =
   let
-    globalValue = "$GLOBALS['" <> globalKey <> "']"
+    globalValue = globalSlotExpr globalKey
     hasExport base = "\\array_key_exists(" <> exportKey <> ", " <> base <> ")"
     exportValue base = base <> "[" <> exportKey <> "]"
   in
     -- Values are adapted once when the export is captured. An absent export
-    -- has no global slot. The printer uses ?? to call this getter only for
-    -- absent or null slots; array_key_exists preserves an exported null.
-    "function " <> funcName <> "() {\n"
-      <> "  return \\array_key_exists('"
-      <> globalKey
-      <> "', $GLOBALS) ? "
-      <> globalValue
-      <> " : ("
-      <> missingForeign
-      <> ");\n"
-      <> "}\n"
+    -- has no global slot.
+    genZeroArgGetter funcName globalKey missingForeign
       <> case ffiBaseVar of
         Just base -> "if (" <> hasExport base <> ") {\n  " <> globalValue <> " = "
           <> adaptReturn signature.ret (exportValue base)
@@ -89,23 +71,6 @@ buildLookupAndCall { ffiBaseVar, exportKey, missingForeign } callArgsStr =
           <> callArgsStr
           <> ");\n"
     Nothing -> "  " <> missingForeign <> ";\n"
-
-genExactNativeFn :: ForeignBinding -> String -> String -> String -> String
-genExactNativeFn binding exactArgsStr exactRetTypeSig lookupAndCall =
-  let
-    adaptation = case conversionFor binding.signature.ret of
-      Nothing -> ""
-      Just conversion -> "  $__ret = " <> applyConversion conversion "$__ret" <> ";\n"
-  in
-    "function " <> binding.funcName <> exactSuffix <> "("
-      <> exactArgsStr
-      <> ")"
-      <> exactRetTypeSig
-      <> " {\n"
-      <> lookupAndCall
-      <> adaptation
-      <> "  return $__ret;\n"
-      <> "}\n"
 
 retWrapExpr :: Boolean -> String -> String -> String
 retWrapExpr retIsTyped nVar rVar =
@@ -160,88 +125,25 @@ genPartialFastPath emitExact funcName arity callArgsStr retIsTyped =
     in
       stepLast <> stepOneOfThree
 
-genFallbackStr :: String -> Int -> String -> String
-genFallbackStr funcName arity partialFastPath =
-  "  $__num = \\func_num_args();\n"
-    <> partialFastPath
-    <> "  if ($__num < "
-    <> show arity
-    <> ") {\n"
-    <> "    $__fn = "
-    <> funcName
-    <> "(...);\n"
-    <> "    return \\"
-    <> RuntimeNames.curryFallback
-    <> "($__fn, \\func_get_args(), "
-    <> show arity
-    <> ");\n"
-    <> "  }\n"
-
+-- | Emit the public PHP wrapper (and optional `__phpurs_exact` companion) for a
+-- | legacy `$exports`-table binding.
 genNativeWrapper :: Boolean -> ForeignBinding -> String
 genNativeWrapper emitExact binding =
-  let
-    flat = binding.signature
-    arity = Array.length flat.args
-  in
-    if arity <= 0 then genZeroArgNativeWrapper binding
-    else
-      let
-        argsStr = String.joinWith ", " (Array.mapWithIndex (formatLegacyParam true) flat.args)
-        exactArgsStr = String.joinWith ", " (Array.mapWithIndex (formatLegacyParam false) flat.args)
-        callArgsStr = String.joinWith ", " (map (\i -> "$v" <> show i) (Array.range 0 (arity - 1)))
-        retPhpTy = exprTypeToPhpType flat.ret
-        retTypeSig = if retPhpTy == "" then "" else ": " <> retPhpTy <> "|\\Closure"
-        exactRetTypeSig = if retPhpTy == "" then "" else ": " <> retPhpTy
-        lookupAndCall = buildLookupAndCall binding callArgsStr
-        exactFn =
-          if emitExact then genExactNativeFn binding exactArgsStr exactRetTypeSig lookupAndCall
-          else ""
-        partialFastPath = genPartialFastPath emitExact binding.funcName arity callArgsStr
-          (retPhpTy /= "")
-        fallbackStr = genFallbackStr binding.funcName arity partialFastPath
-        wrapperBody =
-          if emitExact then
-            "  $__ret = " <> binding.funcName <> exactSuffix <> "(" <> callArgsStr <> ");\n"
-              <> genForeignOverApp flat
-          else
-            lookupAndCall <> genForeignReturn flat
-      in
-        exactFn
-          <> "function "
-          <> binding.funcName
-          <> "("
-          <> argsStr
-          <> ")"
-          <> retTypeSig
-          <> " {\n"
-          <> fallbackStr
-          <> wrapperBody
-          <> "}\n"
-          <> "$GLOBALS['"
-          <> binding.globalKey
-          <> "'] = "
-          <> binding.funcName
-          <> "(...);\n"
-
--- | Match generated functions: adapt the saturated result once, then apply any
--- | remaining arguments when a polymorphic return was instantiated to a function.
-genForeignReturn :: ForeignSignature -> String
-genForeignReturn signature =
-  let
-    adaptation = case conversionFor signature.ret of
-      Nothing -> ""
-      Just conversion -> "  $__ret = " <> applyConversion conversion "$__ret" <> ";\n"
-  in
-    adaptation <> genForeignOverApp signature
-
-genForeignOverApp :: ForeignSignature -> String
-genForeignOverApp signature =
-  if exprTypeToPhpType signature.ret /= "" then "  return $__ret;\n"
+  if Array.null binding.signature.args then genZeroArgNativeWrapper binding
   else
     let
-      arity = show (Array.length signature.args)
+      parts = wrapperParts binding.signature
+      lookupAndCall = buildLookupAndCall binding parts.callArgsStr
+      adapted = lookupAndCall <> adaptAssign binding.signature.ret
     in
-      "  return " <> arity
-        <> " < $__num ? $__ret(...\\array_slice(\\func_get_args(), "
-        <> arity
-        <> ")) : $__ret;\n"
+      genPublicWrapper
+        { funcName: binding.funcName
+        , globalKey: binding.globalKey
+        , parts
+        , emitExact
+        , exactBody: adapted <> "  return $__ret;\n"
+        , partialFastPath: genPartialFastPath emitExact binding.funcName parts.arity
+            parts.callArgsStr
+            (parts.retPhpTy /= "")
+        , inlineBody: adapted <> genOverApp parts.arity parts.retPhpTy
+        }

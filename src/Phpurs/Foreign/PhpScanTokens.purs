@@ -1,10 +1,9 @@
--- | Pure PHP token types, token-stream navigation and `use`-alias resolution.
+-- | Pure PHP token types, token-stream navigation, and `use`-alias resolution.
 module Phpurs.Foreign.PhpScanTokens
   ( Span
   , Tok
   , TokKind(..)
-  , findMatchingBrace
-  , findMatchingParen
+  , findMatching
   , findNextBraceOrSemi
   , findSym
   , hasLegacyExports
@@ -28,6 +27,7 @@ import Data.String.CodeUnits as CU
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 
+-- | Coarse lexical token classes produced by `Phpurs.Foreign.PhpScan`.
 data TokKind
   = TokIdent String
   | TokVar String
@@ -41,9 +41,11 @@ type Tok = { kind :: TokKind, start :: Int, end :: Int }
 
 type Span = { start :: Int, end :: Int }
 
+-- | Materialize a reversed accumulator list into forward array order.
 toArrayRev :: forall a. List a -> Array a
 toArrayRev = Array.reverse <<< Array.fromFoldable
 
+-- | True when the stream references legacy `$exports[...]` assignments.
 hasLegacyExports :: Array Tok -> Boolean
 hasLegacyExports toks = go 0
   where
@@ -54,6 +56,8 @@ hasLegacyExports toks = go 0
         Just { kind: TokVar "$exports" }, Just { kind: TokSym "[" } -> true
         _, _ -> go (i + 1)
 
+-- | True when a `return` statement appears at file or bracketed-namespace root,
+-- | indicating a legacy PHP fragment rather than an idiomatic declaration file.
 hasTopLevelReturn :: Array Tok -> Boolean
 hasTopLevelReturn toks = go 0 0 false
   where
@@ -63,7 +67,7 @@ hasTopLevelReturn toks = go 0 0 false
     | otherwise = case Array.index toks i of
         Nothing -> false
         Just tok -> case tok.kind of
-          TokIdent "namespace" | depth == 0 ->
+          TokIdent kw | String.toLower kw == "namespace" && depth == 0 ->
             case findNextBraceOrSemi toks (i + 1) of
               Just (Tuple "{" idx) -> go (idx + 1) 1 true
               _ -> go (i + 1) depth inBracketNs
@@ -76,9 +80,13 @@ hasTopLevelReturn toks = go 0 0 false
           TokIdent kw | String.toLower kw == "return" && isRootDepth depth inBracketNs -> true
           _ -> go (i + 1) depth inBracketNs
 
+-- | True when `depth` represents top-level declaration scope (either global
+-- | depth 0 or directly inside a bracketed `namespace Foo { ... }` block).
 isRootDepth :: Int -> Boolean -> Boolean
 isRootDepth depth inBracketNs = depth == 0 || (inBracketNs && depth == 1)
 
+-- | Locate the next `{` or `;` symbol starting at `i` (used for `namespace`
+-- | headers to distinguish semicolon vs bracketed forms).
 findNextBraceOrSemi :: Array Tok -> Int -> Maybe (Tuple String Int)
 findNextBraceOrSemi toks i = case Array.index toks i of
   Nothing -> Nothing
@@ -86,28 +94,25 @@ findNextBraceOrSemi toks i = case Array.index toks i of
   Just { kind: TokSym ";" } -> Just (Tuple ";" i)
   _ -> findNextBraceOrSemi toks (i + 1)
 
+-- | Locate the next exact symbol token `target` starting at `i`.
 findSym :: Array Tok -> Int -> String -> Maybe Int
 findSym toks i target = case Array.index toks i of
   Nothing -> Nothing
   Just { kind: TokSym s } | s == target -> Just i
   _ -> findSym toks (i + 1) target
 
-findMatchingBrace :: Array Tok -> Int -> Int -> Maybe Int
-findMatchingBrace toks i depth = case Array.index toks i of
+-- | Scan forward from `i` at nesting `depth` for the `close` symbol balancing
+-- | `open` (e.g. `"{"`/`"}"` or `"("`/`")"`).
+findMatching :: String -> String -> Array Tok -> Int -> Int -> Maybe Int
+findMatching open close toks i depth = case Array.index toks i of
   Nothing -> Nothing
-  Just { kind: TokSym "{" } -> findMatchingBrace toks (i + 1) (depth + 1)
-  Just { kind: TokSym "}" } ->
-    if depth <= 1 then Just i else findMatchingBrace toks (i + 1) (depth - 1)
-  _ -> findMatchingBrace toks (i + 1) depth
+  Just { kind: TokSym s }
+    | s == open -> findMatching open close toks (i + 1) (depth + 1)
+    | s == close ->
+        if depth <= 1 then Just i else findMatching open close toks (i + 1) (depth - 1)
+  _ -> findMatching open close toks (i + 1) depth
 
-findMatchingParen :: Array Tok -> Int -> Int -> Maybe Int
-findMatchingParen toks i depth = case Array.index toks i of
-  Nothing -> Nothing
-  Just { kind: TokSym "(" } -> findMatchingParen toks (i + 1) (depth + 1)
-  Just { kind: TokSym ")" } ->
-    if depth <= 1 then Just i else findMatchingParen toks (i + 1) (depth - 1)
-  _ -> findMatchingParen toks (i + 1) depth
-
+-- | Split a token slice on top-level commas while respecting `(...)` and `[...]` nesting.
 splitByComma :: Array Tok -> Array (Array Tok)
 splitByComma toks = toArrayRev (go 0 0 Nil Nil)
   where
@@ -126,6 +131,8 @@ splitByComma toks = toArrayRev (go 0 0 Nil Nil)
           TokSym "," | depth == 0 -> go (i + 1) 0 Nil (Cons (toArrayRev cur) acc)
           _ -> go (i + 1) depth (Cons t cur) acc
 
+-- | Parse a PHP class/namespace `use` statement starting after the `use` keyword,
+-- | returning the index after `;` and any collected short-name -> FQN aliases.
 parseUseStmt :: Array Tok -> Int -> Tuple Int (Map String String)
 parseUseStmt toks start = case Array.index toks start of
   Just { kind: TokIdent kw } | String.toLower kw == "function" || String.toLower kw == "const" ->

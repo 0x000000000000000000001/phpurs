@@ -5,6 +5,9 @@ import (
 	"unsafe"
 )
 
+// Concurrency invariant: allocate `cache` per invocation (inside the returned
+// closure, never at package scope) because `Phpurs.Build.Parallel` evaluates
+// the `freeVars` CAF concurrently across worker goroutines.
 func MemoizeFreeVars(step gopurs_runtime.Value) gopurs_runtime.Value {
 	return gopurs_runtime.Func(func(root gopurs_runtime.Value) gopurs_runtime.Value {
 		cache := make(map[unsafe.Pointer]gopurs_runtime.Value, 16)

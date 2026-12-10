@@ -1,5 +1,6 @@
--- | Idiomatic FFI runtime helpers: EffectFnAff runners, cooperative
+-- | Idiomatic FFI runtime helper templates: EffectFnAff runners, cooperative
 -- | cancellation tokens, PHP 8 attributes, and Maybe/Either constructors.
+-- | Placeholders (`__...__`) are substituted once in `Phpurs.Printer.Runtime`.
 module Phpurs.Printer.RuntimeFfi (ffiHelpers) where
 
 import Prelude
@@ -10,9 +11,9 @@ ffiHelpers = attributeClasses <> cancelTokenClass <> affHelpers <> adtHelpers
 
 attributeClasses :: String
 attributeClasses =
-  """if (!\class_exists('PhpursExport')) {
+  """if (!\class_exists('__EXPORT_ATTR__')) {
   #[\Attribute(\Attribute::TARGET_ALL)]
-  final class PhpursExport {
+  final class __EXPORT_ATTR__ {
     public function __construct(public string $name) {}
   }
 }
@@ -23,8 +24,8 @@ cancelTokenClass = cancelTokenHeader <> cancelTokenAmpBridge <> "  }\n}\n"
 
 cancelTokenHeader :: String
 cancelTokenHeader =
-  """if (!\class_exists('PhpursCancelToken')) {
-  final class PhpursCancelToken {
+  """if (!\class_exists('__CANCEL_TOKEN__')) {
+  final class __CANCEL_TOKEN__ {
     private bool $cancelled = false;
     private $reason = null;
     private array $listeners = [];
@@ -77,7 +78,7 @@ cancelTokenAmpBridge =
   """
     public function toAmp() {
       if (!\class_exists(\Amp\DeferredCancellation::class)) {
-        throw new \RuntimeException('PhpursCancelToken::toAmp() requires amphp/amp');
+        throw new \RuntimeException('__CANCEL_TOKEN__::toAmp() requires amphp/amp');
       }
       if ($this->ampDeferred === null) {
         $this->ampDeferred = new \Amp\DeferredCancellation();
@@ -91,18 +92,18 @@ cancelTokenAmpBridge =
 """
 
 affHelpers :: String
-affHelpers = affCoreHelpers <> affCallbackHelpers <> effectSpawnHelpers
+affHelpers = affHelper <> affSyncHelper <> affCallbackHelper <> affMapHelper <> effectSpawnHelpers
 
-affCoreHelpers :: String
-affCoreHelpers =
-  """if (!\function_exists('phpurs_aff')) {
-  function phpurs_aff(callable $operation, ?callable $map = null, ?bool $wantsToken = null): \Closure {
+affHelper :: String
+affHelper =
+  """if (!\function_exists('__AFF__')) {
+  function __AFF__(callable $operation, ?callable $map = null, ?bool $wantsToken = null): \Closure {
     if ($wantsToken === null) {
       $ref = new \ReflectionFunction(\Closure::fromCallable($operation));
       $wantsToken = $ref->getNumberOfParameters() > 0 || $ref->isVariadic();
     }
     return static function ($onError, $onSuccess) use ($operation, $map, $wantsToken): \Closure {
-      $token = $wantsToken ? new \PhpursCancelToken() : null;
+      $token = $wantsToken ? new \__CANCEL_TOKEN__() : null;
       $settled = false;
       $run = static function () use ($operation, $map, $wantsToken, $token, &$settled, $onError, $onSuccess): void {
         if ($settled) { return; }
@@ -133,8 +134,12 @@ affCoreHelpers =
     };
   }
 }
-if (!\function_exists('phpurs_aff_sync')) {
-  function phpurs_aff_sync(callable $operation, ?callable $map = null): \Closure {
+"""
+
+affSyncHelper :: String
+affSyncHelper =
+  """if (!\function_exists('__AFF_SYNC__')) {
+  function __AFF_SYNC__(callable $operation, ?callable $map = null): \Closure {
     return static function ($onError, $onSuccess) use ($operation, $map): \Closure {
       $noop = static function ($cancelError, $onCancelError, $onCancelSuccess): void {
         $onCancelSuccess(null);
@@ -153,10 +158,10 @@ if (!\function_exists('phpurs_aff_sync')) {
 }
 """
 
-affCallbackHelpers :: String
-affCallbackHelpers =
-  """if (!\function_exists('phpurs_aff_callback')) {
-  function phpurs_aff_callback(callable $start, ?callable $map = null): \Closure {
+affCallbackHelper :: String
+affCallbackHelper =
+  """if (!\function_exists('__AFF_CALLBACK__')) {
+  function __AFF_CALLBACK__(callable $start, ?callable $map = null): \Closure {
     return static function ($onError, $onSuccess) use ($start, $map): \Closure {
       $settled = false;
       $canceler = null;
@@ -197,10 +202,14 @@ affCallbackHelpers =
     };
   }
 }
-if (!\function_exists('phpurs_aff_map')) {
-  function phpurs_aff_map($aff, callable $map) {
+"""
+
+affMapHelper :: String
+affMapHelper =
+  """if (!\function_exists('__AFF_MAP__')) {
+  function __AFF_MAP__($aff, callable $map) {
     if (\is_object($aff) && \method_exists($aff, 'then')) {
-      return \phpurs_promise_map($aff, $map);
+      return \__PROMISE_MAP__($aff, $map);
     }
     return static function ($onError, $onSuccess) use ($aff, $map) {
       return $aff($onError, static function ($value) use ($onSuccess, $map) {
@@ -213,15 +222,15 @@ if (!\function_exists('phpurs_aff_map')) {
 
 effectSpawnHelpers :: String
 effectSpawnHelpers =
-  """if (!\function_exists('phpurs_effect')) {
-  function phpurs_effect(callable $fn): \Closure {
+  """if (!\function_exists('__FFI_EFFECT__')) {
+  function __FFI_EFFECT__(callable $fn): \Closure {
     return static function () use ($fn) {
       return $fn();
     };
   }
 }
-if (!\function_exists('phpurs_spawn')) {
-  function phpurs_spawn(callable $fn): void {
+if (!\function_exists('__SPAWN__')) {
+  function __SPAWN__(callable $fn): void {
     if (\class_exists(\Revolt\EventLoop::class)) {
       \Revolt\EventLoop::queue(static function () use ($fn): void { $fn(); });
     } else {
@@ -233,33 +242,33 @@ if (!\function_exists('phpurs_spawn')) {
 
 adtHelpers :: String
 adtHelpers =
-  """if (!\function_exists('phpurs_just')) {
-  function phpurs_just($value) {
+  """if (!\function_exists('__JUST__')) {
+  function __JUST__($value) {
     if (\class_exists(\Data\Maybe\Data_Maybe_Just::class, false)) {
       return new \Data\Maybe\Data_Maybe_Just($value);
     }
     return (object) ['tag' => 'Just', 'value0' => $value];
   }
-  function phpurs_nothing() {
+  function __NOTHING__() {
     if (\class_exists(\Data\Maybe\Data_Maybe_Nothing::class, false)) {
       return \Data\Maybe\Data_Maybe_Nothing::$instance;
     }
     return (object) ['tag' => 'Nothing'];
   }
-  function phpurs_from_nullable($value) {
-    return $value === null ? \phpurs_nothing() : \phpurs_just($value);
+  function __FROM_NULLABLE__($value) {
+    return $value === null ? \__NOTHING__() : \__JUST__($value);
   }
-  function phpurs_to_nullable($maybe) {
+  function __TO_NULLABLE__($maybe) {
     if ($maybe === null) { return null; }
-    return \phpurs_variant_tag($maybe) === 'Just' ? \phpurs_variant_value($maybe, 0) : null;
+    return \__VARIANT_TAG__($maybe) === 'Just' ? \__VARIANT_VALUE__($maybe, 0) : null;
   }
-  function phpurs_left($error) {
+  function __LEFT__($error) {
     if (\class_exists(\Data\Either\Data_Either_Left::class, false)) {
       return new \Data\Either\Data_Either_Left($error);
     }
     return (object) ['tag' => 'Left', 'value0' => $error];
   }
-  function phpurs_right($value) {
+  function __RIGHT__($value) {
     if (\class_exists(\Data\Either\Data_Either_Right::class, false)) {
       return new \Data\Either\Data_Either_Right($value);
     }

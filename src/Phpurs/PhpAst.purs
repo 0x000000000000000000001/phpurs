@@ -4,23 +4,45 @@
 -- | arrays, objects, and control flow.
 -- | Structural traversals live in `Phpurs.PhpAst.Traversal`; update its exhaustive
 -- | matches when adding expression forms.
-module Phpurs.PhpAst where
+module Phpurs.PhpAst
+  ( PhpDecl
+  , PhpExpr(..)
+  , PhpFile
+  , PhpParam
+  , directExactArityOffset
+  , exactSuffix
+  , foreignValueArity
+  , nonCallableMarker
+  ) where
 
 import Prelude
-import Data.Maybe (Maybe)
-import Data.Map (Map)
+
 import Data.Generic.Rep (class Generic)
+import Data.Map (Map)
+import Data.Maybe (Maybe)
 import Data.Show.Generic (genericShow)
 
+-- | Typed PHP function parameter (`type_` is empty when untyped).
+type PhpParam =
+  { name :: String
+  , type_ :: String
+  }
+
 -- | Represents a PHP expression or statement.
+-- | Note: `PhpPropertyAccess` (ADT fields like `value0`) and `PhpRecordAccess`
+-- | (record keys) print identically (`->prop`) but are kept distinct for PHP
+-- | optimization passes (immutability/aliasing proofs). Likewise, `PhpGlobalVar`
+-- | emits a demand-checked lookup when a foreign value is unmarked, whereas
+-- | `PhpGlobalSlot` accesses `$GLOBALS[...]` directly; `PhpDirectCall` calls a
+-- | generated PureScript function by qualified name, while `PhpNamedCall` calls
+-- | a PHP builtin or runtime helper.
 data PhpExpr
-  = PhpFunction (Array String) (Array { name :: String, type_ :: String }) String (Array PhpExpr)
-  | PhpCompactFunction (Array String) (Array { name :: String, type_ :: String }) String
-      (Array PhpExpr)
-  | PhpCompactLoop String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
-  | PhpNativeFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
-  | PhpUncurriedFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
-  | PhpPrivateFunction String (Array { name :: String, type_ :: String }) String (Array PhpExpr)
+  = PhpFunction (Array String) (Array PhpParam) String (Array PhpExpr)
+  | PhpCompactFunction (Array String) (Array PhpParam) String (Array PhpExpr)
+  | PhpCompactLoop String (Array PhpParam) String (Array PhpExpr)
+  | PhpNativeFunction String (Array PhpParam) String (Array PhpExpr)
+  | PhpUncurriedFunction String (Array PhpParam) String (Array PhpExpr)
+  | PhpPrivateFunction String (Array PhpParam) String (Array PhpExpr)
   | PhpGlobalAssign String PhpExpr
   | PhpVar String
   | PhpGlobalVar (Maybe (Array String)) String
@@ -80,6 +102,12 @@ foreignValueArity = -1
 -- | Suffix appended to private exact-arity implementation functions.
 exactSuffix :: String
 exactSuffix = "__phpurs_exact"
+
+-- | Internal return-type marker indicating a function returns a non-callable
+-- | value (such as a record or ADT) without a PHP scalar typehint, allowing
+-- | printers to skip runtime over-application checks while emitting no PHP type.
+nonCallableMarker :: String
+nonCallableMarker = "!noncallable"
 
 -- | Arity-table offset for direct exact functions (`PhpUncurriedFunction` and
 -- | closure-free `PhpPrivateFunction`): an entry `-(n) - directExactArityOffset`

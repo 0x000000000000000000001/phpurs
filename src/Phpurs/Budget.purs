@@ -3,20 +3,28 @@
 -- | in `docs/decisions/`. Initial capacities do not limit admitted source programs.
 module Phpurs.Budget
   ( adtSwitchMinArms
+  , arrayRefsMaxCarrierDistance
   , asciiLimit
   , attempts
   , boundedDepth
+  , boundedWidth
+  , cafHoistMinNodes
+  , caseOfCaseMaxAlts
+  , caseOfCaseMaxArms
+  , caseOfCaseMaxNodes
   , compactBodyNodes
   , compactCaptures
-  , boundedWidth
   , compositionNodes
   , constructorWidth
-  , dataDecls
   , copyDepth
   , copyNodes
   , copyWidth
+  , dataDecls
   , effectDirectInlineMaxCalls
   , effectDirectInlineMaxNodes
+  , endoChainMaxSteps
+  , endoMaxArity
+  , genericMaxDepth
   , groupBindings
   , identityDepth
   , identityNodes
@@ -31,22 +39,35 @@ module Phpurs.Budget
   , joinPointMaxUses
   , letRecLiftMaxFvs
   , letRecLiftMaxParams
+  , letRecLiftMaxRounds
   , levelBound
+  , listLayoutMaxCtors
   , moduleBindings
   , partialHofMaxNodes
+  , partialHofMaxParams
+  , partialHofMaxSpecializations
   , progressionSieveLimit
   , proofNodes
   , regionDataDecls
   , regionNodes
+  , returnUnboxMaxFields
+  , returnUnboxMinFields
+  , scalarizeMaxLeafPaths
   , scanNodes
   , simplifyDepth
+  , simplifyMaxRounds
   , sizeDepth
   , sizeWidth
+  , smallInlineMaxNodes
+  , smallInlineMaxUses
+  , stArrayPushLiteralMax
   , stateFuel
   , successorNodes
-  , workerLimit
+  , tailInlineCleanRounds
+  , tailInlineSettleRounds
   , typeMemoCapacity
   , watchPollIntervalMs
+  , workerLimit
   ) where
 
 -- | Minimum consecutive `instanceof` ADT arms to emit `switch ($x::class)`.
@@ -218,3 +239,79 @@ progressionSieveLimit = 1048576
 -- | Maximum body node count for specializing top-level partial/HOF applications.
 partialHofMaxNodes :: Int
 partialHofMaxNodes = 64
+
+-- | Maximum parameters and generated specializations in `TastPass.Simplify.PartialHof`.
+partialHofMaxParams :: Int
+partialHofMaxParams = 6
+
+partialHofMaxSpecializations :: Int
+partialHofMaxSpecializations = 16
+
+-- | Bounds for counted endomorphism discovery and fusion.
+endoMaxArity :: Int
+endoMaxArity = 32
+
+endoChainMaxSteps :: Int
+endoChainMaxSteps = 16
+
+-- | Maximum constructors admitted by `TastPass.ListFusion.Layout`.
+listLayoutMaxCtors :: Int
+listLayoutMaxCtors = 32
+
+-- | Maximum recursion depth for generic representation deforestation.
+genericMaxDepth :: Int
+genericMaxDepth = 32
+
+-- | Maximum fixpoint rounds for `TastPass.LetRecLift` and `TastPass.Simplify`.
+letRecLiftMaxRounds :: Int
+letRecLiftMaxRounds = 6
+
+simplifyMaxRounds :: Int
+simplifyMaxRounds = 3
+
+-- | Bounds for case-of-case commuting in `TastPass.Simplify`.
+caseOfCaseMaxArms :: Int
+caseOfCaseMaxArms = 3
+
+caseOfCaseMaxNodes :: Int
+caseOfCaseMaxNodes = 18
+
+caseOfCaseMaxAlts :: Int
+caseOfCaseMaxAlts = 8
+
+-- | Bounds for small pure local binding inlining in `TastPass.Simplify.Inline`.
+smallInlineMaxUses :: Int
+smallInlineMaxUses = 3
+
+smallInlineMaxNodes :: Int
+smallInlineMaxNodes = 45
+
+-- | Maximum literal array length lowered to variadic `\array_push` in `STArrayOps`.
+stArrayPushLiteralMax :: Int
+stArrayPushLiteralMax = 32
+
+-- | Maximum leaf paths scalarized per TCO record accumulator.
+scalarizeMaxLeafPaths :: Int
+scalarizeMaxLeafPaths = 16
+
+-- | Minimum and maximum struct fields eligible for return-value unboxing.
+returnUnboxMinFields :: Int
+returnUnboxMinFields = 2
+
+returnUnboxMaxFields :: Int
+returnUnboxMaxFields = 4
+
+-- | Minimum AST node count for hoisting a pure expression into a CAF slot.
+cafHoistMinNodes :: Int
+cafHoistMinNodes = 4
+
+-- | Maximum statement distance between a carrier assignment and its reuse site.
+arrayRefsMaxCarrierDistance :: Int
+arrayRefsMaxCarrierDistance = 3
+
+-- | Fixpoint settle and cleanup round caps in `PhpPass.TailInline.Rewrite`.
+tailInlineSettleRounds :: Int
+tailInlineSettleRounds = 16
+
+tailInlineCleanRounds :: Int
+tailInlineCleanRounds = 4

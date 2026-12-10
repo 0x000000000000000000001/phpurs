@@ -8,14 +8,14 @@ module Phpurs.Printer
   ) where
 
 import Data.Map (Map)
-import Phpurs.PhpAst (PhpExpr, PhpFile)
-import Phpurs.Printer.Decl as Decl
+import Phpurs.PhpAst (PhpExpr, PhpFile, PhpParam)
 import Phpurs.Printer.Expr as Expr
+import Phpurs.Printer.File as File
 import Phpurs.Printer.Names as Names
 
 genCurry
   :: Map String Int
-  -> Array { name :: String, type_ :: String }
+  -> Array PhpParam
   -> String
   -> Array String
   -> Array PhpExpr
@@ -26,7 +26,7 @@ printExpr :: Map String Int -> PhpExpr -> String
 printExpr = Expr.printExpr
 
 printPhpFile :: Boolean -> String -> Map String Int -> PhpFile -> String
-printPhpFile = Decl.printPhpFile
+printPhpFile = File.printPhpFile
 
 safeFuncName :: String -> String
 safeFuncName = Names.safeFuncName

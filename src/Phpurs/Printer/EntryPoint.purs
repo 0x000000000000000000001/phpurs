@@ -12,9 +12,8 @@ import Data.Map (Map)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.String as String
-import Data.String.Pattern (Pattern(..))
-import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.Printer (printExpr)
+import Data.String.Pattern (Pattern(..), Replacement(..))
+import Phpurs.Printer.Names (printGlobal)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
 type EntryPointOptions =
@@ -38,18 +37,27 @@ printBundleEntryPoint :: EntryPointOptions -> String
 printBundleEntryPoint options =
   "namespace {\n" <> printStartup options.autoloadPath <> printMainCall options <> "}\n"
 
+escapeSingleQuoted :: String -> String
+escapeSingleQuoted =
+  String.replaceAll (Pattern "\\") (Replacement "\\\\")
+    >>> String.replaceAll (Pattern "'") (Replacement "\\'")
+
 printStartup :: Maybe String -> String
 printStartup autoloadPath =
   let
     autoload = case autoloadPath of
-      Just path -> "if (file_exists(__DIR__ . '/../../" <> path
-        <> "')) require_once __DIR__ . '/../../"
-        <> path
-        <> "';\nelseif (file_exists('"
-        <> path
-        <> "')) require_once '"
-        <> path
-        <> "';\n"
+      Just path ->
+        let
+          escaped = escapeSingleQuoted path
+        in
+          "if (file_exists(__DIR__ . '/../../" <> escaped
+            <> "')) require_once __DIR__ . '/../../"
+            <> escaped
+            <> "';\nelseif (file_exists('"
+            <> escaped
+            <> "')) require_once '"
+            <> escaped
+            <> "';\n"
       Nothing ->
         "if (file_exists(__DIR__ . '/../../vendor/autoload.php')) require_once __DIR__ . '/../../vendor/autoload.php';\n"
     exceptionHandler =
@@ -61,6 +69,6 @@ printStartup autoloadPath =
 printMainCall :: EntryPointOptions -> String
 printMainCall { mainModule, arities } =
   let
-    main = printExpr arities (PhpGlobalVar (Just (String.split (Pattern ".") mainModule)) "main")
+    main = printGlobal arities (Just (String.split (Pattern ".") mainModule)) "main"
   in
     main <> "();\nif (class_exists('\\\\Revolt\\\\EventLoop')) { \\Revolt\\EventLoop::run(); }\n"

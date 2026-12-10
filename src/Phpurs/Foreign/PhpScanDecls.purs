@@ -1,4 +1,4 @@
--- | Extract top-level PHP `function` and `const` declarations, attributes and
+-- | Extract top-level PHP `function` and `const` declarations, attributes, and
 -- | stripped spans from a tokenized PHP FFI source stream.
 module Phpurs.Foreign.PhpScanDecls
   ( Extracted
@@ -25,8 +25,7 @@ import Phpurs.Foreign.PhpScanTokens
   ( Span
   , Tok
   , TokKind(..)
-  , findMatchingBrace
-  , findMatchingParen
+  , findMatching
   , findNextBraceOrSemi
   , findSym
   , isRootDepth
@@ -34,6 +33,7 @@ import Phpurs.Foreign.PhpScanTokens
   , splitByComma
   , toArrayRev
   )
+import Phpurs.RuntimeNames as RuntimeNames
 
 type PhpParamDecl =
   { name :: String
@@ -77,8 +77,15 @@ type DeclAcc =
   , consts :: List PhpConstDecl
   }
 
+-- | Immutable scan inputs threaded through declaration handlers.
+type ScanCtx =
+  { slice :: Int -> Int -> String
+  , toks :: Array Tok
+  }
+
+-- | Mutable cursor, nesting state, and accumulated declarations during a scan.
 type ScanState =
-  { nextI :: Int
+  { idx :: Int
   , depth :: Int
   , inBracketNs :: Boolean
   , pendingAttrs :: List PendingAttr
@@ -88,109 +95,120 @@ type ScanState =
 endAt :: Array Tok -> Int -> Int -> Int
 endAt toks fallback idx = fromMaybe fallback (map _.end (Array.index toks idx))
 
-stepTo :: Int -> Int -> Boolean -> DeclAcc -> ScanState
-stepTo nextI depth inBracketNs acc = { nextI, depth, inBracketNs, pendingAttrs: Nil, acc }
+advance :: Int -> ScanState -> ScanState
+advance idx st = st { idx = idx, pendingAttrs = Nil }
 
-handleDeclare :: Array Tok -> Int -> Tok -> Int -> Boolean -> DeclAcc -> ScanState
-handleDeclare toks i tok depth inBracketNs acc =
-  case findSym toks (i + 1) ";" of
-    Just endIdx ->
-      stepTo (endIdx + 1) depth inBracketNs
-        ( acc
-            { stripSpans = Cons { start: tok.start, end: endAt toks tok.end endIdx } acc.stripSpans
-            }
-        )
-    Nothing -> stepTo (i + 1) depth inBracketNs acc
+handleDeclare :: ScanCtx -> Tok -> ScanState -> ScanState
+handleDeclare ctx tok st = case findSym ctx.toks (st.idx + 1) ";" of
+  Just endIdx ->
+    let
+      span = { start: tok.start, end: endAt ctx.toks tok.end endIdx }
+    in
+      advance (endIdx + 1) (st { acc = st.acc { stripSpans = Cons span st.acc.stripSpans } })
+  Nothing -> advance (st.idx + 1) st
 
-handleNamespace :: Array Tok -> Int -> Tok -> Int -> Boolean -> DeclAcc -> ScanState
-handleNamespace toks i tok depth inBracketNs acc =
-  case findNextBraceOrSemi toks (i + 1) of
-    Just (Tuple ";" endIdx) ->
-      stepTo (endIdx + 1) depth inBracketNs
-        ( acc
-            { stripSpans = Cons { start: tok.start, end: endAt toks tok.end endIdx } acc.stripSpans
-            }
-        )
-    Just (Tuple "{" braceIdx) ->
-      let
-        withOpen = Cons { start: tok.start, end: endAt toks tok.end braceIdx } acc.stripSpans
-        newSpans = case findMatchingBrace toks (braceIdx + 1) 1 >>= Array.index toks of
-          Just ct -> Cons { start: ct.start, end: ct.end } withOpen
-          Nothing -> withOpen
-      in
-        stepTo (braceIdx + 1) 1 true (acc { stripSpans = newSpans })
-    _ -> stepTo (i + 1) depth inBracketNs acc
+handleNamespace :: ScanCtx -> Tok -> ScanState -> ScanState
+handleNamespace ctx tok st = case findNextBraceOrSemi ctx.toks (st.idx + 1) of
+  Just (Tuple ";" endIdx) ->
+    let
+      span = { start: tok.start, end: endAt ctx.toks tok.end endIdx }
+    in
+      advance (endIdx + 1) (st { acc = st.acc { stripSpans = Cons span st.acc.stripSpans } })
+  Just (Tuple "{" braceIdx) ->
+    let
+      withOpen = Cons { start: tok.start, end: endAt ctx.toks tok.end braceIdx } st.acc.stripSpans
+      newSpans = case findMatching "{" "}" ctx.toks (braceIdx + 1) 1 >>= Array.index ctx.toks of
+        Just ct -> Cons { start: ct.start, end: ct.end } withOpen
+        Nothing -> withOpen
+    in
+      { idx: braceIdx + 1
+      , depth: 1
+      , inBracketNs: true
+      , pendingAttrs: Nil
+      , acc: st.acc { stripSpans = newSpans }
+      }
+  _ -> advance (st.idx + 1) st
 
-handleFuncDecl
-  :: (Int -> Int -> String)
-  -> Array Tok
-  -> Int
-  -> Int
-  -> Boolean
-  -> List PendingAttr
-  -> DeclAcc
-  -> ScanState
-handleFuncDecl slice toks i depth inBracketNs pendingAttrs acc =
-  case parseFunctionDecl slice toks (i + 1) (map _.raw (toArrayRev pendingAttrs)) of
+handleFuncDecl :: ScanCtx -> ScanState -> ScanState
+handleFuncDecl ctx st =
+  case parseFunctionDecl ctx (st.idx + 1) (map _.raw (toArrayRev st.pendingAttrs)) of
     Just (Tuple nextI decl) ->
-      stepTo nextI depth inBracketNs (acc { functions = Cons decl acc.functions })
-    Nothing -> stepTo (i + 1) depth inBracketNs acc
+      advance nextI (st { acc = st.acc { functions = Cons decl st.acc.functions } })
+    Nothing -> advance (st.idx + 1) st
 
-handleIdentDecl
-  :: (Int -> Int -> String)
-  -> Array Tok
-  -> Int
-  -> Tok
-  -> String
-  -> Int
-  -> Boolean
-  -> List PendingAttr
-  -> DeclAcc
-  -> ScanState
-handleIdentDecl slice toks i tok kw depth inBracketNs pendingAttrs acc =
+-- | PHP 8 forbids attributes on top-level `const` declarations (unlike functions
+-- | and class constants), so leading `#[PhpursExport(...)]` attributes are
+-- | stripped from the emitted PHP body after recording the export name.
+handleConstDecl :: ScanCtx -> ScanState -> ScanState
+handleConstDecl ctx st =
+  case parseConstDecl ctx.toks (st.idx + 1) (map _.raw (toArrayRev st.pendingAttrs)) of
+    Just (Tuple nextI decl) ->
+      let
+        stripSpans = List.foldl (\s a -> Cons a.span s) st.acc.stripSpans
+          (List.reverse st.pendingAttrs)
+      in
+        advance nextI
+          (st { acc = st.acc { consts = Cons decl st.acc.consts, stripSpans = stripSpans } })
+    Nothing -> advance (st.idx + 1) st
+
+handleIdentDecl :: ScanCtx -> Tok -> String -> ScanState -> ScanState
+handleIdentDecl ctx tok kw st =
   let
     lower = String.toLower kw
-    atRoot = isRootDepth depth inBracketNs
+    atRoot = isRootDepth st.depth st.inBracketNs
   in
-    if lower == "declare" && depth == 0 then
-      handleDeclare toks i tok depth inBracketNs acc
-    else if lower == "namespace" && depth == 0 then
-      handleNamespace toks i tok depth inBracketNs acc
+    if lower == "declare" && st.depth == 0 then
+      handleDeclare ctx tok st
+    else if lower == "namespace" && st.depth == 0 then
+      handleNamespace ctx tok st
     else if lower == "use" && atRoot then
       let
-        Tuple nextI aliases = parseUseStmt toks (i + 1)
+        Tuple nextI aliases = parseUseStmt ctx.toks (st.idx + 1)
       in
-        stepTo nextI depth inBracketNs (acc { useAliases = Map.union aliases acc.useAliases })
+        advance nextI (st { acc = st.acc { useAliases = Map.union aliases st.acc.useAliases } })
     else if lower == "function" && atRoot then
-      handleFuncDecl slice toks i depth inBracketNs pendingAttrs acc
+      handleFuncDecl ctx st
     else if lower == "const" && atRoot then
-      handleConstDecl toks i depth inBracketNs pendingAttrs acc
+      handleConstDecl ctx st
     else
-      { nextI: i + 1
-      , depth
-      , inBracketNs
-      , pendingAttrs: if atRoot then Nil else pendingAttrs
-      , acc
+      st { idx = st.idx + 1, pendingAttrs = if atRoot then Nil else st.pendingAttrs }
+
+stepToken :: ScanCtx -> Tok -> ScanState -> ScanState
+stepToken ctx tok st = case tok.kind of
+  TokAttr raw | isRootDepth st.depth st.inBracketNs ->
+    let
+      attr = { raw, span: { start: tok.start, end: tok.end } }
+    in
+      st { idx = st.idx + 1, pendingAttrs = Cons attr st.pendingAttrs }
+  TokIdent kw -> handleIdentDecl ctx tok kw st
+  TokSym "{" -> advance (st.idx + 1) (st { depth = st.depth + 1 })
+  TokSym "}" ->
+    let
+      d' = max 0 (st.depth - 1)
+    in
+      advance (st.idx + 1)
+        (st { depth = d', inBracketNs = if d' == 0 then false else st.inBracketNs })
+  _ ->
+    st
+      { idx = st.idx + 1
+      , pendingAttrs = if isRootDepth st.depth st.inBracketNs then Nil else st.pendingAttrs
       }
 
-handleConstDecl :: Array Tok -> Int -> Int -> Boolean -> List PendingAttr -> DeclAcc -> ScanState
-handleConstDecl toks i depth inBracketNs pendingAttrs acc =
-  case parseConstDecl toks (i + 1) (map _.raw (toArrayRev pendingAttrs)) of
-    Just (Tuple nextI decl) ->
-      stepTo nextI depth inBracketNs
-        ( acc
-            { consts = Cons decl acc.consts
-            , stripSpans = List.foldl (\s a -> Cons a.span s) acc.stripSpans
-                (List.reverse pendingAttrs)
-            }
-        )
-    Nothing -> stepTo (i + 1) depth inBracketNs acc
-
+-- | Walk a tokenized PHP source file and collect top-level `function`/`const`
+-- | declarations, `use` aliases, and source spans that must be stripped before
+-- | embedding the body inside a generated `Ffi` namespace block.
 extractDecls :: (Int -> Int -> String) -> Array Tok -> Extracted
 extractDecls slice toks =
   let
-    initAcc = { stripSpans: Nil, useAliases: Map.empty, functions: Nil, consts: Nil }
-    res = go 0 0 false Nil initAcc
+    ctx = { slice, toks }
+    initState =
+      { idx: 0
+      , depth: 0
+      , inBracketNs: false
+      , pendingAttrs: Nil
+      , acc: { stripSpans: Nil, useAliases: Map.empty, functions: Nil, consts: Nil }
+      }
+    res = (go ctx initState).acc
   in
     { stripSpans: toArrayRev res.stripSpans
     , useAliases: res.useAliases
@@ -199,48 +217,29 @@ extractDecls slice toks =
     }
   where
   n = Array.length toks
-  go i depth inBracketNs pendingAttrs acc
-    | i >= n = acc
-    | otherwise = case Array.index toks i of
-        Nothing -> acc
-        Just tok -> case tok.kind of
-          TokAttr raw | isRootDepth depth inBracketNs ->
-            go (i + 1) depth inBracketNs
-              (Cons { raw, span: { start: tok.start, end: tok.end } } pendingAttrs)
-              acc
-          TokIdent kw ->
-            let
-              st = handleIdentDecl slice toks i tok kw depth inBracketNs pendingAttrs acc
-            in
-              go st.nextI st.depth st.inBracketNs st.pendingAttrs st.acc
-          TokSym "{" -> go (i + 1) (depth + 1) inBracketNs Nil acc
-          TokSym "}" ->
-            let
-              d' = max 0 (depth - 1)
-            in
-              go (i + 1) d' (if d' == 0 then false else inBracketNs) Nil acc
-          _ -> go (i + 1) depth inBracketNs
-            (if isRootDepth depth inBracketNs then Nil else pendingAttrs)
-            acc
+  go ctx st
+    | st.idx >= n = st
+    | otherwise = case Array.index ctx.toks st.idx of
+        Nothing -> st
+        Just tok -> go ctx (stepToken ctx tok st)
 
-parseFunctionDecl
-  :: (Int -> Int -> String) -> Array Tok -> Int -> Array String -> Maybe (Tuple Int PhpFuncDecl)
-parseFunctionDecl slice toks start attrs = do
+parseFunctionDecl :: ScanCtx -> Int -> Array String -> Maybe (Tuple Int PhpFuncDecl)
+parseFunctionDecl ctx start attrs = do
   let
-    idx0 = case Array.index toks start of
+    idx0 = case Array.index ctx.toks start of
       Just { kind: TokSym "&" } -> start + 1
       _ -> start
-  phpName <- case Array.index toks idx0 of
+  phpName <- case Array.index ctx.toks idx0 of
     Just { kind: TokIdent name } -> Just name
     _ -> Nothing
-  openParen <- case Array.index toks (idx0 + 1) of
+  openParen <- case Array.index ctx.toks (idx0 + 1) of
     Just { kind: TokSym "(" } -> Just (idx0 + 1)
     _ -> Nothing
-  closeParen <- findMatchingParen toks (openParen + 1) 1
-  let paramToks = Array.slice (openParen + 1) closeParen toks
-  let params = map (parseParam slice) (splitByComma paramToks)
-  Tuple bodyOpen returnType <- parseReturnType slice toks (closeParen + 1)
-  bodyClose <- findMatchingBrace toks (bodyOpen + 1) 1
+  closeParen <- findMatching "(" ")" ctx.toks (openParen + 1) 1
+  let paramToks = Array.slice (openParen + 1) closeParen ctx.toks
+  let params = map (parseParam ctx.slice) (splitByComma paramToks)
+  Tuple bodyOpen returnType <- parseReturnType ctx (closeParen + 1)
+  bodyClose <- findMatching "{" "}" ctx.toks (bodyOpen + 1) 1
   let exportName = fromMaybe phpName (parseExportAttrs attrs)
   pure $ Tuple (bodyClose + 1)
     { phpName
@@ -249,13 +248,13 @@ parseFunctionDecl slice toks start attrs = do
     , returnType
     }
 
-parseReturnType :: (Int -> Int -> String) -> Array Tok -> Int -> Maybe (Tuple Int String)
-parseReturnType slice toks start = case Array.index toks start of
+parseReturnType :: ScanCtx -> Int -> Maybe (Tuple Int String)
+parseReturnType ctx start = case Array.index ctx.toks start of
   Just { kind: TokSym ":" } -> do
-    brace <- findSym toks (start + 1) "{"
-    let s = fromMaybe 0 (map _.start (Array.index toks (start + 1)))
-    let e = fromMaybe s (map _.start (Array.index toks brace))
-    pure (Tuple brace (String.trim (slice s e)))
+    brace <- findSym ctx.toks (start + 1) "{"
+    let s = fromMaybe 0 (map _.start (Array.index ctx.toks (start + 1)))
+    let e = fromMaybe s (map _.start (Array.index ctx.toks brace))
+    pure (Tuple brace (String.trim (ctx.slice s e)))
   Just { kind: TokSym "{" } -> Just (Tuple start "")
   _ -> Nothing
 
@@ -295,15 +294,24 @@ parseExportAttrs = Array.foldl step Nothing
   itemStep (Just x) _ = Just x
   itemStep Nothing part = parseExportAttr (String.trim part)
 
+exportAttrLower :: String
+exportAttrLower = String.toLower RuntimeNames.exportAttrClass
+
+-- | Match `#[PhpursExport('name')]` or `#[Export('name')]` (with optional
+-- | leading `\`), requiring `(` after the attribute name so unrelated
+-- | attributes such as `#[ExportHelper('x')]` cannot false-match.
 parseExportAttr :: String -> Maybe String
 parseExportAttr raw =
   let
     lower = String.toLower raw
-    isExport = CU.take 12 lower == "phpursexport" || CU.take 13 lower == "\\phpursexport"
-      || CU.take 6 lower == "export"
-      || CU.take 7 lower == "\\export"
+    unqualified = fromMaybe lower (String.stripPrefix (Pattern "\\") lower)
+    afterName = case String.stripPrefix (Pattern exportAttrLower) unqualified of
+      Just rest -> Just rest
+      Nothing -> String.stripPrefix (Pattern "export") unqualified
   in
-    if isExport then extractFirstQuoted raw else Nothing
+    case afterName of
+      Just rest | CU.take 1 (String.trim rest) == "(" -> extractFirstQuoted raw
+      _ -> Nothing
 
 extractFirstQuoted :: String -> Maybe String
 extractFirstQuoted s = case String.indexOf (Pattern "'") s, String.indexOf (Pattern "\"") s of

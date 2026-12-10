@@ -4,17 +4,26 @@ module Phpurs.RuntimeNames
   , aff
   , affCallback
   , affMap
+  , affSync
   , cancelTokenClass
   , curryFallback
+  , dataClassPrefix
   , effect
   , effectMap
   , executeEffect
+  , exportAttrClass
   , ffiBodyMarker
   , ffiPreambleMarker
   , fromNullable
+  , internalCallableInterface
   , just
   , left
+  , maybeJustClass
+  , maybeNothingClass
   , nothing
+  , orderingEqClass
+  , orderingGtClass
+  , orderingLtClass
   , phpursAbiVersion
   , phpursAffFromOperation
   , phpursApply
@@ -32,6 +41,7 @@ module Phpurs.RuntimeNames
   , refWrite
   , right
   , spawn
+  , thenableClass
   , toNullable
   , value
   ) where
@@ -102,6 +112,26 @@ cancelTokenClass = "PhpursCancelToken"
 aff :: String
 aff = "phpurs_aff"
 
+-- | Run a throwing synchronous PHP callable as an EffectFnAff without queueing a Fiber.
+affSync :: String
+affSync = "phpurs_aff_sync"
+
+-- | Attribute class for exporting PHP declarations under reserved PureScript names.
+exportAttrClass :: String
+exportAttrClass = "PhpursExport"
+
+-- | Replayable Promise/Aff thenable wrapper class emitted by `runtime.php`.
+thenableClass :: String
+thenableClass = "PhpursThenable"
+
+-- | Marker interface implemented by internal non-ADT callable wrappers.
+internalCallableInterface :: String
+internalCallableInterface = "Phpurs_InternalCallable"
+
+-- | Shared prefix for fallback generic variant classes (`Phpurs_Data0`..`Phpurs_Data12`).
+dataClassPrefix :: String
+dataClassPrefix = "Phpurs_Data"
+
 -- | Build a one-winner, cancellable EffectFnAff from a callback starter `($resolve, $reject) -> ?canceler`.
 affCallback :: String
 affCallback = "phpurs_aff_callback"
@@ -157,3 +187,19 @@ ffiBodyMarker = "\n/*__PHPURS_FFI_BODY__*/\n"
 -- | Fully qualify a helper call from inside a generated PHP namespace.
 qualified :: String -> String
 qualified name = "\\" <> name
+
+-- | Canonical mangled PHP class names for core Prelude ADTs recognized by passes.
+maybeJustClass :: String
+maybeJustClass = "Data_Maybe_Just"
+
+maybeNothingClass :: String
+maybeNothingClass = "Data_Maybe_Nothing"
+
+orderingLtClass :: String
+orderingLtClass = "Data_Ordering_LT"
+
+orderingEqClass :: String
+orderingEqClass = "Data_Ordering_EQ"
+
+orderingGtClass :: String
+orderingGtClass = "Data_Ordering_GT"

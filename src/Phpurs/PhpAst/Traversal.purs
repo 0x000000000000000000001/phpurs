@@ -4,9 +4,10 @@ module Phpurs.PhpAst.Traversal
   ( children
   , containsClosure
   , localChildren
-  , mapChildren
-  , mapBranches
   , mapBlocks
+  , mapBranches
+  , mapChildren
+  , mapFunctionBodies
   ) where
 
 import Prelude
@@ -155,3 +156,18 @@ mapBlocks :: (Array PhpExpr -> Array PhpExpr) -> PhpExpr -> PhpExpr
 mapBlocks f = case _ of
   PhpWhile condition body -> PhpWhile condition (f body)
   e -> mapBranches f e
+
+-- | Apply a statement-block transformer to every function body in a declaration
+-- | (top-level function declarations and nested closures inside their bodies).
+mapFunctionBodies :: (Array PhpExpr -> Array PhpExpr) -> PhpExpr -> PhpExpr
+mapFunctionBodies transform = goExpr
+  where
+  goBody stmts = transform (map goExpr stmts)
+  goExpr = case _ of
+    PhpNativeFunction name params ret body -> PhpNativeFunction name params ret (goBody body)
+    PhpUncurriedFunction name params ret body -> PhpUncurriedFunction name params ret (goBody body)
+    PhpPrivateFunction name params ret body -> PhpPrivateFunction name params ret (goBody body)
+    PhpCompactLoop name params ret body -> PhpCompactLoop name params ret (goBody body)
+    PhpFunction caps params ret body -> PhpFunction caps params ret (goBody body)
+    PhpCompactFunction caps params ret body -> PhpCompactFunction caps params ret (goBody body)
+    other -> mapChildren goExpr other

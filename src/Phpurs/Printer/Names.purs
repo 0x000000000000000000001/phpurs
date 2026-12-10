@@ -13,7 +13,6 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
 import Phpurs.PhpAst (foreignValueArity)
-import Phpurs.PhpAst.Names (safeFuncName, safeName)
 import Phpurs.PhpAst.Names (safeFuncName, safeName) as AstNames
 
 globalIdentifier :: Maybe (Array String) -> String -> String
@@ -26,15 +25,14 @@ nativeName moduleName ident =
   ( case moduleName of
       Just parts -> "\\" <> joinWith "\\" parts <> "\\"
       Nothing -> ""
-  ) <> safeFuncName (globalIdentifier moduleName ident)
+  ) <> AstNames.safeFuncName (globalIdentifier moduleName ident)
 
 printGlobal :: Map String Int -> Maybe (Array String) -> String -> String
 printGlobal allArities moduleName ident =
   let
-    key = safeName (globalIdentifier moduleName ident)
+    key = AstNames.safeName (globalIdentifier moduleName ident)
     value = "$GLOBALS['" <> key <> "']"
   in
     if Map.lookup key allArities == Just foreignValueArity then
       "(" <> value <> " ?? " <> nativeName moduleName ident <> "())"
     else value
-

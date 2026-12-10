@@ -17,16 +17,16 @@ func WaitForSourceChangeImpl(ctx context.Context, paths []string, pollMs int64) 
 		mtime  int64
 		size   int64
 	}
-	snap := func() []stamp {
-		out := make([]stamp, len(paths))
-		for i, p := range paths {
-			if info, err := os.Stat(p); err == nil {
-				out[i] = stamp{exists: true, mtime: info.ModTime().UnixNano(), size: info.Size()}
-			}
+	stampOf := func(p string) stamp {
+		if info, err := os.Stat(p); err == nil {
+			return stamp{exists: true, mtime: info.ModTime().UnixNano(), size: info.Size()}
 		}
-		return out
+		return stamp{}
 	}
-	base := snap()
+	base := make([]stamp, len(paths))
+	for i, p := range paths {
+		base[i] = stampOf(p)
+	}
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
@@ -39,9 +39,8 @@ func WaitForSourceChangeImpl(ctx context.Context, paths []string, pollMs int64) 
 		case <-sigCh:
 			return false, nil
 		case <-ticker.C:
-			cur := snap()
-			for i := range cur {
-				if cur[i] != base[i] {
+			for i, p := range paths {
+				if stampOf(p) != base[i] {
 					return true, nil
 				}
 			}

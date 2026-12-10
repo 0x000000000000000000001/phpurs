@@ -24,15 +24,15 @@ import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.Process as Process
 import Phpurs.Build.Cache as BuildCache
-import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures)
-import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs, captureForeign)
-import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (ModuleInput, Toolchain, fingerprintBytes)
-import Phpurs.Foreign.Traversals as ForeignTraversals
+import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures, readProjectCensorCodes)
+import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs, captureForeign)
 import Phpurs.Build.ModuleCache (CacheHooks)
 import Phpurs.Build.ModuleState (BuildRefs, Emission, newBuildRefs)
-import Phpurs.Foreign.NativeCallbacks as NativeCallbacks
 import Phpurs.Build.PackagePaths (PackagePaths, resolvePackagePaths)
+import Phpurs.Build.Profile as Profile
+import Phpurs.Foreign.NativeCallbacks as NativeCallbacks
+import Phpurs.Foreign.Traversals as ForeignTraversals
 import PureScript.Backend.Optimizer.App (CLIArgs, loadDirectives)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Directives.Defaults (defaultDirectives)
@@ -62,7 +62,13 @@ type Prepared =
   , nativeCallbacks :: NativeCallbacks.Callbacks
   , traversals :: ForeignTraversals.Traversals
   , ffiWarnings :: Array FfiWarning
+  , spagoCensorCodes :: Array String
   , cache :: BuildCache.CacheSession
+  }
+
+type CaptureEntry =
+  { core :: Module Ann
+  , ffi :: ForeignCapture
   }
 
 prepare :: Config -> Aff Prepared
@@ -77,36 +83,24 @@ prepare config = do
       config.allModules
   packagePaths <- liftEffect $ resolvePackagePaths { ffiDir: config.args.mbFfiDir, modulePaths }
   directives <- loadDirectives
-  captures <- traverse
+  captureEntries <- traverse
     ( \m@(Module core) -> do
-        ffi <- Profile.measureAff config.profile "ffi" (unwrap core.name) \_ -> captureForeign
-          packagePaths.ffiRoots
-          m
-        pure { mod: m, core, ffi }
+        ffi <- Profile.measureAff config.profile "ffi" (unwrap core.name) \_ ->
+          captureForeign packagePaths.ffiRoots m
+        pure { core: m, ffi }
     )
     (Array.fromFoldable config.finalModules)
   cwd <- liftEffect Process.cwd
   let
-    foreignSources = Map.fromFoldable $ map (\c -> Tuple c.core.name c.ffi.source) captures
-    -- Use the same captured source/signature as codegen and cache identity.
-    -- Reconstruct this evidence even when its module will be a cache hit.
-    nativeCallbacks =
-      if config.loaded.cacheable && not config.devMode then Set.unions
-        ( map
-            (\c -> NativeCallbacks.fromForeign c.core.name c.core.foreign c.ffi.source)
-            captures
-        )
-      else Set.empty
-    traversals =
-      if config.loaded.cacheable && not config.devMode then Set.unions
-        ( map
-            (\c -> ForeignTraversals.fromForeign c.core.name c.core.foreign c.ffi.source)
-            captures
-        )
-      else Set.empty
-    inputs = buildCacheInputs config.loaded (map (\c -> { core: c.mod, ffi: c.ffi }) captures)
-  ffiWarnings <- liftEffect $ checkForeignCaptures
-    (map (\c -> { core: c.mod, ffi: c.ffi }) captures)
+    foreignSources = Map.fromFoldable $
+      map (\{ core: Module m, ffi } -> Tuple m.name ffi.source) captureEntries
+    contracts = deriveForeignContracts (config.loaded.cacheable && not config.devMode)
+      captureEntries
+    inputs = buildCacheInputs config.loaded captureEntries
+  ffiWarnings <- liftEffect $ checkForeignCaptures captureEntries
+  spagoCensorCodes <-
+    if Array.null ffiWarnings then pure []
+    else liftEffect $ readProjectCensorCodes cwd
   cache <- Profile.measureAff config.profile "cache.plan" "" \_ ->
     prepareCacheSession config cwd packagePaths inputs
   pure
@@ -114,15 +108,32 @@ prepare config = do
     , directives
     , packagePaths
     , foreignSources
-    , nativeCallbacks
-    , traversals
+    , nativeCallbacks: contracts.nativeCallbacks
+    , traversals: contracts.traversals
     , ffiWarnings
+    , spagoCensorCodes
     , cache
     }
 
+-- | Use the same captured source/signature as codegen and cache identity.
+-- | Reconstruct this evidence even when its module will be a cache hit.
+deriveForeignContracts
+  :: Boolean
+  -> Array CaptureEntry
+  -> { nativeCallbacks :: NativeCallbacks.Callbacks, traversals :: ForeignTraversals.Traversals }
+deriveForeignContracts false _ = { nativeCallbacks: Set.empty, traversals: Set.empty }
+deriveForeignContracts true captureEntries =
+  { nativeCallbacks: Set.unions $
+      map (\{ core: Module m, ffi } -> NativeCallbacks.fromForeign m.name m.foreign ffi.source)
+        captureEntries
+  , traversals: Set.unions $
+      map (\{ core: Module m, ffi } -> ForeignTraversals.fromForeign m.name m.foreign ffi.source)
+        captureEntries
+  }
+
 buildCacheInputs
   :: LoadedInputs
-  -> Array { core :: Module Ann, ffi :: ForeignCapture }
+  -> Array CaptureEntry
   -> Either String (Array ModuleInput)
 buildCacheInputs loaded captures =
   if not loaded.cacheable then Left "Incomplete or duplicate module input"

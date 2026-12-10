@@ -1,22 +1,15 @@
 package Phpurs_Build_Inputs
 
 import (
-	"errors"
 	"os"
 	"strconv"
-	"strings"
-	"syscall"
 )
 
-func IsMissingFile(err error) bool {
-	if err == nil {
-		return false
-	}
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || strings.Contains(err.Error(), "no such file or directory")
-}
-
 func ModuleReadConcurrency() int64 {
-	configured := os.Getenv("GOPURS_JOBS")
+	configured := os.Getenv("PHPURS_JOBS")
+	if configured == "" {
+		configured = os.Getenv("GOPURS_JOBS")
+	}
 	if configured == "" {
 		return 1
 	}

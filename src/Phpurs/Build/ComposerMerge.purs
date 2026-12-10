@@ -1,7 +1,6 @@
 -- | Collect Composer requirements from resolved, ordered package roots.
 module Phpurs.Build.ComposerMerge
-  ( ComposerOptions
-  , mergeComposers
+  ( mergeComposers
   ) where
 
 import Prelude (Unit)

@@ -2,7 +2,6 @@
 module Phpurs.Build.Inputs
   ( LoadedInputs
   , ForeignCapture
-  , loadInputs
   , loadInputsWithProfile
   , captureForeign
   ) where
@@ -25,15 +24,15 @@ import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
-import Effect.Exception (Error)
 import Node.Buffer as Buffer
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.FS.Aff as FS
 import Node.FS.Stats as Stats
-import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (Fingerprint, ForeignInput(..), fingerprintBytes)
+import Phpurs.Build.FileEmission (isMissingFile)
 import Phpurs.Build.PackagePaths (findForeignFile)
+import Phpurs.Build.Profile as Profile
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..))
 import PureScript.Backend.Optimizer.CoreFn.Json.Text (parseModule)
 import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
@@ -46,52 +45,64 @@ type LoadedInputs =
 
 type ForeignCapture = { input :: ForeignInput, source :: String }
 
+type CapturedModule = { mod :: Module Ann, fingerprint :: Fingerprint }
+type ReadResult = { captured :: Maybe CapturedModule, valid :: Boolean }
+
 foreign import moduleReadConcurrency :: Effect Int
-foreign import isMissingFile :: Error -> Boolean
+
+absentRead :: ReadResult
+absentRead = { captured: Nothing, valid: true }
+
+readModule :: Profile.Profile -> String -> Aff ReadResult
+readModule profile file = do
+  statResult <- Profile.measureAff profile "corefn.read" "" \_ -> attempt (FS.stat file)
+  case statResult of
+    Right stat | Stats.isFile stat -> do
+      buffer <- Profile.measureAff profile "corefn.read" "" \_ -> FS.readFile file
+      bytes <- liftEffect (Buffer.unsafeFreeze buffer)
+      decoded <- liftEffect $ Profile.measurePure profile "corefn.decode" "" \_ -> do
+        mod <- parseModule (Bytes.toString UTF8 bytes)
+        pure { mod, fingerprint: fingerprintBytes bytes }
+      case decoded of
+        Left err -> do
+          liftEffect $ Console.error $ "Failed to decode " <> file <> ": " <> err
+          pure { captured: Nothing, valid: false }
+        Right captured -> pure { captured: Just captured, valid: true }
+    Right _ -> pure absentRead
+    Left err | isMissingFile err -> pure absentRead
+    Left err -> do
+      liftEffect $ Console.error $ "Failed to stat " <> file <> ": " <> show err
+      pure { captured: Nothing, valid: false }
+
+readDirectory :: Profile.Profile -> String -> String -> Aff ReadResult
+readDirectory profile outputDir dir = do
+  let dirPath = outputDir <> "/" <> dir
+  statResult <- Profile.measureAff profile "corefn.read" "" \_ -> attempt (FS.stat dirPath)
+  case statResult of
+    Right stat | Stats.isDirectory stat -> readModule profile (dirPath <> "/corefn.json")
+    Right _ -> pure absentRead
+    Left err | isMissingFile err -> pure absentRead
+    Left err -> do
+      liftEffect $ Console.error $ "Failed to stat " <> dirPath <> ": " <> show err
+      pure { captured: Nothing, valid: false }
 
 -- | Match PBO's bounded loader and sorter, but retain fingerprints and detect
 -- | ambiguous names before the sorter collapses them into its module index.
-loadInputs :: String -> Aff LoadedInputs
-loadInputs = loadInputsWithProfile Profile.disabled
-
 loadInputsWithProfile :: Profile.Profile -> String -> Aff LoadedInputs
 loadInputsWithProfile profile outputDir = do
   jobs <- liftEffect moduleReadConcurrency
   files <- Profile.measureAff profile "corefn.read" "" \_ -> FS.readdir outputDir
   let
-    absent = { captured: Nothing, valid: true }
-    readModule file = do
-      statResult <- Profile.measureAff profile "corefn.read" "" \_ -> attempt (FS.stat file)
-      case statResult of
-        Right stat | Stats.isFile stat -> do
-          buffer <- Profile.measureAff profile "corefn.read" "" \_ -> FS.readFile file
-          bytes <- liftEffect (Buffer.unsafeFreeze buffer)
-          decoded <- liftEffect $ Profile.measurePure profile "corefn.decode" "" \_ -> do
-            mod <- parseModule (Bytes.toString UTF8 bytes)
-            pure { mod, fingerprint: fingerprintBytes bytes }
-          case decoded of
-            Left err -> do
-              liftEffect $ Console.error $ "Failed to decode " <> file <> ": " <> err
-              pure { captured: Nothing, valid: false }
-            Right captured -> pure { captured: Just captured, valid: true }
-        Right _ -> pure absent
-        Left err | isMissingFile err -> pure absent
-        Left err -> do
-          liftEffect $ Console.error $ "Failed to stat " <> file <> ": " <> show err
-          pure { captured: Nothing, valid: false }
-    readDirectory dir = do
-      stat <- Profile.measureAff profile "corefn.read" "" \_ -> FS.stat (outputDir <> "/" <> dir)
-      if Stats.isDirectory stat then readModule (outputDir <> "/" <> dir <> "/corefn.json")
-      else pure absent
+    readOne = readDirectory profile outputDir
     loadBatches remaining
       | Array.null remaining = pure List.Nil
       | otherwise = do
           let { before, after } = Array.splitAt jobs remaining
-          batch <- parTraverse readDirectory before
+          batch <- parTraverse readOne before
           rest <- loadBatches after
           pure (List.Cons batch rest)
   results <-
-    if jobs == 1 then traverse readDirectory files
+    if jobs == 1 then traverse readOne files
     else Array.concat <<< Array.fromFoldable <$> loadBatches files
   let
     captured = Array.mapMaybe _.captured results

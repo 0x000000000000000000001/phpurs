@@ -1,14 +1,12 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 
-export const fingerprintBytesImpl = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Explicit tuples give every field a position; tags separate the key domains.
 // Bump the schema when this encoding or the cache-state contract changes.
 const hash = (tag, ...fields) =>
-  fingerprintBytesImpl(
-    Buffer.from(JSON.stringify(['phpurs/module-cache-key', 1, tag, ...fields]), 'utf8'),
-  );
+  sha256Hex(Buffer.from(JSON.stringify(['phpurs/module-cache-key', 1, tag, ...fields]), 'utf8'));
 
 export const planKeysImpl =
   (left) =>

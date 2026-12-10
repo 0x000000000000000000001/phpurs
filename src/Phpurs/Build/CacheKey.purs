@@ -1,15 +1,10 @@
 -- | Content keys for module-state reuse, in the builder's module order.
 module Phpurs.Build.CacheKey
-  ( Fingerprint
-  , fingerprintBytes
-  , fingerprintString
+  ( module HashExport
   , ForeignInput(..)
   , Toolchain
-  , BuildOptions
   , BuildContext
   , ModuleInput
-  , ModuleKey
-  , KeyPlan
   , planKeys
   ) where
 
@@ -18,20 +13,8 @@ import Prelude
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.Nullable (Nullable, toNullable)
-import Node.Buffer.Immutable (ImmutableBuffer)
-
-newtype Fingerprint = Fingerprint String
-
-derive newtype instance eqFingerprint :: Eq Fingerprint
-
-foreign import fingerprintBytesImpl :: ImmutableBuffer -> String
-
--- | Hash the exact bytes supplied to the loader, without UTF-8 decoding or mtime.
-fingerprintBytes :: ImmutableBuffer -> Fingerprint
-fingerprintBytes = Fingerprint <<< fingerprintBytesImpl
-
-fingerprintString :: Fingerprint -> String
-fingerprintString (Fingerprint value) = value
+import Phpurs.Hash (Fingerprint)
+import Phpurs.Hash (Fingerprint, fingerprintBytes, fingerprintString) as HashExport
 
 -- | Resolve foreign input anew before planning, including previous misses.
 data ForeignInput
@@ -51,21 +34,19 @@ type Toolchain =
 
 -- | Effective driver options, not raw CLI arguments. Keep path spellings and
 -- | Nothing vs Just: entrypoint rendering can distinguish an explicit default.
-type BuildOptions =
-  { cwd :: String
-  , outputDir :: String
-  , ffiRoots :: Array String
-  , emitModules :: Boolean
-  , emitBundle :: Boolean
-  , mainModule :: Maybe String
-  , autoloadPath :: Maybe String
-  , rewriteLimit :: Int
-  , devMode :: Boolean
-  }
-
 type BuildContext =
   { toolchain :: Toolchain
-  , options :: BuildOptions
+  , options ::
+      { cwd :: String
+      , outputDir :: String
+      , ffiRoots :: Array String
+      , emitModules :: Boolean
+      , emitBundle :: Boolean
+      , mainModule :: Maybe String
+      , autoloadPath :: Maybe String
+      , rewriteLimit :: Int
+      , devMode :: Boolean
+      }
   , directives :: Fingerprint
   }
 

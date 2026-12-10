@@ -1,6 +1,7 @@
 package Phpurs_Build_Profile
 
 import (
+	"bytes"
 	"encoding/json"
 	"gopurs/output/gopurs_runtime"
 	"sync"
@@ -42,7 +43,7 @@ type Profile struct {
 var phpursProfileLabels = []string{
 	"corefn.read", "corefn.decode", "corefn.sort", "ffi", "cache.plan", "cache.load",
 	"optimize", "translate", "print", "php.mkdir", "php.write", "cache.store",
-	"entrypoint", "composer", "cleanup", "diagnostics",
+	"composer", "cleanup", "diagnostics",
 }
 
 var Disabled *Profile = nil
@@ -217,7 +218,13 @@ func ReportJson(profile *Profile, status string) string {
 		"phases":  profile.phases,
 		"modules": mods,
 	}
-	b, _ := json.Marshal(out)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(out)
 	profile.mu.Unlock()
-	return string(b)
+	if err != nil {
+		panic(err)
+	}
+	return string(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 }

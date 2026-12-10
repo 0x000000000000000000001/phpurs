@@ -5,9 +5,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldl)
-import Data.Maybe (Maybe(..))
-import Data.Set as Set
+import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.CodeUnits as SCU
 import Data.String.Pattern (Pattern(..))
@@ -18,9 +16,10 @@ import Effect.Console as Console
 import Effect.Exception (message)
 import Main.Options (Options)
 import Phpurs.Budget (watchPollIntervalMs)
-import Phpurs.Frontend.MuHost as Host
-import Phpurs.Frontend.SpagoSources (discoverSpagoProject)
 import Phpurs.Build.Watch (waitForSourceChange)
+import Phpurs.Frontend.MuHost as Host
+import Phpurs.Frontend.Path (dedupPreserve, joinPath, trimTrailingSlash)
+import Phpurs.Frontend.SpagoSources (discoverSpagoProject)
 
 -- | Run an initial build, then watch PureScript sources, PHP FFI files, and
 -- | manifests until `SIGINT`/`SIGTERM` stops the process cleanly.
@@ -39,11 +38,14 @@ runWatch options runBuild = do
 
   loop = do
     files <- discoverWatchedFiles options
+    let
+      dirs = watchedSourceDirs options.outputDir files
+      targets = dedupPreserve (files <> dirs)
     logMsg
       ( "[phpurs] --watch: watching " <> show (Array.length files) <>
           " file(s) (Ctrl+C to stop)"
       )
-    changed <- waitForSourceChange files watchPollIntervalMs
+    changed <- waitForSourceChange targets watchPollIntervalMs
     if not changed then
       logMsg "[phpurs] --watch: stopped cleanly"
     else do
@@ -62,7 +64,7 @@ discoverWatchedFiles options = do
   explicitPhp <- discoverCompanionPhp explicitPurs
   let
     ffiGlobs = case options.args.mbFfiDir of
-      Just dir | dir /= "" -> [ joinWatchPath dir "**/*.php" ]
+      Just dir | dir /= "" -> [ joinPath dir "**/*.php" ]
       _ -> []
     allPhpGlobs = dedupPreserve (spagoPhpGlobs <> ffiGlobs)
   discoveredPhp <-
@@ -94,8 +96,8 @@ discoverSpagoWatched true options = do
         localDirs = Array.filter (not <<< isSpagoCacheDir) proj.packageDirs
         phpGlobs = Array.concatMap
           ( \dir ->
-              [ joinWatchPath dir "src/**/*.php" ]
-                <> (if options.spagoTest then [ joinWatchPath dir "test/**/*.php" ] else [])
+              [ joinPath dir "src/**/*.php" ]
+                <> (if options.spagoTest then [ joinPath dir "test/**/*.php" ] else [])
           )
           localDirs
       in
@@ -124,20 +126,29 @@ discoverCompanionPhp pursFiles =
       candidates
     pure (Array.catMaybes checked)
 
+-- | Watch parent directories of local source files so newly created `.purs` or
+-- | `.php` files are detected on the next poll tick without watching `.` or output.
+watchedSourceDirs :: String -> Array String -> Array String
+watchedSourceDirs outputDir files =
+  let
+    cleanOut = trimTrailingSlash outputDir
+    isWatchedDir d =
+      d /= "" && d /= "." && d /= "/" && d /= cleanOut
+        && not (isSpagoCacheDir d)
+        && not (isJust (String.stripPrefix (Pattern (cleanOut <> "/")) d))
+  in
+    dedupPreserve $ Array.filter isWatchedDir $ Array.mapMaybe parentDir files
+
+parentDir :: String -> Maybe String
+parentDir p = case String.lastIndexOf (Pattern "/") p of
+  Nothing -> Nothing
+  Just idx -> Just (SCU.take idx p)
+
 isSpagoCacheDir :: String -> Boolean
 isSpagoCacheDir dir =
-  String.contains (Pattern ".spago/") dir || String.contains (Pattern "/.spago") dir
-
-joinWatchPath :: String -> String -> String
-joinWatchPath dir rel =
-  let
-    clean = trimTrailingSlash dir
-  in
-    if clean == "" || clean == "." then rel else clean <> "/" <> rel
-  where
-  trimTrailingSlash s =
-    if SCU.length s > 1 && SCU.takeRight 1 s == "/" then trimTrailingSlash (SCU.dropRight 1 s)
-    else s
+  dir == ".spago"
+    || String.contains (Pattern ".spago/") dir
+    || String.contains (Pattern "/.spago") dir
 
 pursToPhpPath :: String -> Maybe String
 pursToPhpPath p =
@@ -146,14 +157,3 @@ pursToPhpPath p =
   in
     if SCU.takeRight suffixLen p == ".purs" then Just (SCU.dropRight suffixLen p <> ".php")
     else Nothing
-
-dedupPreserve :: Array String -> Array String
-dedupPreserve xs =
-  ( foldl
-      ( \acc x ->
-          if Set.member x acc.seen then acc
-          else { seen: Set.insert x acc.seen, out: Array.snoc acc.out x }
-      )
-      { seen: Set.empty, out: [] }
-      xs
-  ).out

@@ -22,7 +22,7 @@ import PureScript.Backend.Optimizer.CoreFn as Pbo
 -- | Zero JSON serialization or deserialization on the hot path; preserves full
 -- | TAST v1/v2/v3 metadata (`dataDecls`, `classDecls`, `TypeApp`, `ConstrainedType`,
 -- | ordered `Row`s, `foreign` types, and `SourceUsage` facts).
--- | Uses per-module pointer memoization (`Host.PtrMemo`) so shared `Mu.CoreFnType`
+-- | Uses per-module pointer memoization (`Mu.Api.PtrMemo`) so shared `Mu.CoreFnType`
 -- | DAGs retain exact structural pointer sharing in `Pbo.ExprType` (matching JSON
 -- | `typeTable` interning and avoiding exponential memory/wire expansion).
 muModuleToCoreFn :: Mu.Module -> Pbo.Module Pbo.Ann
@@ -75,7 +75,7 @@ typeConverter :: PtrMemo -> Mu.CoreFnType -> Pbo.ExprType
 typeConverter tyMemo = convType
   where
   convType :: Mu.CoreFnType -> Pbo.ExprType
-  convType t = case t of
+  convType = case _ of
     Mu.CFInt -> Pbo.Int
     Mu.CFNumber -> Pbo.Number
     Mu.CFString -> Pbo.String
@@ -85,10 +85,19 @@ typeConverter tyMemo = convType
     Mu.CFAny -> Pbo.Any
     Mu.CFTypeLevelString s -> Pbo.TypeLevelString s
     Mu.CFTypeVar v -> Pbo.TypeVar v
-    _ -> ptrMemoApply tyMemo convTypeCompound t
+    t -> ptrMemoApply tyMemo convTypeCompound t
 
   convTypeCompound :: Mu.CoreFnType -> Pbo.ExprType
   convTypeCompound = case _ of
+    Mu.CFInt -> Pbo.Int
+    Mu.CFNumber -> Pbo.Number
+    Mu.CFString -> Pbo.String
+    Mu.CFBoolean -> Pbo.Boolean
+    Mu.CFChar -> Pbo.Char
+    Mu.CFUnit -> Pbo.Unit
+    Mu.CFAny -> Pbo.Any
+    Mu.CFTypeLevelString s -> Pbo.TypeLevelString s
+    Mu.CFTypeVar v -> Pbo.TypeVar v
     Mu.CFArray t -> Pbo.Array (convType t)
     Mu.CFAdt parts args -> Pbo.ADT (String.joinWith "." parts) parts (map convType args)
     Mu.CFTypeApp c args -> Pbo.TypeApp (convType c) (map convType args)
@@ -101,7 +110,6 @@ typeConverter tyMemo = convType
       Pbo.ConstrainedType
         (map (\(Tuple cls args) -> Tuple cls (map convType args)) constraints)
         (convType body)
-    other -> convType other
 
 convModName :: Mu.ModuleName -> Pbo.ModuleName
 convModName parts = Pbo.ModuleName (String.joinWith "." parts)

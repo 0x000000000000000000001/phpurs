@@ -1,9 +1,14 @@
 -- | Preserve generated PHP files whose UTF-8 bytes are already up to date.
-module Phpurs.Build.FileEmission (writeTextFileIfChanged) where
+module Phpurs.Build.FileEmission
+  ( isMissingFile
+  , mkdirAndWriteIfChanged
+  , writeTextFileIfChanged
+  ) where
 
 import Prelude
 
 import Data.Either (Either(..))
+import Effect (Effect)
 import Effect.Aff (Aff, attempt, throwError)
 import Effect.Class (liftEffect)
 import Effect.Exception (Error)
@@ -13,6 +18,7 @@ import Node.Encoding (Encoding(..))
 import Node.FS.Aff as FS
 
 foreign import isMissingFile :: Error -> Boolean
+foreign import mkdirAndWriteIfChanged :: String -> String -> String -> Effect Unit
 
 -- | Compare bytes rather than decoded text: invalid UTF-8 in an existing file
 -- | must not be mistaken for a generated replacement character. Only ENOENT

@@ -2,7 +2,7 @@
 module Phpurs.Build.FfiDiagnostics
   ( FfiWarning
   , checkForeignCaptures
-  , formatWarning
+  , readProjectCensorCodes
   , reportWarnings
   , spagoPackageName
   ) where
@@ -30,6 +30,8 @@ import Phpurs.Build.Inputs (ForeignCapture)
 import Phpurs.Foreign.IdiomaticTypes (MatchedDecl(..), matchDecl)
 import Phpurs.Foreign.PhpScan (tryParseIdiomaticPhp)
 import Phpurs.Frontend.MuHost as MuHost
+import Phpurs.Frontend.Path as Path
+import Phpurs.Frontend.SpagoYaml (parseYamlCensorWarnings)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Ident(..), Module(..))
 
 type FfiWarning =
@@ -219,6 +221,12 @@ checkForeignCaptures captures = do
     localWarnings = Array.concatMap _.warnings results
   pure (pkgWarnings <> localWarnings)
 
+-- | Read `package.build.censorProjectWarnings` from `spago.yaml` when present.
+readProjectCensorCodes :: String -> Effect (Array String)
+readProjectCensorCodes dir = do
+  res <- MuHost.readTextFile (Path.joinPath dir "spago.yaml")
+  pure if res.ok then parseYamlCensorWarnings res.value else []
+
 formatWarning :: FfiWarning -> String
 formatWarning w = "[phpurs] warning [" <> w.code <> "]: " <> w.message
 
@@ -229,7 +237,9 @@ reportWarnings
 reportWarnings opts warnings = do
   let
     censorSet = Set.fromFoldable opts.censorCodes
-    active = Array.filter (\w -> not (Set.member w.code censorSet)) warnings
+    active =
+      if Set.member "all" censorSet then []
+      else Array.filter (\w -> not (Set.member w.code censorSet)) warnings
   when (not opts.quiet)
     $ liftEffect
     $ for_ active \w -> Console.error (formatWarning w)

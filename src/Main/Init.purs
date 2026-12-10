@@ -4,6 +4,7 @@ module Main.Init (runInit) where
 import Prelude
 
 import Data.Array as Array
+import Data.Foldable (foldM)
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.String as String
 import Data.String.CodeUnits as SCU
@@ -12,6 +13,7 @@ import Effect (Effect)
 import Effect.Console as Console
 import Node.Process as Process
 import Phpurs.Frontend.MuHost as MuHost
+import Phpurs.Frontend.Path (joinPath, trimTrailingSlash)
 
 type StarterFile = { path :: String, content :: String }
 
@@ -40,9 +42,9 @@ scaffoldProject exitFailure force mbTarget = do
   cwd <- Process.cwd
   let
     rawDir = fromMaybe "." mbTarget
-    dir = trimTrailingSlashes rawDir
+    dir = trimTrailingSlash rawDir
     inCurrent = dir == "" || dir == "."
-    joinDir rel = if inCurrent then rel else dir <> "/" <> rel
+    joinDir = joinPath dir
     pkgName = sanitizePackageName (baseName (if inCurrent then cwd else dir))
     srcDir = joinDir "src"
     files =
@@ -82,7 +84,7 @@ writeStarter exitFailure inCurrent dir joinDir srcDir files = do
         let
           locLabel = if inCurrent then "current directory" else dir <> "/"
           cdStep = if inCurrent then [] else [ "  cd " <> dir ]
-        MuHost.printLine $ String.joinWith "\n" $
+        Console.log $ String.joinWith "\n" $
           [ "Initialized phpurs project in " <> locLabel
           , "  " <> joinDir "spago.yaml"
           , "  " <> joinDir "src/Main.purs"
@@ -100,29 +102,20 @@ writeStarter exitFailure inCurrent dir joinDir srcDir files = do
               ]
 
 findFirstExisting :: Array String -> Effect (Maybe String)
-findFirstExisting paths = go 0
+findFirstExisting = foldM step Nothing
   where
-  go i = case Array.index paths i of
-    Nothing -> pure Nothing
-    Just p -> do
-      ex <- MuHost.fileExists p
-      if ex then pure (Just p) else go (i + 1)
+  step found@(Just _) _ = pure found
+  step Nothing p = do
+    ex <- MuHost.fileExists p
+    pure (if ex then Just p else Nothing)
 
 writeAllFiles :: Array StarterFile -> Effect (Maybe String)
-writeAllFiles files = go 0
+writeAllFiles = foldM step Nothing
   where
-  go i = case Array.index files i of
-    Nothing -> pure Nothing
-    Just f -> do
-      res <- MuHost.writeTextFile f.path f.content
-      if not res.ok then pure (Just ("failed to write " <> f.path <> ": " <> res.error))
-      else go (i + 1)
-
-trimTrailingSlashes :: String -> String
-trimTrailingSlashes s =
-  if SCU.length s > 1 && SCU.takeRight 1 s == "/" then
-    trimTrailingSlashes (SCU.dropRight 1 s)
-  else s
+  step err@(Just _) _ = pure err
+  step Nothing f = do
+    res <- MuHost.writeTextFile f.path f.content
+    pure if res.ok then Nothing else Just ("failed to write " <> f.path <> ": " <> res.error)
 
 baseName :: String -> String
 baseName p =

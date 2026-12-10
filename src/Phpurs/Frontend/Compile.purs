@@ -1,8 +1,6 @@
 -- | Discover, compile and restore typed source modules for the PHP backend.
 module Phpurs.Frontend.Compile
-  ( FrontendConfig
-  , FrontendResult
-  , runMuFrontend
+  ( runMuFrontend
   ) where
 
 import Prelude
@@ -10,7 +8,7 @@ import Prelude
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Foldable (foldl, for_)
-import Data.List (List)
+import Data.List (List(..))
 import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
@@ -25,11 +23,12 @@ import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (error)
 import Mu.Api as Mu
-import PureScript.Backend.Optimizer.CoreFn (Ann, Module)
-import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
 import Phpurs.Frontend.MuBridge (muModuleToCoreFn)
 import Phpurs.Frontend.MuHost as Host
+import Phpurs.Frontend.Path (dedupPreserve)
 import Phpurs.Frontend.SpagoSources (SpagoProject, discoverSpagoProject)
+import PureScript.Backend.Optimizer.CoreFn (Ann, Module)
+import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
 
 type FrontendConfig =
   { workspaceDir :: String
@@ -51,7 +50,6 @@ type FrontendConfig =
 
 type FrontendResult =
   { modules :: List (Module Ann)
-  , packageDirs :: Array String
   , moduleEntries :: Array Mu.ModuleManifestEntry
   }
 
@@ -85,7 +83,6 @@ runMuFrontend config = do
   let orderedMods = Array.mapMaybe (\k -> Map.lookup k fullMap) targetOrderedKeys
   pure
     { modules: sortModules (List.fromFoldable orderedMods)
-    , packageDirs: project.packageDirs
     , moduleEntries: targetEntries
     }
 
@@ -146,8 +143,11 @@ compileSources config muOpts project = do
     Right res -> do
       let
         censorSet = Set.fromFoldable (config.censorCodes <> project.censorWarnings)
-        filteredWarnings = Array.filter (\w -> not (Set.member w.code censorSet)) res.warnings
+        filteredWarnings =
+          if Set.member "all" censorSet then []
+          else Array.filter (\w -> not (Set.member w.code censorSet)) res.warnings
       liftEffect do
+        -- Matches `purs --json-errors`: always emit a valid JSON payload on stdout.
         if config.jsonErrors then
           Host.printLine (Mu.diagnosticsToPursJson filteredWarnings [])
         else
@@ -205,57 +205,39 @@ materializeModules muOpts missingKeys compiledMap =
 reachableNames
   :: String -> Array { name :: String, path :: String, depsCsv :: String } -> Set String
 reachableNames root nodes =
-  let
-    depMap :: Map String (Array String)
-    depMap =
-      foldl
+  reachableFromDepMap root
+    ( foldl
         ( \acc n ->
-            let
-              ds = Array.filter (_ /= "") (String.split (Pattern ",") n.depsCsv)
-            in
-              Map.insert n.name ds acc
+            Map.insert n.name (Array.filter (_ /= "") (String.split (Pattern ",") n.depsCsv)) acc
         )
         Map.empty
         nodes
-  in
-    if not (Map.member root depMap) then
-      Set.fromFoldable (map _.name nodes)
-    else
-      bfsDeps depMap Set.empty [ root ]
+    )
 
 reachableFromEntries :: String -> Array Mu.ModuleManifestEntry -> Set String
 reachableFromEntries root entries =
-  let
-    depMap :: Map String (Array String)
-    depMap = foldl (\acc e -> Map.insert e.name e.deps acc) Map.empty entries
-  in
-    if not (Map.member root depMap) then
-      Set.fromFoldable (map _.name entries)
-    else
-      bfsDeps depMap Set.empty [ root ]
+  reachableFromDepMap root (foldl (\acc e -> Map.insert e.name e.deps acc) Map.empty entries)
 
-bfsDeps :: Map String (Array String) -> Set String -> Array String -> Set String
-bfsDeps depMap visited queue = case Array.uncons queue of
-  Nothing -> visited
-  Just { head: cur, tail: rest } ->
-    if Set.member cur visited then
-      bfsDeps depMap visited rest
-    else
-      let
-        visited' = Set.insert cur visited
-        deps = case Map.lookup cur depMap of
-          Nothing -> []
-          Just ds -> Array.filter (\d -> not (Set.member d visited')) ds
-      in
-        bfsDeps depMap visited' (rest <> deps)
+reachableFromDepMap :: String -> Map String (Array String) -> Set String
+reachableFromDepMap root depMap =
+  if not (Map.member root depMap) then
+    Map.keys depMap
+  else
+    collectReachable depMap Set.empty (List.singleton root)
 
-dedupPreserve :: Array String -> Array String
-dedupPreserve xs =
-  ( foldl
-      ( \acc x ->
-          if Set.member x acc.seen then acc
-          else { seen: Set.insert x acc.seen, out: Array.snoc acc.out x }
-      )
-      { seen: Set.empty, out: [] }
-      xs
-  ).out
+collectReachable :: Map String (Array String) -> Set String -> List String -> Set String
+collectReachable depMap = go
+  where
+  go :: Set String -> List String -> Set String
+  go visited = case _ of
+    Nil -> visited
+    Cons cur rest ->
+      if Set.member cur visited then go visited rest
+      else
+        let
+          visited' = Set.insert cur visited
+          next = case Map.lookup cur depMap of
+            Nothing -> rest
+            Just ds -> foldl (\q d -> if Set.member d visited' then q else Cons d q) rest ds
+        in
+          go visited' next

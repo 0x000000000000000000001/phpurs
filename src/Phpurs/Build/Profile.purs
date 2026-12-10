@@ -8,6 +8,7 @@ module Phpurs.Build.Profile
   , finish
   , withProfile
   , measureAff
+  , measureEffect
   , measurePure
   , beginOptimization
   , endOptimization
@@ -17,10 +18,12 @@ module Phpurs.Build.Profile
 
 import Prelude
 
+import Data.Either (Either(..))
 import Effect (Effect)
 import Effect.Aff (Aff, generalBracket)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
+import Effect.Exception as Exception
 
 foreign import data Profile :: Type
 foreign import data Span :: Type
@@ -37,6 +40,20 @@ foreign import restoredModule :: Profile -> String -> Effect Unit
 
 -- | The thunk keeps strict pure work inside the clock interval.
 foreign import measurePure :: forall a. Profile -> String -> String -> (Unit -> a) -> Effect a
+
+measureEffect :: forall a. Profile -> String -> String -> Effect a -> Effect a
+measureEffect profile label mod action
+  | not (enabled profile) = action
+  | otherwise = do
+      span <- begin profile label mod
+      result <- Exception.try action
+      case result of
+        Left err -> do
+          finish span "failed"
+          Exception.throwException err
+        Right value -> do
+          finish span "completed"
+          pure value
 
 measureAff :: forall a. Profile -> String -> String -> (Unit -> Aff a) -> Aff a
 measureAff profile label mod action

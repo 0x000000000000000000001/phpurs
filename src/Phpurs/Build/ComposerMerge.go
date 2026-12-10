@@ -1,6 +1,7 @@
 package Phpurs_Build_ComposerMerge
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ func MergeComposersImpl(opts ComposerOptions) {
 		}
 		var comp map[string]any
 		if err := json.Unmarshal(data, &comp); err != nil {
+			// Malformed optional package manifests must not block a build.
 			continue
 		}
 		if req, ok := comp["require"].(map[string]any); ok {
@@ -60,11 +62,19 @@ func MergeComposersImpl(opts ComposerOptions) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		panic(err)
 	}
-	encoded, err := json.MarshalIndent(outPkg, "", "    ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "    ")
+	if err := enc.Encode(outPkg); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "composer.json"), encoded, 0o644); err != nil {
+	encoded := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	outPath := filepath.Join(outDir, "composer.json")
+	if prev, err := os.ReadFile(outPath); err == nil && bytes.Equal(prev, encoded) {
+		return
+	}
+	if err := os.WriteFile(outPath, encoded, 0o644); err != nil {
 		panic(err)
 	}
 }

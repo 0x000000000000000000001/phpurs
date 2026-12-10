@@ -1,6 +1,7 @@
 package Phpurs_Build_CacheKey
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,42 +62,34 @@ func phpursCKHash(tag string, fields ...any) string {
 	arr := make([]any, 0, 3+len(fields))
 	arr = append(arr, "phpurs/module-cache-key", 1, tag)
 	arr = append(arr, fields...)
-	b, _ := json.Marshal(arr)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(arr)
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
-func FingerprintBytesImpl(bufVal gopurs_runtime.Value) string {
-	if bufVal.UnsafePtr == nil {
-		sum := sha256.Sum256(nil)
-		return hex.EncodeToString(sum[:])
-	}
-	b := (*(*any)(bufVal.UnsafePtr)).([]byte)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx PhpursPlanContext, modules []PhpursModuleInputImpl) gopurs_runtime.Value {
-	o := ctx.Options
-	t := ctx.Toolchain
-	if !filepath.IsAbs(o.Cwd) {
-		return gopurs_runtime.Apply(left, gopurs_runtime.Str("Cache keys require an absolute working directory"))
+func phpursValidatePlanInputs(cwd string, modules []PhpursModuleInputImpl) ([]string, [][]string, string) {
+	if !filepath.IsAbs(cwd) {
+		return nil, nil, "Cache keys require an absolute working directory"
 	}
 	names := make(map[string]int, len(modules))
 	modNames := make([]string, len(modules))
 	for i, m := range modules {
 		if m.Name == "" {
-			return gopurs_runtime.Apply(left, gopurs_runtime.Str("Empty or duplicate cache module: "+m.Name))
+			return nil, nil, "Empty or duplicate cache module: " + m.Name
 		}
 		if _, dup := names[m.Name]; dup {
-			return gopurs_runtime.Apply(left, gopurs_runtime.Str("Empty or duplicate cache module: "+m.Name))
+			return nil, nil, "Empty or duplicate cache module: " + m.Name
 		}
 		names[m.Name] = i
 		modNames[i] = m.Name
 	}
 	depsSorted := make([][]string, len(modules))
 	for i, m := range modules {
-		seen := map[string]struct{}{}
+		seen := make(map[string]struct{}, len(m.Dependencies))
 		ds := make([]string, 0, len(m.Dependencies))
 		for _, d := range m.Dependencies {
 			if d == m.Name {
@@ -111,16 +104,30 @@ func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx Php
 		sort.Strings(ds)
 		for _, d := range ds {
 			if depIdx, ok := names[d]; ok && depIdx >= i {
-				return gopurs_runtime.Apply(left, gopurs_runtime.Str("Cache dependency "+d+" must precede "+m.Name))
+				return nil, nil, "Cache dependency " + d + " must precede " + m.Name
 			}
 		}
 		depsSorted[i] = ds
 	}
+	return modNames, depsSorted, ""
+}
 
+func PlanKeysImpl(left gopurs_runtime.Value, right gopurs_runtime.Value, ctx PhpursPlanContext, modules []PhpursModuleInputImpl) gopurs_runtime.Value {
+	o := ctx.Options
+	t := ctx.Toolchain
+	modNames, depsSorted, errMsg := phpursValidatePlanInputs(o.Cwd, modules)
+	if errMsg != "" {
+		return gopurs_runtime.Apply(left, gopurs_runtime.Str(errMsg))
+	}
+
+	ffiRoots := o.FfiRoots
+	if ffiRoots == nil {
+		ffiRoots = []string{}
+	}
 	contextKey := phpursCKHash(
 		"context",
 		[]any{t.PhpursVersion, t.PboVersion, t.Backend, t.NodeVersion, t.V8Version, t.Platform, t.Arch},
-		[]any{o.Cwd, o.OutputDir, o.FfiRoots, o.EmitModules, o.EmitBundle, phpursCKNullableStr(o.MainModule), phpursCKNullableStr(o.AutoloadPath), o.RewriteLimit, o.DevMode},
+		[]any{o.Cwd, o.OutputDir, ffiRoots, o.EmitModules, o.EmitBundle, phpursCKNullableStr(o.MainModule), phpursCKNullableStr(o.AutoloadPath), o.RewriteLimit, o.DevMode},
 		ctx.Directives,
 		modNames,
 	)

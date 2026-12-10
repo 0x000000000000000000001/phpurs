@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-
 export const defaultJobs = () => 1;
 
 export const newJobPool = () => () => ({ queue: [] });
@@ -18,6 +16,7 @@ export const failJob = (pool) => (msg) => () => {
 
 export const awaitJobImpl = (pool) => () => {
   const item = pool.queue.shift();
+  if (!item) throw new Error('JobPool queue is empty');
   if (!item.ok) throw new Error(item.msg);
   return item.val;
 };
@@ -42,15 +41,3 @@ export const takeOrSpawnFutureImpl = (_pool) => (m) => (key) => (thunk) => () =>
 };
 
 export const parMapEffectImpl = (_jobs) => (fn) => (xs) => () => xs.map((x) => fn(x)());
-
-export const mkdirAndWriteIfChanged = (dir) => (filePath) => (contents) => () => {
-  fs.mkdirSync(dir, { recursive: true });
-  const next = Buffer.from(contents, 'utf8');
-  try {
-    const prev = fs.readFileSync(filePath);
-    if (prev.equals(next)) return;
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') throw err;
-  }
-  fs.writeFileSync(filePath, next);
-};

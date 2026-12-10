@@ -2,18 +2,18 @@ import { statSync } from 'node:fs';
 
 const minPollMs = 50;
 
+const stampOf = (p) => {
+  try {
+    const s = statSync(p);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return '';
+  }
+};
+
 export const waitForSourceChangeImpl = (paths) => (pollMs) => (_onError, onSuccess) => {
   const interval = Math.max(minPollMs, pollMs | 0);
-  const snap = () =>
-    paths.map((p) => {
-      try {
-        const s = statSync(p);
-        return `${s.mtimeMs}:${s.size}`;
-      } catch {
-        return '';
-      }
-    });
-  const base = snap();
+  const base = paths.map(stampOf);
   let settled = false;
   const cleanup = () => {
     clearInterval(timer);
@@ -30,9 +30,8 @@ export const waitForSourceChangeImpl = (paths) => (pollMs) => (_onError, onSucce
   process.once('SIGINT', onSig);
   process.once('SIGTERM', onSig);
   const timer = setInterval(() => {
-    const cur = snap();
-    for (let i = 0; i < cur.length; i++) {
-      if (cur[i] !== base[i]) {
+    for (let i = 0; i < paths.length; i++) {
+      if (stampOf(paths[i]) !== base[i]) {
         finish(true);
         return;
       }

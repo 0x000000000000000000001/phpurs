@@ -38,6 +38,10 @@ func phpursShaHex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func phpursIsNotExist(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
+}
+
 func phpursValidHex64(s string) bool {
 	if len(s) != 64 {
 		return false
@@ -74,7 +78,7 @@ func phpursValidManifestEntry(e phpursManifestEntry) bool {
 func phpursPreviousOutputs(file string) ([]phpursManifestEntry, []byte) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		if phpursIsNotExist(err) {
 			return nil, nil
 		}
 		panic(err)
@@ -104,27 +108,82 @@ func phpursRemoveUnchanged(root string, e phpursManifestEntry) {
 	parent := filepath.Dir(target)
 	if parent != root {
 		info, err := os.Lstat(parent)
-		if err != nil || !info.IsDir() {
+		if err != nil {
+			if phpursIsNotExist(err) {
+				return
+			}
+			panic(err)
+		}
+		if !info.IsDir() {
 			return
 		}
 	}
 	info, err := os.Lstat(target)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		if phpursIsNotExist(err) {
+			return
+		}
+		panic(err)
+	}
+	if !info.Mode().IsRegular() {
 		return
 	}
 	data, err := os.ReadFile(target)
 	if err != nil {
-		return
+		if phpursIsNotExist(err) {
+			return
+		}
+		panic(err)
 	}
 	if phpursShaHex(data) == e.Sha256 {
-		_ = os.Remove(target)
+		if err := os.Remove(target); err != nil && !phpursIsNotExist(err) {
+			panic(err)
+		}
 	}
 }
 
 func phpursRandomHex() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
 	return hex.EncodeToString(b[:])
+}
+
+func phpursEncodeManifest(files []phpursManifestEntry) []byte {
+	type manifestOut struct {
+		Version int                   `json:"version"`
+		Files   []phpursManifestEntry `json:"files"`
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(manifestOut{Version: 1, Files: files}); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+func phpursWriteFileAtomic(file string, payload []byte) {
+	tmp := file + "." + phpursRandomHex() + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	_, wErr := f.Write(payload)
+	cErr := f.Close()
+	if wErr != nil || cErr != nil {
+		_ = os.Remove(tmp)
+		if wErr != nil {
+			panic(wErr)
+		}
+		panic(cErr)
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		_ = os.Remove(tmp)
+		panic(err)
+	}
 }
 
 func NewOutputTracker() *OutputTracker {
@@ -149,12 +208,13 @@ func RememberOutput(tracker *OutputTracker, bundle bool, relative string, conten
 }
 
 func FinalizeOutputs(tracker *OutputTracker, outputDir string, emission PhpursEmissionFlags, complete bool) {
-	root, err := filepath.EvalSymlinks(outputDir)
+	absDir, err := filepath.Abs(outputDir)
 	if err != nil {
-		root, err = filepath.Abs(outputDir)
-		if err != nil {
-			panic(err)
-		}
+		panic(err)
+	}
+	root, err := filepath.EvalSymlinks(absDir)
+	if err != nil {
+		panic(err)
 	}
 	file := filepath.Join(root, phpursManifestName)
 	prevEntries, prevBytes := phpursPreviousOutputs(file)
@@ -184,37 +244,9 @@ func FinalizeOutputs(tracker *OutputTracker, outputDir string, emission PhpursEm
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
-	type manifestOut struct {
-		Version int                   `json:"version"`
-		Files   []phpursManifestEntry `json:"files"`
-	}
-	payload, err := json.MarshalIndent(manifestOut{
-		Version: 1,
-		Files:   files,
-	}, "", "  ")
-	if err != nil {
-		panic(err)
-	}
-	payload = append(payload, '\n')
+	payload := phpursEncodeManifest(files)
 	if prevBytes != nil && bytes.Equal(prevBytes, payload) {
 		return
 	}
-	tmp := file + "." + phpursRandomHex() + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		panic(err)
-	}
-	_, wErr := f.Write(payload)
-	cErr := f.Close()
-	if wErr != nil || cErr != nil {
-		_ = os.Remove(tmp)
-		if wErr != nil {
-			panic(wErr)
-		}
-		panic(cErr)
-	}
-	if err := os.Rename(tmp, file); err != nil {
-		_ = os.Remove(tmp)
-		panic(err)
-	}
+	phpursWriteFileAtomic(file, payload)
 }

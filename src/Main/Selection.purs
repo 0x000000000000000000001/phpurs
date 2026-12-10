@@ -10,7 +10,8 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.List (List)
+import Data.Foldable (foldr)
+import Data.List (List(..))
 import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
@@ -27,14 +28,16 @@ moduleClosure modules = Map.fromFoldable $ map
   (Array.fromFoldable modules)
 
 reachableFrom :: Map ModuleName (Set ModuleName) -> Array ModuleName -> Set ModuleName
-reachableFrom graph roots = go Set.empty roots
+reachableFrom graph roots = go Set.empty (List.fromFoldable roots)
   where
-  go seen remaining = case Array.uncons remaining of
-    Nothing -> seen
-    Just { head: root, tail }
-      | Set.member root seen -> go seen tail
-      | otherwise -> go (Set.insert root seen)
-          (Array.fromFoldable (fromMaybe Set.empty (Map.lookup root graph)) <> tail)
+  go seen Nil = seen
+  go seen (Cons root tail)
+    | Set.member root seen = go seen tail
+    | otherwise =
+        let
+          next = foldr Cons tail (fromMaybe Set.empty (Map.lookup root graph))
+        in
+          go (Set.insert root seen) next
 
 exportsMain :: forall a. Module a -> Boolean
 exportsMain (Module m) = Array.elem (Ident "main") m.exports

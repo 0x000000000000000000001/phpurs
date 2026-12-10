@@ -13,7 +13,6 @@ const labels = [
   'php.mkdir',
   'php.write',
   'cache.store',
-  'entrypoint',
   'composer',
   'cleanup',
   'diagnostics',
@@ -68,8 +67,9 @@ export const measurePure = (profile) => (label) => (name) => (action) => () => {
   }
 };
 
-// PHPurs uses the sequential PBO builder. These boundaries exclude cache lookup,
-// PHP codegen and post-codegen purmeta publication, and include optimizer setup.
+// Sequential PBO builder boundaries exclude cache lookup, PHP codegen and
+// post-codegen purmeta publication, and include optimizer setup. Parallel
+// builds record per-module durations directly via recordOptimization.
 export const beginOptimization = (profile) => (name) => () => {
   if (profile === null) return;
   moduleRow(profile, name).source = 'optimized';

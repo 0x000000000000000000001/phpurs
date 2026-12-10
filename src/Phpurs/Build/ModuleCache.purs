@@ -1,7 +1,6 @@
 -- | Optional, versioned storage. Eligibility keys are supplied by the caller.
 module Phpurs.Build.ModuleCache
   ( CacheHooks
-  , CacheRequest
   , loadModuleState
   , persistentCacheSupported
   , saveModuleState

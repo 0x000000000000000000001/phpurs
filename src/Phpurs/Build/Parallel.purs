@@ -15,7 +15,6 @@ module Phpurs.Build.Parallel
   , putFuture
   , takeOrSpawnFuture
   , parMapEffect
-  , mkdirAndWriteIfChanged
   ) where
 
 import Prelude
@@ -46,7 +45,6 @@ foreign import takeOrSpawnFutureImpl
   :: forall a. JobPool -> AnyFutureMap -> Int -> (Unit -> Effect a) -> Effect AnyFuture
 
 foreign import parMapEffectImpl :: forall a b. Int -> (a -> Effect b) -> Array a -> Effect (Array b)
-foreign import mkdirAndWriteIfChanged :: String -> String -> String -> Effect Unit
 
 completeJob :: forall a. JobPool -> a -> Effect Unit
 completeJob = completeJobImpl

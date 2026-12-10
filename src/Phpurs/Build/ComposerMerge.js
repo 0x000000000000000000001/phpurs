@@ -1,13 +1,11 @@
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export const mergeComposersImpl = function ({ outputDir, packageRoots }) {
   return function () {
     const rootDir = process.cwd();
-
-    let requireDeps = {};
-    let requireDevDeps = {};
-
+    const requireDeps = {};
+    const requireDevDeps = {};
     const outDir = path.resolve(rootDir, outputDir);
 
     // Roots are resolved and deduplicated before emission. Later manifests
@@ -27,8 +25,8 @@ export const mergeComposersImpl = function ({ outputDir, packageRoots }) {
               requireDevDeps[pkg] = comp['require-dev'][pkg];
             }
           }
-        } catch (e) {
-          // ignore
+        } catch {
+          // Malformed optional package manifests must not block a build.
         }
       }
     }
@@ -44,8 +42,12 @@ export const mergeComposersImpl = function ({ outputDir, packageRoots }) {
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });
     }
-    fs.writeFileSync(outPath, JSON.stringify(outPkg, null, 4));
+    const next = Buffer.from(JSON.stringify(outPkg, null, 4), 'utf8');
+    try {
+      if (fs.readFileSync(outPath).equals(next)) return;
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') throw err;
+    }
+    fs.writeFileSync(outPath, next);
   };
 };
-
-// End of ComposerMerge

@@ -1,16 +1,12 @@
 package Phpurs_Build_Parallel
 
 import (
-	"bytes"
-	"errors"
 	"gopurs/output/gopurs_runtime"
 	"os"
 	"runtime"
-	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 )
 
 type poolResult struct {
@@ -32,17 +28,6 @@ type AnyFuture struct {
 type AnyFutureMap struct {
 	mu    sync.Mutex
 	items map[int64]*AnyFuture
-}
-
-func init() {
-	// Compiler invocations are short-lived allocation bursts; raising GOGC
-	// avoids thrashing GC while a soft memory limit bounds peak RSS on large repos.
-	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(400)
-	}
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(2 << 30)
-	}
 }
 
 func DefaultJobs() int64 {
@@ -203,23 +188,5 @@ func ParMapEffectImpl(jobs int64, fn gopurs_runtime.Value, xsVal gopurs_runtime.
 			panic(firstPanic)
 		}
 		return gopurs_runtime.Array(out)
-	}
-}
-
-func MkdirAndWriteIfChanged(dir string, filePath string, contents string) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		panic(err)
-	}
-	next := []byte(contents)
-	prev, err := os.ReadFile(filePath)
-	if err == nil {
-		if bytes.Equal(prev, next) {
-			return
-		}
-	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOENT) {
-		panic(err)
-	}
-	if err := os.WriteFile(filePath, next, 0o644); err != nil {
-		panic(err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"sync"
 )
 
@@ -13,6 +14,17 @@ var (
 	nativeIdentityOnce sync.Once
 	nativeIdentityVal  string
 )
+
+func init() {
+	// Compiler invocations are short-lived allocation bursts; raising GOGC
+	// avoids thrashing GC while a soft memory limit bounds peak RSS on large repos.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(2 << 30)
+	}
+}
 
 func CliArgs() []string {
 	if len(os.Args) <= 1 {

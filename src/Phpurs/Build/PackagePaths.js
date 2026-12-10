@@ -1,33 +1,55 @@
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function isDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readDirSafe(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+function scanSpagoRoot(spagoDir, isDotSpago, scanDirs) {
+  if (!isDirectory(spagoDir)) return;
+  for (const pkg of readDirSafe(spagoDir)) {
+    const pkgDir = path.join(spagoDir, pkg);
+    if (!isDirectory(pkgDir)) continue;
+    if (isDotSpago && pkg === 'p') {
+      for (const entry of readDirSafe(pkgDir)) {
+        const entryDir = path.join(pkgDir, entry);
+        if (isDirectory(entryDir)) scanDirs.push(entryDir);
+      }
+      continue;
+    }
+    let hasVersion = false;
+    for (const subdir of readDirSafe(pkgDir)) {
+      const versionDir = path.join(pkgDir, subdir);
+      if (subdir.startsWith('v') && isDirectory(versionDir)) {
+        scanDirs.push(versionDir);
+        hasVersion = true;
+      }
+    }
+    if (!hasVersion) scanDirs.push(pkgDir);
+  }
+}
 
 function getScanDirs(rootDir, ffiDir) {
   const scanDirs = [];
   const spagoDirs = [
-    path.join(rootDir, '.spago'),
-    path.join(rootDir, 'spago.d'),
-    path.join(rootDir, 'bak/spago.d/php/p'),
+    [path.join(rootDir, '.spago'), true],
+    [path.join(rootDir, 'spago.d'), false],
   ];
 
-  for (const spagoDir of spagoDirs) {
-    if (fs.existsSync(spagoDir) && fs.statSync(spagoDir).isDirectory()) {
-      const packages = fs.readdirSync(spagoDir);
-      for (const pkg of packages) {
-        const pkgDir = path.join(spagoDir, pkg);
-        if (fs.statSync(pkgDir).isDirectory()) {
-          let hasVersion = false;
-          const subdirs = fs.readdirSync(pkgDir);
-          for (const subdir of subdirs) {
-            const versionDir = path.join(pkgDir, subdir);
-            if (subdir.startsWith('v') && fs.statSync(versionDir).isDirectory()) {
-              scanDirs.push(versionDir);
-              hasVersion = true;
-            }
-          }
-          if (!hasVersion) scanDirs.push(pkgDir);
-        }
-      }
-    }
+  for (const [spagoDir, isDotSpago] of spagoDirs) {
+    scanSpagoRoot(spagoDir, isDotSpago, scanDirs);
   }
 
   if (ffiDir) scanDirs.push(path.resolve(rootDir, ffiDir));
@@ -54,9 +76,9 @@ export const resolvePackagePathsImpl = function ({ ffiDir, modulePaths }) {
         const candidate = path.resolve(parent, entry);
         if (candidate === resolvedRoot) continue;
         if (!fs.existsSync(path.join(candidate, 'spago.yaml'))) continue;
-        if (fs.statSync(candidate).isDirectory()) siblingRoots.push(candidate);
+        if (isDirectory(candidate)) siblingRoots.push(candidate);
       }
-    } catch (_) {
+    } catch {
       // A flat or isolated workspace simply has no sibling checkouts.
     }
 

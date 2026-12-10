@@ -6,9 +6,7 @@ module Phpurs.Build.ModuleState
   , newBuildRefs
   , renderModuleState
   , TranslatedModule
-  , translateModuleState
   , translateDevModuleState
-  , translateModuleStateWithCallbacks
   , translateModuleStateWithContracts
   , printModuleState
   , supportsEmission
@@ -25,19 +23,18 @@ import Data.Maybe (Maybe(..), isJust)
 import Data.Newtype (unwrap)
 import Data.Set as Set
 import Effect (Effect)
-import Effect.Aff (Aff, attempt, throwError)
+import Effect.Aff (Aff, throwError)
 import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Effect.Ref (Ref)
 import Effect.Ref as Ref
-import Node.FS.Aff as FS
+import Phpurs.Build.OutputManifest (OutputKind(..), OutputTracker, newOutputTracker, writeOutput)
 import Phpurs.Build.Profile as Profile
 import Phpurs.CodeGen (translateDev, translateWithStats)
-import Phpurs.CodeGen.Pipeline (PassStats)
-import Phpurs.Foreign.Traversals (Traversals)
 import Phpurs.Foreign (genForeignModule)
 import Phpurs.Foreign.NativeCallbacks (Callbacks)
-import Phpurs.Build.OutputManifest (OutputKind(..), OutputTracker, newOutputTracker, writeOutput)
+import Phpurs.Foreign.Traversals (Traversals)
+import Phpurs.Frontend.MuHost as MuHost
 import Phpurs.PhpAst (PhpFile)
 import Phpurs.Printer (printPhpFile)
 import Phpurs.Printer.Runtime as Runtime
@@ -60,6 +57,15 @@ type BuildRefs =
   , globalAritiesRef :: Ref (Map String Int)
   }
 
+type TranslatedModule =
+  { backend :: BackendModule
+  , phpFile :: PhpFile
+  , foreignCode :: String
+  , foreignErrors :: Array String
+  , arities :: Map String Int
+  , allArities :: Map String Int
+  }
+
 newBuildRefs :: Effect BuildRefs
 newBuildRefs = do
   outputs <- newOutputTracker
@@ -71,67 +77,15 @@ newBuildRefs = do
 renderModuleState
   :: Emission -> Array (Array String) -> String -> Map String Int -> BackendModule -> ModuleState
 renderModuleState modes imports foreignSource currentArities backend =
-  printModuleState modes (translateModuleState imports foreignSource currentArities backend)
+  printModuleState modes
+    ( translateModuleStateWithContracts Set.empty Set.empty imports foreignSource currentArities
+        backend
+    )
 
-type TranslatedModule =
-  { backend :: BackendModule
-  , phpFile :: PhpFile
-  , foreignCode :: String
-  , foreignErrors :: Array String
-  , arities :: Map String Int
-  , allArities :: Map String Int
-  , passStats :: PassStats
-  }
-
-translateModuleState
-  :: Array (Array String) -> String -> Map String Int -> BackendModule -> TranslatedModule
-translateModuleState = translateModuleStateWithCallbacks Set.empty
-
-translateDevModuleState
-  :: Array (Array String)
-  -> String
-  -> Map String Int
-  -> BackendModule
-  -> TranslatedModule
-translateDevModuleState imports foreignSource currentArities backend =
+buildTranslatedModule
+  :: String -> Map String Int -> BackendModule -> PhpFile -> TranslatedModule
+buildTranslatedModule foreignSource currentArities backend phpFile =
   let
-    translated = translateDev imports backend
-    phpFile = translated.file
-    foreignModule = genForeignModule
-      { moduleName: backend.name, bindings: backend.foreign, source: foreignSource }
-    arities = Map.union foreignModule.arities phpFile.arities
-    allArities = Map.union arities currentArities
-  in
-    { backend
-    , phpFile
-    , foreignCode: foreignModule.code
-    , foreignErrors: foreignModule.errors
-    , arities
-    , allArities
-    , passStats: translated.passStats
-    }
-
-translateModuleStateWithCallbacks
-  :: Callbacks
-  -> Array (Array String)
-  -> String
-  -> Map String Int
-  -> BackendModule
-  -> TranslatedModule
-translateModuleStateWithCallbacks callbacks = translateModuleStateWithContracts callbacks Set.empty
-
-translateModuleStateWithContracts
-  :: Callbacks
-  -> Traversals
-  -> Array (Array String)
-  -> String
-  -> Map String Int
-  -> BackendModule
-  -> TranslatedModule
-translateModuleStateWithContracts callbacks traversals imports foreignSource currentArities backend =
-  let
-    translated = translateWithStats callbacks traversals imports backend
-    phpFile = translated.file
     foreignModule = genForeignModule
       { moduleName: backend.name, bindings: backend.foreign, source: foreignSource }
     -- Store this module's contribution, not a copy of the preceding environment.
@@ -144,8 +98,28 @@ translateModuleStateWithContracts callbacks traversals imports foreignSource cur
     , foreignErrors: foreignModule.errors
     , arities
     , allArities
-    , passStats: translated.passStats
     }
+
+translateDevModuleState
+  :: Array (Array String)
+  -> String
+  -> Map String Int
+  -> BackendModule
+  -> TranslatedModule
+translateDevModuleState imports foreignSource currentArities backend =
+  buildTranslatedModule foreignSource currentArities backend (translateDev imports backend).file
+
+translateModuleStateWithContracts
+  :: Callbacks
+  -> Traversals
+  -> Array (Array String)
+  -> String
+  -> Map String Int
+  -> BackendModule
+  -> TranslatedModule
+translateModuleStateWithContracts callbacks traversals imports foreignSource currentArities backend =
+  buildTranslatedModule foreignSource currentArities backend
+    (translateWithStats callbacks traversals imports backend).file
 
 printModuleState :: Emission -> TranslatedModule -> ModuleState
 printModuleState modes { backend, phpFile, foreignCode, arities, allArities } =
@@ -173,8 +147,9 @@ publishModuleStateWithProfile
 publishModuleStateWithProfile profile modes outputDir refs state = do
   unless (supportsEmission modes state) $ throwError $ error "Incomplete PHP module state"
   let name = state.backend.name
-  _ <- Profile.measureAff profile "php.mkdir" (unwrap name) \_ -> attempt
-    (FS.mkdir (outputDir <> "/" <> unwrap name))
+  mkRes <- Profile.measureAff profile "php.mkdir" (unwrap name) \_ ->
+    liftEffect $ MuHost.mkdirAll (outputDir <> "/" <> unwrap name)
+  unless mkRes.ok $ throwError $ error mkRes.error
   liftEffect $ Ref.modify_ (Map.union state.arities) refs.globalAritiesRef
   when modes.emitBundle case state.bundlePhp of
     Just code -> liftEffect do

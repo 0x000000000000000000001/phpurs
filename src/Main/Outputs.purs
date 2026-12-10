@@ -5,24 +5,25 @@ module Main.Outputs (Config, finalize) where
 import Prelude
 
 import Data.Array as Array
+import Data.Foldable (for_)
 import Data.List (List)
 import Data.List as List
 import Data.Map (Map)
 import Data.Maybe (Maybe(..))
+import Data.Set (Set)
 import Data.Set as Set
-import Data.Traversable (traverse)
 import Data.String as String
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Ref as Ref
 import Main.Selection as Selection
-import Phpurs.Build.Profile as Profile
 import Phpurs.Build.ComposerMerge (mergeComposers)
-import Phpurs.Printer.EntryPoint (printBundleEntryPoint, printModularEntryPoint)
 import Phpurs.Build.ModuleState (BuildRefs, Emission)
 import Phpurs.Build.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
+import Phpurs.Build.Profile as Profile
 import Phpurs.Frontend.MuHost as MuHost
+import Phpurs.Printer.EntryPoint (printBundleEntryPoint, printModularEntryPoint)
 import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.CoreFn (Module(..), ModuleName(..))
 
@@ -47,13 +48,15 @@ finalize config = do
     outputDir = config.outputDir
     emission = config.emission
     finalModules = config.finalModules
+    closure = Selection.moduleClosure finalModules
+    finalModulesArray = Array.fromFoldable finalModules
   arities <- liftEffect $ Ref.read refs.globalAritiesRef
   when (emission.emitModules && not (List.null finalModules)) do
     void $ liftEffect $ MuHost.mkdirAll outputDir
     Profile.measureAff config.profile "php.write" "" \_ ->
       writeOutput refs.outputs outputDir ModularOutput "runtime.php" Runtime.sharedRuntimeFile
 
-  _ <- traverse (emitMainTarget config arities) config.targetMainModules
+  for_ config.targetMainModules (emitMainTarget config arities closure finalModulesArray)
 
   when (emission.emitBundle && config.mainModule == Nothing) do
     void $ liftEffect $ MuHost.mkdirAll outputDir
@@ -66,18 +69,23 @@ finalize config = do
   Profile.measureAff config.profile "cleanup" "" \_ ->
     liftEffect $ finalizeOutputs refs.outputs outputDir emission config.cacheable
 
-emitMainTarget :: forall a. Config a -> Map String Int -> String -> Aff Unit
-emitMainTarget config arities mainMod = do
+emitMainTarget
+  :: forall a
+   . Config a
+  -> Map String Int
+  -> Map ModuleName (Set ModuleName)
+  -> Array (Module a)
+  -> String
+  -> Aff Unit
+emitMainTarget config arities closure finalModulesArray mainMod = do
   let
     refs = config.refs
     outputDir = config.outputDir
     emission = config.emission
-    finalModules = config.finalModules
     entryPoint = { mainModule: mainMod, autoloadPath: config.autoloadPath, arities }
-    reachableSet = Selection.reachableFrom (Selection.moduleClosure finalModules)
-      [ ModuleName mainMod ]
+    reachableSet = Selection.reachableFrom closure [ ModuleName mainMod ]
     reachableModules = Array.filter (\(Module m) -> Set.member m.name reachableSet)
-      (Array.fromFoldable finalModules)
+      finalModulesArray
   when (emission.emitBundle || emission.emitModules)
     $ void
     $ liftEffect

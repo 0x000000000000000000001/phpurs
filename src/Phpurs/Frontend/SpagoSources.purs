@@ -1,33 +1,31 @@
 -- | Resolve source files, FFI package roots and warning settings from Spago metadata.
 module Phpurs.Frontend.SpagoSources
-  ( SpagoOptions
-  , SpagoProject
+  ( SpagoProject
   , discoverSpagoProject
   ) where
 
 import Prelude
 
-import Data.Argonaut.Core (Json)
-import Data.Argonaut.Decode (decodeJson, getField, getFieldOptional)
-import Data.Argonaut.Decode.Error (printJsonDecodeError)
-import Data.Argonaut.Parser (jsonParser)
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Set (Set)
-import Data.Set as Set
-import Data.String as String
-import Data.String.CodeUnits as SCU
-import Data.String.Pattern (Pattern(..))
+import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import Phpurs.Frontend.MuHost as Host
+import Phpurs.Frontend.Path (cleanRelPath, isAbsPath, joinPath, trimTrailingSlash)
+import Phpurs.Frontend.SpagoLock
+  ( LockFile
+  , LockPkg
+  , WsPkg
+  , collectTransitiveDeps
+  , decodeLockFile
+  )
+import Phpurs.Frontend.SpagoYaml (parseYamlCensorWarnings, parseYamlExtraPaths)
 
 type SpagoOptions =
   { includeTests :: Boolean
@@ -35,28 +33,15 @@ type SpagoOptions =
   , workspaceDir :: String
   }
 
-type WsPkg =
-  { path :: String
-  , coreDeps :: Array String
-  , testDeps :: Array String
-  }
-
-type LockPkg =
-  { pkgType :: String
-  , version :: Maybe String
-  , rev :: Maybe String
-  , path :: Maybe String
-  , subdir :: Maybe String
-  , dependencies :: Array String
-  }
-
-type LockFile =
-  { workspacePackages :: Object WsPkg, packages :: Object LockPkg }
-
 type SpagoProject =
   { files :: Array String
   , packageDirs :: Array String
   , censorWarnings :: Array String
+  }
+
+type DepEntry =
+  { root :: String
+  , glob :: String
   }
 
 -- | Discover Spago sources, package root directories for FFI discovery,
@@ -79,39 +64,61 @@ discoverSpagoProject opts = do
 
   lockRes <- Host.readTextFile lockPath
   if not lockRes.ok then
-    if not yamlRes.ok then
-      pure
-        ( Left
-            ( "phpurs: neither spago.lock nor spago.yaml found in " <>
-                (if wsDir == "" then "." else wsDir)
-            )
-        )
-    else do
-      let
-        extraDirs = map prefix (Array.fromFoldable (Map.values yamlExtraPaths))
-        baseGlobs =
-          [ prefix "src/**/*.purs" ]
-            <> (if opts.includeTests then [ prefix "test/**/*.purs" ] else [])
-            <> map (\dir -> joinPath dir "src/**/*.purs") extraDirs
-      files <- Host.expandGlobs baseGlobs
-      pure (Right { files, packageDirs: [ prefix "." ] <> extraDirs, censorWarnings })
+    discoverYamlOnly opts wsDir prefix yamlRes.ok yamlExtraPaths censorWarnings
   else
-    case decodeLockFile lockRes.value of
-      Left err -> pure (Left ("phpurs: failed to parse " <> lockPath <> ": " <> err))
-      Right lock -> do
-        let
-          selectedWs = case opts.packageName of
-            Just name ->
-              case Object.lookup name lock.workspacePackages of
-                Just pkg -> [ Tuple name pkg ]
-                Nothing -> []
-            Nothing ->
-              Object.toUnfoldable lock.workspacePackages :: Array (Tuple String WsPkg)
-        if Array.null selectedWs then
-          pure (Left ("phpurs: no matching workspace package found in " <> lockPath))
-        else do
-          sources <- discoverPackageSources opts wsDir yamlExtraPaths lock selectedWs
-          pure (Right { files: sources.files, packageDirs: sources.packageDirs, censorWarnings })
+    discoverFromLock opts wsDir lockPath lockRes.value yamlExtraPaths censorWarnings
+
+discoverYamlOnly
+  :: SpagoOptions
+  -> String
+  -> (String -> String)
+  -> Boolean
+  -> Map String String
+  -> Array String
+  -> Effect (Either String SpagoProject)
+discoverYamlOnly opts wsDir prefix hasYaml yamlExtraPaths censorWarnings =
+  if not hasYaml then
+    pure
+      ( Left
+          ( "phpurs: neither spago.lock nor spago.yaml found in "
+              <> (if wsDir == "" then "." else wsDir)
+          )
+      )
+  else do
+    let
+      extraDirs = map prefix (Array.fromFoldable (Map.values yamlExtraPaths))
+      baseGlobs =
+        [ prefix "src/**/*.purs" ]
+          <> (if opts.includeTests then [ prefix "test/**/*.purs" ] else [])
+          <> map (\dir -> joinPath dir "src/**/*.purs") extraDirs
+    files <- Host.expandGlobs baseGlobs
+    pure (Right { files, packageDirs: [ prefix "." ] <> extraDirs, censorWarnings })
+
+discoverFromLock
+  :: SpagoOptions
+  -> String
+  -> String
+  -> String
+  -> Map String String
+  -> Array String
+  -> Effect (Either String SpagoProject)
+discoverFromLock opts wsDir lockPath lockText yamlExtraPaths censorWarnings =
+  case decodeLockFile lockText of
+    Left err -> pure (Left ("phpurs: failed to parse " <> lockPath <> ": " <> err))
+    Right lock -> do
+      let
+        selectedWs = case opts.packageName of
+          Just name ->
+            case Object.lookup name lock.workspacePackages of
+              Just pkg -> [ Tuple name pkg ]
+              Nothing -> []
+          Nothing ->
+            Object.toUnfoldable lock.workspacePackages :: Array (Tuple String WsPkg)
+      if Array.null selectedWs then
+        pure (Left ("phpurs: no matching workspace package found in " <> lockPath))
+      else do
+        sources <- discoverPackageSources opts wsDir yamlExtraPaths lock selectedWs
+        pure (Right { files: sources.files, packageDirs: sources.packageDirs, censorWarnings })
 
 discoverPackageSources
   :: SpagoOptions
@@ -129,8 +136,7 @@ discoverPackageSources opts wsDir yamlExtraPaths lock selectedWs = do
         )
         selectedWs
     reachable = collectTransitiveDeps lock.workspacePackages lock.packages rootDeps
-    wsRoots =
-      map (\(Tuple _ pkg) -> cleanRelPath wsDir pkg.path) selectedWs
+    wsRoots = map (\(Tuple _ pkg) -> cleanRelPath wsDir pkg.path) selectedWs
     wsGlobs =
       Array.concatMap
         ( \base ->
@@ -147,245 +153,48 @@ discoverPackageSources opts wsDir yamlExtraPaths lock selectedWs = do
   files <- Host.expandGlobs (wsGlobs <> depGlobs)
   pure { files, packageDirs: wsRoots <> depDirs }
 
+mkDepEntry :: String -> Maybe DepEntry
+mkDepEntry root = Just { root, glob: joinPath root "src/**/*.purs" }
+
 resolveDepEntry
   :: String
   -> Map String String
   -> Object WsPkg
   -> Object LockPkg
   -> String
-  -> Effect (Maybe { root :: String, glob :: String })
+  -> Effect (Maybe DepEntry)
 resolveDepEntry wsDir yamlExtraPaths wsPkgs lockPkgs depName =
   case Object.lookup depName wsPkgs of
-    Just pkg ->
-      let
-        root = cleanRelPath wsDir pkg.path
-      in
-        pure (Just { root, glob: joinPath root "src/**/*.purs" })
-    Nothing ->
-      case Map.lookup depName yamlExtraPaths of
-        Just localPath ->
-          let
-            root = cleanRelPath wsDir localPath
-          in
-            pure (Just { root, glob: joinPath root "src/**/*.purs" })
-        Nothing ->
-          case Object.lookup depName lockPkgs of
-            Nothing -> pure Nothing
-            Just lp ->
-              case lp.pkgType of
-                "local" ->
-                  case lp.path of
-                    Just p ->
-                      let
-                        root = cleanRelPath wsDir p
-                      in
-                        pure (Just { root, glob: joinPath root "src/**/*.purs" })
-                    Nothing -> pure Nothing
-                "registry" ->
-                  case lp.version of
-                    Just ver ->
-                      let
-                        root = cleanRelPath wsDir (".spago/p/" <> depName <> "-" <> ver)
-                      in
-                        pure (Just { root, glob: joinPath root "src/**/*.purs" })
-                    Nothing -> pure Nothing
-                "git" ->
-                  case lp.rev of
-                    Just rev -> do
-                      let
-                        sub = case lp.subdir of
-                          Just s | s /= "" -> s <> "/src"
-                          _ -> "src"
-                        root1 = cleanRelPath wsDir (".spago/p/" <> depName <> "/" <> rev)
-                        root2 = cleanRelPath wsDir (".spago/p/" <> depName <> "-" <> rev)
-                        cand1 = joinPath root1 sub
-                        cand2 = joinPath root2 sub
-                      ex1 <- Host.fileExists cand1
-                      if ex1 then pure (Just { root: root1, glob: cand1 <> "/**/*.purs" })
-                      else do
-                        ex2 <- Host.fileExists cand2
-                        if ex2 then pure (Just { root: root2, glob: cand2 <> "/**/*.purs" })
-                        else pure (Just { root: root1, glob: cand1 <> "/**/*.purs" })
-                    Nothing -> pure Nothing
-                _ -> pure Nothing
+    Just pkg -> pure (mkDepEntry (cleanRelPath wsDir pkg.path))
+    Nothing -> case Map.lookup depName yamlExtraPaths of
+      Just localPath -> pure (mkDepEntry (cleanRelPath wsDir localPath))
+      Nothing -> case Object.lookup depName lockPkgs of
+        Nothing -> pure Nothing
+        Just lp -> resolveLockDep wsDir depName lp
 
-collectTransitiveDeps :: Object WsPkg -> Object LockPkg -> Array String -> Set String
-collectTransitiveDeps wsPkgs lockPkgs seeds = go Set.empty seeds
-  where
-  go visited queue =
-    case Array.uncons queue of
-      Nothing -> visited
-      Just { head: name, tail } ->
-        if Set.member name visited then go visited tail
-        else
-          let
-            nextVisited = Set.insert name visited
-            deps = case Object.lookup name wsPkgs of
-              Just ws -> ws.coreDeps
-              Nothing -> case Object.lookup name lockPkgs of
-                Just lp -> lp.dependencies
-                Nothing -> []
-            unseen = Array.filter (\d -> not (Set.member d nextVisited)) deps
-          in
-            go nextVisited (tail <> unseen)
+resolveLockDep :: String -> String -> LockPkg -> Effect (Maybe DepEntry)
+resolveLockDep wsDir depName lp = case lp.pkgType of
+  "local" -> pure (lp.path >>= \p -> mkDepEntry (cleanRelPath wsDir p))
+  "registry" ->
+    pure
+      ( lp.version >>= \ver -> mkDepEntry
+          (cleanRelPath wsDir (".spago/p/" <> depName <> "-" <> ver))
+      )
+  "git" -> case lp.rev of
+    Nothing -> pure Nothing
+    Just rev -> resolveGitDep wsDir depName rev lp.subdir
+  _ -> pure Nothing
 
-decodeLockFile :: String -> Either String LockFile
-decodeLockFile text = do
-  json <- jsonParser text
-  case decodeRoot json of
-    Left err -> Left (printJsonDecodeError err)
-    Right ok -> Right ok
-  where
-  decodeRoot json = do
-    rootObj <- decodeJson json :: _ (Object Json)
-    wsObj <- getField rootObj "workspace" :: _ (Object Json)
-    wsPkgsRaw <- getField wsObj "packages" :: _ (Object Json)
-    wsPkgs <- traverse decodeWsPkg wsPkgsRaw
-    pkgsRaw <- getField rootObj "packages" :: _ (Object Json)
-    pkgs <- traverse decodeLockPkg pkgsRaw
-    pure { workspacePackages: wsPkgs, packages: pkgs }
-
-  decodeWsPkg json = do
-    obj <- decodeJson json :: _ (Object Json)
-    path <- fromMaybe "./" <$> (getFieldOptional obj "path" :: _ (Maybe String))
-    coreObj <- getFieldOptional obj "core" :: _ (Maybe (Object Json))
-    coreDeps <- case coreObj of
-      Nothing -> pure []
-      Just co -> do
-        bp <- fromMaybe [] <$> (getFieldOptional co "build_plan" :: _ (Maybe (Array String)))
-        ds <- fromMaybe [] <$> (getFieldOptional co "dependencies" :: _ (Maybe (Array String)))
-        pure (if Array.null bp then ds else bp)
-    testObj <- getFieldOptional obj "test" :: _ (Maybe (Object Json))
-    testDeps <- case testObj of
-      Nothing -> pure []
-      Just to -> do
-        bp <- fromMaybe [] <$> (getFieldOptional to "build_plan" :: _ (Maybe (Array String)))
-        ds <- fromMaybe [] <$> (getFieldOptional to "dependencies" :: _ (Maybe (Array String)))
-        pure (if Array.null bp then ds else bp)
-    pure { path, coreDeps, testDeps }
-
-  decodeLockPkg json = do
-    obj <- decodeJson json :: _ (Object Json)
-    pkgType <- getField obj "type" :: _ String
-    version <- getFieldOptional obj "version" :: _ (Maybe String)
-    rev <- getFieldOptional obj "rev" :: _ (Maybe String)
-    path <- getFieldOptional obj "path" :: _ (Maybe String)
-    subdir <- getFieldOptional obj "subdir" :: _ (Maybe String)
-    dependencies <- fromMaybe [] <$>
-      (getFieldOptional obj "dependencies" :: _ (Maybe (Array String)))
-    pure { pkgType, version, rev, path, subdir, dependencies }
-
--- | Minimal line-oriented extractor for `package.build.censorProjectWarnings` in `spago.yaml`.
-parseYamlCensorWarnings :: String -> Array String
-parseYamlCensorWarnings content =
+resolveGitDep :: String -> String -> String -> Maybe String -> Effect (Maybe DepEntry)
+resolveGitDep wsDir depName rev mbSubdir = do
   let
-    lines = String.split (Pattern "\n") content
-    step st rawLine =
-      let
-        line = stripCarriage rawLine
-        trimmed = String.trim line
-        indent = leadingSpaces line
-      in
-        if trimmed == "" || SCU.take 1 trimmed == "#" then st
-        else if indent == 0 then
-          st { inPkg = trimmed == "package:", inBuild = false, inCensor = false }
-        else if not st.inPkg then st
-        else if indent == 2 then
-          st { inBuild = trimmed == "build:", inCensor = false }
-        else if not st.inBuild then st
-        else if indent == 4 then
-          if trimmed == "censorProjectWarnings:" then
-            st { inCensor = true }
-          else
-            st { inCensor = false }
-        else if st.inCensor && indent >= 6 && SCU.take 2 trimmed == "- " then
-          let
-            code = unquoteYaml (String.trim (SCU.drop 2 trimmed))
-          in
-            if code /= "" then st { out = Array.snoc st.out code } else st
-        else st
-  in
-    (foldl step { inPkg: false, inBuild: false, inCensor: false, out: [] } lines).out
-
--- | Minimal line-oriented extractor for `workspace.extraPackages.<name>.path` in `spago.yaml`.
-parseYamlExtraPaths :: String -> Map String String
-parseYamlExtraPaths content =
-  let
-    lines = String.split (Pattern "\n") content
-    step st rawLine =
-      let
-        line = stripCarriage rawLine
-        trimmed = String.trim line
-        indent = leadingSpaces line
-      in
-        if trimmed == "" || SCU.take 1 trimmed == "#" then st
-        else if indent == 0 then
-          st { inWorkspace = trimmed == "workspace:", inExtra = false, curPkg = Nothing }
-        else if not st.inWorkspace then st
-        else if indent == 2 then
-          st { inExtra = trimmed == "extraPackages:", curPkg = Nothing }
-        else if not st.inExtra then st
-        else if indent == 4 && SCU.takeRight 1 trimmed == ":" then
-          let
-            pkg = SCU.dropRight 1 trimmed
-          in
-            st { curPkg = Just pkg }
-        else if indent >= 6 then
-          case st.curPkg of
-            Just pkg | SCU.take 5 trimmed == "path:" ->
-              let
-                val = unquoteYaml (String.trim (SCU.drop 5 trimmed))
-              in
-                st { out = Map.insert pkg val st.out }
-            _ -> st
-        else st
-  in
-    (foldl step { inWorkspace: false, inExtra: false, curPkg: Nothing, out: Map.empty } lines).out
-
-leadingSpaces :: String -> Int
-leadingSpaces s = go 0
-  where
-  n = SCU.length s
-  go i =
-    if i >= n then i
-    else if SCU.slice i (i + 1) s == " " then go (i + 1)
-    else i
-
-stripCarriage :: String -> String
-stripCarriage s =
-  if SCU.takeRight 1 s == "\r" then SCU.dropRight 1 s else s
-
-unquoteYaml :: String -> String
-unquoteYaml s =
-  let
-    n = SCU.length s
-    first = SCU.take 1 s
-    lastCh = SCU.takeRight 1 s
-  in
-    if n >= 2 && ((first == "\"" && lastCh == "\"") || (first == "'" && lastCh == "'")) then
-      SCU.slice 1 (n - 1) s
-    else s
-
-isAbsPath :: String -> Boolean
-isAbsPath p = SCU.take 1 p == "/"
-
-trimTrailingSlash :: String -> String
-trimTrailingSlash s =
-  if SCU.length s > 1 && SCU.takeRight 1 s == "/" then trimTrailingSlash (SCU.dropRight 1 s)
-  else s
-
-cleanRelPath :: String -> String -> String
-cleanRelPath wsDir raw =
-  let
-    p0 = trimTrailingSlash raw
-    p = if p0 == "./" || p0 == "." then "" else if SCU.take 2 p0 == "./" then SCU.drop 2 p0 else p0
-  in
-    if isAbsPath p then p
-    else if wsDir == "" || wsDir == "." then p
-    else if p == "" then wsDir
-    else wsDir <> "/" <> p
-
-joinPath :: String -> String -> String
-joinPath a b =
-  if a == "" || a == "." then b
-  else trimTrailingSlash a <> "/" <> b
+    withSubdir base = case mbSubdir of
+      Just s | s /= "" -> joinPath base s
+      _ -> base
+    root1 = withSubdir (cleanRelPath wsDir (".spago/p/" <> depName <> "/" <> rev))
+    root2 = withSubdir (cleanRelPath wsDir (".spago/p/" <> depName <> "-" <> rev))
+  ex1 <- Host.fileExists (joinPath root1 "src")
+  if ex1 then pure (mkDepEntry root1)
+  else do
+    ex2 <- Host.fileExists (joinPath root2 "src")
+    pure (mkDepEntry (if ex2 then root2 else root1))

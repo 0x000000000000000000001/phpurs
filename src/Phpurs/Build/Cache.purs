@@ -1,10 +1,8 @@
 -- | Connect a complete captured key plan to the optional module-state store.
 module Phpurs.Build.Cache
   ( CacheSession
-  , SyncCacheHooks
   , MemoryCache
   , disabled
-  , prepareCache
   , prepareCacheWithMemory
   ) where
 
@@ -31,28 +29,27 @@ import Phpurs.Build.ModuleCache
 import Phpurs.Build.ModuleState (Emission, ModuleState, supportsEmission)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
 
-type SyncCacheHooks =
-  { load :: ModuleName -> Effect (Maybe ModuleState)
-  , store :: ModuleState -> Effect Unit
-  }
-
 type CacheSession =
   { hooks :: CacheHooks
-  , sync :: Maybe SyncCacheHooks
+  , sync ::
+      Maybe
+        { load :: ModuleName -> Effect (Maybe ModuleState)
+        , store :: ModuleState -> Effect Unit
+        }
   , report :: Effect Unit
   }
 
 type MemoryCache = Ref (Map String ModuleState)
 
+-- | No-op cache session. Keep `sync: Just ...` intentionally so `Main.Generate`
+-- | can still use the parallel build pipeline under `--no-cache` (unlike an
+-- | explicit test `CacheHooks` override, which passes `sync: Nothing`).
 disabled :: CacheSession
 disabled =
   { hooks: { load: \_ -> pure Nothing, store: \_ -> pure unit }
   , sync: Just { load: \_ -> pure Nothing, store: \_ -> pure unit }
   , report: pure unit
   }
-
-prepareCache :: BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
-prepareCache = prepareCacheWithMemory Nothing
 
 prepareCacheWithMemory
   :: Maybe MemoryCache -> BuildContext -> Either String (Array ModuleInput) -> Effect CacheSession
@@ -73,7 +70,7 @@ prepareCacheWithMemory mbMem context inputs = do
         loadSync name = do
           result <- case Map.lookup (unwrap name) keys of
             Nothing -> pure Nothing
-            Just key -> loadEntry mbMem directory emission key name
+            Just key -> loadEntry diskSupported mbMem directory emission key name
           Ref.modify_
             ( \c -> case result of
                 Just _ -> c { hits = c.hits + 1 }
@@ -84,7 +81,7 @@ prepareCacheWithMemory mbMem context inputs = do
         storeSync state = case Map.lookup (unwrap state.backend.name) keys of
           Nothing -> pure unit
           Just key -> do
-            saved <- storeEntry mbMem directory key state
+            saved <- storeEntry diskSupported mbMem directory key state
             when saved $ Ref.modify_ (\c -> c { stores = c.stores + 1 }) counts
         load = liftEffect <<< loadSync
         store = liftEffect <<< storeSync
@@ -97,13 +94,14 @@ prepareCacheWithMemory mbMem context inputs = do
       pure { hooks: { load, store }, sync: Just { load: loadSync, store: storeSync }, report }
 
 loadEntry
-  :: Maybe MemoryCache
+  :: Boolean
+  -> Maybe MemoryCache
   -> String
   -> Emission
   -> Fingerprint
   -> ModuleName
   -> Effect (Maybe ModuleState)
-loadEntry mbMem directory emission key moduleName = do
+loadEntry diskSupported mbMem directory emission key moduleName = do
   let keyStr = fingerprintString key
   memHit <- case mbMem of
     Nothing -> pure Nothing
@@ -114,19 +112,22 @@ loadEntry mbMem directory emission key moduleName = do
         _ -> Nothing
   case memHit of
     Just st -> pure (Just st)
-    Nothing -> do
-      diskHit <- loadModuleState { directory, key, moduleName, emission }
-      case diskHit, mbMem of
-        Just st, Just ref -> Ref.modify_ (Map.insert keyStr st) ref *> pure (Just st)
-        _, _ -> pure diskHit
+    Nothing
+      | not diskSupported -> pure Nothing
+      | otherwise -> do
+          diskHit <- loadModuleState { directory, key, moduleName, emission }
+          case diskHit, mbMem of
+            Just st, Just ref -> Ref.modify_ (Map.insert keyStr st) ref *> pure (Just st)
+            _, _ -> pure diskHit
 
-storeEntry :: Maybe MemoryCache -> String -> Fingerprint -> ModuleState -> Effect Boolean
-storeEntry mbMem directory key state = do
+storeEntry
+  :: Boolean -> Maybe MemoryCache -> String -> Fingerprint -> ModuleState -> Effect Boolean
+storeEntry diskSupported mbMem directory key state = do
   let keyStr = fingerprintString key
   case mbMem of
     Nothing -> pure unit
     Just ref -> Ref.modify_ (Map.insert keyStr state) ref
-  saved <- saveModuleState directory key state
+  saved <- if diskSupported then saveModuleState directory key state else pure false
   pure case mbMem of
     Just _ -> true
     Nothing -> saved

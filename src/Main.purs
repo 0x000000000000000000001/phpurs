@@ -26,11 +26,11 @@ import Main.Watch as Watch
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Phpurs.Build.Cache as BuildCache
-import Phpurs.Build.FfiDiagnostics as FfiDiagnostics
-import Phpurs.Build.Profile as Profile
 import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
+import Phpurs.Build.FfiDiagnostics as FfiDiagnostics
 import Phpurs.Build.Metrics as Metrics
 import Phpurs.Build.ModuleCache (CacheHooks)
+import Phpurs.Build.Profile as Profile
 
 main :: Effect Unit
 main = run Nothing Nothing
@@ -68,8 +68,7 @@ resolveToolchain Nothing false = do
 run :: Maybe Toolchain -> Maybe CacheHooks -> Effect Unit
 run toolchain override = do
   argsRaw <- cliArgs
-  -- Match the shared parser's handling of grouped Spago backend arguments.
-  let expandedArgs = Array.concatMap (String.split (Pattern " ")) argsRaw
+  let expandedArgs = Options.expandArgs argsRaw
   if Array.elem "--help" expandedArgs || Array.elem "-h" expandedArgs then
     Console.log Options.usageText
   else if
@@ -138,7 +137,7 @@ compile toolchain override memoryCache options profile = do
   FfiDiagnostics.reportWarnings
     { quiet: options.quiet
     , strictWarnings: options.strictWarnings
-    , censorCodes: options.censorCodes
+    , censorCodes: options.censorCodes <> prepared.spagoCensorCodes
     }
     prepared.ffiWarnings
   Generate.generate profile options prepared finalModules

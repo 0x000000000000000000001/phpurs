@@ -1,5 +1,5 @@
 -- | Measure named build phases and return the measured result.
-module Phpurs.Build.Metrics (measure, measureWith, measureDetailed) where
+module Phpurs.Build.Metrics (measureWith, measureDetailed) where
 
 import Prelude
 
@@ -15,9 +15,6 @@ foreign import now :: Effect Number
 
 -- Delay construction of the action until after the first clock read.
 -- Nested phases are included in the outer total; they are not additive to it.
-measure :: forall a. String -> (Unit -> Aff a) -> Aff a
-measure = measureWith false
-
 measureWith :: forall a. Boolean -> String -> (Unit -> Aff a) -> Aff a
 measureWith quiet = measureDetailed quiet true
 

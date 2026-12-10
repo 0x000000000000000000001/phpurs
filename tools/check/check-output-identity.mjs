@@ -122,8 +122,13 @@ const parseArgs = (argv) => {
   for (let i = 1; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--ignore') ignores.push(argv[++i]);
-    else if (a === '--max-report') opts.maxReport = Number(argv[++i]);
-    else if (a === '--js') opts.js = path.resolve(argv[++i]);
+    else if (a === '--max-report') {
+      const value = Number(argv[++i]);
+      if (!Number.isInteger(value) || value < 1) {
+        throw new Error('--max-report must be a positive integer');
+      }
+      opts.maxReport = value;
+    } else if (a === '--js') opts.js = path.resolve(argv[++i]);
     else if (a === '--native') opts.native = path.resolve(argv[++i]);
     else if (a === '--project') opts.project = path.resolve(argv[++i]);
     else if (a === '--main') opts.main = argv[++i];

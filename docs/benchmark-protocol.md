@@ -17,7 +17,7 @@ narrow pattern match tailored to a single benchmark.
   `opcache.jit_buffer_size=128M`), measured by the benchmark harness's own
   calibrated batch loop (`best of 10` per process, median across 3 independent
   processes).
-- **End-to-end cold compilation (`altbak.pub` `#### ... to PHP`, 12 projects):**
+- **End-to-end cold compilation (`altbak.pub` `#### ... to PHP`, 21 projects):**
   wall-clock and internal `[phpurs] backend total` time (including the embedded
   `mu` frontend, PBO optimization, PHP codegen, and file emission) from a clean
   `output/` directory with `--no-cache`.
@@ -44,13 +44,13 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1255`) and Node.js 24 (V8).
    exact sum of per-benchmark medians; ratios (`/C`, `/JS`) and summary
    statistics (`μ`, `Q₂`, `Q₄`, `G`) are computed over matched benchmark sets.
 5. Archive raw per-process samples and toolchain metadata in
-   `altbak.pub/docs/benchmark-results/*.json` (for `v1.0.0`:
-   [`2026-12-09-phpurs-v1-full146.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-full146.json)).
+   `altbak.pub/docs/benchmark-results/*.json` (for `v1.1.0`:
+   [`2026-12-10-phpurs-wave25-full146.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-10-phpurs-wave25-full146.json)).
 
 ### Compilation campaign protocol
 
-1. Run `bin/php/compile_bench.py --rounds 3` across 12 representative projects
-   (`altbak.pub` `App`, `AppAll`, and 10 `phpurs-*` libraries).
+1. Run `bin/php/compile_bench.py --rounds 3` across 21 representative projects
+   (`altbak.pub` `App`, `AppAll`, and 19 `phpurs-*` libraries).
 2. Remove `output/`, `.phpurs-cache`, and `.mu-cache` before every run and pass
    `--no-cache`.
 3. Run 1 warmup per host (`js`, `native`, `native-dev`), verify **byte-for-byte
@@ -59,7 +59,7 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1255`) and Node.js 24 (V8).
    `[native, dev, js]`, `[dev, js, native]`).
 4. Report per-project medians (both wall-clock and `[phpurs] backend total`) and
    archive raw samples in
-   [`2026-12-09-phpurs-v1-compile.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-v1-compile.json).
+   [`2026-12-09-phpurs-compile-opt.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-compile-opt.json).
 
 ## CI benchmark & compile-time guardrails
 
@@ -69,13 +69,15 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
 `altbak.pub` revision recorded in [`bootstrap-sources.json`](../bootstrap-sources.json):
 
 - **Layer 1 (Deterministic invariants, 0% timing noise, blocking):**
-  - Clean zero-`purs` compilation of `AppAll` (143 benchmarks) in Release
-    (`--profile-build`) and `--dev`.
+  - Clean zero-`purs` compilation of `AppWip` (with `AppAll` legacy fallback;
+    143 benchmarks) in Release (`--profile-build`) and `--dev`.
   - `--profile-build` status `completed`, zero failed/cancelled spans, zero
     rewrite-limit warnings, `>= 200` emitted modules.
   - Structural codegen sentinels on hot emitted files (`tco_loop_` in
     `Test.TCO`, static arity `2` on `phpurs_adapt_fn` in `Data.Ord`, fused loops
-    in `Test.StateMonad` and `Test.LazyEvaluation`, `php -l` syntax checks).
+    in `Test.StateMonad` and `Test.LazyEvaluation`, `tco_eff_loop_` with zero
+    `Control_Monad_Rec_Class_Loop` allocations in `Test.STRefWrite10000`, and
+    `php -l` syntax checks).
   - Exact oracle validation for all **143 / 143** benchmarks via
     `altbak.pub/bin/benchmark/validate.py`.
 - **Layer 2 (Runner-calibrated anti-explosion caps, blocking):**

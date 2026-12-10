@@ -10,14 +10,19 @@ invalidates module-cache keys.
 
 `runtime.php` lives at the output root. It defines `PHPURS_ROOT` and
 `phpurs_root()` from its own `__DIR__`; module files live under
-`<Module.Name>/index.php` and entrypoints under `bin/`. A module may call
-`phpurs_root()` only after requiring `runtime.php`. Entrypoints run before that
-require and keep `__DIR__`-relative paths.
+`<Module.Name>/index.php` and entrypoints live at `<Main>/main.mod.php` and
+`<Main>/main.bundle.php` (plus an optional `bundle.php` when `--main` is
+omitted). A module may call `phpurs_root()` only after requiring `runtime.php`.
+Entrypoints run before that require and keep `__DIR__`-relative paths.
 
 ## Variants and records
 
-Constructors use `Phpurs_DataN` classes with a public `$tag` and `$value0`…
-`$valueN` properties. Read them through the stable accessors, not directly:
+Typed ADT constructors emit `final class Mod_Ctor` with a class constant
+`public const TAG = '...'` (plus `public static $instance` for nullary
+constructors) and `$value0`...`$valueN` properties; generic `Phpurs_DataN`
+classes are emitted only as a fallback when untyped representations are needed.
+Read constructors through the stable accessors rather than relying on class
+names directly:
 
 ```php
 $tag = \phpurs_variant_tag($value);
@@ -25,12 +30,19 @@ $field = \phpurs_variant_value($value, 0);
 $x = \phpurs_record_get($record, 'x');
 ```
 
-`Maybe` is `Phpurs_Data1` with tag `Just` (field 0) or `Phpurs_Data0` with tag
-`Nothing`. `Either` is `Phpurs_Data1` with tag `Left` or `Right` (field 0).
+`Maybe` uses `\Data\Maybe\Data_Maybe_Just` (`TAG = 'Just'`, `$value0`) and
+`\Data\Maybe\Data_Maybe_Nothing` (`TAG = 'Nothing'`, nullary singleton);
+`Either` uses `\Data\Either\Data_Either_Left` (`TAG = 'Left'`, `$value0`) and
+`\Data\Either\Data_Either_Right` (`TAG = 'Right'`, `$value0`). Prefer
+`\phpurs_just`, `\phpurs_nothing`, `\phpurs_from_nullable`, `\phpurs_to_nullable`,
+`\phpurs_left`, and `\phpurs_right` when constructing or unwrapping them in PHP.
 Records are `stdClass` values; `phpurs_record_get` is the stable field reader.
 `Effect a` is a zero-argument PHP closure returning `a`; execute it with
-`\phpurs_execute_effect($effect)`. `EffectFnAff` is a thenable built by
-`\phpurs_promise` and consumed through `then`, as before.
+`\phpurs_execute_effect($effect)`. `EffectFnAff` values are replayable
+`($onError, $onSuccess) -> ($cancelError, $onCancelError, $onCancelSuccess)`
+callables (built automatically by [idiomatic PHP FFI](ffi-idiomatic.md) or via
+the `\phpurs_aff*` helpers below; legacy `PhpursThenable` / `\phpurs_promise`
+helpers remain documented under [Legacy Promise/thenable helpers](#legacy-promisethenable-helpers)).
 
 ## Callbacks
 

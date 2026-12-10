@@ -28,11 +28,13 @@ source files, `Phpurs.Build.FfiDiagnostics` still emits compile-time warnings
 for missing `.php` FFI files (`MissingPhpFfiModule`, including a `phpurs-<pkg>`
 port hint when a sibling `.js` file exists under `.spago/`) and missing exports
 in idiomatic `.php` files (`MissingPhpFfiExport`). Pass `--strict` to turn
-uncensored FFI warnings into build errors, or `--censor-codes` to silence them.
-An initializer that actually reads a missing value counts as a demand when its
-module is selected. Handwritten PHP accessing `$GLOBALS` directly bypasses
-generated value getters. See [`missing-ffi.mjs`](../../tests/codegen/ffi/missing-ffi.mjs)
-and the [missing-FFI audit](../../audit/2026-10-06/missing-ffi/report.md).
+uncensored FFI warnings into build errors, or silence codes via `--censor-codes`
+or `package.build.censorProjectWarnings` in `spago.yaml`. An initializer that
+actually reads a missing value counts as a demand when its module is selected.
+Handwritten PHP accessing `$GLOBALS` directly bypasses generated value getters.
+See [`missing-ffi.mjs`](../../tests/codegen/ffi/missing-ffi.mjs),
+[`ffi-diagnostics.mjs`](../../tests/codegen/cli/ffi-diagnostics.mjs), and the
+[missing-FFI audit](../../audit/2026-10-06/missing-ffi/report.md).
 
 ## Module selection, FFI lookup, and Composer roots
 
@@ -44,10 +46,10 @@ for FFI, keyed in the cache, optimized, translated, printed, and written.
 
 During preparation, `Main.Prepare` calls `Phpurs.Build.PackagePaths.resolvePackagePaths`
 once per build to produce separate `ffiRoots` and `composerRoots` arrays scoped
-to the build's working directory and `--ffi-dir` option:
+to the build's working directory and `--ffi` option:
 
 - **`findForeignFile`** checks the adjacent `.php` file first, then each root in
-  `ffiRoots` (Spago packages, optional `--ffi-dir`, project directory) trying
+  `ffiRoots` (Spago packages, optional `--ffi`, project directory) trying
   `src/Foo/Bar.php`, `src/Foo.Bar.php`, and `Foo.Bar.php`. Candidate paths are
   lexically normalized and deduplicated; no recursive directory scan occurs.
   Modules with no foreign declarations skip FFI file probes altogether.
@@ -71,8 +73,8 @@ CLI mode flags control active output families (`emitModules`, `emitBundle`):
 
 All PHP write sites (`index.php`, `main.mod.php`, `main.bundle.php`, `runtime.php`,
 and `bundle.php`) go through `Phpurs.Build.OutputManifest.writeOutput` (or
-`Phpurs.Build.Parallel.mkdirAndWriteIfChanged` + `rememberOutput` on the parallel
-Go path) backed by `Phpurs.Build.FileEmission.writeTextFileIfChanged`:
+`Phpurs.Build.FileEmission.mkdirAndWriteIfChanged` + `rememberOutput` on the
+parallel Go path) backed by `Phpurs.Build.FileEmission.writeTextFileIfChanged`:
 
 - Generated text is UTF-8 encoded and compared byte-for-byte with any existing
   file. Equal bytes preserve the file and its mtime; only `ENOENT` counts as a
@@ -87,19 +89,28 @@ See the [output lifecycle contract](../cache.md#output-lifecycle-and-main-select
 
 ## Persistent module cache
 
-Packaged CLI builds (`bin/phpurs.js` via `tools/build/bundle.mjs` and
-`bin/phpurs-native`) enable the module cache under `<outputDir>/.phpurs-cache/v1`
-by default; `--no-cache` bypasses all reads and writes. Direct development
-imports via `Main.main` disable cache hooks unless explicit hooks are passed to
-`Main.mainWithCache` or a toolchain identity to `Main.mainWithToolchain`.
+- **Node.js host (`bin/phpurs.js` via `tools/build/bundle.mjs`)**: enables the
+  persistent on-disk module cache under `<outputDir>/.phpurs-cache/v1` by
+  default; `--no-cache` bypasses all reads and writes. Direct development imports
+  via `Main.main` disable cache hooks unless explicit hooks are passed to
+  `Main.mainWithCache` or a toolchain identity to `Main.mainWithToolchain`.
+- **Native Go host (`bin/phpurs-native`)**: `Phpurs.Build.ModuleCache` reports
+  `PersistentCacheSupported() = false` (`src/Phpurs/Build/ModuleCache.go`).
+  Incremental frontend caching uses `.mu-cache` on disk, and `--watch` adds an
+  in-RAM module-state cache for fast rebuilds. Outside `--watch`, the native host
+  does not write `<outputDir>/.phpurs-cache/v1` or print a `[phpurs] cache:`
+  summary line.
+
+When caching is active:
 
 - `Phpurs.Build.Inputs` captures and hashes CoreFn and FFI bytes once per build.
 - `Phpurs.Build.CacheKey` supplies the pure v1 content-addressed key planner
-  (including a prefix chain over preceding modules' directives, globals, and
-  arities).
+  (including `devMode` and a prefix chain over preceding modules' directives,
+  globals, and arities).
 - `Phpurs.Build.Cache` connects the key plan to `Phpurs.Build.ModuleCache`, which
   persists the `BackendModule`, local arities, and printed PHP in a versioned,
-  checksummed entry with atomic replacement.
+  checksummed entry with atomic replacement (on hosts where disk caching is
+  supported) and/or in-memory during `--watch`.
 - `Phpurs.Build.ModuleState.publishModuleState` publishes fresh and restored
   modules in identical order. Incomplete, duplicate, or unsupported plans disable
   caching cleanly for that invocation and fall back to normal compilation.
@@ -112,12 +123,12 @@ See the full [cache contract](../cache.md).
   emission with PBO's cache counters and emits one JSON report to stderr (even on
   failure). Pass `--no-cache` when measuring full PBO optimization, because
   PHPurs module-cache hits skip PBO lookups while still republishing `.purmeta`.
-- `--purmeta-cache-mib N` (`Phpurs.Build.PurmetaBudget`) overrides PBO's default
-  64 MiB LRU budget for decoded implementations (`0` flushes RAM at each module
-  boundary while allowing within-module reuse). `Phpurs.Build.PurmetaBudget`
-  always restores and trims to the previous budget on success, failure, or
-  cancellation (after capturing any profile) and does not partition module-cache
-  keys.
+- `--purmeta-cache-mib N` (pure PureScript parser in
+  `Phpurs.Build.PurmetaBudget`) overrides PBO's default 64 MiB LRU budget for
+  decoded implementations (`0` flushes RAM at each module boundary while allowing
+  within-module reuse). `Phpurs.Build.PurmetaBudget` always restores and trims to
+  the previous budget on success, failure, or cancellation (after capturing any
+  profile) and does not partition module-cache keys.
 - PBO's `.purmeta` scratch directory lives under the working directory and resets
   its active-build membership on each invocation.
 

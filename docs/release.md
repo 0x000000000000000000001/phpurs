@@ -26,7 +26,7 @@ following checks on the exact tagged commit:
    - `npm run check:shell` (`bash -n` + `shellcheck -x`)
    - `npm run build` (`spago build` + `bin/phpurs.js` bundle)
    - `npm run test:golden` (13 byte-for-byte PHP snapshots)
-   - `npm run test:codegen` (195+ tests under PHP 8.4 and PHP 8.5)
+   - `npm run test:codegen` (307 tests across 80 suites under PHP 8.4 and PHP 8.5)
 3. **Native host & cross-host parity**
    - Build `bin/phpurs-native` using the pinned `gopurs` release from
      `bootstrap-sources.json`.
@@ -57,16 +57,20 @@ following checks on the exact tagged commit:
    ```
 
 3. Watch `.github/workflows/release.yml` complete across all three Tier-1 targets:
-   - `linux-amd64` (`ubuntu-latest`)
+   - `linux-amd64` (`ubuntu-24.04`)
    - `linux-arm64` (`ubuntu-24.04-arm`)
-   - `darwin-arm64` (`macos-14`)
+   - `darwin-arm64` (`macos-15`)
    Each target builds its native binary from pinned `gopurs`, runs
    `tools/test/release-smoke.mjs`, `examples/task-list-api/test.mjs`, and
    `tools/check/check-output-identity.mjs hosts`, generates `SHA256SUMS`, signs
    GitHub build provenance attestations (`actions/attest-build-provenance`), and
-   publishes the GitHub Release.
+   uploads artifacts to the `publish-draft` job, which creates a **draft**
+   GitHub Release (`gh release create --draft`).
 
-4. Verify the live installer end-to-end:
+4. Review the draft GitHub Release assets, checksums, and generated notes, then
+   publish the release in GitHub.
+
+5. Verify the live installer end-to-end:
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_VERSION=X.Y.Z sh

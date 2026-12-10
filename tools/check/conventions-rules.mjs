@@ -5,9 +5,10 @@ export const moduleLimit = 400;
 export const functionLimit = 60;
 
 // Safety valves are not pass settings: numeric thresholds belong to
-// Phpurs.Budget. RewriteLimit's default is a CLI option and stays exempt.
+// Phpurs.Budget. CLI numeric option bounds stay exempt.
 export const budgetExempt = new Set([
   'src/Phpurs/Budget.purs',
+  'src/Phpurs/Build/PurmetaBudget.purs',
   'src/Phpurs/Build/RewriteLimit.purs',
 ]);
 
@@ -28,6 +29,11 @@ const skipKeywords = new Set([
 
 // Layer boundaries: lower layers never depend on orchestration or printing.
 export const layerRules = [
+  {
+    layer: /^Phpurs\.(Budget|Hash|RuntimeNames)$/,
+    allows: () => false,
+    message: 'core leaf modules must not depend on internal compiler modules',
+  },
   {
     layer: /^Phpurs\.PhpAst(\.|$)/,
     allows: (name) => /^Phpurs\.PhpAst(\.|$)/.test(name),
@@ -50,8 +56,9 @@ export const layerRules = [
   },
   {
     layer: /^Phpurs\.PhpPass(\.|$)/,
-    allows: (name) => /^(Phpurs\.PhpPass|Phpurs\.PhpAst|Phpurs\.Printer)(\.|$)/.test(name),
-    message: 'PhpPass may only depend on PhpPass, PhpAst and Printer helpers',
+    allows: (name) =>
+      /^(Phpurs\.PhpPass|Phpurs\.PhpAst)(\.|$)/.test(name) || name === 'Phpurs.RuntimeNames',
+    message: 'PhpPass may only depend on PhpPass, PhpAst and RuntimeNames',
   },
   {
     layer: /^Phpurs\.Printer(\.|$)/,
@@ -78,7 +85,7 @@ export const forbiddenImports = [
     message: 'TAST passes must not depend on CodeGen lowering internals, Frontend or Build',
   },
   {
-    from: /^Main\.(Selection|Options|Prepare)$/,
+    from: /^Main\.(Selection|Options|Prepare|Init)$/,
     to: /^Main(\.|$)/,
     message: 'leaf Main modules must not depend on other Main modules',
   },
@@ -124,7 +131,7 @@ export function declarations(source) {
       continue;
     }
     if (/^\s/.test(line)) {
-      if (current !== null) current.lastContent = index;
+      if (current !== null) current.lastContent = index + 1;
       continue;
     }
     if (line.startsWith('--') || line.startsWith('|')) {
@@ -144,9 +151,12 @@ export function declarations(source) {
       continue;
     }
     const name = nameMatch[1];
-    if (current !== null && current.name === name) continue;
+    if (current !== null && current.name === name) {
+      current.lastContent = index + 1;
+      continue;
+    }
     close();
-    current = { name, line: index + 1, lastContent: index };
+    current = { name, line: index + 1, lastContent: index + 1 };
   }
   close();
   return found;
@@ -172,9 +182,22 @@ export function rawSentinelsOf(lines) {
 export function findBudgetLiterals(source) {
   const hits = [];
   source.split('\n').forEach((line, index) => {
-    const code = line.replace(/--.*$/, '').replace(/"(?:[^"\\]|\\.)*"/g, '""');
-    const match = code.match(/\b(?:[1-9][0-9]{2,}|[6-9][0-9])\b/);
-    if (match) hits.push({ line: index + 1, literal: match[0] });
+    const code = line.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/--.*$/, '');
+    for (const match of code.matchAll(/\b(?:[1-9][0-9]{2,}|[7-9][0-9]|6[4-9])\b/g)) {
+      hits.push({ line: index + 1, literal: match[0] });
+    }
   });
   return hits;
+}
+
+export function emDashLinesOf(source) {
+  const lines = [];
+  source.split('\n').forEach((line, index) => {
+    if (line.includes('\u2014')) lines.push(index + 1);
+  });
+  return lines;
+}
+
+export function hasForeignImport(source) {
+  return /^foreign import\s+(?!data\b)/m.test(source);
 }

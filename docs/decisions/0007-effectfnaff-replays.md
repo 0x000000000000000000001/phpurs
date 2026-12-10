@@ -5,7 +5,8 @@
 - Context: PHP FFI builds `EffectFnAff` as a closure taking success and error
   callbacks and returning a canceler. Applications rewrote the same `$runAsync`
   with divergent cancellation: some abandon the operation, others let it run.
-  A replay test in b8x ("Hash could not replay") exposed an unwritten contract.
+  A replay test in a production application ("Hash could not replay") exposed an
+  unwritten contract.
 - Decision: an `EffectFnAff` value is replayable: running it again starts a new
   operation with fresh callbacks. Cancellation is cooperative and idempotent;
   the canceler must be safe to call after completion. Operations that cannot be
@@ -19,5 +20,5 @@
 - Consequences: synchronous PHP work still occupies the thread; the helper does
   not turn blocking I/O into non-blocking I/O. FFI authors get one documented
   bridge instead of copying `$runAsync`.
-- References: `phpurs-aff/src/Effect/Aff/Compat.purs`, tasks M7-07/M7-09,
-  `docs/ffi-contract.md`.
+- References: `phpurs-aff/src/Effect/Aff/Compat.purs`, `docs/ffi-contract.md`,
+  `docs/ffi-idiomatic.md`.

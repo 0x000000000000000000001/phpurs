@@ -10,14 +10,16 @@ function parseArg(name, fallback) {
   return idx >= 0 && idx + 1 < process.argv.length ? process.argv[idx + 1] : fallback;
 }
 
-const manifestPath = path.resolve(parseArg('--manifest', ''));
-const destDir = path.resolve(parseArg('--dest', ''));
-if (!manifestPath || !destDir) {
+const rawManifest = parseArg('--manifest', '');
+const rawDest = parseArg('--dest', '');
+if (!rawManifest || !rawDest) {
   console.error(
     'Usage: node tools/build/fetch-native-deps.mjs --manifest <bootstrap-sources.json> --dest <dir>',
   );
   process.exit(1);
 }
+const manifestPath = path.resolve(rawManifest);
+const destDir = path.resolve(rawDest);
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 fs.mkdirSync(destDir, { recursive: true });

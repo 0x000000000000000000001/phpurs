@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runSpagoFetch } from './spago-helper.mjs';
 
 const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -84,19 +85,7 @@ const runSuite = (pkg, opts) => {
     if (fs.existsSync(spagoCache)) {
       fs.symlinkSync(spagoCache, path.join(tmp, '.spago'));
     } else {
-      const spagoBin = fs.existsSync(path.join(rootDir, 'node_modules/.bin/spago'))
-        ? path.join(rootDir, 'node_modules/.bin/spago')
-        : 'spago';
-      const shimDir = path.join(tmp, '.purs-version-shim');
-      fs.mkdirSync(shimDir, { recursive: true });
-      fs.writeFileSync(path.join(shimDir, 'purs'), '#!/bin/sh\necho 0.15.16\n', { mode: 0o755 });
-      const fetched = spawnSync(spagoBin, ['fetch'], {
-        cwd: tmp,
-        encoding: 'utf8',
-        timeout: 120000,
-        env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH || ''}` },
-      });
-      fs.rmSync(shimDir, { recursive: true, force: true });
+      const fetched = runSpagoFetch({ cwd: tmp, rootDir, timeout: 120000 });
       if (fetched.status !== 0) {
         return {
           pkg,

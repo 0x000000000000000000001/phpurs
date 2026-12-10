@@ -6,9 +6,14 @@
 /output-es
 /output.php
 /.purmeta
+/.phpurs-cache
+/.phpurs-cache.json
 /audit
 /tests
-/todo.md
 /.tmp-cache
 /.tmp-home
+/.tmp-nix-cache
+/bin/phpurs-native
+/bin/.phpurs-native.*
+/bin/phpurs.js.tmp
 /.github

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Generate dark and light SVG bar charts for phpurs README.md.
 // All numbers come from the official altbak.pub benchmark baselines (146/146 Stable tests).
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OUT_DIR = join(ROOT, 'docs/assets');
-mkdirSync(OUT_DIR, { recursive: true });
+const checkOnly = process.argv.includes('--check');
+if (!checkOnly) mkdirSync(OUT_DIR, { recursive: true });
 
 const PALETTE = {
   green: { dark: ['#34d399', '#16a34a'], light: ['#22c55e', '#15803d'] },
@@ -181,12 +182,6 @@ function renderSvg(chart, mode) {
     );
   }
 
-  if (chart.caption) {
-    gridLines.push(
-      `  <text x="${plotLeft - 14}" y="${axisY + 18}" text-anchor="end" font-family="${font}" font-size="11" fill="${th.axisText}">${esc(chart.caption)}</text>`,
-    );
-  }
-
   const headerAndRef = [];
   if (chart.title) {
     headerAndRef.push(
@@ -259,10 +254,27 @@ function renderSvg(chart, mode) {
   ].join('\n');
 }
 
+const stale = [];
 for (const chart of CHARTS) {
   for (const mode of ['dark', 'light']) {
     const outPath = join(OUT_DIR, `${chart.id}-${mode}.svg`);
-    writeFileSync(outPath, renderSvg(chart, mode));
+    const rendered = renderSvg(chart, mode);
+    if (checkOnly) {
+      const current = existsSync(outPath) ? readFileSync(outPath, 'utf8') : '';
+      if (current !== rendered) stale.push(`${chart.id}-${mode}.svg`);
+    } else {
+      writeFileSync(outPath, rendered);
+    }
   }
 }
-console.log(`Generated ${CHARTS.length * 2} SVGs in ${OUT_DIR}`);
+if (checkOnly) {
+  if (stale.length > 0) {
+    console.error(
+      `README chart SVG drift detected (${stale.join(', ')}); run node tools/docs/gen-readme-charts.mjs`,
+    );
+    process.exit(1);
+  }
+  console.log(`README charts: ${CHARTS.length * 2} SVGs up to date.`);
+} else {
+  console.log(`Generated ${CHARTS.length * 2} SVGs in ${OUT_DIR}`);
+}

@@ -13,6 +13,8 @@ EXCLUDED_TESTS=(
   DerivingFunctorFromPro.purs DerivingProfunctor.purs
   2136.purs # PHP integers use the platform width, not signed 32-bit overflow.
   4179.purs # PHP lazy loading does not report cyclic InitializationError.
+  StringEdgeCases.purs # PHP strings are UTF-8, not UTF-16 code units with lone surrogates.
+  StringEscapes.purs # PHP strings are UTF-8, not UTF-16 surrogate pairs.
 )
 TEST_FILES=()
 CLEAN_CACHE=0
@@ -100,7 +102,7 @@ prepare_runner() {
     {
       printf 'package:\n  name: runner\n  dependencies:\n'
       for package in "${CORE_PACKAGES[@]}"; do printf '    - %s\n' "$package"; done
-      printf 'workspace:\n  packageSet:\n    registry: 77.10.1\n  extraPackages:\n'
+      printf 'workspace:\n  packageSet:\n    registry: 73.3.0\n  extraPackages:\n'
       for package in "${CORE_PACKAGES[@]}"; do
         printf '    %s:\n      path: "../../../phpurs-%s"\n' "$package" "$package"
       done

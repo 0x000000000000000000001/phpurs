@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version to build and smoke-test (for example 0.1.0)
+        description: Release version to build and smoke-test (for example 1.1.0)
         type: string
         required: true
       publish_github_release:

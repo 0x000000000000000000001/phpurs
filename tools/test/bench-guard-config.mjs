@@ -53,9 +53,12 @@ export const runCmd = (cmd, args, opts = {}) => {
 export const parseArgs = (argv, rootDir) => {
   const defaultNative = path.join(rootDir, 'bin/phpurs-native');
   const defaultJs = path.join(rootDir, 'bin/phpurs.js');
+  const worktreeAltbak = path.resolve(rootDir, '../../altbak.pub-phpurs');
+  const mainAltbak = path.resolve(rootDir, '../../altbak.pub');
   const opts = {
     bin: fs.existsSync(defaultNative) ? defaultNative : defaultJs,
-    altbak: path.resolve(rootDir, '../../altbak.pub-phpurs'),
+    altbak: fs.existsSync(worktreeAltbak) ? worktreeAltbak : mainAltbak,
+    baseline: null,
     libRoot: path.resolve(rootDir, '..'),
     summaryFile: process.env.GITHUB_STEP_SUMMARY || null,
     jsonOut: null,
@@ -71,12 +74,13 @@ export const parseArgs = (argv, rootDir) => {
     const a = argv[i];
     if (a === '--bin') opts.bin = path.resolve(argv[++i]);
     else if (a === '--altbak') opts.altbak = path.resolve(argv[++i]);
+    else if (a === '--baseline') opts.baseline = path.resolve(argv[++i]);
     else if (a === '--lib-root') opts.libRoot = path.resolve(argv[++i]);
     else if (a === '--summary-file') opts.summaryFile = path.resolve(argv[++i]);
     else if (a === '--json') opts.jsonOut = path.resolve(argv[++i]);
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--altbak <dir>] [--lib-root <dir>] [--summary-file <md>] [--json <file>]',
+        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--altbak <dir>] [--baseline <file>] [--lib-root <dir>] [--summary-file <md>] [--json <file>]',
       );
       process.exit(0);
     } else {
@@ -91,21 +95,25 @@ export const canonicalLabel = (label) =>
     .replace(/\s*\([^)]*\)\s*:?\s*$/, '')
     .replace(/:$/, '');
 
-export const loadBaseline = (altbakDir) => {
-  const wave25Path = path.join(
-    altbakDir,
-    'docs/benchmark-results/2026-12-10-phpurs-wave25-full146.json',
+const resolveBaselinePath = (altbakDir, explicitBaseline) => {
+  if (explicitBaseline) return explicitBaseline;
+  const resultsDir = path.join(altbakDir, 'docs/benchmark-results');
+  if (fs.existsSync(resultsDir)) {
+    const candidates = fs
+      .readdirSync(resultsDir)
+      .filter((name) => /^\d{4}-\d{2}-\d{2}-phpurs-.*-full146\.json$/.test(name))
+      .sort();
+    if (candidates.length > 0) {
+      return path.join(resultsDir, candidates[candidates.length - 1]);
+    }
+  }
+  throw new Error(
+    `No phpurs full146 baseline JSON found under ${resultsDir}; pass --baseline <file>`,
   );
-  const wave14Path = path.join(
-    altbakDir,
-    'docs/benchmark-results/2026-12-09-phpurs-wave14-full146.json',
-  );
-  const v1Path = path.join(altbakDir, 'docs/benchmark-results/2026-12-09-phpurs-v1-full146.json');
-  const baselinePath = fs.existsSync(wave25Path)
-    ? wave25Path
-    : fs.existsSync(wave14Path)
-      ? wave14Path
-      : v1Path;
+};
+
+export const loadBaseline = (altbakDir, explicitBaseline = null) => {
+  const baselinePath = resolveBaselinePath(altbakDir, explicitBaseline);
   const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
   const pure = (data.suite || data.core_library)['php-pure'];
   const rawLabels = pure.library ? [...pure.labels, ...pure.library.labels] : [...pure.labels];
@@ -313,9 +321,9 @@ export const formatSummaryMarkdown = (ctx) => {
     '### Runtime Summary (PHP OPcache JIT)',
     '| Group | Measured | Calibrated baseline | Ratio | Cap |',
     '|---|---:|---:|---:|---:|',
-    `| 14 Core | ${runtime.coreMs.toFixed(2)} ms | ${(baseline.coreTotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.coreMs, baseline.coreTotalMs)} | — |`,
+    `| 14 Core | ${runtime.coreMs.toFixed(2)} ms | ${(baseline.coreTotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.coreMs, baseline.coreTotalMs)} | - |`,
     `| 103 Stable (core + lib) | **${runtime.stable103Ms.toFixed(2)} ms** | ${(baseline.stable103TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.stable103Ms, baseline.stable103TotalMs)}** | ${caps.stable103CapMs.toFixed(0)} ms |`,
-    `| 40 WIP macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | — |`,
+    `| 40 WIP macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | - |`,
     `| **All 143** | **${runtime.all143Ms.toFixed(2)} ms** | ${(baseline.all143TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.all143Ms, baseline.all143TotalMs)}** | ${caps.all143CapMs.toFixed(0)} ms |`,
     '',
     '### Highest Runtime Ratios (baseline >= 200 μs)',

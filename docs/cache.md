@@ -8,26 +8,33 @@ enables caching by default. `Phpurs.Build.Inputs` captures input bytes and
 `Phpurs.Build.Cache` connects the key plan to the store. `--no-cache` bypasses
 both cache reads and writes, while retaining the same compilation/emission path.
 
-Entries live in `<outputDir>/.phpurs-cache/v1`. An invocation reports
-`[phpurs] cache: N hits, M misses, S stores` on stderr after successful
-finalization. These count restored modules, normal compilations and successful
-state writes, respectively. The directory is disposable and can be removed to
-start cold; content-addressed entries from older inputs/options remain available.
+On the Node.js host (`bin/phpurs.js`), entries live in
+`<outputDir>/.phpurs-cache/v1`. On the native Go host (`bin/phpurs-native`),
+`PersistentCacheSupported()` is `false`: incremental frontend caching uses
+`.mu-cache` on disk, while `--watch` enables an in-RAM module-state cache for
+rebuilds (outside `--watch`, the native host neither writes `.phpurs-cache/v1`
+nor prints a `[phpurs] cache:` summary). Whenever the module cache is active, an
+invocation reports `[phpurs] cache: N hits, M misses, S stores` on stderr after
+successful finalization. These count restored modules, normal compilations and
+successful state writes, respectively. The `.phpurs-cache/v1` directory is
+disposable and can be removed to start cold; content-addressed entries from older
+inputs/options remain available.
 
 ## API and input capture
 
 `planKeys :: BuildContext -> Array ModuleInput -> Either String KeyPlan` accepts
 modules in the **same dependency order as PBO's builder**. It returns a context
-fingerprint, one key per module and a final plan fingerprint. `Fingerprint` is an
-opaque SHA-256 value; `fingerprintBytes` hashes immutable buffers and
-`fingerprintString` exposes the lowercase hexadecimal representation.
+fingerprint, one key per module and a final plan fingerprint. `Fingerprint` is an opaque SHA-256 value defined in
+[`Phpurs.Hash`](../src/Phpurs/Hash.purs) and re-exported by `CacheKey`;
+`fingerprintBytes` hashes immutable buffers and `fingerprintString` exposes the
+lowercase hexadecimal representation.
 
 | Input | Required identity |
 | --- | --- |
 | `toolchain.phpursVersion`, `pboVersion` | Versions/build revisions of PHPurs and PBO. |
 | `toolchain.backend` | Digest of the actual executable compiler, including PBO, PHP passes, printer/runtime, FFI adapter code and host dependencies. |
 | `nodeVersion`, `v8Version`, `platform`, `arch` | Host/serialization compatibility of the cached state. |
-| `options` | Effective working/output paths, ordered FFI roots, emission booleans, main selection, optional autoloader path and rewrite limit. |
+| `options` | Effective working/output paths, ordered FFI roots, emission booleans, main selection, optional autoloader path, rewrite limit and `devMode` profile flag. |
 | `directives` | Digest of all initial directive input used by this invocation. |
 | `ModuleInput.coreFn` | Digest of the complete raw typed CoreFn bytes, including types, usage metadata, paths, foreign signatures and module comments/directives. |
 | `ModuleInput.foreignInput` | No foreign declarations, unresolved foreign source, or the selected source path plus its raw-byte digest. |
@@ -51,8 +58,7 @@ module imports do not supply an immutable executable identity. Explicit
 `mainWithToolchain` must provide an identity for the code actually loaded.
 
 `Phpurs.Build.Inputs.loadInputs` reads each CoreFn once and derives both its fingerprint
-and decoded module from the **same captured bytes**. It keeps PBO's bounded
-`GOPURS_JOBS` loading policy and uses PBO's sorter, preserving the module order.
+and decoded module from the **same captured bytes**. It keeps PBO's bounded `PHPURS_JOBS` / `GOPURS_JOBS` loading policy and uses PBO's sorter, preserving the module order.
 It detects duplicate names before that sorter's module index could collapse them.
 Incomplete/ambiguous input and unsupported key plans disable cache reuse for the
 whole invocation, with a diagnostic and ordinary compilation.
@@ -102,7 +108,7 @@ H(tag, ...fields) = SHA256(UTF8(JSON.stringify(
 T = [phpursVersion, pboVersion, backend,
      nodeVersion, v8Version, platform, arch]
 O = [cwd, outputDir, ffiRoots, emitModules, emitBundle,
-     mainModule-or-null, autoloadPath-or-null, rewriteLimit]
+     mainModule-or-null, autoloadPath-or-null, rewriteLimit, devMode]
 C = H("context", T, O, initialDirectivesDigest, orderedModuleNames)
 P₀ = H("prefix-start", C)
 
@@ -307,7 +313,7 @@ storage and unsupported graphs. It replaces CoreFn, FFI and the executable on
 disk during a read callback to verify the capture contract. Differential builds
 check file sets and bytes; executable fixtures verify the changed PHP results.
 
-Its lifecycle cases delete CoreFn while retaining old generated files, switch
+`tests/codegen/cli/output-lifecycle.mjs` covers output ownership and lifecycle cases: deleting CoreFn while retaining old generated files, switching
 between explicit and automatically discovered mains, remove a main export and
 reach an empty graph. Fresh `--no-cache` controls start with only current CoreFn
 at the same paths; file sets, PHP, Composer and ownership bytes agree, and modular

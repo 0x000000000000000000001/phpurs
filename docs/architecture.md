@@ -23,22 +23,22 @@ PureScript sources (.purs) ──► embedded mu (Phpurs.Frontend.*) ──► t
 Existing TAST files (output/*/corefn.json)
         │
         ▼
-Main.Selection + Main.Prepare (import closure, FFI capture, contracts, cache plan)
+Main.Selection + Main.Prepare (import closure, FFI capture, diagnostics, contracts, cache plan)
         │
         ▼
 PBO optimizer (Release or --dev profile; parallel on Go host, sequential on JS)
         │
         ▼
-Phpurs.TastPass.*    (9 pure TAST passes; skipped in --dev)
+Phpurs.TastPass.*    (11 pure TAST passes via CodeGen.Pipeline; skipped in --dev)
         │
         ▼
 Phpurs.CodeGen.*     (TCO analysis, intrinsics, loop lowering, CompactLoops)
         │
         ▼
-Phpurs.PhpPass.*     (9 post-lowering PHP AST passes; skipped in --dev)
+Phpurs.PhpPass.*     (16-stage PHP AST pipeline via PhpPass.Pipeline; skipped in --dev)
         │
         ▼
-Phpurs.Printer.*     (PHP declarations, exact bodies, currying, shared runtime)
+Phpurs.Printer.*     (PHP declarations, exact bodies, currying, file assembly, shared runtime)
         │
         ▼
 Phpurs.Build.*       (conditional writes, module cache, output manifest, Composer)
@@ -46,31 +46,37 @@ Phpurs.Build.*       (conditional writes, module cache, output manifest, Compose
 
 ## Domain layers
 
-The compiler source under `src/` is organized into `Main` orchestration, two leaf
-utility modules (`Phpurs.Budget`, `Phpurs.RuntimeNames`), and eight domain layers
-whose dependency boundaries are enforced by `npm run check:conventions`:
+The compiler source under `src/` is organized into `Main` orchestration, three
+core leaf modules (`Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames`), and
+eight domain layers (10 layers total) whose dependency boundaries are enforced
+by `npm run check:conventions`:
 
 | Layer | Namespace | Responsibility |
 | --- | --- | --- |
-| **CLI & Orchestration** | `Main`, `Main.*` | CLI option parsing, frontend selection, reachability filtering, build/watch driver, and output finalization. |
-| **Core Leaves** | `Phpurs.Budget`, `Phpurs.RuntimeNames` | Shared numeric safety valves and canonical `\phpurs_*` runtime identifiers available to every layer. |
-| **PHP AST** | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | PHP AST nodes, structural traversals, memoized free variables, AST node metrics, and mangled PHP names. |
-| **Frontend** | `Phpurs.Frontend.*` | Embedded `mu` coordination (`Compile`, `MuBridge`, `MuHost`) and Spago workspace source discovery (`SpagoSources`). |
-| **Foreign Function Interface** | `Phpurs.Foreign`, `Phpurs.Foreign.*` | Idiomatic and legacy `$exports` PHP FFI scanning (`PhpScan`), wrapper assembly (`Idiomatic`, `Legacy`), and reviewed SHA-256 contracts (`NativeCallbacks`, `Traversals`). |
-| **TAST Passes** | `Phpurs.TastPass.*` | Pure `BackendModule` optimization passes, shared pass protocol (`Protocol`), common helpers (`Common.*`), `GenericDeforest`, `Simplify`, and `LetRecLift`. |
-| **Code Generation** | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | Pass orchestration (`CodeGen`, `Pipeline`), binding/TCO analysis (`Bindings`, `Tco`, `Effects`), expression lowering (`Expr.*`), direct intrinsics (`Intrinsics.*`), and loop lowering (`Loops.*`). |
-| **PHP AST Passes** | `Phpurs.PhpPass.*` | Post-lowering PHP AST rewrites (`TailInline`, `NullableConstructors`, `CopyCleanup`, `ArrayRefs`, `CompactLoops`, `HoistCafs`, `TcoRecordOpt`, `StringCursor`, `OrdSpec`, `ReturnUnbox`). |
-| **Printer & Runtime** | `Phpurs.Printer`, `Phpurs.Printer.*` | Declaration, exact-arity, currying, expression, entrypoint, and shared global runtime rendering (`Runtime`, `RuntimeFfi`). |
-| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed module cache (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`), input capture, output ownership manifest, Composer merge, profiling, parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
+| **CLI & Orchestration** | `Main`, `Main.*` | CLI option parsing, project scaffolding (`Init`), frontend selection, reachability filtering, build/watch driver, and output finalization (`Outputs`). |
+| **Core Leaves** | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | Shared numeric safety valves, SHA-256 content fingerprints, and canonical `\phpurs_*` runtime identifiers available to every layer. |
+| **PHP AST** | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | PHP AST nodes (`PhpParam`, `nonCallableMarker`), shared CFG/liveness/loop analysis (`Analysis`), structural traversals, memoized free variables, AST node metrics, and mangled PHP names. |
+| **Frontend** | `Phpurs.Frontend.*` | Embedded `mu` coordination (`Compile`, `MuBridge`, `MuHost`, `MuHost.{Dag,Fs,Pack,Perf}`), pure path helpers (`Path`), and Spago workspace resolution (`SpagoSources`, `SpagoLock`, `SpagoYaml`). |
+| **Foreign Function Interface** | `Phpurs.Foreign`, `Phpurs.Foreign.*` | Idiomatic and legacy `$exports` PHP FFI scanning (`PhpScan*`), shared conversions and wrapper scaffolding (`Conversion`, `Wrapper`, `Idiomatic`, `IdiomaticTypes`, `Legacy`), and reviewed SHA-256 contracts (`NativeCallbacks`, `Traversals`). |
+| **TAST Passes** | `Phpurs.TastPass.*` | Pure `BackendModule` optimization passes, shared pass protocol (`Protocol`), common helpers (`Common.{Names,NeutralExpr,ScalarWorker,Scope}`), `GenericDeforest`, `Simplify`, and `LetRecLift`. |
+| **Code Generation** | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | Pass orchestration (`CodeGen`, `Pipeline`), binding/TCO analysis (`Bindings`, `Tco`, `TcoHelpers`, `Effects`), expression lowering (`Expr.*`), direct intrinsics (`Intrinsics.*`), and loop lowering (`Loops.*`, `ScalarRecord`). |
+| **PHP AST Passes** | `Phpurs.PhpPass.*` | Ordered 16-stage PHP AST pipeline (`Pipeline`) and 16 passes (`CompactLoops`, `TailInline`, `NullableConstructors`, `CopyCleanup`, `ArrayRefs`, `StArrayHoist`, `EffectDirect`, `TcoRecordOpt`, `HoistCafs`, `StringCursor`, `OrdSpec`, `ReturnUnbox`, `BranchClean`, `RegexCursor`, `PropPromote`, `ScalarInduction`). |
+| **Printer & Runtime** | `Phpurs.Printer`, `Phpurs.Printer.*` | Call resolution (`Call`), declarations (`Decl`, `DeclExact`), currying (`Curry`, `Partial`), non-callable proofs (`NonCallable`), file assembly (`File`), entrypoints (`EntryPoint`), and shared global runtime (`Runtime`, `RuntimeBoundary`, `RuntimeFfi`). |
+| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed module cache (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`), input capture, FFI diagnostics (`FfiDiagnostics`), conditional emission (`FileEmission`), output ownership manifest, Composer merge, profiling (`Profile`, `PurmetaProfile`, `PurmetaBudget`, `RewriteLimit`), parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
 
 ## Orchestration and parallel execution
 
 - `Main` drives input loading, preparation, generation, and finalization.
+  `Main.Init` scaffolds zero-dependency starter projects (`phpurs init`);
   `Main.Options` parses flags and budgets; `Main.Inputs` selects `mu` or existing
   TAST files; `Main.Selection` computes the reachable import closure from target
-  mains; `Main.Watch` implements foreground `--watch` rebuilds.
-- `Main.Prepare` resolves package and FFI roots once, captures FFI bytes, derives
-  callback and traversal evidence, and plans the module cache session.
+  mains; `Main.Outputs` writes entrypoints, bundles, runtime, Composer, and
+  reconciles the ownership manifest; `Main.Watch` implements foreground `--watch`
+  rebuilds.
+- `Main.Prepare` resolves package and FFI roots once, captures FFI bytes, checks
+  FFI diagnostics (`Phpurs.Build.FfiDiagnostics`, honoring `spago.yaml`
+  `censorProjectWarnings`), derives callback and traversal evidence, and plans
+  the module cache session.
 - `Main.Generate` connects PBO's module builder to cache restoration, translation,
   printing, and publication. On the native Go host (`Phpurs.Build.Parallel.defaultJobs > 1`),
   PBO optimization, module translation, and PHP printing run across bounded worker
@@ -82,12 +88,17 @@ for host selection and frontend rules.
 
 ## Passes, budgets, and lowering
 
-- `Phpurs.CodeGen` owns the exact pass order in both Release (`translateWithStats`)
-  and fast development (`translateDev`) modes.
-- Guarded TAST passes share the [`Phpurs.TastPass.Protocol`](../src/Phpurs/TastPass/Protocol.purs)
+- `Phpurs.CodeGen` delegates TAST passes to
+  [`Phpurs.CodeGen.Pipeline.runTastPipeline`](../src/Phpurs/CodeGen/Pipeline.purs)
+  and post-lowering PHP passes to
+  [`Phpurs.PhpPass.Pipeline.runPhpPasses`](../src/Phpurs/PhpPass/Pipeline.purs),
+  and offers a fast development path (`translateDev`) that skips optional
+  whole-module passes while preserving TCO and FFI semantics.
+- Eight guarded TAST passes share the [`Phpurs.TastPass.Protocol`](../src/Phpurs/TastPass/Protocol.purs)
   interface (`BackendModule -> { module_, privateNames }`) with shared module-size
   guards, binding traversal, scan limits, and private-name helpers.
-  `Phpurs.TastPass.Common.{Names,NeutralExpr,ScalarWorker}` provide shared helpers.
+  `Phpurs.TastPass.Common.{Names,NeutralExpr,ScalarWorker,Scope}` provide shared
+  helpers.
 - All numeric safety valves (module/group sizes, scanned nodes, fuel, worker and
   copy limits, recursion depth, and width) live in
   [`Phpurs.Budget`](../src/Phpurs/Budget.purs); passes do not hard-code thresholds.
@@ -96,15 +107,18 @@ for host selection and frontend rules.
 
 ## Printing, runtime, and outputs
 
-- `Phpurs.Printer` renders expressions, exact-arity bodies (`__phpurs_exact`),
-  currying wrappers, first-class callables (`fn(...)`), and module envelopes.
-- `Phpurs.Printer.Runtime` and `Phpurs.Printer.RuntimeFfi` provide the single shared
-  runtime (`\phpurs_*` helpers, `PhpursThenable`, `PhpursCancelToken`, `PhpursExport`).
-  Modular builds emit one shared `runtime.php` at the output root; bundles embed it
-  once inside a leading global `namespace { ... }` block.
+- `Phpurs.Printer` renders expressions, calls (`Call`), exact-arity bodies
+  (`__phpurs_exact`), currying wrappers (`Curry`, `Partial`), first-class
+  callables (`fn(...)`), non-callable return proofs (`NonCallable`), and module
+  envelopes (`File`).
+- `Phpurs.Printer.Runtime`, `Phpurs.Printer.RuntimeBoundary`, and
+  `Phpurs.Printer.RuntimeFfi` provide the single shared runtime (`\phpurs_*`
+  helpers, `PhpursThenable`, `PhpursCancelToken`, `PhpursExport`). Modular builds
+  emit one shared `runtime.php` at the output root; bundles embed it once inside
+  a leading global `namespace { ... }` block.
 - `Phpurs.Build.ModuleState` publishes fresh and cache-restored modules identically.
   `Phpurs.Build.Cache` connects `Phpurs.Build.CacheKey` plans to
-  `Phpurs.Build.ModuleCache` entries.
+  `Phpurs.Build.ModuleCache` entries (and the in-RAM `--watch` cache).
 - `Phpurs.Build.OutputManifest` tracks owned PHP files via byte-exact conditional
   writes (`Phpurs.Build.FileEmission`), preserves user edits, and removes obsolete
   files in active output families after `Main.Outputs` writes entrypoints and merges

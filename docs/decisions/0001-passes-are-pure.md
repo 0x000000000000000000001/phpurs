@@ -6,7 +6,8 @@
   declarations, and each pass repeated its own traversal and size guards.
 - Decision: a pass that rewrites the TAST has the shape
   `BackendModule -> { module_, privateNames }`, performs no IO, never mutates its
-  input, and reports the private names it introduced. `Phpurs.Pass` owns the
+  input, and reports the private names it introduced. `Phpurs.TastPass.Protocol`
+  (originally `Phpurs.Pass`) owns the
   shared guard, binding traversal, scan budget and private-name convention;
   `Phpurs.Budget` owns the numeric valves.
 - Alternatives: a pass monad with logging and IO was rejected because it makes
@@ -15,5 +16,5 @@
 - Consequences: a pass is testable from a plain AST fixture, composition is a
   table, and private names are explicit. Passes that also emit declarations
   (`ArrayCallbacks`, `EnumRegions`) keep extended result records.
-- References: `src/Phpurs/Pass.purs`, `docs/compiler/passes.md`,
-  `tests/codegen/direct/pass-protocol.mjs`.
+- References: `src/Phpurs/TastPass/Protocol.purs`, `docs/compiler/passes.md`,
+  `tests/codegen/tast/pass-protocol.mjs`.

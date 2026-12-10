@@ -43,11 +43,13 @@ The following surfaces are stable across `1.x` releases:
   (with SHA-256 verification), the optional npm JavaScript host (`bin/phpurs.js`),
   and the Nix flake package (`nix build` / `nix run`).
 - **Project scaffolder:** `phpurs init [dir] [--force]`.
-- **Documented CLI options:** `--main`, `--output`, `--dev`, `--release`,
-  `--watch`, `--spago`, `--spago-test`, `--sources`, `--from-corefn`,
-  `--emit-tcorefn`, `--bundle`, `--bundle-only`, `--autoload-path`,
-  `--json-errors`, `--rewrite-limit`, `--no-cache`, `--profile-build`,
-  `--verbose`, `-q`/`--quiet`, `-v`/`-V`/`--version`, and `-h`/`--help`.
+- **Documented CLI options:** `--main`, `--output`, `--ffi`, `--dev`,
+  `--release`, `--watch`, `--spago`, `--spago-test`, `--spago-package`,
+  `--sources`, `--from-corefn`, `--emit-tcorefn`, `--force`, `--bundle`,
+  `--bundle-only`, `--autoload-path`, `--strict`, `--censor-codes`,
+  `--json-errors`, `--rewrite-limit`, `--purmeta-cache-mib`, `--no-cache`,
+  `--profile-build`, `--profile-purmeta`, `--verbose`, `-q`/`--quiet`,
+  `-v`/`-V`/`--version`, and `-h`/`--help`.
 - **Mutual-exclusion & exit contracts:** `--dev` + `--release`, `--verbose` +
   `--quiet`, and `--watch` + `--from-corefn` exit non-zero with a diagnostic on
   stderr; successful builds exit `0` and failed builds exit `1` with

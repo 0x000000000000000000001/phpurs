@@ -3,6 +3,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CORE_PACKAGES, runSpagoFetch } from './spago-helper.mjs';
+
+export { CORE_PACKAGES };
 
 // Fixtures excluded due to documented PHP runtime semantics (see docs/limitations.md).
 export const EXCLUDED_PHP_SEMANTICS = new Map([
@@ -77,29 +80,6 @@ export const EXCLUDED_MU_FRONTEND = new Map([
 ]);
 
 export const EXCLUDED = new Map([...EXCLUDED_PHP_SEMANTICS, ...EXCLUDED_MU_FRONTEND]);
-
-export const CORE_PACKAGES = [
-  'assert',
-  'prelude',
-  'effect',
-  'console',
-  'arrays',
-  'partial',
-  'foldable-traversable',
-  'st',
-  'exceptions',
-  'integers',
-  'strings',
-  'enums',
-  'foreign',
-  'foreign-object',
-  'numbers',
-  'refs',
-  'unsafe-coerce',
-  'functions',
-  'unfoldable',
-  'record',
-];
 
 export const selectFixtures = (opts, passingDir) => {
   let files;
@@ -192,19 +172,7 @@ export const writeRunnerManifest = (workDir, libRoot, { rootDir, runnerDir }) =>
   if (fs.existsSync(spagoDir)) {
     fs.symlinkSync(spagoDir, path.join(workDir, '.spago'));
   } else {
-    const spagoBin = fs.existsSync(path.join(rootDir, 'node_modules/.bin/spago'))
-      ? path.join(rootDir, 'node_modules/.bin/spago')
-      : 'spago';
-    const shimDir = path.join(workDir, '.purs-version-shim');
-    fs.mkdirSync(shimDir, { recursive: true });
-    fs.writeFileSync(path.join(shimDir, 'purs'), '#!/bin/sh\necho 0.15.16\n', { mode: 0o755 });
-    const fetched = spawnSync(spagoBin, ['fetch'], {
-      cwd: workDir,
-      encoding: 'utf8',
-      timeout: 180000,
-      env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH || ''}` },
-    });
-    fs.rmSync(shimDir, { recursive: true, force: true });
+    const fetched = runSpagoFetch({ cwd: workDir, rootDir, timeout: 180000 });
     if (fetched.status !== 0) {
       throw new Error(
         `spago fetch failed in passing workspace:\n${fetched.stderr || fetched.stdout}`,

@@ -2,6 +2,8 @@
 
 `phpurs` compiles PureScript projects directly to typed PHP 8.4+ using its embedded `mu` frontend and `purescript-backend-optimizer`.
 
+All value flags accept both `--flag value` and `--flag=value` (preserving spaces inside path values). Unknown `-*` flags fail immediately with exit code `1`.
+
 ## Commands
 
 ```bash
@@ -26,7 +28,7 @@ Creates a zero-dependency starter project (`spago.yaml`, `src/Main.purs`, `src/M
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--main <Module>` | `Main` | Entry module name. Enables reachability tree-shaking and generates `output/<Module>/main.mod.php`. |
+| `--main <Module>` | auto-discover | Entry module name. When specified, validates that `<Module>` exports `main`, enables reachability tree-shaking, and generates `output/<Module>/main.mod.php`. When omitted, auto-discovers every loaded module exporting `main` (or keeps all loaded modules if none export `main`). |
 | `--output <dir>` | `output` | Directory for emitted PHP modules, `runtime.php`, `composer.json`, and build caches. |
 | `--bundle` | off | Emit both modular PHP files and a single-file `output/<Module>/main.bundle.php`. |
 | `--bundle-only` | off | Emit only `output/<Module>/main.bundle.php` without per-module PHP files. |
@@ -52,17 +54,19 @@ When `spago.yaml` exists in the current directory and `--from-corefn` is not set
 
 ## Diagnostics, optimizer, and cache flags
 
+By default, stderr shows only `[phpurs] backend total` (plus any warnings/errors, and `[phpurs] cache:` when the module cache is active). Pass `--verbose` or `--profile-build` to print detailed sub-phase timings (`mu:`, `mu frontend:` / `load TAST + sort:`, `prepare:`, `optimize + emit:`, `finalize:`).
+
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--strict` | off | Fail compilation on compiler warnings. |
-| `--censor-codes <csv>` | none | Comma-separated warning codes to silence (repeatable). |
+| `--strict` | off | Fail compilation on compiler warnings and uncensored FFI warnings (`MissingPhpFfiModule`, `MissingPhpFfiExport`). |
+| `--censor-codes <csv>` | none | Comma-separated warning codes to silence (repeatable; merged with `package.build.censorProjectWarnings` in `spago.yaml`; supports `MissingPhpFfiModule`, `MissingPhpFfiExport`, or `all`). |
 | `--json-errors` | off | Emit compiler diagnostics in PureScript-compatible JSON format. |
-| `--rewrite-limit <int>` | `10000` | Maximum PBO optimizer rewrite steps per module (see [Optimizer diagnostics](optimizer-diagnostics.md)). |
+| `--rewrite-limit <int>` | `10000` | Maximum PBO optimizer rewrite iterations per top-level binding (see [Optimizer diagnostics](optimizer-diagnostics.md)). |
 | `--no-cache` | off | Disable the PHP module cache (see [Module cache](cache.md)). |
-| `--purmeta-cache-mib <int>` | unbounded | Cap the PBO `.purmeta` cache budget in MiB. |
-| `--profile-build` | off | Emit structured phase timing JSON (see [Build profile](build-profile.md)). |
+| `--purmeta-cache-mib <int>` | `64` | Cap the PBO `.purmeta` decoded-implementation LRU budget in MiB (`0` trims at each module boundary; see [Purmeta profile](purmeta-profile.md)). |
+| `--profile-build` | off | Emit structured phase timing JSON and sub-phase timings on stderr (see [Build profile](build-profile.md)). |
 | `--profile-purmeta` | off | Report PBO `.purmeta` cache hit/miss statistics (see [Purmeta profile](purmeta-profile.md)). |
-| `--verbose` | off | Print per-module codegen diagnostics. Mutually exclusive with `-q`/`--quiet`. |
+| `--verbose` | off | Print per-module codegen diagnostics and detailed sub-phase timings. Mutually exclusive with `-q`/`--quiet`. |
 | `-q`, `--quiet` | off | Suppress progress and timing diagnostics on stderr (errors, warnings, and `--json-errors` remain). |
 | `-v`, `-V`, `--version` | - | Print `phpurs <version>` and exit. |
 | `-h`, `--help` | - | Print usage summary and exit. |
@@ -72,9 +76,11 @@ When `spago.yaml` exists in the current directory and `--from-corefn` is not set
 | Variable | Effect |
 | --- | --- |
 | `PHPURS_JS=1` | When running via the `bin/phpurs` wrapper script in a source checkout, force the Node.js host (`bin/phpurs.js`) instead of `bin/phpurs-native`. |
-| `PHPURS_VERBOSE=1` | Enable verbose diagnostics. |
+| `PHPURS_JOBS` | Cap worker concurrency for parallel CoreFn input loading and native Go worker pools (positive integer). |
+| `GOPURS_JOBS` | Legacy fallback for `PHPURS_JOBS` when capping CoreFn input-loading concurrency (`PHPURS_JOBS` takes precedence when both are set). |
+| `GOGC`, `GOMEMLIMIT` | Optional Go garbage-collector overrides for `bin/phpurs-native` (tuned defaults are applied in `src/Main.go` when unset). |
 
 ## Exit codes
 
 - `0`: Compilation or command succeeded.
-- `1`: Invalid CLI flags, compiler/type error, FFI validation error, or I/O failure.
+- `1`: Invalid CLI flags, compiler/type error, FFI validation error, uncensored warning under `--strict`, or I/O failure.

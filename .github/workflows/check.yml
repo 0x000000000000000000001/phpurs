@@ -154,10 +154,6 @@ jobs:
         if: matrix.php == '8.4'
         run: npm run check:docs
 
-      - name: Check version sync across docs and packaging
-        if: matrix.php == '8.4'
-        run: node tools/docs/sync-docs.mjs --check
-
       - name: Check shell
         if: matrix.php == '8.4'
         run: npm run check:shell
@@ -209,10 +205,10 @@ jobs:
         with:
           path: phpurs/phpurs
 
-      - name: Checkout pinned PBO and mu
+      - name: Checkout pinned PBO and mu from toolchain.json
         run: |
-          pbo_rev="$(node -p "require('./bootstrap-sources.json').compiler.pbo.rev")"
-          mu_rev="$(node -p "require('./bootstrap-sources.json').compiler.mu.rev")"
+          pbo_rev="$(node -p "require('./tools/check/toolchain.json').pbo.revision")"
+          mu_rev="$(node -p "require('./tools/check/toolchain.json').mu.revision")"
           git clone --depth 1 https://github.com/0x000000000000000000001/purescript-backend-optimizer.git ../../purescript-backend-optimizer
           git -C ../../purescript-backend-optimizer fetch --depth 1 origin "$pbo_rev"
           git -C ../../purescript-backend-optimizer checkout -q FETCH_HEAD

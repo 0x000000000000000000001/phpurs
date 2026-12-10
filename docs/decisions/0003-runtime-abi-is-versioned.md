@@ -16,4 +16,4 @@
   directly was rejected because it would couple applications to PBO internals.
 - Consequences: `docs/ffi-contract.md` must list every representation and
   cancellation rule, and stability tests must run against generated PHP.
-- References: `docs/ffi-boundaries.md`, tasks M7-06/M7-09.
+- References: `docs/ffi-contract.md`, `docs/ffi-boundaries.md`.

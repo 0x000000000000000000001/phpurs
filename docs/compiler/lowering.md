@@ -7,14 +7,16 @@
   `Prims`, `LetRec`, `Update`, `Support`) plus allocation-eliminating
   deforestations (`MaybeDeforest`, `UnconsDeforest`).
 - **`Phpurs.CodeGen.Intrinsics.*`**: direct PHP lowering for standard-library
-  primitives (`Primitives`, `Uncurried`, `Strings`, `CodeUnits`, `RecordLazy`,
-  `STArray`, `STArrayEscape`, `STArrayOps`, `Common`).
+  primitives (`Primitives`, `Uncurried`, `Strings`, `CodeUnits`, `Regex`, `Lazy`,
+  `Record`, `STArray`, `STArrayEscape`, `STArrayMaybe`, `STArrayOps`, `Common`).
 - **`Phpurs.CodeGen.Loops.*`**: allocation-free PHP loops for pure arrays/lists
-  (`ArrayLoops.*`), pure `MonadRec` (`PureLoops.*`), and `Effect`/`ST` loops
-  and exception handlers (`EffectLoops.*`, `Common`).
-- **`Phpurs.CodeGen.{Bindings,Context,Declarations,Effects,Operators,Tco,Types}`**:
-  binding-group ordering, lexical/tail/effect context, constructor classes,
-  Effect-TCO, PHP operators, and signature extraction.
+  (`ArrayLoops.*`), pure `MonadRec` (`PureLoops.*`), `Effect`/`ST` loops and
+  exception handlers (`EffectLoops.*`), and shared helpers (`Common`,
+  `ScalarRecord`).
+- **`Phpurs.CodeGen.{Bindings,Context,Declarations,Effects,Operators,Pipeline,Tco,TcoHelpers,Types}`**:
+  TAST pass orchestration, binding-group ordering, lexical/tail/effect context,
+  constructor classes, Effect-TCO, PHP operators, shared TCO helpers, and
+  signature extraction.
 
 ## Expression translation contracts
 
@@ -39,7 +41,7 @@
 `translateValue` resets tail/effect position for operands while keeping lexical
 scope. `translateValues` lowers operand arrays left-to-right inside a single
 local `ST` region so accumulation is linear in operand count plus emitted
-statements (see `operand-accumulator.mjs` and the
+statements (see `tests/codegen/codegen/operand-accumulator.mjs` and the
 [linear-accumulator audit](../../audit/2026-10-03/linear-accumulator/report.md)).
 
 ### Memoized free variables (`Phpurs.PhpAst.FreeVars`)
@@ -50,7 +52,7 @@ and a pointer-keyed cache on Go). Cached values hold **original local-ID strings
 only; renaming via `boundVars` and reference capture via `recursiveVars` happen on
 every use, so shared subtrees translate safely across different lexical and
 effect contexts. Passes and rewrites must never mutate an analyzed `TcoExpr`.
-See `free-vars.mjs` and the
+See `tests/codegen/printer/free-vars.mjs` and the
 [free-variable audit](../../audit/2026-10-03/free-vars/report.md).
 
 ## Intrinsics, loops, and deforestations
@@ -59,31 +61,36 @@ See `free-vars.mjs` and the
 
 | Module | Scope |
 | --- | --- |
-| `Primitives` | Curried `Data.Ord`, `Data.Enum`, core constructors, `Data.Show`, `Data.Array.NonEmpty`, `Data.Int`, `Data.Number` (including bounded vs unbounded int32 multiply parity). |
+| `Primitives` | Curried `Data.Ord`, `Data.Enum`, core constructors, `Data.Show`, `Data.Array.NonEmpty`, `Data.Int`, `Data.Number` (including bounded vs unbounded int32 multiply parity), plus dispatch to `Lazy`, `Record`, and `Strings`. |
 | `Uncurried` | Uncurried `Record.Unsafe.Union`, `Data.Array.{unsafeIndexImpl,indexImpl}`, and uncurried `Data.Ord` implementations. |
-| `CodeUnits` | Direct lowering for `Data.String.CodeUnits` operations (`length`, `charAt`, `drop`, `take`, `slice`, `countPrefix`, `indexOf`, `lastIndexOf`, etc.). |
-| `Strings` | Direct lowering for `Data.String.{Regex,Common,CodePoints}` and algebraic fusion of `Data.Array.length (Data.String.Common.split ...)`. |
-| `RecordLazy` | Direct lowering for `Data.Lazy`, `Record.Unsafe`, and `Record.Builder` operations. |
-| `STArray`, `STArrayEscape`, `STArrayOps` | Direct `Data.Array.ST` operations, `EffectBind` `Maybe` deforestation (`popImpl`, `shiftImpl`, `peekImpl`), and escape-verified unboxing of local `STArray`s into plain PHP arrays. |
+| `CodeUnits` | Direct lowering for `Data.String.CodeUnits` operations (`length`, `charAt`, `drop`, `take`, `slice`, `countPrefix`, `singleton`, `indexOf`, `lastIndexOf`, etc.). |
+| `Strings`, `Regex` | Direct lowering for `Data.String.{Common,CodePoints}` (including algebraic fusion of `Data.Array.length (Data.String.Common.split ...)`) and `Data.String.Regex`. |
+| `Lazy`, `Record` | Direct lowering for `Data.Lazy` (`defer`/`force`), `Record.Unsafe`, and `Record.Builder`. |
+| `STArray`, `STArrayEscape`, `STArrayMaybe`, `STArrayOps` | Direct `Data.Array.ST` operations, `EffectBind` `Maybe` deforestation (`popImpl`, `shiftImpl`, `peekImpl`), and escape-verified unboxing of local `STArray`s into plain PHP arrays. |
 
 ### Loop lowering (`Phpurs.CodeGen.Loops.*`)
 
-- **`ArrayLoops` (`Compose`, `Filter`, `Fold`, `FoldFuse`, `FoldM`, `FoldMStep`,
-  `List`, `ListFold`, `Map`, `SortNub`, `Support`, `Zip`)**: fuses and lowers
-  pure `Array` and `List` pipelines (`map`, `mapWithIndex`, `filter`, `foldl`,
-  `foldr`, `zipWith`, `unzip`, `mapMaybe`, `any`, `all`, `sortWith`, `nub`,
-  `foldM`, `enumFromTo`, and `composeImpl`) into tight PHP loops while preserving
-  sparse-array and iterator fallback semantics.
+- **`ArrayLoops` (`Compose`, `Eq`, `Filter`, `Fold`, `FoldFuse`, `FoldM`,
+  `FoldMStep`, `FoldScalar`, `FoldSnoc`, `List`, `ListFold`, `Map`, `Nub`,
+  `Sort`, `Support`, `Traverse`, `TraverseStep`, `Unfold`, `Zip`)**: fuses and
+  lowers pure `Array` and `List` pipelines (`map`, `mapWithIndex`, `arrayBind`,
+  `filter`, `foldl` with `\array_sum`/record scalarization/COW `snoc`, `foldr`,
+  `foldM`, `traverseArrayImpl`, `unfoldrArrayImpl`, `eqArray`/`eqArrayImpl`,
+  `zipWith`, `unzip`, `mapMaybe`, `any`, `all`, `sort`/`sortBy`/`sortWith`,
+  `nub`/`nubBy`, `enumFromTo`, and `composeImpl`) into tight PHP loops while
+  preserving sparse-array and iterator fallback semantics.
 - **`PureLoops` (`State`, `Step`, `Support`)**: lowers `Control.Monad.Rec.Class`
   (`tailRec`, `Identity`/`Either`/`Maybe` `tailRecM`) into PHP `goto`/`while`
-  loops, with parallel scalar replacement for non-escaping loop-state records.
+  loops, sharing `Loops.ScalarRecord` with `ArrayLoops.FoldScalar` for parallel
+  scalar replacement of non-escaping loop-state records.
 - **`EffectLoops` (`Iterators`, `FoldM`, `TailRec`, `TailRecMatch`, `TailRecStep`,
   `Exceptions`, `Support`)**:
   - Lowers `Effect`/`ST` loops (`forE`, `foreachE`, `whileE`, `untilE`, `ST.for`,
-    `ST.foreach`, `ST.while`, `ST.run`, `unsafePerformEffect`) and `Effect`/`ST`
-    `tailRecM` (inlining known step lambdas into zero-allocation `goto` loops and
-    lowering dynamic step functions into `while ($step instanceof Loop)` without
-    allocating intermediate `Ref` cells).
+    `ST.foreach`, `ST.while`, `ST.run`, `unsafePerformEffect`, `foldM`,
+    `traverseArrayImpl`, `Foreign.Object.ST.poke`) and `Effect`/`ST` `tailRecM`
+    (inlining known or PBO-beta-reduced step bodies into zero-allocation `goto`
+    loops and lowering dynamic step functions into `while ($step instanceof Loop)`
+    without allocating intermediate `Ref` cells).
   - **`Exceptions`**: lowers `Effect.Exception.try` and
     `Effect.Exception.catchException` inside effect blocks directly into native
     `PhpTryCatch` (`try { ... } catch (\Throwable $err) { ... }`), avoiding
@@ -101,7 +108,8 @@ See `free-vars.mjs` and the
   other recursive groups use reference-capturing PHP closures unless already
   lifted by `Phpurs.TastPass.LetRecLift`.
 - **`MaybeDeforest` (`CodeGen.Expr.MaybeDeforest`)**: deforests non-escaping
-  `let x = Data.String.CodeUnits.{charAt,indexOf,indexOf',lastIndexOf,lastIndexOf'} ...`
+  `let x = Data.Array.{index,indexImpl} ...`,
+  `Data.String.CodeUnits.{charAt,indexOf,indexOf',lastIndexOf,lastIndexOf'} ...`,
   and `Data.Enum.charToEnum ...` bindings into nullable (`null`) or non-negative
   (`>= 0`) scalar PHP locals whenever `x` is inspected solely via `OpIsTag` and
   `x.value0` (eliminating `new Data_Maybe_Just(...)` allocations).
@@ -123,32 +131,39 @@ See `free-vars.mjs` and the
 - **Callable effect results:** `EffectFn` and `EffectBind` execute opaque actions
   once; an explicit effect body has already yielded its result (which may itself
   be an action or canceler). `Typed` and `TypeApp` preserve this distinction
-  (`effect-results.mjs`).
+  (`tests/codegen/codegen/effect-results.mjs`).
 
-## PHP AST traversal contracts (`Phpurs.PhpAst.Traversal`)
+## PHP AST analysis and traversal contracts (`Phpurs.PhpAst.*`)
 
-`Phpurs.PhpAst.Traversal` provides structural operations with explicit scope
-boundaries:
+`Phpurs.PhpAst` defines `PhpExpr`, `PhpDecl`, `PhpParam`, `PhpFile`, and the
+`nonCallableMarker` sentinel. Two shared utility modules support all PHP passes:
 
-- `children` visits all direct expression children, including nested function
-  bodies and global initializers; `localChildren` treats nested declarations as
-  opaque.
-- `mapChildren` maps every direct expression child; callers control recursion and
-  scope-sensitive rewrites.
-- `mapBranches` rewrites statement lists of `if` and `switch`; `mapBlocks` also
-  traverses `while` and `try`/`catch` (`PhpTryCatch`). Conditions, case labels,
-  and nested function headers are preserved.
+- **`Phpurs.PhpAst.Traversal`** provides structural operations with explicit
+  scope boundaries:
+  - `children` visits all direct expression children, including nested function
+    bodies and global initializers; `localChildren` treats nested declarations as
+    opaque.
+  - `mapChildren` maps every direct expression child; callers control recursion
+    and scope-sensitive rewrites.
+  - `mapBranches` rewrites statement lists of `if` and `switch`; `mapBlocks` also
+    traverses `while` and `try`/`catch` (`PhpTryCatch`); `mapFunctionBodies`
+    rewrites function declaration bodies. Conditions, case labels, and nested
+    function headers are preserved.
+- **`Phpurs.PhpAst.Analysis`** provides shared CFG, liveness, variable-mention,
+  call-flattening, purity, variable-substitution, fresh-name, and single-entry
+  TCO-loop slicing queries consumed across `Phpurs.PhpPass.*`.
 
-Enumeration order is structural, not PHP evaluation order (`PhpMatch` lists the
-default before arms; passes such as `ArrayRefs` keep explicit arms-before-default
-scans). Passes own their own allowlists and budgets (for example,
-`CopyCleanup.supportedChildren`).
+Enumeration order in `Traversal` is structural, not PHP evaluation order
+(`PhpMatch` lists the default before arms; passes such as `ArrayRefs` keep
+explicit arms-before-default scans). Passes own their own allowlists and budgets
+(for example, `CopyCleanup.supportedChildren`).
 
 When adding a constructor to `PhpExpr` in `Phpurs.PhpAst`:
 
 1. Update both exhaustive matches in `Phpurs.PhpAst.Traversal`.
-2. Review every PHP pass's admissible forms and scope assumptions.
-3. Add a constructor sample in `tests/codegen/direct/ast-traversal.mjs` (which
+2. Review `Phpurs.PhpAst.Analysis` and every PHP pass's admissible forms and
+   scope assumptions.
+3. Add a constructor sample in `tests/codegen/printer/ast-traversal.mjs` (which
    verifies every exported `PhpExpr` constructor).
 
 ### Structured AST nodes vs `PhpRaw`
@@ -163,6 +178,6 @@ Structured AST constructors replace raw PHP strings and must not regress to
 - `PhpTryCatch` models native PHP `try { ... } catch (\Throwable $e) { ... }`;
 - `PhpUnaryOp` models unary operators (no `PhpRaw ""` sentinels).
 
-The only accepted `PhpRaw` escape hatches are the contracted `ArrayCallbacks`
-guards/`foreach` template, nullary singleton `::$instance` accesses, and the
-generated pattern-match error statement.
+The only accepted `PhpRaw` escape hatches are the contracted `ArrayCallbacks` /
+`ListFusion` guards and loop templates, nullary singleton `::$instance` accesses,
+and the generated pattern-match error statement.

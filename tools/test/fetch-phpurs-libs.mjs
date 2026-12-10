@@ -4,32 +4,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CORE_PACKAGES } from './spago-helper.mjs';
 
 const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 const manifestPath = path.join(rootDir, 'bootstrap-sources.json');
-
-const CORE_20 = [
-  'assert',
-  'prelude',
-  'effect',
-  'console',
-  'arrays',
-  'partial',
-  'foldable-traversable',
-  'st',
-  'exceptions',
-  'integers',
-  'strings',
-  'enums',
-  'foreign',
-  'foreign-object',
-  'numbers',
-  'refs',
-  'unsafe-coerce',
-  'functions',
-  'unfoldable',
-  'record',
-];
 
 const parseArgs = (argv) => {
   const opts = {
@@ -99,7 +77,7 @@ const main = async () => {
     opts.only === null
       ? allEntries
       : opts.only === 'core'
-        ? allEntries.filter(([name]) => CORE_20.includes(name))
+        ? allEntries.filter(([name]) => CORE_PACKAGES.includes(name))
         : allEntries.filter(([name]) => opts.only.split(',').includes(name));
 
   fs.mkdirSync(opts.dest, { recursive: true });

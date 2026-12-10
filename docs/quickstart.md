@@ -74,6 +74,8 @@ workspace:
 
 Populate `.spago/` and `spago.lock` with `spago fetch` (or point `path:` overrides to local checkouts), then build:
 
+*(Default branch names follow each upstream PureScript repository: older ports such as `prelude`, `effect`, and `console` use `master`, while newer ports such as `aff` use `main`. For reproducible builds, pin exact commit revisions from [`bootstrap-sources.json`](../bootstrap-sources.json).)*
+
 ```bash
 phpurs --main Main && php output/Main/main.mod.php
 ```

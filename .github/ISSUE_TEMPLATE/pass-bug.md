@@ -6,9 +6,13 @@ labels: bug, passes
 
 ## Pass
 
-<!-- PartialBindings, ThunkFusion, StateFusion, CallbackSpecialization,
-     ArrayCallbacks, EnumRegions, TailInline, NullableConstructors,
-     CopyCleanup, ArrayRefs or CompactLoops. -->
+<!-- TAST passes: PartialBindings, CountedEndoFusion, ThunkFusion, StateFusion,
+     ListFusion, CallbackSpecialization, ArrayCallbacks, EnumRegions,
+     GenericDeforest, Simplify, LetRecLift.
+     PHP AST passes: CompactLoops, TailInline, NullableConstructors,
+     CopyCleanup, ArrayRefs, StArrayHoist, EffectDirect, TcoRecordOpt,
+     HoistCafs, StringCursor, OrdSpec, ReturnUnbox, BranchClean, RegexCursor,
+     PropPromote, ScalarInduction. -->
 
 ## Input
 
@@ -20,6 +24,6 @@ labels: bug, passes
 
 ## Checks
 
-- [ ] Reproduced from a fixture in `tests/codegen/direct/` (or can be reduced to one).
+- [ ] Reproduced from a fixture in `tests/codegen/{tast,codegen,phppass,printer}/` (or can be reduced to one).
 - [ ] The pass card in `docs/compiler/passes.md` matches the observed behavior.
 - [ ] Budgets were not changed to hide the symptom.

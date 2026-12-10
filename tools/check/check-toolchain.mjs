@@ -61,6 +61,28 @@ if (pursTastLocked && bootstrap.compiler?.pursTast?.rev !== pursTastLocked) {
     `bootstrap-sources.json compiler.pursTast.rev must match flake.lock (${pursTastLocked})`,
   );
 }
+let checkedLibs = 0;
+for (const [repo, ciRef] of ciRevisions.entries()) {
+  const match = /^0x000000000000000000001\/phpurs-([a-z0-9-]+)$/.exec(repo);
+  if (!match) continue;
+  const libName = match[1];
+  const pinned = bootstrap.libraries?.[libName];
+  if (!pinned) {
+    errors.push(
+      `.github/workflows/check.yml checks out phpurs-${libName}, which is missing from bootstrap-sources.json`,
+    );
+    continue;
+  }
+  if (ciRef !== pinned.rev) {
+    errors.push(
+      `.github/workflows/check.yml pins phpurs-${libName} to ${ciRef.slice(0, 12)}, expected ${pinned.rev.slice(0, 12)} (bootstrap-sources.json)`,
+    );
+  }
+  checkedLibs += 1;
+}
+if (checkedLibs === 0) {
+  errors.push('.github/workflows/check.yml has no phpurs-* library checkouts to verify');
+}
 if (errors.length > 0) {
   for (const error of errors) console.error(`toolchain: ${error}`);
   process.exitCode = 1;
@@ -68,4 +90,5 @@ if (errors.length > 0) {
   for (const [name, dependency] of Object.entries(config)) {
     console.log(`Toolchain: ${name} ${dependency.revision.slice(0, 12)} at ${dependency.path}`);
   }
+  console.log(`Toolchain CI pins: ${checkedLibs} phpurs-* checkouts match bootstrap-sources.json`);
 }

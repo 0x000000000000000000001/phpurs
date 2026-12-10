@@ -10,8 +10,8 @@ in `docs/compiler/`:
 | Guide | Contents |
 | --- | --- |
 | [pipeline.md](compiler/pipeline.md) | Hosts, input selection, Release vs `--dev` modes, and exact pass order |
-| [passes.md](compiler/passes.md) | Contract cards for all 9 TAST passes and 10 PHP AST passes |
-| [lowering.md](compiler/lowering.md) | Expression translation, intrinsics, loops, deforestations, and AST traversal |
+| [passes.md](compiler/passes.md) | Contract cards for all 11 TAST passes and 16 PHP AST passes |
+| [lowering.md](compiler/lowering.md) | Expression translation, intrinsics, loops, deforestations, and AST analysis/traversal |
 | [printing.md](compiler/printing.md) | Exact-arity bodies, currying, `!noncallable`, first-class callables, and runtime |
 | [emission.md](compiler/emission.md) | Foreign module assembly, modular/bundle entrypoints, and arity precedence |
 | [diagnostics.md](compiler/diagnostics.md) | Missing foreign exports, output lifecycle, cache planning, and purmeta budgets |
@@ -20,7 +20,7 @@ in `docs/compiler/`:
 Related references:
 
 - [Backend architecture](architecture.md): high-level domain layers and invariants.
-- [Compiler host FFI boundaries](ffi-boundaries.md): JS/Go host primitives.
+- [Compiler host FFI boundaries](ffi-boundaries.md): paired `.js`/`.go` host primitives.
 - [Conventions](conventions.md): zero-debt size limits, layer rules, and budgets.
 - [Development](development.md): toolchain setup, runners, and refactor rules.
 
@@ -48,7 +48,7 @@ Focused validation commands:
 
 | Command | Scope |
 | --- | --- |
-| `npm run test:codegen` | Direct pass/AST, CLI/cache/emission, and FFI suites (`tests/codegen/`). |
+| `npm run test:codegen` | TAST, CodeGen, PhpPass, Printer, CLI, and FFI suites (`tests/codegen/`). |
 | `npm run test:golden` | Byte-for-byte printed PHP snapshots (`tests/golden/`). |
 | `npm run test:passing` | Autonomous PureScript passing fixtures (Release and `--dev`, modular and bundle). |
 | `npm run test:libraries` | Sibling `phpurs-*` library test suites. |
@@ -73,9 +73,9 @@ For structural refactors that must preserve emitted PHP:
 
 For behavior or optimization changes:
 
-- Add a direct regression test under `tests/codegen/direct/`, update
-  `tests/golden/expected/` intentionally when printed output changes, and verify
-  JS == Native host parity (`node tools/check/check-output-identity.mjs hosts`).
+- Add a regression test under `tests/codegen/{tast,codegen,phppass,printer}/`,
+  update `tests/golden/expected/` intentionally when printed output changes, and
+  verify JS == Native host parity (`node tools/check/check-output-identity.mjs hosts`).
 - Measure runtime and compilation impact against the published baselines in
   `altbak.pub/README.md` (see [benchmark protocol](benchmark-protocol.md) and
   the [rebuild measurement protocol](../audit/2026-10-01/build-scenarios/report.md)).

@@ -25,11 +25,11 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 
 ## Compiler architecture & internals
 
-- [Backend architecture](architecture.md): end-to-end pipeline, 8 domain layers, parallel execution, and invariants.
+- [Backend architecture](architecture.md): end-to-end pipeline, 10 architectural layers, parallel execution, and invariants.
 - [Compiler guide](compiler.md): navigation hub for compiler contracts and verification workflows.
 - [Pipeline, modes, and pass order](compiler/pipeline.md): hosts, input selection, Release vs `--dev`, and exact pass order.
-- [Pass contract cards](compiler/passes.md): proofs, rewrites, budgets, fallbacks, and tests for all 9 TAST and 10 PHP AST passes.
-- [Lowering and AST traversal](compiler/lowering.md): expression translation, intrinsics, loop lowering, deforestations, and `PhpAst.Traversal`.
+- [Pass contract cards](compiler/passes.md): proofs, rewrites, budgets, fallbacks, and tests for all 11 TAST and 16 PHP AST passes.
+- [Lowering and AST traversal](compiler/lowering.md): expression translation, intrinsics, loop lowering, deforestations, and `PhpAst.{Analysis,Traversal}`.
 - [Printing and shared runtime](compiler/printing.md): exact-arity bodies, first-class callables, `!noncallable`, currying, and selective runtime emission.
 - [File emission contracts](compiler/emission.md): foreign module assembly, entrypoints, and arity precedence.
 - [Diagnostics and lifecycle](compiler/diagnostics.md): missing foreign exports, FFI lookup, output manifest, and cache planning.
@@ -57,7 +57,8 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 
 ## Tests & history
 
-- [Codegen tests](../tests/codegen/README.md): direct, CLI, and FFI test families, shared fixtures, and pass coverage.
+- [Codegen tests](../tests/codegen/README.md): TAST, CodeGen, PhpPass, Printer, CLI, and FFI test families, shared fixtures, and pass coverage.
 - [Golden corpus](../tests/golden/README.md): byte-for-byte printed PHP snapshots.
+- [Passing runner manifest](../tests/runner/README.md): pinned Spago workspace manifest used by `test:passing` and `bin/test`.
 - [Audit index](../audit/README.md): historical optimization and architecture reports.
 - [Changelog](../CHANGELOG.md): release history and notable changes.

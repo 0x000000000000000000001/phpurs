@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url';
 import {
   budgetExempt,
   declarations,
+  emDashLinesOf,
   findBudgetLiterals,
   forbiddenImports,
   functionLimit,
+  hasForeignImport,
   importsOf,
   layerRules,
   lineCount,
@@ -33,13 +35,25 @@ function reportWarning(file, line, rule, message) {
   warnings.push({ file, line, rule, message });
 }
 
-async function walk(directory) {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
+const ignoredDirs = new Set(['node_modules', '.spago', 'output', 'output-es', 'output-test']);
+
+async function walk(directory, extensions = ['.purs'], skipPaths = new Set()) {
+  let entries;
+  try {
+    entries = await fs.readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
   const files = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await walk(full)));
-    else if (entry.isFile() && entry.name.endsWith('.purs')) files.push(full);
+    if (entry.isDirectory()) {
+      if (ignoredDirs.has(entry.name) || skipPaths.has(full)) continue;
+      files.push(...(await walk(full, extensions, skipPaths)));
+    } else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) {
+      files.push(full);
+    }
   }
   return files;
 }
@@ -148,8 +162,12 @@ for (const module of modules) {
 
   for (const imported of module.imports) {
     if (!/^(Phpurs|Main)(\.|$)/.test(imported.name)) continue;
-    // Budget is a leaf of shared safety valves; every layer may use it.
-    if (imported.name === 'Phpurs.Budget') continue;
+    // Pure leaf modules (budgets, SHA-256 hashing) are shared across layers,
+    // except core leaf modules themselves must remain dependency-free.
+    const isCoreLeaf = /^Phpurs\.(Budget|Hash|RuntimeNames)$/.test(module.moduleName);
+    if (!isCoreLeaf && (imported.name === 'Phpurs.Budget' || imported.name === 'Phpurs.Hash')) {
+      continue;
+    }
     for (const rule of layerRules) {
       if (!rule.layer.test(module.moduleName) || rule.allows(imported.name)) continue;
       reportError(module.rel, imported.line, 'imports', `${rule.message}: ${imported.name}`);
@@ -158,6 +176,92 @@ for (const module of modules) {
       if (!rule.from.test(module.moduleName) || !rule.to.test(imported.name)) continue;
       reportError(module.rel, imported.line, 'imports', `${rule.message}: ${imported.name}`);
     }
+  }
+}
+
+// Enforce 1-to-1 `.js`/`.go` host FFI companion parity under `src/`.
+const srcJsFiles = new Set((await walk(srcRoot, ['.js'])).map(relative));
+const srcGoFiles = new Set((await walk(srcRoot, ['.go'])).map(relative));
+const foreignPursStems = new Set();
+for (const module of modules) {
+  if (!hasForeignImport(module.source)) continue;
+  const stem = module.rel.slice(0, -'.purs'.length);
+  foreignPursStems.add(stem);
+  if (!srcJsFiles.has(`${stem}.js`)) {
+    reportError(module.rel, 1, 'ffi-parity', `missing JS host companion ${stem}.js`);
+  }
+  if (!srcGoFiles.has(`${stem}.go`)) {
+    reportError(module.rel, 1, 'ffi-parity', `missing Go host companion ${stem}.go`);
+  }
+}
+for (const jsRel of srcJsFiles) {
+  const stem = jsRel.slice(0, -'.js'.length);
+  if (!foreignPursStems.has(stem)) {
+    reportError(
+      jsRel,
+      1,
+      'ffi-parity',
+      `orphaned JS companion without foreign import in ${stem}.purs`,
+    );
+  }
+  if (!srcGoFiles.has(`${stem}.go`)) {
+    reportError(jsRel, 1, 'ffi-parity', `JS host companion lacks matching Go file ${stem}.go`);
+  }
+}
+for (const goRel of srcGoFiles) {
+  const stem = goRel.slice(0, -'.go'.length);
+  if (!foreignPursStems.has(stem)) {
+    reportError(
+      goRel,
+      1,
+      'ffi-parity',
+      `orphaned Go companion without foreign import in ${stem}.purs`,
+    );
+  }
+  if (!srcJsFiles.has(`${stem}.js`)) {
+    reportError(goRel, 1, 'ffi-parity', `Go host companion lacks matching JS file ${stem}.js`);
+  }
+}
+
+// Forbid wave-numbered filenames under `src/`, `tests/`, and `tools/`, and
+// forbid em-dash (U+2014) characters across source, tool, and test scripts.
+const testsSkip = new Set([path.join(root, 'tests', 'runner')]);
+const toolMjsFiles = await walk(path.join(root, 'tools'), ['.mjs']);
+const testMjsFiles = await walk(path.join(root, 'tests'), ['.mjs'], testsSkip);
+const namedTargets = [
+  ...files,
+  ...toolMjsFiles,
+  ...testMjsFiles,
+  ...(await walk(path.join(root, 'tests'), ['.purs'], testsSkip)),
+];
+for (const full of namedTargets) {
+  const rel = relative(full);
+  if (/^wave\d+/i.test(path.basename(full))) {
+    reportError(
+      rel,
+      1,
+      'filename',
+      'wave-numbered filenames are forbidden; name files after the pass or feature',
+    );
+  }
+}
+
+const emDashTargets = [
+  ...modules.map((m) => ({ rel: m.rel, source: m.source })),
+  ...(await Promise.all(
+    [...(await walk(srcRoot, ['.js', '.go'])), ...toolMjsFiles, ...testMjsFiles].map(
+      async (full) => ({ rel: relative(full), source: await fs.readFile(full, 'utf8') }),
+    ),
+  )),
+];
+for (const target of emDashTargets) {
+  for (const line of emDashLinesOf(target.source)) {
+    reportError(
+      target.rel,
+      line,
+      'em-dash',
+      'em-dash (U+2014) is forbidden; use standard punctuation',
+    );
   }
 }
 

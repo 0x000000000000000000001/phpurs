@@ -36,15 +36,18 @@ locate it; see [tests](docs/development.md#tests)).
 
 ## Repository layout
 
-- `src/Main.purs` and `src/Main/`: CLI orchestration, inputs, selection,
-  preparation, generation, watch mode, and output finalization.
-- `src/Phpurs/{Budget,RuntimeNames}.purs`: shared leaf budgets and runtime names.
+- `src/Main.purs` and `src/Main/`: CLI orchestration, `init` scaffolding,
+  options, inputs, selection, preparation, generation, watch mode, and output
+  finalization.
+- `src/Phpurs/{Budget,Hash,RuntimeNames}.purs`: shared leaf budgets, SHA-256
+  content fingerprints, and runtime names.
 - `src/Phpurs/{PhpAst,Frontend,Foreign,TastPass,CodeGen,PhpPass,Printer,Build}/`:
   the eight compiler domain layers (see [`docs/compiler/source-map.md`](docs/compiler/source-map.md)).
-- `tests/codegen/{direct,cli,ffi}/`: pass/AST, CLI/cache, and FFI test suites.
+- `tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`: six compiler-layer
+  test families plus shared `fixtures/`.
 - `tests/golden/`: byte-for-byte printed PHP snapshots.
-- `tests/passing/` and `tests/tast/`: PureScript language fixtures and TAST
-  fork integration smoke tests.
+- `tests/passing/`, `tests/runner/`, and `tests/tast/`: PureScript language
+  fixtures, pinned passing runner manifest, and TAST fork integration smoke tests.
 - `docs/`: user, architecture, and maintainer documentation (`docs/decisions/`
   holds ADRs).
 - [`tools/`](tools/README.md): `build/`, `check/`, `docs/`, and `test/` scripts.
@@ -54,19 +57,22 @@ locate it; see [tests](docs/development.md#tests)).
 - **Add a TAST pass:** place it under `src/Phpurs/TastPass/`, export a pure
   `optimize` function using `Phpurs.TastPass.Protocol` (`smallModule`,
   `scanGroups`, `privateName`) and `Phpurs.Budget` for all numeric thresholds.
-  Wire it into `src/Phpurs/CodeGen.purs`, add its card to
-  [`docs/compiler/passes.md`](docs/compiler/passes.md), add a direct test under
-  `tests/codegen/direct/`, and run `npm run docs:source-map`.
+  Wire it into `runTastPipeline` in `src/Phpurs/CodeGen/Pipeline.purs`, add its
+  card to [`docs/compiler/passes.md`](docs/compiler/passes.md) and
+  [`docs/compiler/pipeline.md`](docs/compiler/pipeline.md), add a regression
+  test under `tests/codegen/tast/`, and run `npm run docs:source-map`.
 - **Add a PHP AST pass:** place it under `src/Phpurs/PhpPass/`, wire it into
-  `runPhpPasses` in `src/Phpurs/CodeGen.purs`, document it in
+  `runPhpPasses` in `src/Phpurs/PhpPass/Pipeline.purs`, document it in
   [`docs/compiler/passes.md`](docs/compiler/passes.md) and
-  [`docs/compiler/pipeline.md`](docs/compiler/pipeline.md), and add a direct test.
+  [`docs/compiler/pipeline.md`](docs/compiler/pipeline.md), add a regression
+  test under `tests/codegen/phppass/`, and run `npm run docs:source-map`.
 - **Change a budget:** edit `src/Phpurs/Budget.purs` only. Keep moves
   value-preserving; threshold changes require a boundary test and an ADR when
   output changes.
 - **Add a `PhpExpr` form:** update `src/Phpurs/PhpAst.purs`, both matches in
-  `src/Phpurs/PhpAst/Traversal.purs`, the printer in `src/Phpurs/Printer/`,
-  `tests/codegen/direct/ast-traversal.mjs`, and
+  `src/Phpurs/PhpAst/Traversal.purs`, shared queries in
+  `src/Phpurs/PhpAst/Analysis.purs`, the printer in `src/Phpurs/Printer/`,
+  `tests/codegen/printer/ast-traversal.mjs`, and
   [`docs/compiler/lowering.md`](docs/compiler/lowering.md).
 - **Add or change compiler host FFI:** provide matching `.js` and `.go`
   companions next to the `.purs` module, document the contract in
@@ -84,7 +90,7 @@ locate it; see [tests](docs/development.md#tests)).
 
 - Keep one reviewable concern per PR; separate code moves from behavioral or
   algorithmic changes.
-- Use Conventional Commits for PR titles and commits (`feat(passes): …`),
+- Use Conventional Commits for PR titles and commits (`feat(passes): ...`),
   checked by `npm run check:commit` and CI.
 - Ensure `npm run check` passes cleanly (`0` convention violations, `0` doc
   errors/warnings, green goldens and codegen tests).

@@ -40,19 +40,20 @@ No AST, source text or compiler state is kept in the profile.
 | `ffi` | Per-module FFI selection, reading, decoding and fingerprinting; no-foreign modules take the existing short path. |
 | `cache.plan` | Selecting hooks and preparing the persistent-state key plan. |
 | `cache.load` | Calling the per-module state-load hook, including validation/deserialization on the ordinary cache path. Disabled hooks also have a call. |
-| `optimize` | From a state miss returned to the **sequential** PBO builder to entry into `onCodegenModule`: optimizer setup, conversion/optimization and directive accumulation. Cache lookup and PHP codegen are outside this interval. |
+| `optimize` | On the sequential PBO builder (JS host), from a state miss to entry into `onCodegenModule` (optimizer setup, conversion/optimization and directive accumulation). On the parallel Go host, each worker records per-module optimization duration via `Profile.recordOptimization`. Cache lookup and PHP codegen are outside this interval. |
 | `translate` | TCO/region lowering, PHP AST passes, FFI wrapper generation and combining arities. |
 | `print` | Constructing module PHP strings for the selected emission families, plus entrypoint strings. Two output families are printed in one module call. |
 | `php.mkdir` | The existing per-module output-directory creation attempt. |
 | `php.write` | UTF-8 encoding, comparison with existing PHP, conditional write, and output-ownership registration. A call does **not** imply a physical write. |
 | `cache.store` | Calling the module-state storage hook, including serialization and atomic publication when enabled. |
-| `entrypoint` | Computing the modular entrypoint's reachability and module list. |
 | `composer` | Reading package manifests, merging requirements and writing generated `composer.json`; this is not a Composer install/update process. |
 | `cleanup` | Final output-ownership reconciliation, obsolete-file checks/removal and manifest publication. |
 | `diagnostics` | Optional per-module AST counting and progress logging under `--verbose`. |
 
-The existing stderr summaries (`load TAST + sort`, `prepare`, `optimize + emit`,
-`finalize`, `backend total`) remain available in ordinary builds. Those outer
+Ordinary builds print only `[phpurs] backend total` on stderr. Passing
+`--verbose` or `--profile-build` (or encountering a phase failure) additionally
+emits the detailed sub-phase stderr summaries (`mu frontend` or
+`load TAST + sort`, `prepare`, `optimize + emit`, `finalize`). Those outer
 intervals include the detailed scopes: adding both sets would double count work.
 Detailed scopes also do not constitute a complete partition of `totalMs`:
 package-root discovery, some bookkeeping, PBO publication of `.purmeta`, and
@@ -62,7 +63,7 @@ serialization, including operations inside `optimize`; its durations are not
 additive to the build profile either.
 
 With multiple loader jobs, asynchronous `corefn.read` intervals can overlap and
-their sum can exceed loading wall time. Use `GOPURS_JOBS=1` for an additive
+their sum can exceed loading wall time. Use `PHPURS_JOBS=1` (or legacy `GOPURS_JOBS=1`) for an additive
 single-loader diagnostic. These are elapsed times, including scheduler delays
 and garbage collection, not CPU-only measurements. String materialization for
 UTF-8 output belongs to `php.write`, rather than necessarily to `print`.

@@ -29,3 +29,4 @@ bin/.phpurs-native.*
 /tests/runner/*
 !/tests/runner/spago.yaml
 !/tests/runner/spago.lock
+!/tests/runner/README.md

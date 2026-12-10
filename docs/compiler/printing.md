@@ -8,16 +8,21 @@ for modular or single-file bundle output.
 | Module | Responsibility |
 | --- | --- |
 | `Phpurs.Printer` | Public facade (`printPhpFile`, `printExpr`, `genCurry`, `safeName`, `safeFuncName`). |
+| `Phpurs.Printer.Call` | Resolve and render direct native, exact-arity, and dynamic PHP calls (`printCall`). |
 | `Phpurs.Printer.Context` | `PrinterContext` carrying accumulated `arities` and known `exacts` sets (`exactSuffix = "__phpurs_exact"`). |
-| `Phpurs.Printer.Names` | Qualified global identifiers, native PHP function names, and demand-checked foreign reads (`printGlobal`). |
-| `Phpurs.Printer.Support` | Non-callable return proofs (`allReturnsNonCallable`, `isNonCallablePhpType`), call flattening/resolution (`printCall`), capture deduplication (`printCaptures`), switch extraction, and `continue` depth resolution. |
-| `Phpurs.Printer.Expr` | Expression and statement rendering, native call selection, and `genNativeCurry` / `genCurry` entry points. |
-| `Phpurs.Printer.Curry` | Curried PHP closures (`genCurryWith`), small binary closure specialization, fast partial-application checks, and return convergence (`printCurryStatements`). |
-| `Phpurs.Printer.Decl` | Declaration printing (`PhpNativeFunction`, `PhpUncurriedFunction`, `PhpPrivateFunction`, `PhpCompactLoop`, `PhpGlobalAssign`), `stripObjectOnlyByRef`, selective runtime requires, and file envelopes. |
+| `Phpurs.Printer.Curry` | Curried PHP closures (`genCurryWith`), small binary closure specialization, and return convergence (`printCurryStatements`). |
+| `Phpurs.Printer.Decl` | Render top-level PHP declarations (`PhpNativeFunction`, `PhpUncurriedFunction`, `PhpPrivateFunction`, `PhpCompactLoop`, `PhpGlobalAssign`) and `stripObjectOnlyByRef`. |
 | `Phpurs.Printer.DeclExact` | Exact-arity body discovery (`exactBodies`), `__phpurs_exact` function emission (`genExactFunction`), and fast currying wrappers (`genExactWrapper`). |
 | `Phpurs.Printer.EntryPoint` | Modular (`printModularEntryPoint`) and bundle (`printBundleEntryPoint`) startup scripts (Composer autoload, exception handler, `main`, Revolt event loop). |
-| `Phpurs.Printer.Runtime` | Shared global runtime (`sharedRuntime`, `sharedRuntimeFile`, `bundleHeader`), generic `Phpurs_Data0..12` classes, curry fallback, effect/ref/value/record/promise helpers, and `phpurs_adapt_fn`. |
+| `Phpurs.Printer.Expr` | Expression and statement rendering, native call selection, and `genNativeCurry` / `genCurry` entry points. |
+| `Phpurs.Printer.File` | Assemble complete PHP module files: namespace envelope, imports, selective runtime require, FFI preamble/body splitting, data classes, and rendered declarations. |
+| `Phpurs.Printer.Names` | Qualified global identifiers, native PHP function names, and demand-checked foreign reads (`printGlobal`). |
+| `Phpurs.Printer.NonCallable` | Prove when a PHP return type (`PhpAst.nonCallableMarker`) or statement block always yields a non-callable value (`allReturnsNonCallable`, `isNonCallablePhpType`). |
+| `Phpurs.Printer.Partial` | Shared PHP parameter formatting and `n - 1` / `n - 2` partial-application fast paths used by both `Curry` and `DeclExact`. |
+| `Phpurs.Printer.Runtime` | Shared global runtime assembly (`sharedRuntime`, `sharedRuntimeFile`, `bundleHeader`), generic `Phpurs_Data0..12` classes, curry fallback, and core effect/ref helpers. |
+| `Phpurs.Printer.RuntimeBoundary` | Runtime templates for root ABI helpers, FFI value/record conversion, foreign closure adaptation (`phpurs_adapt_fn`), and Promise/Aff thenable bridges. |
 | `Phpurs.Printer.RuntimeFfi` | Idiomatic FFI helpers appended to the shared runtime (`PhpursExport` attribute, `PhpursCancelToken` + `toAmp()`, `phpurs_aff*`, `phpurs_effect`, `phpurs_spawn`, and `Maybe`/`Either` constructors). |
+| `Phpurs.Printer.Support` | Shared printer helpers: return annotations, capture deduplication (`printCaptures`), statement blocks, return-to-goto rewriting, switch recognition, and `continue` depth resolution. |
 
 ## First-class callables and exact-arity wrappers
 
@@ -43,24 +48,25 @@ positive-arity `PhpNativeFunction` that has:
 Cross-module positive arities in `allArities` also expose their defining module's
 `__phpurs_exact` bodies (including FFI wrappers). At call sites:
 
-- `Support.printCall` flattens nested calls and resolves saturated calls to
+- `Call.printCall` flattens nested calls and resolves saturated calls to
   `name__phpurs_exact(...)` directly (splitting any excess over-application
   arguments into `($res)(...$rest)`), bypassing the public currying wrapper.
 - Direct-exact functions (`PhpUncurriedFunction` and closure-free
   `PhpPrivateFunction`, encoded via `directExactArityOffset`) are called at their
   bare function name without a `__phpurs_exact` suffix.
-- Public wrappers (`genExactWrapper`) emit inline fast-path partial-application
-  closures for `n - 1` arguments (and `n - 2` arguments when `n` is 3 or 4)
-  before falling back to `\phpurs_curry_fallback`.
+- Public wrappers (`genExactWrapper`, sharing `Partial`) emit inline fast-path
+  partial-application closures for `n - 1` arguments (and `n - 2` arguments when
+  `n` is 3 or 4) before falling back to `\phpurs_curry_fallback`.
 - For arity-1 exact functions proven non-callable without nested closures,
   `$GLOBALS[id]` binds directly to `name__phpurs_exact(...)`.
 
 ### Non-callable return optimization (`!noncallable`)
 
-`Phpurs.CodeGen.Types` attaches the internal return-type marker `!noncallable`
-when `ExprType` proves the result can never be a PureScript function or closure
-(scalars, `Unit`, `Array`, `Record`, and core `data` ADTs). Combined with
-`Printer.Support.allReturnsNonCallable` (a fixpoint check over PHP return
+`Phpurs.CodeGen.Types` attaches the internal return-type marker
+`PhpAst.nonCallableMarker` (`"!noncallable"`) when `ExprType` proves the result
+can never be a PureScript function or closure (scalars, `Unit`, `Array`,
+`Record`, and core `data` ADTs). Combined with
+`Printer.NonCallable.allReturnsNonCallable` (a fixpoint check over PHP return
 statements):
 
 - `!noncallable` omits a PHP return-type declaration at the signature boundary
@@ -83,7 +89,8 @@ mutations identical.
 - `Curry.genCurryWith` renders closures: 0-arg thunks emit plain `function()`,
   1-arg closures emit direct `function($a)`, small non-loop 2-arg closures inline
   their 1-arg partial closure, and larger multi-arg closures pair an inner
-  `$__impl` with fast partial-application checks and `\phpurs_curry_fallback`.
+  `$__impl` with fast partial-application checks (`Partial`) and
+  `\phpurs_curry_fallback`.
 - `Support.printCaptures` deduplicates closure `use (...)` lists per base name,
   preferring `&$x` when both a reference capture and a value capture appear.
 - `Curry.printCurryStatements` rewrites `return` statements inside the current
@@ -91,17 +98,17 @@ mutations identical.
 
 ## Selective runtime preamble and `runtime.php`
 
-`Printer.Runtime.sharedRuntime` (combining `Runtime` and `RuntimeFfi`) is emitted
-once per application:
+`Printer.Runtime.sharedRuntime` (combining `Runtime`, `RuntimeBoundary`, and
+`RuntimeFfi`) is emitted once per application:
 
 - **Modular mode:** written once to `<outputDir>/runtime.php`
-  (`sharedRuntimeFile`) and owned by the output manifest. Each module emits a
+  (`sharedRuntimeFile`) and owned by the output manifest. `Printer.File` emits a
   guarded `require_once __DIR__ . '/../runtime.php'` **only** when
   `usesRuntimeHelpers` detects references to `phpurs_*`, `PhpursCancelToken`,
-  `PhpursThenable`, or `PhpursExport` in its assembled FFI or body.
+  `PhpursThenable`, or `PhpursExport` in the module's assembled FFI or body.
 - **Bundle mode:** `bundleHeader` embeds `sharedRuntime` once in a leading global
   `namespace { ... }` block before all module namespaces.
-- **Per-module conditional blocks:**
+- **Per-module conditional blocks (`Printer.File`):**
   - `Runtime.dataClasses` (`Phpurs_Data0`..`Phpurs_Data12`) is emitted inside a
     module namespace only when `Phpurs_Data` appears in its body.
   - `interface Phpurs_InternalCallable {}` is emitted only when the module
@@ -110,5 +117,5 @@ once per application:
     `RuntimeNames.ffiPreambleMarker` / `ffiBodyMarker` so the preamble is placed
     before the module's `namespace` block.
 - All generated calls to global runtime helpers are fully qualified (`\phpurs_*`).
-  The curry fallback specializes 1–4 missing arguments with fixed PHP parameters
+  The curry fallback specializes 1..4 missing arguments with fixed PHP parameters
   and uses a variadic fallback for larger arities.

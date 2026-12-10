@@ -11,12 +11,32 @@ const targets = [
   '.spago',
   '.purmeta',
   'bin/phpurs.js',
+  'bin/phpurs.js.tmp',
+  'tests/runner/src',
   'tests/runner/output-test',
   'tests/runner/.purmeta',
   'tests/runner/.spago',
   '.tmp-home',
   '.tmp-cache',
 ];
+
+const binDir = path.join(root, 'bin');
+if (fs.existsSync(binDir)) {
+  for (const entry of fs.readdirSync(binDir).sort()) {
+    if (entry.startsWith('.phpurs-native.')) {
+      targets.push(`bin/${entry}`);
+    }
+  }
+}
+
+const examplesDir = path.join(root, 'examples');
+if (fs.existsSync(examplesDir)) {
+  for (const entry of fs.readdirSync(examplesDir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      targets.push(`examples/${entry.name}/.purmeta`);
+    }
+  }
+}
 
 let matched = 0;
 for (const target of targets) {

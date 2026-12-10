@@ -73,7 +73,7 @@ tradeoffs.
 
 ## Validation
 
-- `tests/codegen/direct/ast-metrics.mjs`: all syntax forms, nested children,
+- `tests/codegen/printer/ast-metrics.mjs`: all syntax forms, nested children,
   type-metadata exclusion, shared occurrences, recursive groups, and deep/wide
   worklists.
 - `tests/codegen/cli/build-profile.mjs`: exact optimized counts across modular,

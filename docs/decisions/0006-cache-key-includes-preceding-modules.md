@@ -18,5 +18,5 @@
   unrelated modules on every edit.
 - Consequences: cache misses are conservative and prefix-sensitive; the tests
   compare cached and uncached bytes for the same output.
-- References: `docs/cache.md`, `src/Phpurs/CacheKey.purs`,
+- References: `docs/cache.md`, `src/Phpurs/Build/CacheKey.purs`,
   `tests/codegen/cli/cache-key.mjs`.

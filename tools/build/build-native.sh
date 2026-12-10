@@ -16,6 +16,20 @@ OUT_BIN="${PHPURS_NATIVE_OUTPUT:-$ROOT/bin/phpurs-native}"
 TARGET="${PHPURS_NATIVE_TARGET:-}"
 PROFILE_FLAG=""
 KEEP_WORKSPACE=0
+tmp_bin=""
+work_created=0
+
+cleanup() {
+  if [[ -n "$tmp_bin" ]]; then
+    rm -f "$tmp_bin"
+  fi
+  if [[ "$work_created" == "1" && "$KEEP_WORKSPACE" != "1" ]]; then
+    rm -rf "$WORK"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,7 +54,14 @@ if [[ ! -x "$GOPURS_BIN" ]]; then
   exit 1
 fi
 
+registry="$(awk '/^[[:space:]]*registry:[[:space:]]*/ { print $2; exit }' "$ROOT/spago.yaml")"
+if [[ -z "$registry" ]]; then
+  echo "Error: could not read workspace.packageSet.registry from $ROOT/spago.yaml" >&2
+  exit 1
+fi
+
 rm -rf "$WORK"
+work_created=1
 mkdir -p "$WORK/output"
 ln -s "$ROOT/src" "$WORK/src"
 ln -s "$SPAGO_CACHE" "$WORK/.spago"
@@ -58,7 +79,7 @@ cp "$ROOT/spago.lock" "$WORK/spago.lock"
   ' "$ROOT/spago.yaml"
   echo "workspace:"
   echo "  packageSet:"
-  echo "    registry: 77.10.1"
+  echo "    registry: $registry"
   echo "  extraPackages:"
   echo "    backend-optimizer:"
   echo "      path: \"$PBO_DIR\""
@@ -123,8 +144,7 @@ if [[ -n "$TARGET" ]]; then
       build_env+=(GOOS="$target_os" GOARCH="$target_arch")
       ;;
     *)
-      echo "Error: unsupported --target '$TARGET' (expected linux-amd64, linux-arm64, darwin-arm64)" >&2
-      rm -f "$tmp_bin"
+      echo "Error: unsupported --target '$TARGET' (expected linux-amd64, linux-arm64, darwin-arm64, darwin-amd64)" >&2
       exit 1
       ;;
   esac
@@ -135,8 +155,5 @@ fi
 )
 chmod 0755 "$tmp_bin"
 mv -f "$tmp_bin" "$OUT_BIN"
+tmp_bin=""
 echo "=== Built $OUT_BIN ($(du -h "$OUT_BIN" | awk '{print $1}')) ==="
-
-if [[ "$KEEP_WORKSPACE" != "1" ]]; then
-  rm -rf "$WORK"
-fi

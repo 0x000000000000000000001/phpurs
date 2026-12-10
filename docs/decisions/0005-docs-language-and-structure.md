@@ -13,6 +13,9 @@
   issues and upstream ecosystem are English; keeping both languages was rejected
   because it doubles the maintenance and the review surface.
 - Consequences: the three French pages were translated; `check:docs` verifies
-  links, anchors and the hub size; the source map is generated from module
-  headers rather than edited by hand.
-- References: `docs/development.md`, `tools/check/check-docs.mjs`, task M5-01.
+  links, anchors, English consistency, and the hub size; the source map is
+  generated from module headers rather than edited by hand. (The working
+  `todo.md` backlog was later retired; historical audit reports under `audit/`
+  remain in French.)
+- References: `docs/development.md`, `docs/conventions.md`,
+  `tools/check/check-docs.mjs`.

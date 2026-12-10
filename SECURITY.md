@@ -2,9 +2,11 @@
 
 ## Supported versions
 
-During `0.x`, security fixes target the latest minor release. There is no LTS
-branch before `1.0.0`. Old checkouts, generated outputs and caches are not
-supported after the release that supersedes them.
+Security fixes target the latest published `1.x` minor release (see
+[Publication scope](docs/publication-scope.md) for the SemVer `1.x`
+compatibility policy). There is no separate LTS branch. Old checkouts,
+generated outputs and caches are not supported after the release that
+supersedes them.
 
 ## Reporting a vulnerability
 
@@ -45,8 +47,8 @@ personal data in any report.
 
 Reports are handled on a best-effort basis. The maintainers will acknowledge the
 report, reproduce it, agree on a disclosure timeline where practical and credit
-the reporter unless anonymity is requested. No response-time SLA is offered for
-the `0.x` series.
+the reporter unless anonymity is requested. No formal response-time SLA is
+offered for this open-source project.
 
 ## Safe harbor
 

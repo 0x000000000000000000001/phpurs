@@ -30,60 +30,134 @@ const IDENTITY_BLOCK = [
   '<!-- phpurs:identity:end -->',
 ].join('\n');
 
+function replaceRequired(text, pattern, replacement, file, label) {
+  const probe = new RegExp(pattern.source, pattern.flags.replace('g', ''));
+  if (!probe.test(text)) {
+    throw new Error(`sync-docs: expected pattern (${label}) did not match in ${file}`);
+  }
+  return text.replace(pattern, replacement);
+}
+
 const rules = [
   {
     file: 'src/Main/Options.purs',
-    update: (s) => s.replace(new RegExp(`(phpursVersion = ")${VER_RE}(")`), `$1${ver}$2`),
+    update: (s, file) =>
+      replaceRequired(
+        s,
+        new RegExp(`(phpursVersion = ")${VER_RE}(")`),
+        `$1${ver}$2`,
+        file,
+        'phpursVersion',
+      ),
   },
   {
     file: 'flake.nix',
-    update: (s) =>
-      s
-        .replace(new RegExp(`(version = ")${VER_RE}(";)`), `$1${ver}$2`)
-        .replace(new RegExp(`(grep -q 'phpurs )${VER_RE}(' version\\.log)`), `$1${ver}$2`),
+    update: (s, file) => {
+      let out = replaceRequired(
+        s,
+        new RegExp(`(version = ")${VER_RE}(";)`),
+        `$1${ver}$2`,
+        file,
+        'flake package version',
+      );
+      out = replaceRequired(
+        out,
+        new RegExp(`(grep -q 'phpurs )${VER_RE}(' version\\.log)`),
+        `$1${ver}$2`,
+        file,
+        'flake version check',
+      );
+      return out;
+    },
   },
   {
     file: 'install.sh',
-    update: (s) =>
-      s
-        .replace(new RegExp(`(PHPURS_VERSION=)${VER_RE}`, 'g'), `$1${ver}`)
-        .replace(new RegExp(`(\\(e\\.g\\. )${VER_RE}( or v)${VER_RE}(\\))`), `$1${ver}$2${ver}$3`),
+    update: (s, file) => {
+      let out = replaceRequired(
+        s,
+        new RegExp(`(PHPURS_VERSION=)${VER_RE}`, 'g'),
+        `$1${ver}`,
+        file,
+        'PHPURS_VERSION example',
+      );
+      out = replaceRequired(
+        out,
+        new RegExp(`(\\(e\\.g\\. )${VER_RE}( or v)${VER_RE}(\\))`),
+        `$1${ver}$2${ver}$3`,
+        file,
+        'version usage example',
+      );
+      return out;
+    },
   },
   {
     file: 'README.md',
-    update: (s) =>
-      s
-        .replace(new RegExp(`(Pin a specific version \\(\`)${VER_RE}(\`)`, 'g'), `$1${ver}$2`)
-        .replace(new RegExp(`(PHPURS_VERSION=)${VER_RE}`, 'g'), `$1${ver}`)
-        .replace(new RegExp(`(phpurs@)${VER_RE}`, 'g'), `$1${ver}`)
-        .replace(new RegExp(`(github:0x000000000000000000001/phpurs/v)${VER_RE}`, 'g'), `$1${ver}`)
-        .replace(new RegExp(`(git checkout v)${VER_RE}`, 'g'), `$1${ver}`)
-        .replace(new RegExp(`(phpurs-)${VER_RE}(-<target>)`, 'g'), `$1${ver}$2`)
-        .replace(
+    update: (s, file) => {
+      const steps = [
+        [
+          new RegExp(`(Pin a specific version \\(\`)${VER_RE}(\`)`, 'g'),
+          `$1${ver}$2`,
+          'pin version',
+        ],
+        [new RegExp(`(PHPURS_VERSION=)${VER_RE}`, 'g'), `$1${ver}`, 'PHPURS_VERSION'],
+        [new RegExp(`(phpurs@)${VER_RE}`, 'g'), `$1${ver}`, 'npm phpurs@ver'],
+        [
+          new RegExp(`(github:0x000000000000000000001/phpurs/v)${VER_RE}`, 'g'),
+          `$1${ver}`,
+          'nix flake tag',
+        ],
+        [new RegExp(`(git checkout v)${VER_RE}`, 'g'), `$1${ver}`, 'git checkout tag'],
+        [new RegExp(`(phpurs-)${VER_RE}(-<target>)`, 'g'), `$1${ver}$2`, 'release asset name'],
+        [
           new RegExp(
             `(\\[release \`v)${VER_RE}(\`\\]\\(https://github\\.com/0x000000000000000000001/phpurs/releases/tag/v)${VER_RE}(\\))`,
             'g',
           ),
           `$1${ver}$2${ver}$3`,
-        )
-        .replace(
+          'release tag link',
+        ],
+        [
           new RegExp(`((?:Thoroughly tested|Production-ready) \\(\`v)${VER_RE}(\`\\))`),
           `$1${ver}$2`,
-        ),
+          'status version badge',
+        ],
+      ];
+      let out = s;
+      for (const [pattern, replacement, label] of steps) {
+        out = replaceRequired(out, pattern, replacement, file, label);
+      }
+      return out;
+    },
   },
   {
     file: 'docs/quality.md',
-    update: (s) =>
-      s
-        .replace(new RegExp(`(# Quality record \\(\`v)${VER_RE}(\`\\))`), `$1${ver}$2`)
-        .replace(new RegExp(`(for \`phpurs\` \`v)${VER_RE}(\`\\.)`), `$1${ver}$2`),
+    update: (s, file) => {
+      let out = replaceRequired(
+        s,
+        new RegExp(`(# Quality record \\(\`v)${VER_RE}(\`\\))`),
+        `$1${ver}$2`,
+        file,
+        'quality heading version',
+      );
+      out = replaceRequired(
+        out,
+        new RegExp(`(for \`phpurs\` \`v)${VER_RE}(\`\\.)`),
+        `$1${ver}$2`,
+        file,
+        'quality lead version',
+      );
+      return out;
+    },
   },
   {
     file: 'docs/publication-scope.md',
-    update: (s) =>
-      s.replace(
+    update: (s, file) =>
+      replaceRequired(
+        s,
         /<!-- phpurs:identity:start -->[\s\S]*?<!-- phpurs:identity:end -->/,
         IDENTITY_BLOCK,
+        file,
+        'identity block markers',
       ),
   },
 ];
@@ -92,7 +166,7 @@ const stale = [];
 for (const { file, update } of rules) {
   const fullPath = path.join(rootDir, file);
   const before = fs.readFileSync(fullPath, 'utf8');
-  const after = update(before);
+  const after = update(before, file);
   if (after !== before) {
     stale.push(file);
     if (!checkOnly) {

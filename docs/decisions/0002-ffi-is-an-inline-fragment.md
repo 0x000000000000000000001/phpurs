@@ -1,6 +1,6 @@
 # ADR-002: FFI stays an inline PHP fragment
 
-- Status: accepted
+- Status: accepted (legacy `$exports` mode; idiomatic PHP 8 FFI shipped in `v0.1.0`, see `docs/ffi-idiomatic.md`)
 - Date: 2026-10-31
 - Context: a module's `.php` file is inlined into a module-local closure.
   `declare(strict_types=1)`, `namespace`, named classes and named functions are
@@ -18,4 +18,5 @@
 - Consequences: diagnostics must reject `declare`/`namespace` fragments with a
   clear message, and generated layouts cannot be discovered through `__DIR__`
   alone; a `phpurs_root()` helper or documented constant is needed.
-- References: `docs/ffi-boundaries.md`, `docs/libraries.md`, tasks M7-01…M7-04.
+- References: `docs/ffi-idiomatic.md`, `docs/ffi-contract.md`,
+  `docs/ffi-boundaries.md`, `docs/libraries.md`.

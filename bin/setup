@@ -43,4 +43,4 @@ for (const [name, dependency] of Object.entries(dependencies)) {
 JS
 )
 
-echo "=> Done! You can now run npm run check:toolchain, then ./bin/test"
+echo "=> Done! You can now run npm run check:toolchain, then npm run test:passing"

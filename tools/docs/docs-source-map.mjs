@@ -29,10 +29,10 @@ const layers = [
   },
   {
     title: 'Core Leaf Modules',
-    namespace: '`Phpurs.Budget`, `Phpurs.RuntimeNames`',
-    match: /^Phpurs\.(Budget|RuntimeNames)$/,
+    namespace: '`Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames`',
+    match: /^Phpurs\.(Budget|Hash|RuntimeNames)$/,
     description:
-      'Shared numeric safety valves and canonical PHP runtime helper identifiers available to every layer.',
+      'Shared numeric safety valves, SHA-256 content fingerprints, and canonical PHP runtime helper identifiers available to every layer.',
   },
   {
     title: 'PHP AST',
@@ -119,13 +119,17 @@ for (const file of files) {
     unmatched.push(`${moduleName} (${relFromRoot})`);
     continue;
   }
-  const header = source
+  const moduleDeclIdx = source.search(/^module\s+/m);
+  const preamble = moduleDeclIdx >= 0 ? source.slice(0, moduleDeclIdx) : source;
+  const header = preamble
     .split('\n')
     .filter((line) => line.startsWith('-- |'))
     .map((line) => line.replace(/^-- \| ?/, ''))
     .join(' ')
     .trim();
-  const summary = header.split(/(?<=\.)\s/)[0] || 'No module header.';
+  const sentenceEnd = header.match(/(?<!\be\.g|\bi\.e|\bvs)(?<!\b\d)\.(?:\s|$)/);
+  const summary =
+    (sentenceEnd ? header.slice(0, sentenceEnd.index + 1) : header).trim() || 'No module header.';
   bucket.modules.push({
     moduleName,
     path: path

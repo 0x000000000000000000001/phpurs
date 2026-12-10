@@ -28,7 +28,7 @@ workspace:
       ref: main
 ```
 
-If you maintain both JS and PHP targets in the same repository, keep a dedicated `spago.php.yaml` alongside `spago.js.yaml` (or swap symlinks) so both targets share the exact same `src/` tree.
+If you maintain both JS and PHP targets in the same repository, keep a dedicated `spago.php.yaml` alongside `spago.js.yaml` (or swap symlinks) so both targets share the exact same `src/` tree. Default branch names match each upstream PureScript repository (`master` on `prelude`/`effect`, `main` on `aff`); for pinned commit hashes across all 33 public ports, see [`bootstrap-sources.json`](../bootstrap-sources.json).
 
 ### 3. Add `.php` companions next to your own `.js` FFI files
 

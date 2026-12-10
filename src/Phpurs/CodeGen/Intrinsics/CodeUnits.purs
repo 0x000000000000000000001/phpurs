@@ -43,6 +43,7 @@ translateCodeUnitsIntrinsic translate ctx nextId fnName flatArgs
               sArg
           )
       "length", [ sArg ] -> Just (lowerLength translate ctx nextId sArg)
+      "singleton", [ cArg ] -> Just (translateValue translate ctx nextId cArg)
       "drop", [ nArg, sArg ] -> Just (lowerDrop translate ctx nextId nArg sArg)
       "uncons", [ sArg ] -> Just (lowerUncons translate ctx nextId sArg)
       _, _ -> Nothing

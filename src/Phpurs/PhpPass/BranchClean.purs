@@ -23,9 +23,10 @@ import Data.String.Pattern (Pattern(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpPass.BranchClean.AdtDispatch (armHotScore, foldTrichotomy, lowerAdtSwitches)
 import Phpurs.PhpPass.BranchClean.Cse (cseBlock, isPureScrutinee)
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap, elimTcoTemps)
-import Phpurs.PhpPass.StArrayHoist.Analyze (allMentionedVars, isTcoLoopLabel)
+import Phpurs.PhpPass.StArrayHoist.Analyze (allMentionedVars)
 
 optimize :: ClosedAdtMap -> PhpFile -> PhpFile
 optimize closedAdts file = file { decls = map (cleanDecl closedAdts) file.decls }
@@ -58,15 +59,18 @@ cleanBody closedAdts stmts0 =
   let
     step s =
       stripUnusedLabels
-        ( foldSimpleBranches
-            ( reorderHotTagChains closedAdts
-                (lowerTailBranches (stripDeadAfterJump s))
+        ( foldTrichotomy
+            ( foldSimpleBranches
+                ( reorderHotTagChains closedAdts
+                    (lowerTailBranches (stripDeadAfterJump s))
+                )
             )
         )
     pass1 = step (map (cleanNested closedAdts) stmts0)
     pass2 = step pass1
     noTemps = elimTcoTemps pass2
-    withCse = cseBlock (allMentionedVars noTemps) noTemps
+    switched = lowerAdtSwitches noTemps
+    withCse = cseBlock (allMentionedVars switched) switched
   in
     stripUnusedLabels withCse
 
@@ -235,12 +239,12 @@ reorderHotTagChains closedAdts stmts0 =
   go acc remaining = case A.uncons remaining of
     Nothing -> acc
     Just { head, tail } -> case matchTagChain closedAdts remaining of
-      Just { arms, rest } ->
+      Just { scrut, arms, rest } ->
         let
-          hot = A.filter hasTcoBackEdge arms
-          cold = A.filter (not <<< hasTcoBackEdge) arms
-          reordered =
-            if not (A.null hot) && not (A.null cold) then hot <> cold else arms
+          tier2 = A.filter (\a -> armHotScore scrut a == 2) arms
+          tier1 = A.filter (\a -> armHotScore scrut a == 1) arms
+          tier0 = A.filter (\a -> armHotScore scrut a == 0) arms
+          reordered = tier2 <> tier1 <> tier0
         in
           go (acc <> reordered) rest
       Nothing -> go (A.snoc acc head) tail
@@ -248,13 +252,13 @@ reorderHotTagChains closedAdts stmts0 =
 matchTagChain
   :: ClosedAdtMap
   -> Array PhpExpr
-  -> Maybe { arms :: Array PhpExpr, rest :: Array PhpExpr }
+  -> Maybe { scrut :: PhpExpr, arms :: Array PhpExpr, rest :: Array PhpExpr }
 matchTagChain closedAdts stmts = case A.head stmts of
   Just (PhpIf (PhpInstanceOf scrut firstCls) firstBody [])
     | isPureScrutinee scrut && blockTerminates firstBody -> do
         family <- Map.lookup firstCls closedAdts
         let res = collectTagChain scrut family [] Set.empty stmts
-        if A.length res.arms >= 2 then Just res else Nothing
+        if A.length res.arms >= 2 then Just { scrut, arms: res.arms, rest: res.rest } else Nothing
   _ -> Nothing
 
 collectTagChain
@@ -269,13 +273,6 @@ collectTagChain scrut family acc seen remaining = case A.uncons remaining of
     | s == scrut && Set.member cls family && not (Set.member cls seen) && blockTerminates body ->
         collectTagChain scrut family (A.snoc acc stmt) (Set.insert cls seen) tail
   _ -> { arms: acc, rest: remaining }
-
-hasTcoBackEdge :: PhpExpr -> Boolean
-hasTcoBackEdge = go
-  where
-  go = case _ of
-    PhpGoto l -> isTcoLoopLabel l
-    other -> any go (localChildren other)
 
 -- | 7. Drop any `PhpLabel` not targeted by any `PhpGoto` in the current function.
 stripUnusedLabels :: Array PhpExpr -> Array PhpExpr

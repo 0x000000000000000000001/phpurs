@@ -28,8 +28,15 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Support
   )
 import Phpurs.CodeGen.Loops.Common (TwoArgAbs, matchOneArgAbs, matchTwoArgAbs)
 import Phpurs.PhpAst (PhpExpr(..))
-import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
+import PureScript.Backend.Optimizer.Syntax
+  ( BackendOperator(..)
+  , BackendOperator2(..)
+  , BackendOperatorNum(..)
+  , BackendSyntax(..)
+  , Level
+  )
 
 lowerFoldlArray
   :: Translate -> TranslationContext -> Int -> TwoArgAbs -> TcoExpr -> TcoExpr -> TranslationResult
@@ -85,37 +92,88 @@ lowerFoldlArrayPlain
   -> TcoExpr
   -> TranslationResult
 lowerFoldlArrayPlain translate ctx resInit foldAbs xs =
-  let
-    resXs = translateValue translate ctx resInit.nextId xs
-    baseId = resXs.nextId
-    accVar = "__al_acc_" <> show baseId
-    srcVar = "__al_src_" <> show baseId
-    lenVar = "__al_len_" <> show baseId
-    iVar = "__al_i_" <> show baseId
-    oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
-    oldX = localId foldAbs.p2Id foldAbs.p2Lvl
-    xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
-      , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
-      }
-    resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
-  in
-    { stmts:
-        resInit.stmts <> resXs.stmts <>
-          [ PhpAssign accVar resInit.expr
-          , PhpAssign srcVar resXs.expr
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
-                  <> resBody.stmts
-                  <> [ PhpAssign accVar resBody.expr, incStmt iVar ]
-              )
-          ]
-    , expr: PhpVar accVar
-    , nextId: resBody.nextId
-    }
+  case tryLowerArraySum translate ctx resInit foldAbs xs true of
+    Just sumRes -> sumRes
+    Nothing ->
+      let
+        resXs = translateValue translate ctx resInit.nextId xs
+        baseId = resXs.nextId
+        accVar = "__al_acc_" <> show baseId
+        srcVar = "__al_src_" <> show baseId
+        lenVar = "__al_len_" <> show baseId
+        iVar = "__al_i_" <> show baseId
+        oldAcc = localId foldAbs.p1Id foldAbs.p1Lvl
+        oldX = localId foldAbs.p2Id foldAbs.p2Lvl
+        xVar = oldX <> "_" <> show (baseId + 1)
+        bodyCtx = (valueContext ctx)
+          { boundVars = Map.insert oldX xVar (Map.insert oldAcc accVar ctx.boundVars)
+          , scalarRecordVars = Map.delete oldX (Map.delete oldAcc ctx.scalarRecordVars)
+          }
+        resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
+      in
+        { stmts:
+            resInit.stmts <> resXs.stmts <>
+              [ PhpAssign accVar resInit.expr
+              , PhpAssign srcVar resXs.expr
+              , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
+              , PhpAssign iVar (PhpInt 0)
+              , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
+                  ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
+                      <> resBody.stmts
+                      <> [ PhpAssign accVar resBody.expr, incStmt iVar ]
+                  )
+              ]
+        , expr: PhpVar accVar
+        , nextId: resBody.nextId
+        }
+
+tryLowerArraySum
+  :: Translate
+  -> TranslationContext
+  -> TranslationResult
+  -> TwoArgAbs
+  -> TcoExpr
+  -> Boolean
+  -> Maybe TranslationResult
+tryLowerArraySum translate ctx resInit foldAbs xs isLeft =
+  case matchSumOp foldAbs.p1Lvl foldAbs.p2Lvl foldAbs.body of
+    Just OpIntAddKind ->
+      let
+        resXs = translateValue translate ctx resInit.nextId xs
+        sumExpr = PhpNamedCall "\\array_sum" [ resXs.expr ]
+        outExpr = case resInit.expr of
+          PhpInt 0 -> sumExpr
+          initExpr -> PhpBinOp "+" initExpr sumExpr
+      in
+        Just { stmts: resInit.stmts <> resXs.stmts, expr: outExpr, nextId: resXs.nextId }
+    Just OpNumAddKind | isLeft, PhpNumber 0.0 <- resInit.expr ->
+      let
+        resXs = translateValue translate ctx resInit.nextId xs
+      in
+        Just
+          { stmts: resInit.stmts <> resXs.stmts
+          , expr: PhpBinOp "+" (PhpNumber 0.0) (PhpNamedCall "\\array_sum" [ resXs.expr ])
+          , nextId: resXs.nextId
+          }
+    _ -> Nothing
+
+data SumOpKind = OpIntAddKind | OpNumAddKind
+
+matchSumOp :: Level -> Level -> TcoExpr -> Maybe SumOpKind
+matchSumOp l1 l2 body = case stripTypedTco body of
+  PrimOp (Op2 (OpIntNum OpAdd) a b) | isPairLocals l1 l2 a b -> Just OpIntAddKind
+  PrimOp (Op2 (OpNumberNum OpAdd) a b) | isPairLocals l1 l2 a b -> Just OpNumAddKind
+  _ -> Nothing
+
+isPairLocals :: Level -> Level -> TcoExpr -> TcoExpr -> Boolean
+isPairLocals l1 l2 a b = case stripTypedTco a, stripTypedTco b of
+  Local _ la, Local _ lb -> (la == l1 && lb == l2) || (la == l2 && lb == l1)
+  _, _ -> false
+
+stripTypedTco :: TcoExpr -> BackendSyntax TcoExpr
+stripTypedTco (TcoExpr _ syntax) = case syntax of
+  Typed _ inner -> stripTypedTco inner
+  _ -> syntax
 
 lowerFoldlArrayVar
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
@@ -161,34 +219,40 @@ lowerFoldrArray
 lowerFoldrArray translate ctx nextId foldAbs initArg xs =
   let
     resInit = translateValue translate ctx nextId initArg
-    resXs = translateValue translate ctx resInit.nextId xs
-    baseId = resXs.nextId
-    accVar = "__al_acc_" <> show baseId
-    srcVar = "__al_src_" <> show baseId
-    iVar = "__al_i_" <> show baseId
-    oldX = localId foldAbs.p1Id foldAbs.p1Lvl
-    oldAcc = localId foldAbs.p2Id foldAbs.p2Lvl
-    xVar = oldX <> "_" <> show (baseId + 1)
-    bodyCtx = (valueContext ctx)
-      { boundVars = Map.insert oldAcc accVar (Map.insert oldX xVar ctx.boundVars)
-      , scalarRecordVars = Map.delete oldAcc (Map.delete oldX ctx.scalarRecordVars)
-      }
-    resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
   in
-    { stmts:
-        resInit.stmts <> resXs.stmts <>
-          [ PhpAssign accVar resInit.expr
-          , PhpAssign srcVar resXs.expr
-          , PhpAssign iVar (PhpBinOp "-" (PhpNamedCall "\\count" [ PhpVar srcVar ]) (PhpInt 1))
-          , PhpWhile (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
-              ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
-                  <> resBody.stmts
-                  <> [ PhpAssign accVar resBody.expr, decStmt iVar ]
-              )
-          ]
-    , expr: PhpVar accVar
-    , nextId: resBody.nextId
-    }
+    case tryLowerArraySum translate ctx resInit foldAbs xs false of
+      Just sumRes -> sumRes
+      Nothing ->
+        let
+          resXs = translateValue translate ctx resInit.nextId xs
+          baseId = resXs.nextId
+          accVar = "__al_acc_" <> show baseId
+          srcVar = "__al_src_" <> show baseId
+          iVar = "__al_i_" <> show baseId
+          oldX = localId foldAbs.p1Id foldAbs.p1Lvl
+          oldAcc = localId foldAbs.p2Id foldAbs.p2Lvl
+          xVar = oldX <> "_" <> show (baseId + 1)
+          bodyCtx = (valueContext ctx)
+            { boundVars = Map.insert oldAcc accVar (Map.insert oldX xVar ctx.boundVars)
+            , scalarRecordVars = Map.delete oldAcc (Map.delete oldX ctx.scalarRecordVars)
+            }
+          resBody = translateValue translate bodyCtx (baseId + 2) foldAbs.body
+        in
+          { stmts:
+              resInit.stmts <> resXs.stmts <>
+                [ PhpAssign accVar resInit.expr
+                , PhpAssign srcVar resXs.expr
+                , PhpAssign iVar
+                    (PhpBinOp "-" (PhpNamedCall "\\count" [ PhpVar srcVar ]) (PhpInt 1))
+                , PhpWhile (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
+                    ( [ PhpAssign xVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
+                        <> resBody.stmts
+                        <> [ PhpAssign accVar resBody.expr, decStmt iVar ]
+                    )
+                ]
+          , expr: PhpVar accVar
+          , nextId: resBody.nextId
+          }
 
 lowerFoldrArrayVar
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult

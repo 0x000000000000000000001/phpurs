@@ -10,11 +10,19 @@ import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
+import Data.Foldable (any, foldl)
 import Data.Maybe (Maybe(..))
+import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope (countLevel, isAtomicSafe, mapNonShadowed, maxLevel)
-import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, peel)
+import Phpurs.TastPass.Simplify.Scope
+  ( bindsLevel
+  , countLevel
+  , freeLevels
+  , isAtomicSafe
+  , mapNonShadowed
+  , maxLevel
+  )
+import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, isCheapPure, peel)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -25,30 +33,115 @@ import PureScript.Backend.Optimizer.Syntax
   , BackendOperatorOrd(..)
   , BackendSyntax(..)
   , Level(..)
+  , Pair(..)
   )
 
 -- | Deforest `let c = ord<T>Impl LT EQ GT a b in ...` when `c` is only inspected
--- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`.
+-- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`, or chained in a 2-level lexicographical
+-- | comparison (`let c2 = if isTag EQ c then ord2 a2 b2 else c in ...`).
 tryDeforestOrdLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryDeforestOrdLet lvl val body = do
-  { op, left, right } <- matchOrdImpl val
-  if countLevel lvl body == 0 || not (allUsesAreOrdTag lvl body) then Nothing
+  ord1 <- matchOrdImpl val
+  if countLevel lvl body == 0 then Nothing
+  else if allUsesAreOrdTag lvl body then
+    Just (emitSingleOrdDeforest lvl ord1 body)
   else
-    let
-      nextLvl = maxLevel body + 1
-      leftAtomic = isAtomicSafe left body
-      rightAtomic = isAtomicSafe right body
-      lLvl = Level nextLvl
-      rLvl = Level (nextLvl + 1)
-      aExpr = if leftAtomic then left else NeutralExpr (Local Nothing lLvl)
-      bExpr = if rightAtomic then right else NeutralExpr (Local Nothing rLvl)
-      rewritten = replaceOrdTags lvl op aExpr bExpr body
-      withRight =
-        if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl right rewritten)
-      withLeft =
-        if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl left withRight)
-    in
-      Just withLeft
+    tryDeforestLexOrd lvl ord1 body
+
+emitSingleOrdDeforest
+  :: Level
+  -> { op :: BackendOperatorOrd -> BackendOperator2, left :: NeutralExpr, right :: NeutralExpr }
+  -> NeutralExpr
+  -> NeutralExpr
+emitSingleOrdDeforest lvl { op, left, right } body =
+  let
+    nextLvl = maxLevel body + 1
+    leftAtomic = isAtomicSafe left body
+    rightAtomic = isAtomicSafe right body
+    lLvl = Level nextLvl
+    rLvl = Level (nextLvl + 1)
+    aExpr = if leftAtomic then left else NeutralExpr (Local Nothing lLvl)
+    bExpr = if rightAtomic then right else NeutralExpr (Local Nothing rLvl)
+    rewritten = replaceOrdTags lvl op aExpr bExpr body
+    withRight =
+      if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl right rewritten)
+  in
+    if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl left withRight)
+
+tryDeforestLexOrd
+  :: Level
+  -> { op :: BackendOperatorOrd -> BackendOperator2, left :: NeutralExpr, right :: NeutralExpr }
+  -> NeutralExpr
+  -> Maybe NeutralExpr
+tryDeforestLexOrd lvl ord1 body = case peel body of
+  Let _ lvl2 brExpr inner
+    | lvl2 /= lvl
+    , countLevel lvl inner == 0
+    , countLevel lvl2 inner > 0
+    , allUsesAreOrdTag lvl2 inner
+    , Branch pairs def <- peel brExpr
+    , [ Pair cond rhs2 ] <- NEA.toArray pairs
+    , PrimOp (Op1 (OpIsTag eqTag) eqArg) <- peel cond
+    , ordTagOf eqTag == Just OpEq
+    , Local _ lEq <- peel eqArg
+    , lEq == lvl
+    , Local _ lDef <- peel def
+    , lDef == lvl -> do
+        ord2 <- matchOrdImpl rhs2
+        let
+          fvs2 = Set.union (freeLevels ord2.left) (freeLevels ord2.right)
+          safe2 = isCheapPure ord2.left && isCheapPure ord2.right
+            && not (Set.member lvl fvs2)
+            && not (Set.member lvl2 fvs2)
+            && not (any (\l -> bindsLevel l inner) fvs2)
+        if not safe2 then Nothing
+        else
+          let
+            nextLvl = max (maxLevel body) (maxLevel ord1.left + maxLevel ord1.right) + 1
+            leftAtomic = isAtomicSafe ord1.left inner
+            rightAtomic = isAtomicSafe ord1.right inner
+            lLvl = Level nextLvl
+            rLvl = Level (nextLvl + 1)
+            a1 = if leftAtomic then ord1.left else NeutralExpr (Local Nothing lLvl)
+            b1 = if rightAtomic then ord1.right else NeutralExpr (Local Nothing rLvl)
+            rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right inner
+            withRight =
+              if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl ord1.right rewritten)
+          in
+            Just
+              (if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl ord1.left withRight))
+  _ -> Nothing
+
+replaceLexOrdTags
+  :: Level
+  -> (BackendOperatorOrd -> BackendOperator2)
+  -> NeutralExpr
+  -> NeutralExpr
+  -> (BackendOperatorOrd -> BackendOperator2)
+  -> NeutralExpr
+  -> NeutralExpr
+  -> NeutralExpr
+  -> NeutralExpr
+replaceLexOrdTags target op1 a1 b1 op2 a2 b2 = go
+  where
+  cmp1 o = NeutralExpr (PrimOp (Op2 (op1 o) a1 b1))
+  cmp2 o = NeutralExpr (PrimOp (Op2 (op2 o) a2 b2))
+  bothEq = NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OpEq) (cmp2 OpEq)))
+  lexSide o =
+    NeutralExpr
+      ( PrimOp
+          (Op2 OpBooleanOr (cmp1 o) (NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OpEq) (cmp2 o)))))
+      )
+  go (NeutralExpr syntax) = case syntax of
+    PrimOp (Op1 (OpIsTag tag) arg)
+      | Just cmpOp <- ordTagOf tag
+      , Local _ l <- peel arg
+      , l == target -> case cmpOp of
+          OpEq -> bothEq
+          OpLt -> lexSide OpLt
+          OpGt -> lexSide OpGt
+          _ -> NeutralExpr syntax
+    other -> mapNonShadowed target go other
 
 matchOrdImpl
   :: NeutralExpr

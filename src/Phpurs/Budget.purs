@@ -2,7 +2,8 @@
 -- | not performance tuning knobs; change them with a boundary test and a decision
 -- | in `docs/decisions/`. Initial capacities do not limit admitted source programs.
 module Phpurs.Budget
-  ( asciiLimit
+  ( adtSwitchMinArms
+  , asciiLimit
   , attempts
   , boundedDepth
   , compactBodyNodes
@@ -46,6 +47,10 @@ module Phpurs.Budget
   , typeMemoCapacity
   , watchPollIntervalMs
   ) where
+
+-- | Minimum consecutive `instanceof` ADT arms to emit `switch ($x::class)`.
+adtSwitchMinArms :: Int
+adtSwitchMinArms = 4
 
 -- | Binding groups a pass may inspect in a module.
 moduleBindings :: Int

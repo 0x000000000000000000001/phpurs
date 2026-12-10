@@ -37,11 +37,11 @@ $GLOBALS['Demo_make'] = majDemo_make__phpurs_exact(...);
 
 // Demo_read
 function majDemo_read__phpurs_exact($x0_0): int {
-  if ($x0_0 instanceof \Demo\Demo_Empty) {
-return -1;
-};
   if ($x0_0 instanceof \Demo\Demo_Box) {
 return ($x0_0)->{'value0'};
+};
+  if ($x0_0 instanceof \Demo\Demo_Empty) {
+return -1;
 };
   throw new \Exception("unreachable at " . __FILE__ . ":" . __LINE__);
 }

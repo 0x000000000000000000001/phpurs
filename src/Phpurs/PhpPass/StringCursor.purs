@@ -85,21 +85,22 @@ optimizeBody
   -> Array { name :: String, type_ :: String }
   -> Array PhpExpr
   -> Array PhpExpr
-optimizeBody modKeyPrefix localUnaryFns args body = case A.uncons body of
-  Just { head: PhpLabel label, tail }
-    | String.take 9 label == "tco_loop_"
-    , not (any (hasLabel label) tail)
-    , not (any hasTryCatch tail)
-    , endsWithReturn tail ->
-        let
-          paramNames = A.mapMaybe
-            (\a -> if a.type_ == "&" then Nothing else Just a.name)
-            args
-        in
-          case tryCursorOnParams modKeyPrefix localUnaryFns label paramNames body tail of
-            Just rewritten -> rewritten
-            Nothing -> tryHoistAsciiIndex paramNames body
-  _ -> body
+optimizeBody modKeyPrefix localUnaryFns args body =
+  let
+    paramNames = A.mapMaybe (\a -> if a.type_ == "&" then Nothing else Just a.name) args
+  in
+    case A.uncons body of
+      Just { head: PhpLabel label, tail }
+        | String.take 9 label == "tco_loop_"
+        , not (any (hasLabel label) tail)
+        , not (any hasTryCatch tail)
+        , endsWithReturn tail ->
+            case tryCursorOnParams modKeyPrefix localUnaryFns label paramNames body tail of
+              Just rewritten -> rewritten
+              Nothing -> tryHoistAsciiIndex paramNames body
+      _ ->
+        if any hasTryCatch body then body
+        else tryHoistAsciiIndex paramNames body
 
 tryCursorOnParams
   :: String

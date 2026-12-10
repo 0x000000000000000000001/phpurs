@@ -19,7 +19,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
-import Phpurs.PhpPass.PropPromote.LicmProps (hoistReadOnlyProps)
+import Phpurs.PhpPass.PropPromote.LicmProps (hoistReadOnlyProps, peelLicmInits)
 import Phpurs.PhpPass.StArrayHoist.Analyze
   ( allMentionedVars
   , collectLabels
@@ -52,7 +52,7 @@ transformNested = case _ of
 processBody :: Array PhpExpr -> Array PhpExpr
 processBody stmts0 =
   let
-    peeled = peelClonesInBlock (map transformNested stmts0)
+    peeled = peelLicmInits (peelClonesInBlock (map transformNested stmts0))
     hoisted = hoistReadOnlyProps (allMentionedVars peeled) peeled
   in
     promoteInBlock (allMentionedVars hoisted) hoisted

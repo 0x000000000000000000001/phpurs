@@ -14,6 +14,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support (Translate)
 import Phpurs.CodeGen.Loops.ArrayLoops.Compose (lowerCompose2, lowerCompose3, tryFuseCompose)
+import Phpurs.CodeGen.Loops.ArrayLoops.Eq (lowerEqArrayDict, lowerEqArrayImpl)
 import Phpurs.CodeGen.Loops.ArrayLoops.Filter (lowerAnyAll, lowerFilter, lowerMapMaybe)
 import Phpurs.CodeGen.Loops.ArrayLoops.Fold
   ( lowerFoldlArray
@@ -99,6 +100,7 @@ dispatchQualifiedCall translate ctx nextId expr modName name args = case modName
   "Data.Foldable" -> dispatchFoldableCall translate ctx nextId name args
   "Data.Traversable" -> dispatchTraversableCall translate ctx nextId name args
   "Data.Unfoldable" -> dispatchUnfoldableCall translate ctx nextId name args
+  "Data.Eq" -> dispatchEqCall translate ctx nextId name args
   "Data.Array" -> dispatchArrayCall translate ctx nextId name args
   "Data.Enum" -> dispatchEnumCall translate ctx nextId name args
   "Data.List.Types" -> dispatchListCall translate ctx nextId modName name args
@@ -200,6 +202,15 @@ dispatchUnfoldableCall translate ctx nextId name args = case name of
       | isStandardUnfoldHelpers isNoth fromJ fstE sndE ->
           pure (applyExtraArgs translate ctx (lowerUnfoldrArray translate ctx nextId fn seed) extra)
     _ -> Nothing
+  _ -> Nothing
+
+dispatchEqCall
+  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
+dispatchEqCall translate ctx nextId name args = case name of
+  "eqArrayImpl" -> case split3 args of
+    Just { a: eqFn, b: xs, c: ys, extra } ->
+      pure (applyExtraArgs translate ctx (lowerEqArrayImpl translate ctx nextId eqFn xs ys) extra)
+    Nothing -> Nothing
   _ -> Nothing
 
 dispatchArrayCall
@@ -347,4 +358,13 @@ dispatchListAccessorCall translate ctx nextId dict prop args = case prop of
       abs1 <- matchOneArgAbs fn
       pure (applyExtraArgs translate ctx (lowerListMap translate ctx nextId abs1 xs) extra)
     Nothing -> Nothing
+  "eq" -> case flattenAnyCall dict of
+    Tuple head [ elemDict ] | isQualified "Data.Eq" "eqArray" head -> case split2 args of
+      Just { a: xs, b: ys, extra } ->
+        pure
+          ( applyExtraArgs translate ctx (lowerEqArrayDict translate ctx nextId elemDict xs ys)
+              extra
+          )
+      Nothing -> Nothing
+    _ -> Nothing
   _ -> Nothing

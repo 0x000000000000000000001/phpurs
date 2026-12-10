@@ -91,12 +91,15 @@ lowerComposeCtorApp :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 lowerComposeCtorApp f g =
   let
     Tuple fHead fArgs = collectFlatApps f
+    isCombinator = isPureCombinatorHead fHead fArgs
   in
-    if not (A.null fArgs) && A.length fArgs <= 4 && isPureCtorHead fHead fArgs then
+    if
+      not (A.null fArgs) && A.length fArgs <= 4
+        && (isPureCtorHead fHead fArgs || (isCombinator && isSimpleCallee g)) then
       let
         base0 = max (maxLevel f) (maxLevel g) + 1
         bindArg acc arg =
-          if isSimpleCallee arg || isCheapLit arg then
+          if isSimpleCallee arg || isCheapLit arg || (isCombinator && isImmediateValue arg) then
             { next: acc.next, frames: acc.frames, refs: A.snoc acc.refs arg }
           else
             let
@@ -133,6 +136,19 @@ lowerComposeCtorApp f g =
               Just (rewrapLetFrames gBound.frames lam)
           Nothing -> Nothing
     else Nothing
+
+isPureCombinatorHead :: NeutralExpr -> Array NeutralExpr -> Boolean
+isPureCombinatorHead h args = case peel h of
+  Var (Qualified (Just (ModuleName mod)) (Ident name)) -> case mod, name, A.length args of
+    "Data.Foldable", "foldlArray", 2 -> true
+    "Data.Foldable", "foldrArray", 2 -> true
+    "Data.FoldableWithIndex", "foldlWithIndexArray", 2 -> true
+    "Data.Functor", "arrayMap", 1 -> true
+    "Data.FunctorWithIndex", "mapWithIndexArray", 1 -> true
+    "Data.Array", "filterImpl", 1 -> true
+    "Data.Array", "concatMap", 1 -> true
+    _, _, _ -> false
+  _ -> false
 
 isIdentityAbs :: NeutralExpr -> Boolean
 isIdentityAbs e = case peel e of

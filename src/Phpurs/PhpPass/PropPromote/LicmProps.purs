@@ -4,21 +4,25 @@
 -- | into local scalar registers, guarded against 0-trip dereference.
 module Phpurs.PhpPass.PropPromote.LicmProps
   ( hoistReadOnlyProps
+  , peelLicmInits
   ) where
 
 import Prelude
 
 import Data.Array as A
-import Data.Foldable (foldl)
+import Data.Foldable (any, foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
+import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpPass.BranchClean.TcoTemps (elimTcoTemps)
 import Phpurs.PhpPass.StArrayHoist.Analyze
   ( collectLabels
   , containsGoto
@@ -237,3 +241,123 @@ mapSubBlocks f = case _ of
   PhpSwitch subj cases mbDef ->
     PhpSwitch subj (map (\c -> c { stmts = f c.stmts }) cases) (map f mbDef)
   other -> other
+
+-- | Peel one-time `HoistCafs` LICM guards (`if (!$__phpurs_licm_k_init) { ... }`)
+-- | out of TCO loops after peeling the leading 0-trip exit check, preserving exact
+-- | 0-trip laziness and unlocking `ScalarInduction` on loops with hoisted calls.
+peelLicmInits :: Array PhpExpr -> Array PhpExpr
+peelLicmInits = go []
+  where
+  go before remaining = case A.uncons remaining of
+    Nothing -> before
+    Just { head, tail } -> case head of
+      PhpLabel lbl | isTcoLoopLabel lbl ->
+        case tryPeelLicm before lbl tail of
+          Just res -> go (res.before' <> res.emitted) res.afterLoop
+          Nothing -> go (A.snoc before head) tail
+      other -> go (A.snoc before (mapSubBlocks peelLicmInits other)) tail
+
+type LicmPeelRes =
+  { before' :: Array PhpExpr
+  , emitted :: Array PhpExpr
+  , afterLoop :: Array PhpExpr
+  }
+
+tryPeelLicm :: Array PhpExpr -> String -> Array PhpExpr -> Maybe LicmPeelRes
+tryPeelLicm before lbl tail = case A.unsnoc before of
+  Just { init: init1, last: PhpAssign flagVar (PhpBoolean false) }
+    | Just valVar <- String.stripSuffix (Pattern "_init") flagVar
+    , isJust (String.stripPrefix (Pattern "__phpurs_licm_") valVar) ->
+        case A.unsnoc init1 of
+          Just { init: beforeInit, last: PhpAssign valVar2 PhpNull } | valVar2 == valVar -> do
+            lastBackIdx <- A.findLastIndex (containsGoto lbl) tail
+            let
+              loopBody = A.take (lastBackIdx + 1) tail
+              afterLoop = A.drop (lastBackIdx + 1) tail
+              internalLabels = collectLabels loopBody
+              protected = Set.insert lbl internalLabels
+            if
+              hasGotoTo protected before || hasGotoTo protected afterLoop
+                || any (stmtMentionsVar flagVar) beforeInit
+                || any (stmtMentionsVar flagVar) afterLoop
+                || any (stmtMentionsVar valVar) beforeInit
+                || any (stmtMentionsVar valVar) afterLoop then Nothing
+            else peelOneLicm beforeInit valVar flagVar lbl internalLabels loopBody afterLoop
+          _ -> Nothing
+  _ -> Nothing
+
+peelOneLicm
+  :: Array PhpExpr
+  -> String
+  -> String
+  -> String
+  -> Set String
+  -> Array PhpExpr
+  -> Array PhpExpr
+  -> Maybe LicmPeelRes
+peelOneLicm beforeInit valVar flagVar lbl internalLabels loopBody afterLoop = do
+  { head: exitIf, tail: restBody } <- A.uncons loopBody
+  case exitIf of
+    PhpIf _ exitBody [] | isExitOnlyBlock lbl internalLabels exitBody -> do
+      guardIdx <- A.findIndex (isLicmGuard valVar flagVar) restBody
+      let
+        preGuard = A.take guardIdx restBody
+        postGuard = A.drop (guardIdx + 1) restBody
+      guardStmt <- A.index restBody guardIdx
+      initExpr <- extractLicmExpr valVar flagVar guardStmt
+      let
+        modifiedBefore = Set.union (collectAssigned preGuard) (collectAssigned postGuard)
+        exprVars = collectReadVars initExpr
+      if
+        stmtMentionsVar valVar exitIf || stmtMentionsVar flagVar exitIf
+          || any (stmtMentionsVar flagVar) preGuard
+          || any (stmtMentionsVar flagVar) postGuard
+          || any (stmtMentionsVar valVar) preGuard
+          || any isBranchOrExit preGuard
+          || not (Set.isEmpty (Set.intersection modifiedBefore exprVars)) then Nothing
+      else
+        let
+          cleanLoop = elimTcoTemps ([ PhpLabel lbl, exitIf ] <> preGuard <> postGuard)
+          emitted = [ exitIf, PhpAssign valVar initExpr ] <> cleanLoop
+        in
+          Just { before': beforeInit, emitted, afterLoop }
+    _ -> Nothing
+
+isLicmGuard :: String -> String -> PhpExpr -> Boolean
+isLicmGuard valVar flagVar stmt = isJust (extractLicmExpr valVar flagVar stmt)
+
+extractLicmExpr :: String -> String -> PhpExpr -> Maybe PhpExpr
+extractLicmExpr valVar flagVar = case _ of
+  PhpIf (PhpUnaryOp "!" (PhpVar fv1))
+    [ PhpAssign vv initExpr, PhpAssign fv2 (PhpBoolean true) ]
+    [] | fv1 == flagVar && fv2 == flagVar && vv == valVar -> Just initExpr
+  _ -> Nothing
+
+isBranchOrExit :: PhpExpr -> Boolean
+isBranchOrExit = case _ of
+  PhpIf _ _ _ -> true
+  PhpWhile _ _ -> true
+  PhpSwitch _ _ _ -> true
+  PhpReturn _ -> true
+  PhpThrow _ -> true
+  PhpGoto _ -> true
+  PhpLabel _ -> true
+  _ -> false
+
+collectAssigned :: Array PhpExpr -> Set String
+collectAssigned = foldl go Set.empty
+  where
+  go acc = case _ of
+    PhpAssign v rhs -> go (Set.insert v acc) rhs
+    PhpAssignExpr (PhpVar v) rhs -> go (Set.insert v acc) rhs
+    PhpUnset v -> Set.insert v acc
+    other -> foldl go acc (localChildren other)
+
+collectReadVars :: PhpExpr -> Set String
+collectReadVars = go Set.empty
+  where
+  go acc = case _ of
+    PhpVar v -> Set.insert v acc
+    PhpFunction caps _ _ _ -> Set.union acc (Set.fromFoldable caps)
+    PhpCompactFunction caps _ _ _ -> Set.union acc (Set.fromFoldable caps)
+    other -> foldl go acc (localChildren other)

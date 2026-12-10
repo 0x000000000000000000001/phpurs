@@ -1,5 +1,7 @@
--- | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls
--- | directly into `PrimEffect` nodes.
+-- | Lower saturated `Effect.Ref` / `ST.Internal.modifyImpl` calls to
+-- | `PrimEffect` nodes, and lower saturated monad-transformer dictionary calls
+-- | (`StateT`, `ReaderT`, `ExceptT`) over concrete base monads (`Effect`,
+-- | `Identity`) into direct `EffectPure` / `EffectBind` / value expressions.
 module Phpurs.TastPass.Simplify.Effects
   ( tryLowerEffectRef
   , tryLowerTransformerDict
@@ -10,8 +12,9 @@ import Prelude
 import Data.Array.NonEmpty as NEA
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope (maxLevel)
-import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, peel)
+import Phpurs.TastPass.Common.NeutralExpr (isQualVar, peel, qualified)
+import Phpurs.TastPass.Common.Scope (maxLevel)
+import Phpurs.TastPass.Simplify.Support (flattenNeutralCall)
 import PureScript.Backend.Optimizer.CoreFn
   ( ConstructorType(..)
   , Ident(..)
@@ -29,11 +32,11 @@ import PureScript.Backend.Optimizer.Syntax
 
 -- | Lower saturated `Effect.Ref` and `ST.Internal.modifyImpl`/`modify'` calls
 -- | directly to `PrimEffect`, eliminating FFI wrappers, closures and `{state, value}` boxes.
+-- | `maxLevel` is computed lazily only in matching arms that allocate fresh levels.
 tryLowerEffectRef :: NeutralExpr -> Maybe NeutralExpr
 tryLowerEffectRef expr =
   let
     Tuple head args = flattenNeutralCall expr
-    nextL = maxLevel expr + 1
   in
     case peel head, args of
       Var (Qualified (Just (ModuleName "Effect.Ref")) (Ident name)), [ val ]
@@ -42,22 +45,29 @@ tryLowerEffectRef expr =
       Var (Qualified (Just (ModuleName "Effect.Ref")) (Ident "read")), [ ref ] ->
         Just (NeutralExpr (PrimEffect (EffectRefRead ref)))
       Var (Qualified (Just (ModuleName "Effect.Ref")) (Ident "write")), [ val, ref ] ->
-        Just (lowerRefWrite nextL val ref)
+        Just (lowerRefWrite (maxLevel expr + 1) val ref)
       Var (Qualified (Just (ModuleName "Effect.Ref")) (Ident "modify_")), [ f, ref ] ->
-        Just (lowerRefModify_ nextL f ref)
+        Just (lowerRefModifyWith ModifyDiscard (maxLevel expr + 1) f ref)
       Var (Qualified (Just (ModuleName "Effect.Ref")) (Ident "modify")), [ f, ref ] ->
-        Just (lowerRefModify nextL f ref)
+        Just (lowerRefModifyWith ModifyReturnNext (maxLevel expr + 1) f ref)
       Var (Qualified (Just (ModuleName modName)) (Ident name)), [ f, ref ]
         | (modName == "Effect.Ref" || modName == "Control.Monad.ST.Internal")
         , (name == "modifyImpl" || name == "modify'") ->
-            Just (lowerRefModifyImpl nextL f ref)
+            Just (lowerRefModifyWith ModifyStateValue (maxLevel expr + 1) f ref)
       _, _ -> Nothing
+
+data RefModifyMode
+  = ModifyDiscard
+  | ModifyReturnNext
+  | ModifyStateValue
 
 isLocal :: NeutralExpr -> Boolean
 isLocal e = case peel e of
   Local _ _ -> true
   _ -> false
 
+-- Include `Abs` so downstream beta-reduction eliminates the callback closure
+-- inside `EffectBind`.
 isLocalOrAbs :: NeutralExpr -> Boolean
 isLocalOrAbs e = case peel e of
   Local _ _ -> true
@@ -69,6 +79,8 @@ bindIf :: Boolean -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
 bindIf cond lvl e body =
   if cond then body else NeutralExpr (Let Nothing lvl e body)
 
+-- Bind both `val` and `ref` when `ref` is non-local to preserve `val`-before-`ref`
+-- evaluation order.
 lowerRefWrite :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
 lowerRefWrite nextL val ref =
   let
@@ -87,74 +99,8 @@ lowerRefWrite nextL val ref =
   in
     bindIf refLocal lVal val (bindIf refLocal lRef ref core)
 
-lowerRefModify_ :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
-lowerRefModify_ nextL f ref =
-  let
-    lF = Level nextL
-    lRef = Level (nextL + 1)
-    lCur = Level (nextL + 2)
-    lW = Level (nextL + 3)
-    fDirect = isLocalOrAbs f
-    refLocal = isLocal ref
-    fExpr = if fDirect then f else NeutralExpr (Local Nothing lF)
-    refExpr = if refLocal then ref else NeutralExpr (Local Nothing lRef)
-    core =
-      NeutralExpr
-        ( EffectBind Nothing lCur (NeutralExpr (PrimEffect (EffectRefRead refExpr)))
-            ( NeutralExpr
-                ( EffectBind Nothing lW
-                    ( NeutralExpr
-                        ( PrimEffect
-                            ( EffectRefWrite refExpr
-                                ( NeutralExpr
-                                    (App fExpr (NEA.singleton (NeutralExpr (Local Nothing lCur))))
-                                )
-                            )
-                        )
-                    )
-                    (NeutralExpr (EffectPure (NeutralExpr PrimUndefined)))
-                )
-            )
-        )
-  in
-    bindIf fDirect lF f (bindIf refLocal lRef ref core)
-
-lowerRefModify :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
-lowerRefModify nextL f ref =
-  let
-    lF = Level nextL
-    lRef = Level (nextL + 1)
-    lCur = Level (nextL + 2)
-    lNext = Level (nextL + 3)
-    lW = Level (nextL + 4)
-    fDirect = isLocalOrAbs f
-    refLocal = isLocal ref
-    fExpr = if fDirect then f else NeutralExpr (Local Nothing lF)
-    refExpr = if refLocal then ref else NeutralExpr (Local Nothing lRef)
-    core =
-      NeutralExpr
-        ( EffectBind Nothing lCur (NeutralExpr (PrimEffect (EffectRefRead refExpr)))
-            ( NeutralExpr
-                ( Let Nothing lNext
-                    (NeutralExpr (App fExpr (NEA.singleton (NeutralExpr (Local Nothing lCur)))))
-                    ( NeutralExpr
-                        ( EffectBind Nothing lW
-                            ( NeutralExpr
-                                ( PrimEffect
-                                    (EffectRefWrite refExpr (NeutralExpr (Local Nothing lNext)))
-                                )
-                            )
-                            (NeutralExpr (EffectPure (NeutralExpr (Local Nothing lNext))))
-                        )
-                    )
-                )
-            )
-        )
-  in
-    bindIf fDirect lF f (bindIf refLocal lRef ref core)
-
-lowerRefModifyImpl :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
-lowerRefModifyImpl nextL f ref =
+lowerRefModifyWith :: RefModifyMode -> Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
+lowerRefModifyWith mode nextL f ref =
   let
     lF = Level nextL
     lRef = Level (nextL + 1)
@@ -165,30 +111,30 @@ lowerRefModifyImpl nextL f ref =
     refLocal = isLocal ref
     fExpr = if fDirect then f else NeutralExpr (Local Nothing lF)
     refExpr = if refLocal then ref else NeutralExpr (Local Nothing lRef)
+    applied = NeutralExpr (App fExpr (NEA.singleton (NeutralExpr (Local Nothing lCur))))
     resLocal = NeutralExpr (Local Nothing lRes)
-    core =
+    writeThenPure newState retVal =
       NeutralExpr
-        ( EffectBind Nothing lCur (NeutralExpr (PrimEffect (EffectRefRead refExpr)))
-            ( NeutralExpr
-                ( Let Nothing lRes
-                    (NeutralExpr (App fExpr (NEA.singleton (NeutralExpr (Local Nothing lCur)))))
-                    ( NeutralExpr
-                        ( EffectBind Nothing lW
-                            ( NeutralExpr
-                                ( PrimEffect
-                                    ( EffectRefWrite refExpr
-                                        (NeutralExpr (Accessor resLocal (GetProp "state")))
-                                    )
-                                )
-                            )
-                            ( NeutralExpr
-                                (EffectPure (NeutralExpr (Accessor resLocal (GetProp "value"))))
-                            )
-                        )
-                    )
-                )
-            )
+        ( EffectBind Nothing lW
+            (NeutralExpr (PrimEffect (EffectRefWrite refExpr newState)))
+            (NeutralExpr (EffectPure retVal))
         )
+    afterRead = case mode of
+      ModifyDiscard -> writeThenPure applied (NeutralExpr PrimUndefined)
+      ModifyReturnNext ->
+        NeutralExpr (Let Nothing lRes applied (writeThenPure resLocal resLocal))
+      ModifyStateValue ->
+        NeutralExpr
+          ( Let Nothing lRes applied
+              ( writeThenPure
+                  (NeutralExpr (Accessor resLocal (GetProp "state")))
+                  (NeutralExpr (Accessor resLocal (GetProp "value")))
+              )
+          )
+    core = NeutralExpr
+      ( EffectBind Nothing lCur (NeutralExpr (PrimEffect (EffectRefRead refExpr)))
+          afterRead
+      )
   in
     bindIf fDirect lF f (bindIf refLocal lRef ref core)
 
@@ -199,7 +145,6 @@ tryLowerTransformerDict :: NeutralExpr -> Maybe NeutralExpr
 tryLowerTransformerDict expr =
   let
     Tuple head args = flattenNeutralCall expr
-    nextL = maxLevel expr + 1
   in
     case peel head of
       Accessor dictExpr (GetProp prop) ->
@@ -207,53 +152,31 @@ tryLowerTransformerDict expr =
           Tuple dHead dArgs = flattenNeutralCall dictExpr
         in
           case peel dHead, dArgs, prop, args of
-            Var
-              (Qualified (Just (ModuleName "Control.Monad.State.Trans")) (Ident "monadStateStateT")),
-            [ baseDict ],
-            "state",
-            [ f, s ]
-              | isVar "Effect" "monadEffect" baseDict ->
-                  Just (NeutralExpr (EffectPure (NeutralExpr (App f (NEA.singleton s)))))
-              | isVar "Data.Identity" "monadIdentity" baseDict ->
-                  Just (NeutralExpr (App f (NEA.singleton s)))
-            Var
-              (Qualified (Just (ModuleName "Control.Monad.State.Trans")) (Ident "monadEffectState")),
-            [ baseDict ],
-            "liftEffect",
-            [ eff, s ]
-              | isVar "Effect.Class" "monadEffectEffect" baseDict ->
-                  Just (lowerLiftEffectState nextL eff s)
-            Var
-              (Qualified (Just (ModuleName "Control.Monad.Reader.Trans")) (Ident "monadAskReaderT")),
-            [ baseDict ],
-            "ask",
-            [ r ]
-              | isVar "Effect" "monadEffect" baseDict ->
-                  Just (NeutralExpr (EffectPure r))
-              | isVar "Data.Identity" "monadIdentity" baseDict ->
-                  Just r
-            Var
-              ( Qualified (Just (ModuleName "Control.Monad.Except.Trans"))
-                  (Ident "monadThrowExceptT")
-              ),
-            [ baseDict ],
-            "throwError",
-            [ err ]
-              | isVar "Effect" "monadEffect" baseDict ->
-                  Just (NeutralExpr (EffectPure (mkEitherLeft err)))
-              | isVar "Data.Identity" "monadIdentity" baseDict ->
-                  Just (mkEitherLeft err)
+            Var q, [ baseDict ], "state", [ f, s ]
+              | q == qualified "Control.Monad.State.Trans" "monadStateStateT" ->
+                  wrapBaseMonad baseDict (NeutralExpr (App f (NEA.singleton s)))
+            Var q, [ baseDict ], "liftEffect", [ eff, s ]
+              | q == qualified "Control.Monad.State.Trans" "monadEffectState"
+              , isQualVar "Effect.Class" "monadEffectEffect" baseDict ->
+                  Just (lowerLiftEffectState (maxLevel expr + 1) eff s)
+            Var q, [ baseDict ], "ask", [ r ]
+              | q == qualified "Control.Monad.Reader.Trans" "monadAskReaderT" ->
+                  wrapBaseMonad baseDict r
+            Var q, [ baseDict ], "throwError", [ err ]
+              | q == qualified "Control.Monad.Except.Trans" "monadThrowExceptT" ->
+                  wrapBaseMonad baseDict (mkEitherLeft err)
             _, _, _, _ -> Nothing
       _ -> Nothing
 
-isVar :: String -> String -> NeutralExpr -> Boolean
-isVar mn ident e = case peel e of
-  Var (Qualified (Just (ModuleName m)) (Ident i)) -> m == mn && i == ident
-  _ -> false
+wrapBaseMonad :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+wrapBaseMonad baseDict val
+  | isQualVar "Effect" "monadEffect" baseDict = Just (NeutralExpr (EffectPure val))
+  | isQualVar "Data.Identity" "monadIdentity" baseDict = Just val
+  | otherwise = Nothing
 
 mkEitherLeft :: NeutralExpr -> NeutralExpr
 mkEitherLeft err = NeutralExpr
-  ( CtorSaturated (Qualified (Just (ModuleName "Data.Either")) (Ident "Left")) SumType
+  ( CtorSaturated (qualified "Data.Either" "Left") SumType
       (ProperName "Either")
       (Ident "Left")
       [ Tuple "value0" err ]
@@ -267,7 +190,7 @@ lowerLiftEffectState nextL eff s =
     sLocal = isLocal s
     sRef = if sLocal then s else NeutralExpr (Local Nothing lS)
     tupleVal = NeutralExpr
-      ( CtorSaturated (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) ProductType
+      ( CtorSaturated (qualified "Data.Tuple" "Tuple") ProductType
           (ProperName "Tuple")
           (Ident "Tuple")
           [ Tuple "value0" (NeutralExpr (Local Nothing lA)), Tuple "value1" sRef ]

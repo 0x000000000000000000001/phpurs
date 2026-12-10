@@ -16,9 +16,9 @@ import Data.Maybe (Maybe(..), isJust)
 import Data.Set as Set
 import Data.Tuple (Tuple(..), snd)
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.EnumRegions.Types (Check, Constructor, Context, regionNodeCount)
 import Phpurs.PhpPass.NullableConstructors as Nullable
-import Phpurs.TastPass.Common.NeutralExpr (peel, signature)
+import Phpurs.TastPass.Common.NeutralExpr (Binder, peel, require, signature)
+import Phpurs.TastPass.EnumRegions.Types (Check, Constructor, Context, regionNodeCount)
 import PureScript.Backend.Optimizer.CoreFn
   ( DataDecl
   , ExprType(..)
@@ -39,7 +39,7 @@ import PureScript.Backend.Optimizer.Syntax
 import PureScript.Backend.Optimizer.Syntax as Syn
 
 requireCheck :: Boolean -> Check Unit
-requireCheck b = lift if b then Just unit else Nothing
+requireCheck = lift <<< require
 
 tick :: Check Unit
 tick = do
@@ -82,7 +82,7 @@ valueType ctx (ADT name _ args) = do
     traverse_ (traverse_ (valueType ctx) <<< _.fields) d.constructors
 valueType _ _ = requireCheck false
 
-functionBody :: NeutralExpr -> { params :: Array (Tuple (Maybe Ident) Level), body :: NeutralExpr }
+functionBody :: NeutralExpr -> { params :: Array Binder, body :: NeutralExpr }
 functionBody expr = case peel expr of
   Abs args body -> let rest = functionBody body in rest { params = NEA.toArray args <> rest.params }
   UncurriedAbs args body -> let rest = functionBody body in rest { params = args <> rest.params }
@@ -109,8 +109,7 @@ worker ctx (Qualified mn ident) = do
     modify_ (\v -> v { workers = Set.insert ident v.workers })
     let
       env = Map.fromFoldable (A.zipWith (\(Tuple _ level) ty -> Tuple level ty) fn.params sig.args)
-    result <- infer ctx env false (Just sig.ret) fn.body
-    requireCheck (result == sig.ret)
+    void (infer ctx env false (Just sig.ret) fn.body)
   pure sig
 
 -- Local variables not bound inside the region are its inputs. They must have
@@ -136,9 +135,7 @@ inferSyntax
 inferSyntax ctx env freeScalar expected = case _ of
   Typed ty inner -> do
     valueType ctx ty
-    result <- infer ctx env freeScalar (Just ty) inner
-    requireCheck (result == ty)
-    pure ty
+    infer ctx env freeScalar (Just ty) inner
   Syn.TypeApp inner _ -> infer ctx env freeScalar expected inner
   Local _ level -> case Map.lookup level env of
     Just ty -> pure ty
@@ -146,11 +143,7 @@ inferSyntax ctx env freeScalar expected = case _ of
       ty <- lift expected
       requireCheck (freeScalar && scalar ty)
       pure ty
-  Lit (LitInt _) -> pure Int
-  Lit (LitNumber _) -> pure Number
-  Lit (LitString _) -> pure String
-  Lit (LitChar _) -> pure Char
-  Lit (LitBoolean _) -> pure Boolean
+  Lit lit -> lift (inferLit lit)
   Var q -> do
     c <- constructor ctx q
     requireCheck (A.null c.fields)
@@ -173,10 +166,17 @@ inferSyntax ctx env freeScalar expected = case _ of
   Fail _ -> lift expected
   _ -> lift Nothing
 
+inferLit :: Literal NeutralExpr -> Maybe ExprType
+inferLit = case _ of
+  LitInt _ -> Just Int
+  LitNumber _ -> Just Number
+  LitString _ -> Just String
+  LitChar _ -> Just Char
+  LitBoolean _ -> Just Boolean
+  _ -> Nothing
+
 checkAs :: Context -> Map Level ExprType -> Boolean -> ExprType -> NeutralExpr -> Check Unit
-checkAs ctx env freeScalar ty expr = do
-  result <- infer ctx env freeScalar (Just ty) expr
-  requireCheck (result == ty)
+checkAs ctx env freeScalar ty expr = void (infer ctx env freeScalar (Just ty) expr)
 
 checkArgs
   :: Context

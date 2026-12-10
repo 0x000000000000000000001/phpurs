@@ -20,7 +20,9 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr
-  ( bounded
+  ( Binder
+  , bounded
+  , distinct
   , hasType
   , integer
   , local
@@ -31,7 +33,13 @@ import Phpurs.TastPass.Common.NeutralExpr
   )
 import Phpurs.TastPass.Protocol (Result, privateName, scanGroups, smallModule, unchanged)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName, Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn
+  ( ExprType(..)
+  , Ident(..)
+  , Literal(..)
+  , ModuleName
+  , Qualified(..)
+  )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator(..)
@@ -60,8 +68,6 @@ builderType = Func [ Int, unary, Int ] Int
 privateType :: ExprType
 privateType = Func [ Int ] chain
 
-type Binder = Tuple (Maybe Ident) Level
-
 type Producer = { body :: NeutralExpr, dependencies :: Set Ident }
 
 type Context = { name :: ModuleName, originals :: Map Ident NeutralExpr }
@@ -80,8 +86,8 @@ ref ty (Tuple name n) = typed ty (NeutralExpr (Local name n))
 lambda :: ExprType -> Binder -> NeutralExpr -> NeutralExpr
 lambda ty binder body = typed ty (NeutralExpr (Abs (NEA.singleton binder) body))
 
-makeApp :: ExprType -> NeutralExpr -> Array NeutralExpr -> Maybe NeutralExpr
-makeApp ty fn args = typed ty <<< NeutralExpr <<< App fn <$> NEA.fromArray args
+makeApp1 :: ExprType -> NeutralExpr -> NeutralExpr -> NeutralExpr
+makeApp1 ty fn arg = typed ty (NeutralExpr (App fn (NEA.singleton arg)))
 
 callArgs :: NeutralExpr -> Maybe { fn :: NeutralExpr, args :: Array NeutralExpr }
 callArgs expr = case peel expr of
@@ -143,8 +149,7 @@ proveSuccessor ctx name expr = do
           let levels = [ level outer.binder, accLevel, level fn.binder, level value.binder ]
           require (all (\n -> unwrap n >= 0 && unwrap n < Budget.levelBound) levels)
           require
-            ( A.length (A.nub levels) == 4 && hasType chain rest && hasType unary fn.body && hasType
-                Int
+            ( distinct levels && hasType chain rest && hasType unary fn.body && hasType Int
                 value.body
             )
           forced <- callArgs value.body
@@ -152,9 +157,11 @@ proveSuccessor ctx name expr = do
           case forced.args of
             [ inner ] -> require (localCall accLevel [ level fn.binder, level value.binder ] inner)
             _ -> Nothing
-          buildSuccessorBody name outer.binder condition accName accLevel recurse fn.binder
-            value.binder
-            levels
+          pure
+            ( buildSuccessorBody name outer.binder condition accName accLevel recurse fn.binder
+                value.binder
+                levels
+            )
         _ -> Nothing
     _ -> Nothing
 
@@ -168,35 +175,33 @@ buildSuccessorBody
   -> Binder
   -> Binder
   -> Array Level
-  -> Maybe Producer
+  -> Producer
 buildSuccessorBody name outerBinder condition accName accLevel recurse fnBinder valueBinder levels =
-  do
-    let
-      fresh = Tuple (Just (Ident "bound")) (Level (1 + foldl max 0 (map unwrap levels)))
-      acc = ref chain (Tuple accName accLevel)
-    bound <- makeApp unary acc [ ref unary fnBinder ]
-    invoke <- makeApp Int (ref unary fresh) [ ref Int valueBinder ]
-    result <- makeApp Int (ref unary fnBinder) [ invoke ]
-    let
-      successor = lambda chain fnBinder
-        ( typed unary
-            ( NeutralExpr
-                ( Let (Just (Ident "bound")) (level fresh) bound
-                    (lambda unary valueBinder result)
-                )
+  { body, dependencies: Set.singleton name }
+  where
+  fresh = Tuple (Just (Ident "bound")) (Level (1 + foldl max 0 (map unwrap levels)))
+  acc = ref chain (Tuple accName accLevel)
+  bound = makeApp1 unary acc (ref unary fnBinder)
+  invoke = makeApp1 Int (ref unary fresh) (ref Int valueBinder)
+  result = makeApp1 Int (ref unary fnBinder) invoke
+  successor = lambda chain fnBinder
+    ( typed unary
+        ( NeutralExpr
+            ( Let (Just (Ident "bound")) (level fresh) bound
+                (lambda unary valueBinder result)
             )
         )
-      zero = lambda chain fnBinder (lambda unary valueBinder (ref Int valueBinder))
-      body = lambda privateType outerBinder
-        ( typed chain
-            ( NeutralExpr
-                ( Branch
-                    (NEA.singleton (Pair condition zero))
-                    (typed chain (NeutralExpr (Let accName accLevel recurse successor)))
-                )
+    )
+  zero = lambda chain fnBinder (lambda unary valueBinder (ref Int valueBinder))
+  body = lambda privateType outerBinder
+    ( typed chain
+        ( NeutralExpr
+            ( Branch
+                (NEA.singleton (Pair condition zero))
+                (typed chain (NeutralExpr (Let accName accLevel recurse successor)))
             )
         )
-    pure { body, dependencies: Set.singleton name }
+    )
 
 -- Closed composition of two already proved chain factories. Calls, captures,
 -- operand order and allocation of the composition closures stay in place.
@@ -212,10 +217,8 @@ proveComposition ctx known expr = do
         fn <- oneAbs inner
         value <- oneAbs fn.body
         require
-          ( A.length
-              ( A.nub
-                  [ level outer.binder, leftLevel, rightLevel, level fn.binder, level value.binder ]
-              ) == 5
+          ( distinct
+              [ level outer.binder, leftLevel, rightLevel, level fn.binder, level value.binder ]
           )
         require (hasType chain inner && hasType unary fn.body && hasType Int value.body)
         call <- callArgs value.body
@@ -260,13 +263,13 @@ scalarCallback expr = case candidate of
 scalarInput :: NeutralExpr -> Boolean
 scalarInput e = hasType Int e && case peel e of
   Local _ _ -> true
-  Lit _ -> integer e /= Nothing
+  Lit (LitInt _) -> true
   _ -> false
 
 rename :: ModuleName -> String -> Set Ident -> NeutralExpr -> NeutralExpr
 rename mn prefix names (NeutralExpr syntax) = NeutralExpr case syntax of
   Var (Qualified (Just moduleName) name) | moduleName == mn && Set.member name names ->
-    Var (Qualified (Just mn) (Ident (prefix <> unwrap name)))
+    Var (Qualified (Just mn) (privateName prefix name))
   _ -> map (rename mn prefix names) syntax
 
 type ScanState = { fuel :: Int, selected :: Set Ident }
@@ -294,34 +297,38 @@ scan ctx prefix producers expr@(NeutralExpr syntax) = do
       _ -> Nothing
     pure (Set.insert name producer.dependencies)
 
-optimize :: BackendModule -> Result
-optimize mod
-  | not (smallModule mod) = unchanged mod
-  | otherwise =
+discoverProducers :: Context -> BackendModule -> Map Ident Producer
+discoverProducers ctx mod = foldl discover Map.empty mod.bindings
+  where
+  -- PBO emits dependencies before their consumers. Forward references and
+  -- mutual recursion deliberately remain on the original path.
+  discover known group = foldl
+    ( \acc (Tuple name expr) ->
+        let
+          proof =
+            if group.recursive then case group.bindings of
+              [ _ ] -> proveSuccessor ctx name expr
+              _ -> Nothing
+            else proveComposition ctx acc expr
+        in
+          case proof of
+            Just producer | Map.size acc < workerBudget -> Map.insert name producer acc
+            _ -> acc
+    )
+    known
+    group.bindings
+
+rewriteModule :: BackendModule -> Context -> Map Ident Producer -> Result
+rewriteModule mod ctx producers =
+  let
+    prefix = freshPrefixFor "__phpurs_bind_" mod
+    Tuple bindings final = runState
+      (scanGroups (scan ctx prefix producers) mod)
+      { fuel: Budget.stateFuel, selected: Set.empty }
+  in
+    if Set.isEmpty final.selected then unchanged mod
+    else
       let
-        ctx = { name: mod.name, originals: Map.fromFoldable (A.concatMap _.bindings mod.bindings) }
-        -- PBO emits dependencies before their consumers. Forward references and
-        -- mutual recursion deliberately remain on the original path.
-        discover known group = foldl
-          ( \acc (Tuple name expr) ->
-              let
-                proof =
-                  if group.recursive then case group.bindings of
-                    [ _ ] -> proveSuccessor ctx name expr
-                    _ -> Nothing
-                  else proveComposition ctx acc expr
-              in
-                case proof of
-                  Just producer | Map.size acc < workerBudget -> Map.insert name producer acc
-                  _ -> acc
-          )
-          known
-          group.bindings
-        producers = foldl discover Map.empty mod.bindings
-        prefix = freshPrefixFor "__phpurs_bind_" mod
-        Tuple bindings final = runState
-          (scanGroups (scan ctx prefix producers) mod)
-          { fuel: Budget.stateFuel, selected: Set.empty }
         copies = A.mapMaybe
           ( \name -> do
               producer <- Map.lookup name producers
@@ -335,8 +342,17 @@ optimize mod
           )
           (Set.toUnfoldable final.selected :: Array Ident)
       in
+        { module_: mod { bindings = bindings <> copies }
+        , privateNames: Set.map (privateName prefix) final.selected
+        }
+
+optimize :: BackendModule -> Result
+optimize mod
+  | not (smallModule mod) = unchanged mod
+  | otherwise =
+      let
+        ctx = { name: mod.name, originals: Map.fromFoldable (A.concatMap _.bindings mod.bindings) }
+        producers = discoverProducers ctx mod
+      in
         if Map.isEmpty producers then unchanged mod
-        else
-          { module_: mod { bindings = bindings <> copies }
-          , privateNames: Set.map (privateName prefix) final.selected
-          }
+        else rewriteModule mod ctx producers

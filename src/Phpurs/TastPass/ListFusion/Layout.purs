@@ -1,30 +1,28 @@
--- | List ADT layout discovery and shared TAST matchers for `ListFusion`.
+-- | List ADT layout discovery, shared prefix families, and TAST matchers for
+-- | `Phpurs.TastPass.ListFusion`.
 module Phpurs.TastPass.ListFusion.Layout
-  ( Binder
-  , FoldCombiner(..)
+  ( FoldCombiner(..)
   , ListLayout
   , TopFoldProof
   , bLvl
   , collectAbs
-  , collectApp
   , discoverLayouts
-  , distinctLvls
   , isField
   , isNilExpr
-  , isTag
+  , isPurePredOp
+  , isSimpleAdd
+  , loopFamily
   , matchCombiner
   , matchConsExpr
   , matchListBranch
-  , mentionsLevel
   , proveTopFold
-  , scalarInput
+  , sieveFamily
   ) where
 
 import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (any)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Set (Set)
@@ -33,7 +31,17 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.Common.NeutralExpr (bounded, hasType, integer, local, peel, require, typed)
+import Phpurs.TastPass.Common.NeutralExpr
+  ( Binder
+  , bounded
+  , collectFlatApps
+  , distinct
+  , integer
+  , local
+  , peel
+  , require
+  , typed
+  )
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( ConstructorType(..)
@@ -57,7 +65,13 @@ import PureScript.Backend.Optimizer.Syntax
   , Pair(..)
   )
 
-type Binder = Tuple (Maybe Ident) Level
+-- | Shared name-prefix families for generated loop and sieve workers so
+-- | `ListFusion` emission and `ArrayRange.isAlreadyGuardedWorker` stay in sync.
+loopFamily :: String
+loopFamily = "__phpurs_lf_"
+
+sieveFamily :: String
+sieveFamily = "__phpurs_sieve_"
 
 type ListLayout =
   { typeName :: String
@@ -87,32 +101,21 @@ layoutFor mn decl = do
   let
     fqn = unwrap mn <> "." <> decl.name
     path = String.split (Pattern ".") fqn
-  case decl.vars of
-    [ v ] -> do
-      head <- A.findIndex (_ == TypeVar v) cons.fields
-      tail <- A.findIndex (_ == ADT fqn path [ TypeVar v ]) cons.fields
-      require (head /= tail)
-      pure
-        { typeName: decl.name
-        , empty: qual empty.name
-        , cons: qual cons.name
-        , consName: cons.name
-        , head
-        , tail
-        }
-    [] -> do
-      head <- A.findIndex (_ == Int) cons.fields
-      tail <- A.findIndex (_ == ADT fqn path []) cons.fields
-      require (head /= tail)
-      pure
-        { typeName: decl.name
-        , empty: qual empty.name
-        , cons: qual cons.name
-        , consName: cons.name
-        , head
-        , tail
-        }
+  Tuple elemTy selfTy <- case decl.vars of
+    [ v ] -> Just (Tuple (TypeVar v) (ADT fqn path [ TypeVar v ]))
+    [] -> Just (Tuple Int (ADT fqn path []))
     _ -> Nothing
+  head <- A.findIndex (_ == elemTy) cons.fields
+  tail <- A.findIndex (_ == selfTy) cons.fields
+  require (head /= tail)
+  pure
+    { typeName: decl.name
+    , empty: qual empty.name
+    , cons: qual cons.name
+    , consName: cons.name
+    , head
+    , tail
+    }
   where
   qual name = Qualified (Just mn) (Ident name)
 
@@ -123,20 +126,8 @@ collectAbs = go []
     Abs args body -> go (acc <> NEA.toArray args) body
     _ -> { params: acc, body: expr }
 
-collectApp :: NeutralExpr -> { fn :: NeutralExpr, args :: Array NeutralExpr }
-collectApp expr = case peel expr of
-  App fn args ->
-    let
-      inner = collectApp fn
-    in
-      { fn: inner.fn, args: inner.args <> NEA.toArray args }
-  _ -> { fn: expr, args: [] }
-
 bLvl :: Binder -> Level
 bLvl (Tuple _ l) = l
-
-distinctLvls :: Array Level -> Boolean
-distinctLvls ls = A.length (A.nub ls) == A.length ls
 
 isNilExpr :: ListLayout -> NeutralExpr -> Boolean
 isNilExpr layout expr = case peel expr of
@@ -153,8 +144,8 @@ matchConsExpr layout expr = case peel expr of
         Just { head: h, tail: t }
   _ -> Nothing
 
-isTag :: ListLayout -> Qualified Ident -> Level -> NeutralExpr -> Boolean
-isTag _ ctor subjLvl expr = case peel expr of
+isTag :: Qualified Ident -> Level -> NeutralExpr -> Boolean
+isTag ctor subjLvl expr = case peel expr of
   PrimOp (Op1 (OpIsTag name) val) -> name == ctor && local subjLvl val
   _ -> false
 
@@ -174,12 +165,30 @@ matchListBranch
 matchListBranch layout listLvl expr = case peel expr of
   Branch branches fallback -> case NEA.toArray branches, peel fallback of
     [ Pair c1 b1, Pair c2 b2 ], Fail _
-      | isTag layout layout.empty listLvl c1 && isTag layout layout.cons listLvl c2 ->
+      | isTag layout.empty listLvl c1 && isTag layout.cons listLvl c2 ->
           Just { nilArm: b1, consArm: b2 }
-      | isTag layout layout.cons listLvl c1 && isTag layout layout.empty listLvl c2 ->
+      | isTag layout.cons listLvl c1 && isTag layout.empty listLvl c2 ->
           Just { nilArm: b2, consArm: b1 }
     _, _ -> Nothing
   _ -> Nothing
+
+-- | Binary operators allowed in pure integer filter predicates. `OpMod`
+-- | requires either a nonzero integer literal or a divisor in `nonzeroEnvLvls`.
+isPurePredOp :: Set Level -> BackendOperator2 -> NeutralExpr -> Boolean
+isPurePredOp nonzeroEnvLvls op rhs = case op of
+  OpIntOrd _ -> true
+  OpBooleanAnd -> true
+  OpBooleanOr -> true
+  OpIntBitAnd -> true
+  OpIntNum OpAdd -> true
+  OpIntNum OpSubtract -> true
+  OpIntNum OpMultiply -> true
+  OpIntNum OpMod -> case integer rhs of
+    Just k -> k /= 0
+    Nothing -> case peel rhs of
+      Local _ l -> Set.member l nonzeroEnvLvls
+      _ -> false
+  _ -> false
 
 matchCombiner :: NeutralExpr -> Maybe FoldCombiner
 matchCombiner expr = case peel expr of
@@ -188,7 +197,7 @@ matchCombiner expr = case peel expr of
   Var (Qualified (Just (ModuleName "Data.Semiring")) (Ident "intMul")) ->
     Just (mkOpCombiner OpMultiply false)
   _ -> do
-    require (bounded 32 expr)
+    require (bounded Budget.listLayoutMaxCtors expr)
     let fn = collectAbs expr
     case fn.params of
       [ Tuple _ aLvl, Tuple _ eLvl ] | aLvl /= eLvl -> do
@@ -228,9 +237,8 @@ isPureBinaryBody aLvl eLvl = go
 
 isSimpleAdd :: Level -> Level -> NeutralExpr -> Boolean
 isSimpleAdd aLvl eLvl e = case peel e of
-  PrimOp (Op2 (OpIntNum OpAdd) l r) -> case peel l, peel r of
-    Local _ la, Local _ lr -> (la == aLvl && lr == eLvl) || (la == eLvl && lr == aLvl)
-    _, _ -> false
+  PrimOp (Op2 (OpIntNum OpAdd) l r) ->
+    (local aLvl l && local eLvl r) || (local eLvl l && local aLvl r)
   _ -> false
 
 type TopFoldProof = { layout :: ListLayout }
@@ -240,7 +248,7 @@ proveTopFold mn layouts ident expr = do
   require (bounded Budget.proofNodes expr)
   let fn = collectAbs expr
   case fn.params of
-    [ cb, acc, lst ] | distinctLvls [ bLvl cb, bLvl acc, bLvl lst ] ->
+    [ cb, acc, lst ] | distinct [ bLvl cb, bLvl acc, bLvl lst ] ->
       A.findMap (matchTopFold mn ident (bLvl cb) (bLvl acc) (bLvl lst) fn.body) layouts
     _ -> Nothing
 
@@ -256,27 +264,16 @@ matchTopFold
 matchTopFold mn ident cbLvl accLvl lstLvl body layout = do
   { nilArm, consArm } <- matchListBranch layout lstLvl body
   require (local accLvl nilArm)
-  let call = collectApp consArm
-  case peel call.fn, call.args of
+  let Tuple callFn callArgs = collectFlatApps consArm
+  case peel callFn, callArgs of
     Var (Qualified (Just qm) qi), [ a0, a1, a2 ]
       | qm == mn && qi == ident && local cbLvl a0 && isField layout lstLvl layout.tail a2 ->
           let
-            stepCall = collectApp a1
+            Tuple stepFn stepArgs = collectFlatApps a1
           in
-            if local cbLvl stepCall.fn then case stepCall.args of
+            if local cbLvl stepFn then case stepArgs of
               [ s0, s1 ] | local accLvl s0 && isField layout lstLvl layout.head s1 -> Just
                 { layout }
               _ -> Nothing
             else Nothing
     _, _ -> Nothing
-
-scalarInput :: Set Binder -> NeutralExpr -> Boolean
-scalarInput available e = hasType Int e && case peel e of
-  Local ident l -> Set.member (Tuple ident l) available
-  Lit _ -> integer e /= Nothing
-  _ -> false
-
-mentionsLevel :: Level -> NeutralExpr -> Boolean
-mentionsLevel target (NeutralExpr syn) = case syn of
-  Local _ l -> l == target
-  _ -> any (mentionsLevel target) syn

@@ -15,6 +15,7 @@ import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr
   ( Binder
   , bounded
+  , distinctBinderLevels
   , hasType
   , integer
   , isLocalBinder
@@ -41,9 +42,6 @@ import PureScript.Backend.Optimizer.Syntax
   , BackendSyntax(..)
   , Pair(..)
   )
-
-distinct :: Array Binder -> Boolean
-distinct binders = A.length (A.nub (map (\(Tuple _ level) -> level) binders)) == A.length binders
 
 function :: NeutralExpr -> { params :: Array Binder, body :: NeutralExpr }
 function expr = case peel expr of
@@ -149,7 +147,7 @@ proveModify moduleName helpers layout expr = do
     )
   case function expr of
     { params: [ callback, state ], body } -> do
-      require (distinct [ callback, state ])
+      require (distinctBinderLevels [ callback, state ])
       fields <- record layout body
       require (canonicalUnit fields.value)
       case peel fields.state of
@@ -172,7 +170,7 @@ proveStep depth expr = do
   require (hasType (Func [ Int ] Int) expr)
   case function expr of
     { params: [ value ], body } -> do
-      require (distinct [ depth, value ])
+      require (distinctBinderLevels [ depth, value ])
       case peel body of
         PrimOp (Op2 (OpIntNum op) left right) -> do
           require
@@ -181,6 +179,37 @@ proveStep depth expr = do
           pure { op, amount }
         _ -> Nothing
     _ -> Nothing
+
+proveBase :: Layout -> Binder -> NeutralExpr -> Maybe Unit
+proveBase layout depth base = case function base of
+  { params: [ state ], body: baseBody } -> do
+    require (distinctBinderLevels [ depth, state ])
+    fields <- record layout baseBody
+    require (canonicalUnit fields.value && isLocalBinder state fields.state)
+  _ -> Nothing
+
+proveContinuation
+  :: ModuleName -> Ident -> Layout -> Binder -> Binder -> NeutralExpr -> Maybe Unit
+proveContinuation moduleName ident layout depth bound continuation = case function continuation of
+  { params: [ state ], body: next } -> do
+    require (distinctBinderLevels [ depth, bound, state ])
+    inputs <- callArgs (Qualified (Just moduleName) ident) next
+    case inputs of
+      [ nextDepth, nextState ] -> do
+        case peel nextDepth of
+          PrimOp (Op2 (OpIntNum OpSubtract) left right) -> require
+            (isLocalBinder depth left && integer right == Just 1)
+          _ -> Nothing
+        case peel nextState of
+          Accessor result (GetProp key) | key == layout.state -> case peel result of
+            App callee args -> require
+              ( isLocalBinder bound callee && NEA.length args == 1 && isLocalBinder state
+                  (NEA.head args)
+              )
+            _ -> Nothing
+          _ -> Nothing
+      _ -> Nothing
+  _ -> Nothing
 
 proveBuilder :: ModuleName -> Map Ident NeutralExpr -> Ident -> NeutralExpr -> Maybe Builder
 proveBuilder moduleName helpers ident expr = do
@@ -194,44 +223,19 @@ proveBuilder moduleName helpers ident expr = do
           PrimOp (Op2 (OpIntOrd OpEq) left right) -> require
             (isLocalBinder depth left && integer right == Just 0)
           _ -> Nothing
-        case function base of
-          { params: [ state ], body: baseBody } -> do
-            require (distinct [ depth, state ])
-            fields <- record layout baseBody
-            require (canonicalUnit fields.value && isLocalBinder state fields.state)
-          _ -> Nothing
+        proveBase layout depth base
         case peel fallback of
           Let name level prepared continuation -> do
             let bound = Tuple name level
-            require (distinct [ depth, bound ])
+            require (distinctBinderLevels [ depth, bound ])
             step <- case peel prepared of
               App callee args | NEA.length args == 1 -> do
                 modifyBody <- helper moduleName helpers callee
                 proveModify moduleName helpers layout modifyBody
                 proveStep depth (NEA.head args)
               _ -> Nothing
-            case function continuation of
-              { params: [ state ], body: next } -> do
-                require (distinct [ depth, bound, state ])
-                inputs <- callArgs (Qualified (Just moduleName) ident) next
-                case inputs of
-                  [ nextDepth, nextState ] -> do
-                    case peel nextDepth of
-                      PrimOp (Op2 (OpIntNum OpSubtract) left right) -> require
-                        (isLocalBinder depth left && integer right == Just 1)
-                      _ -> Nothing
-                    case peel nextState of
-                      Accessor result (GetProp key) | key == layout.state -> case peel result of
-                        App callee args -> require
-                          ( isLocalBinder bound callee && NEA.length args == 1 && isLocalBinder
-                              state
-                              (NEA.head args)
-                          )
-                        _ -> Nothing
-                      _ -> Nothing
-                    pure { layout, step }
-                  _ -> Nothing
-              _ -> Nothing
+            proveContinuation moduleName ident layout depth bound continuation
+            pure { layout, step }
           _ -> Nothing
       _ -> Nothing
     _ -> Nothing

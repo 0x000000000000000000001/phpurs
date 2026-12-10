@@ -3,18 +3,17 @@
 -- |
 -- | 1. Top-level `f = let rec go = \qs -> body in go` becomes a direct top-level
 -- |    recursive function (eliminating `_closure` globals and IIFEs).
--- | 2. Top-level `f ps = [cheap pure lets / pure Abs LetRecs] in (go | \qs -> body)`
+-- | 2. Top-level `f ps = [cheap atomic lets / pure Abs LetRecs] in (go | \qs -> body)`
 -- |    is eta-expanded to arity `|ps| + |qs|`, eliminating per-call closure
 -- |    allocation (and cyclic `use (&$go)` GC cycles) in `Data.Map.Internal`,
 -- |    `Data.Set`, `Data.List.sortBy`, etc.
 -- | 3. Free variables accessed only via a single constant record property inside
 -- |    a recursive worker (e.g. `dict.compare`) are hoisted once before recursion.
 -- | 4. Non-escaping local recursive `LetRec` groups (both singleton and mutual
--- |    2..6-binding groups like `Data.List.sortBy`'s `descending`/`ascending`/
--- |    `sequences`, lifted top-down so outer workers become top-level `Var`s
--- |    before lifting inner workers like `merge`/`mergePairs`) are lifted to
--- |    module-level `PhpPrivateFunction` workers, except immediate single-use
--- |    self-TCO loops which `Statements.purs` inlines directly into `goto` loops.
+-- |    groups up to `Budget.letRecLiftMaxRounds` bindings, lifted top-down so
+-- |    outer workers become top-level `Var`s before lifting inner workers) are
+-- |    lifted to module-level `PhpPrivateFunction` workers, except immediate
+-- |    single-use self-TCO loops which `Statements.purs` lowers to `goto` loops.
 module Phpurs.TastPass.LetRecLift (optimize) where
 
 import Prelude
@@ -22,41 +21,34 @@ import Prelude
 import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (all)
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.LetRecLift.DictLift (liftDictMethods)
+import Phpurs.TastPass.LetRecLift.EffectFloat (floatBranchEffectDefer)
 import Phpurs.TastPass.LetRecLift.EtaExpand
-  ( floatBranchEffectDefer
-  , tryEtaExpandTopLetRec
+  ( tryEtaExpandTopLetRec
+  , tryEtaPartialTopLetRec
   , tryUnwrapTopLetRec
   )
 import Phpurs.TastPass.LetRecLift.MutualLift (tryLiftMutual)
 import Phpurs.TastPass.LetRecLift.SingleLift (tryLiftSingleton)
-import Phpurs.TastPass.LetRecLift.Support
-  ( LiftState
-  , collectFlatApps
-  , descendLetRec
-  , flattenAbs
-  , isCheapPure
-  , maxLevel
-  , peel
-  , peelOuterTyped
-  , rewrapOuterTyped
-  )
+import Phpurs.TastPass.LetRecLift.Support (LiftState, descendLetRec)
 import Phpurs.TastPass.Protocol (Result)
 import PureScript.Backend.Optimizer.Convert (BackendBindingGroup, BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName)
+import PureScript.Backend.Optimizer.CoreFn (Ident, ModuleName)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..))
 
 optimize :: BackendModule -> Result
 optimize inputMod =
   let
     prefix = freshPrefixFor "__phpurs_lift_" inputMod
+    -- DictLift runs BEFORE processGroups so lifted dictionary methods are
+    -- exposed as top-level bindings before local LetRec lifting runs.
     mod = liftDictMethods prefix inputMod
     initState =
       { modName: mod.name
@@ -107,51 +99,6 @@ processSingleBinding modName wasRec (Tuple ident expr) = do
   lifted <- takeLiftedGroups
   pure (lifted <> [ { recursive: nowRec, bindings: [ Tuple ident liftedExpr ] } ])
 
-tryEtaPartialTopLetRec :: NeutralExpr -> NeutralExpr
-tryEtaPartialTopLetRec expr =
-  let
-    Tuple outerTys core = peelOuterTyped expr
-  in
-    case peel core of
-      LetRec goLvl binds retExpr
-        | [ Tuple _ goVal ] <- NEA.toArray binds
-        , Just { params: goPs } <- flattenAbs goVal ->
-            let
-              Tuple retHead retArgs = collectFlatApps retExpr
-              nGiven = A.length retArgs
-              nTotal = A.length goPs
-            in
-              case peel retHead of
-                Local _ retLvl
-                  | retLvl == goLvl
-                  , nGiven > 0
-                  , nGiven < nTotal
-                  , all isCheapPure retArgs ->
-                      let
-                        base = maxLevel core + 1
-                        freshPs = A.mapWithIndex
-                          ( \i (Tuple mbId _) ->
-                              Tuple
-                                ( case mbId of
-                                    Just nm -> Just nm
-                                    Nothing -> Just (Ident ("__eta_" <> show i))
-                                )
-                                (Level (base + i))
-                          )
-                          (A.drop nGiven goPs)
-                        freshRefs = map (\(Tuple mbId lvl) -> NeutralExpr (Local mbId lvl)) freshPs
-                      in
-                        case NEA.fromArray freshPs, NEA.fromArray (retArgs <> freshRefs) of
-                          Just nePs, Just fullArgs ->
-                            let
-                              newBody = NeutralExpr
-                                (LetRec goLvl binds (NeutralExpr (App retHead fullArgs)))
-                            in
-                              rewrapOuterTyped outerTys (NeutralExpr (Abs nePs newBody))
-                          _, _ -> expr
-                _ -> expr
-      _ -> expr
-
 takeLiftedGroups :: State LiftState (Array (BackendBindingGroup Ident NeutralExpr))
 takeLiftedGroups = do
   st <- get
@@ -175,7 +122,7 @@ liftExpr (NeutralExpr syntax) = case syntax of
     case NEA.toArray binds of
       [ Tuple goIdent goVal ] ->
         tryLiftSingleton liftExpr goLvl goIdent goVal binds recBody
-      bindsArr | A.length bindsArr >= 2 && A.length bindsArr <= 6 ->
-        tryLiftMutual liftExpr goLvl bindsArr binds recBody
+      bindsArr | A.length bindsArr >= 2 && A.length bindsArr <= Budget.letRecLiftMaxRounds ->
+        tryLiftMutual liftExpr goLvl binds recBody
       _ -> descendLetRec liftExpr goLvl binds recBody
   other -> NeutralExpr <$> traverse liftExpr other

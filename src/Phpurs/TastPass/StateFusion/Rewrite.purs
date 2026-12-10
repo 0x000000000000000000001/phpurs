@@ -1,5 +1,7 @@
--- | Apply a proven State chain: private scalar workers, guards and call-site
--- | rewrites.
+-- | Apply a proven State chain: private scalar workers, guards, and call-site
+-- | rewrites. Guard wrappers retain the `Int` check on `depth` while leaving
+-- | the return type `Any`, because repeated PHP arithmetic can overflow to
+-- | `float`.
 module Phpurs.TastPass.StateFusion.Rewrite (fuseModule) where
 
 import Prelude
@@ -7,29 +9,28 @@ import Prelude
 import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
-import Phpurs.TastPass.Common.NeutralExpr (hasType, int, integer, peel, require, typed)
+import Phpurs.TastPass.Common.NeutralExpr
+  ( int
+  , integer
+  , peel
+  , require
+  , scalarInput
+  , typed
+  )
 import Phpurs.TastPass.Common.ScalarWorker (call, makeWorker)
+import Phpurs.TastPass.Common.Scope (descendLocals)
 import Phpurs.TastPass.Protocol (privateName, scanGroups)
 import Phpurs.TastPass.StateFusion.Types (Builder, Layout, Locals, Result)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn
-  ( ExprType(..)
-  , Ident(..)
-  , Literal(..)
-  , ModuleName
-  , Qualified(..)
-  )
+import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName, Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -40,14 +41,6 @@ import PureScript.Backend.Optimizer.Syntax
   , Level(..)
   , Pair(..)
   )
-
--- Restrict both inputs to literals or already evaluated lexical Int values.
--- This keeps argument order and excludes recursive/uninitialized captures.
-scalar :: Locals -> NeutralExpr -> Boolean
-scalar available expr = hasType Int expr && case peel expr of
-  Lit (LitInt _) -> true
-  Local name level -> Set.member (Tuple name level) available
-  _ -> false
 
 -- The original builder checks its first Int argument at the PHP boundary.
 -- Retain that check on the guard, but add no Int check to the state/result:
@@ -80,7 +73,9 @@ matchCandidate moduleName builders available = case _ of
       Var (Qualified (Just mn) ident), [ depth, initial ] | mn == moduleName -> do
         builder <- Map.lookup ident builders
         require
-          (key == builder.layout.state && scalar available depth && scalar available initial)
+          ( key == builder.layout.state && scalarInput available depth
+              && scalarInput available initial
+          )
         dynamic <- case integer depth of
           Just n -> false <$ require (n >= 0)
           Nothing -> Just true
@@ -88,38 +83,6 @@ matchCandidate moduleName builders available = case _ of
       _, _ -> Nothing
     _ -> Nothing
   _ -> Nothing
-
-descendSyntax
-  :: ModuleName
-  -> String
-  -> String
-  -> Map Ident Builder
-  -> Locals
-  -> BackendSyntax NeutralExpr
-  -> State ScanState NeutralExpr
-descendSyntax moduleName prefix guardPrefix builders available syntax =
-  NeutralExpr <$> case syntax of
-    Abs args body -> Abs args <$> recur (Set.union available (Set.fromFoldable args)) body
-    UncurriedAbs args body -> UncurriedAbs args <$> recur
-      (Set.union available (Set.fromFoldable args))
-      body
-    UncurriedEffectAbs args body -> UncurriedEffectAbs args <$> recur
-      (Set.union available (Set.fromFoldable args))
-      body
-    Let name level value body -> Let name level <$> recur available value <*> recur
-      (Set.insert (Tuple name level) available)
-      body
-    EffectBind name level value body -> EffectBind name level <$> recur available value <*>
-      recur (Set.insert (Tuple name level) available) body
-    LetRec level bindings body ->
-      let
-        outside = foldl (\s (Tuple name _) -> Set.delete (Tuple (Just name) level) s) available
-          bindings
-      in
-        LetRec level <$> traverse (traverse (recur outside)) bindings <*> recur outside body
-    _ -> traverse (recur available) syntax
-  where
-  recur = scan moduleName prefix guardPrefix builders
 
 scan
   :: ModuleName
@@ -146,11 +109,9 @@ scan moduleName prefix guardPrefix builders available expr@(NeutralExpr syntax) 
             let family = if dynamic then guardPrefix else prefix
             pure
               ( typed Int
-                  ( call (Qualified (Just moduleName) (Ident (family <> unwrap ident))) depth
-                      initial
-                  )
+                  (call (Qualified (Just moduleName) (privateName family ident)) depth initial)
               )
-      _ -> descendSyntax moduleName prefix guardPrefix builders available syntax
+      _ -> descendLocals (scan moduleName prefix guardPrefix builders) available syntax
 
 fuseModule :: BackendModule -> Map Ident Builder -> Result
 fuseModule mod builders =
@@ -160,37 +121,42 @@ fuseModule mod builders =
     Tuple bindings selected = runState
       (scanGroups (scan mod.name prefix guardPrefix builders Set.empty) mod)
       { fuel: Budget.stateFuel, workers: Set.empty, guards: Set.empty }
-    renamed = privateName prefix
-    guarded = privateName guardPrefix
-    workers = A.mapMaybe
-      ( \ident -> do
-          builder <- Map.lookup ident builders
-          pure
-            { recursive: true
-            , bindings:
-                [ Tuple (renamed ident)
-                    (makeWorker (Qualified (Just mod.name) (renamed ident)) builder.step)
-                ]
-            }
-      )
-      (Set.toUnfoldable selected.workers :: Array Ident)
-    guards = A.mapMaybe
-      ( \ident -> do
-          builder <- Map.lookup ident builders
-          pure
-            { recursive: false
-            , bindings:
-                [ Tuple (guarded ident)
-                    ( makeGuard (Qualified (Just mod.name) ident)
-                        (Qualified (Just mod.name) (renamed ident))
-                        builder.layout
-                    )
-                ]
-            }
-      )
-      (Set.toUnfoldable selected.guards :: Array Ident)
   in
-    { module_: mod { bindings = bindings <> workers <> guards }
-    , privateNames: Set.union (Set.map renamed selected.workers) (Set.map guarded selected.guards)
-    , checkedDepths: Set.map guarded selected.guards
-    }
+    if Set.isEmpty selected.workers then
+      { module_: mod, privateNames: Set.empty, checkedDepths: Set.empty }
+    else
+      let
+        renamed = privateName prefix
+        guarded = privateName guardPrefix
+        workers = A.mapMaybe
+          ( \ident -> do
+              builder <- Map.lookup ident builders
+              let name = renamed ident
+              pure
+                { recursive: true
+                , bindings:
+                    [ Tuple name (makeWorker (Qualified (Just mod.name) name) builder.step) ]
+                }
+          )
+          (Set.toUnfoldable selected.workers :: Array Ident)
+        guards = A.mapMaybe
+          ( \ident -> do
+              builder <- Map.lookup ident builders
+              pure
+                { recursive: false
+                , bindings:
+                    [ Tuple (guarded ident)
+                        ( makeGuard (Qualified (Just mod.name) ident)
+                            (Qualified (Just mod.name) (renamed ident))
+                            builder.layout
+                        )
+                    ]
+                }
+          )
+          (Set.toUnfoldable selected.guards :: Array Ident)
+      in
+        { module_: mod { bindings = bindings <> workers <> guards }
+        , privateNames:
+            Set.union (Set.map renamed selected.workers) (Set.map guarded selected.guards)
+        , checkedDepths: Set.map guarded selected.guards
+        }

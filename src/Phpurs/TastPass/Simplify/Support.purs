@@ -1,18 +1,13 @@
--- | Shared context, syntax inspection and purity predicates for TAST
+-- | Shared context, syntax inspection, and purity predicates for TAST
 -- | simplification.
 module Phpurs.TastPass.Simplify.Support
-  ( LetFrame
-  , SimplifyCtx
-  , collectFlatApps
+  ( SimplifyCtx
   , exprSize
   , extractQualIdent
   , flattenNeutralCall
-  , isCheapPure
-  , isLocalLevel
   , isNeutralEffectNode
+  , isPureAllocOrAtom
   , isStrictAtomicPure
-  , peel
-  , rewrapLetFrames
   , samePurePath
   , wrapLets
   ) where
@@ -25,6 +20,7 @@ import Data.Foldable (foldl, foldr)
 import Data.Map (Map)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.TastPass.Common.NeutralExpr (Binder, peel)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
   , Literal(..)
@@ -33,40 +29,19 @@ import PureScript.Backend.Optimizer.CoreFn
   , Qualified(..)
   )
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level)
-import PureScript.Backend.Optimizer.Syntax as Syn
+import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..))
 
 type SimplifyCtx =
   { modName :: ModuleName
   , localArities :: Map Ident Int
   }
 
-type LetFrame = { ident :: Maybe Ident, level :: Level, value :: NeutralExpr }
-
-peel :: NeutralExpr -> BackendSyntax NeutralExpr
-peel (NeutralExpr (Typed _ inner)) = peel inner
-peel (NeutralExpr (Syn.TypeApp inner _)) = peel inner
-peel (NeutralExpr s) = s
-
-wrapLets :: Array (Tuple (Tuple (Maybe Ident) Level) NeutralExpr) -> NeutralExpr -> NeutralExpr
+wrapLets :: Array (Tuple Binder NeutralExpr) -> NeutralExpr -> NeutralExpr
 wrapLets bindings body =
   foldr (\(Tuple (Tuple mbId lvl) arg) acc -> NeutralExpr (Let mbId lvl arg acc)) body bindings
 
-rewrapLetFrames :: Array LetFrame -> NeutralExpr -> NeutralExpr
-rewrapLetFrames frames body =
-  foldr (\f acc -> NeutralExpr (Let f.ident f.level f.value acc)) body frames
-
 extractQualIdent :: Qualified Ident -> Ident
 extractQualIdent (Qualified _ i) = i
-
-collectFlatApps :: NeutralExpr -> Tuple NeutralExpr (Array NeutralExpr)
-collectFlatApps e = case peel e of
-  App fn args ->
-    let
-      Tuple h earlier = collectFlatApps fn
-    in
-      Tuple h (earlier <> NEA.toArray args)
-  _ -> Tuple e []
 
 flattenNeutralCall :: NeutralExpr -> Tuple NeutralExpr (Array NeutralExpr)
 flattenNeutralCall e = case peel e of
@@ -90,11 +65,6 @@ samePurePath a b = case peel a, peel b of
   Accessor s1 (GetProp p1), Accessor s2 (GetProp p2) ->
     p1 == p2 && samePurePath s1 s2
   _, _ -> false
-
-isLocalLevel :: Level -> NeutralExpr -> Boolean
-isLocalLevel target e = case peel e of
-  Local _ l -> l == target
-  _ -> false
 
 isNeutralEffectNode :: NeutralExpr -> Boolean
 isNeutralEffectNode e = case peel e of
@@ -125,15 +95,19 @@ isStrictAtomicPure e = case peel e of
   PrimUndefined -> true
   _ -> false
 
-isCheapPure :: NeutralExpr -> Boolean
-isCheapPure e = case peel e of
+-- | Side-effect-free values (atoms, literals, lambdas, and pure constructor /
+-- | array / record allocations) that may be safely dropped when unused.
+-- | Unlike `LetRecLift.Support.isCheapAtomicVal`, this excludes arbitrary `Var`
+-- | and `Accessor` reads and admits pure allocating constructors and closures.
+isPureAllocOrAtom :: NeutralExpr -> Boolean
+isPureAllocOrAtom e = case peel e of
   Lit (LitInt _) -> true
   Lit (LitNumber _) -> true
   Lit (LitString _) -> true
   Lit (LitChar _) -> true
   Lit (LitBoolean _) -> true
-  Lit (LitArray xs) -> A.all isCheapPure xs
-  Lit (LitRecord props) -> A.all (\(Prop _ v) -> isCheapPure v) props
+  Lit (LitArray xs) -> A.all isPureAllocOrAtom xs
+  Lit (LitRecord props) -> A.all (\(Prop _ v) -> isPureAllocOrAtom v) props
   Local _ _ -> true
   Var (Qualified (Just (ModuleName "Data.Unit")) (Ident "unit")) -> true
   Var (Qualified (Just (ModuleName "Data.Ordering")) (Ident n))
@@ -146,7 +120,7 @@ isCheapPure e = case peel e of
   UncurriedAbs _ _ -> true
   UncurriedEffectAbs _ _ -> true
   CtorDef _ _ _ _ -> true
-  CtorSaturated _ _ _ _ args -> A.all (\(Tuple _ v) -> isCheapPure v) args
+  CtorSaturated _ _ _ _ args -> A.all (\(Tuple _ v) -> isPureAllocOrAtom v) args
   _ -> false
 
 exprSize :: NeutralExpr -> Int

@@ -3,12 +3,8 @@
 -- | its own proofs and budgets; this module owns the scaffolding they repeat.
 module Phpurs.TastPass.Protocol
   ( Result
-  , Pass
   , unchanged
   , smallModule
-  , maxModuleBindings
-  , maxGroupBindings
-  , scanNodes
   , scanGroups
   , scanGroupsWithin
   , privateName
@@ -31,37 +27,24 @@ import PureScript.Backend.Optimizer.Semantics (NeutralExpr)
 
 type Result = { module_ :: BackendModule, privateNames :: Set Ident }
 
--- | A pass never performs IO and never mutates its input module.
-type Pass = BackendModule -> Result
-
 unchanged :: BackendModule -> Result
 unchanged mod = { module_: mod, privateNames: Set.empty }
-
-maxModuleBindings :: Int
-maxModuleBindings = Budget.moduleBindings
-
-maxGroupBindings :: Int
-maxGroupBindings = Budget.groupBindings
 
 -- | Whether the local passes may scan this module. Passes with extra limits
 -- | (data declarations, constructor widths) compose their own guard with this.
 smallModule :: BackendModule -> Boolean
 smallModule mod =
-  A.length mod.bindings <= maxModuleBindings
-    && A.all (\group -> A.length group.bindings <= maxGroupBindings) mod.bindings
-
--- | Expressions above the scan budget are left untouched; the pass still sees
--- | the rest of the module.
-scanNodes :: Int
-scanNodes = Budget.scanNodes
+  A.length mod.bindings <= Budget.moduleBindings
+    && A.all (\group -> A.length group.bindings <= Budget.groupBindings) mod.bindings
 
 -- | Apply a stateful expression rewrite to every binding in the module.
+-- | Expressions above `Budget.scanNodes` are left untouched.
 scanGroups
   :: forall s
    . (NeutralExpr -> State s NeutralExpr)
   -> BackendModule
   -> State s (Array (BackendBindingGroup Ident NeutralExpr))
-scanGroups = scanGroupsWithin (bounded scanNodes)
+scanGroups = scanGroupsWithin (bounded Budget.scanNodes)
 
 -- | Like `scanGroups`, with a pass-specific eligibility predicate. Passes that
 -- | count nodes differently keep their own gate without duplicating the walk.

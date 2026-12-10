@@ -1,11 +1,12 @@
--- | General local-list pipeline deforestation and progression-sieve fusion:
+-- | General local-list pipeline deforestation, progression-sieve fusion, and
+-- | `Data.Array.rangeImpl` fold fusion:
 -- | 1. Fuses `fold (optional revFilter (range lo hi))` over any local 2-ctor
 -- |    singly-linked list ADT into a zero-allocation scalar TCO loop.
 -- | 2. Fuses `sum (sieve (range lo hi))` into a guarded packed-array marker.
+-- | 3. Fuses `foldlArray` over `filterImpl` / `rangeImpl` (`ArrayRange`).
 module Phpurs.TastPass.ListFusion
   ( ListFusionResult
   , optimize
-  , workerBudget
   ) where
 
 import Prelude
@@ -20,46 +21,32 @@ import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
-import Data.String as String
-import Data.String.Pattern (Pattern(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, directExactArityOffset)
-import Phpurs.TastPass.Common.Names (freshPrefixFor)
-import Phpurs.TastPass.Common.NeutralExpr (peel, require, typed)
+import Phpurs.TastPass.Common.Names (freshPrefixFor, modPrefix)
+import Phpurs.TastPass.Common.NeutralExpr (Binder)
+import Phpurs.TastPass.Common.Scope (countLevel)
 import Phpurs.TastPass.ListFusion.ArrayRange (isAlreadyGuardedWorker, tryFuseArrayRange)
-import Phpurs.TastPass.ListFusion.Emit
-  ( makeFilteredLoopWorker
-  , makeRangeLoopWorker
-  , makeSieveGuardExpr
-  , makeSievePhpWorker
-  )
+import Phpurs.TastPass.ListFusion.Emit (makeSieveGuardExpr, makeSievePhpWorker)
 import Phpurs.TastPass.ListFusion.Layout
-  ( Binder
-  , FoldCombiner(..)
-  , ListLayout
-  , TopFoldProof
-  , collectApp
+  ( ListLayout
   , discoverLayouts
-  , isNilExpr
-  , matchCombiner
-  , mentionsLevel
+  , loopFamily
   , proveTopFold
-  , scalarInput
+  , sieveFamily
   )
-import Phpurs.TastPass.ListFusion.Recognize
-  ( DirectFoldProof
-  , FilterProof
-  , RangeProof
-  , proveDirectFold
-  , proveFilter
-  , proveRange
-  , proveSieve
+import Phpurs.TastPass.ListFusion.Match
+  ( Env
+  , classifyLetRec
+  , matchSievePipeline
+  , tryFuseListPipeline
   )
+import Phpurs.TastPass.ListFusion.Sieve (proveSieve)
 import Phpurs.TastPass.Protocol (privateName, scanGroups, smallModule)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident(..), ModuleName, Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
@@ -70,20 +57,6 @@ type ListFusionResult =
   , phpArities :: Map String Int
   }
 
-workerBudget :: Int
-workerBudget = Budget.workerLimit
-
-type Env =
-  { modName :: ModuleName
-  , layouts :: Array ListLayout
-  , topFolds :: Map Ident TopFoldProof
-  , topSieves :: Map Ident ListLayout
-  , locals :: Set Binder
-  , ranges :: Map Level RangeProof
-  , filters :: Map Level FilterProof
-  , folds :: Map Level DirectFoldProof
-  }
-
 type LoopWorker = { name :: Ident, body :: NeutralExpr }
 
 type ScanState =
@@ -92,100 +65,6 @@ type ScanState =
   , loopWorkers :: Array LoopWorker
   , sieveWorker :: Maybe Ident
   }
-
-peelLocalLetRecs :: Env -> NeutralExpr -> Tuple Env NeutralExpr
-peelLocalLetRecs env expr = case peel expr of
-  LetRec l binds body -> case NEA.toArray binds of
-    [ Tuple _ fnExpr ] -> peelLocalLetRecs (classifyLetRec env l fnExpr) body
-    _ -> Tuple env expr
-  _ -> Tuple env expr
-
-matchRangeCall :: Env -> NeutralExpr -> Maybe { proof :: RangeProof, hiExpr :: NeutralExpr }
-matchRangeCall env0 expr0 =
-  let
-    Tuple env expr = peelLocalLetRecs env0 expr0
-    call = collectApp expr
-  in
-    case peel call.fn, call.args of
-      Local _ l, [ a0, a1 ] -> do
-        proof <- Map.lookup l env.ranges
-        let Tuple hiExpr nilArg = if proof.currFirst then Tuple a0 a1 else Tuple a1 a0
-        require (isNilExpr proof.layout nilArg)
-        require (scalarInput env.locals proof.loExpr && scalarInput env.locals hiExpr)
-        pure { proof, hiExpr }
-      _, _ -> Nothing
-
-matchRevFilterCall
-  :: Env
-  -> NeutralExpr
-  -> Maybe { filter :: FilterProof, range :: RangeProof, hiExpr :: NeutralExpr }
-matchRevFilterCall env0 expr0 =
-  let
-    Tuple env expr = peelLocalLetRecs env0 expr0
-    call = collectApp expr
-  in
-    case peel call.fn, call.args of
-      Local _ l, [ a0, a1 ] -> do
-        fp <- Map.lookup l env.filters
-        require (not fp.stable)
-        let Tuple listArg nilArg = if fp.listFirst then Tuple a0 a1 else Tuple a1 a0
-        require (isNilExpr fp.layout nilArg)
-        { proof: rp, hiExpr } <- matchRangeCall env listArg
-        require (rp.layout.cons == fp.layout.cons)
-        pure { filter: fp, range: rp, hiExpr }
-      _, _ -> Nothing
-
-matchFoldCall
-  :: Env
-  -> NeutralExpr
-  -> Maybe
-       { layout :: ListLayout
-       , combiner :: FoldCombiner
-       , seed :: NeutralExpr
-       , listExpr :: NeutralExpr
-       }
-matchFoldCall env expr =
-  let
-    call = collectApp expr
-  in
-    case peel call.fn, call.args of
-      Var (Qualified (Just mn) ident), [ cb, seed, listExpr ] | mn == env.modName -> do
-        tf <- Map.lookup ident env.topFolds
-        combiner <- matchCombiner cb
-        require (scalarInput env.locals seed)
-        pure { layout: tf.layout, combiner, seed, listExpr }
-      Local _ l, [ a0, a1 ] -> do
-        df <- Map.lookup l env.folds
-        let Tuple listExpr seed = if df.listFirst then Tuple a0 a1 else Tuple a1 a0
-        require (scalarInput env.locals seed)
-        let
-          combiner = FoldCombiner
-            { accLvl: df.accLvl
-            , elemLvl: df.elemLvl
-            , stepBody: df.stepBody
-            , isPureIntAdd: df.isPureIntAdd
-            }
-        pure { layout: df.layout, combiner, seed, listExpr }
-      _, _ -> Nothing
-
-matchSievePipeline
-  :: Env
-  -> NeutralExpr
-  -> Maybe { loExpr :: NeutralExpr, hiExpr :: NeutralExpr, seed :: NeutralExpr }
-matchSievePipeline env0 expr = do
-  fc <- matchFoldCall env0 expr
-  let FoldCombiner comb = fc.combiner
-  require comb.isPureIntAdd
-  let Tuple env listExpr = peelLocalLetRecs env0 fc.listExpr
-  let sieveCall = collectApp listExpr
-  case peel sieveCall.fn, sieveCall.args of
-    Var (Qualified (Just mn) sIdent), [ rangeArg ] | mn == env.modName -> do
-      sLayout <- Map.lookup sIdent env.topSieves
-      require (sLayout.cons == fc.layout.cons)
-      { proof: rp, hiExpr } <- matchRangeCall env rangeArg
-      require (rp.layout.cons == fc.layout.cons)
-      pure { loExpr: rp.loExpr, hiExpr, seed: fc.seed }
-    _, _ -> Nothing
 
 scan :: String -> Ident -> Env -> NeutralExpr -> State ScanState NeutralExpr
 scan loopPrefix sieveIdent env expr@(NeutralExpr syntax) = do
@@ -202,10 +81,10 @@ scan loopPrefix sieveIdent env expr@(NeutralExpr syntax) = do
               expr
           )
       Nothing -> case tryFuseListPipeline env expr of
-        Just r | A.length st.loopWorkers < workerBudget -> emitLoopWorker loopPrefix r.worker
-          r.callExpr
+        Just r | A.length st.loopWorkers < Budget.workerLimit ->
+          emitLoopWorker loopPrefix r.worker r.callExpr
         _ -> case tryFuseArrayRange env.modName env.locals expr of
-          Just r | A.length st.loopWorkers < workerBudget ->
+          Just r | A.length st.loopWorkers < Budget.workerLimit ->
             emitLoopWorker loopPrefix r.worker r.callExpr
           _ -> descend loopPrefix sieveIdent env syntax
 
@@ -222,52 +101,12 @@ emitLoopWorker loopPrefix worker callExpr = do
     )
   pure (callExpr wName)
 
-tryFuseListPipeline
-  :: Env
-  -> NeutralExpr
-  -> Maybe { worker :: Ident -> NeutralExpr, callExpr :: Ident -> NeutralExpr }
-tryFuseListPipeline env expr = do
-  fc <- matchFoldCall env expr
-  let FoldCombiner comb = fc.combiner
-  case matchRevFilterCall env fc.listExpr of
-    Just { filter, range, hiExpr } | range.layout.cons == fc.layout.cons ->
-      Just
-        { worker: \wName -> makeFilteredLoopWorker (Qualified (Just env.modName) wName)
-            filter.elemLvl
-            filter.predExpr
-            comb.accLvl
-            comb.elemLvl
-            comb.stepBody
-        , callExpr: \wName -> typed Int
-            ( NeutralExpr
-                ( App (NeutralExpr (Var (Qualified (Just env.modName) wName)))
-                    (NEA.cons' range.loExpr [ hiExpr, fc.seed ])
-                )
-            )
-        }
-    _ -> case matchRangeCall env fc.listExpr of
-      Just { proof: range, hiExpr } | range.layout.cons == fc.layout.cons ->
-        Just
-          { worker: \wName -> makeRangeLoopWorker (Qualified (Just env.modName) wName)
-              comb.accLvl
-              comb.elemLvl
-              comb.stepBody
-          , callExpr: \wName -> typed Int
-              ( NeutralExpr
-                  ( App (NeutralExpr (Var (Qualified (Just env.modName) wName)))
-                      (NEA.cons' hiExpr [ range.loExpr, fc.seed ])
-                  )
-              )
-          }
-      _ -> Nothing
-
 descend :: String -> Ident -> Env -> BackendSyntax NeutralExpr -> State ScanState NeutralExpr
 descend loopPrefix sieveIdent env syntax = case syntax of
   Abs args body -> NeutralExpr <<< Abs args <$> recur (addLocals (NEA.toArray args) env) body
   UncurriedAbs args body -> NeutralExpr <<< UncurriedAbs args <$> recur (addLocals args env) body
-  UncurriedEffectAbs args body -> NeutralExpr <<< UncurriedEffectAbs args <$> recur
-    (addLocals args env)
-    body
+  UncurriedEffectAbs args body ->
+    NeutralExpr <<< UncurriedEffectAbs args <$> recur (addLocals args env) body
   Let ident l value body -> do
     value' <- recur env value
     body' <- recur (addLocals [ Tuple ident l ] env) body
@@ -315,17 +154,9 @@ descendLetRec loopPrefix sieveIdent env l bindings body = do
       [ Tuple _ fnExpr ] -> classifyLetRec outside l fnExpr
       _ -> outside
   body' <- scan loopPrefix sieveIdent bodyEnv body
-  if not (mentionsLevel l body') then pure body'
+  -- Drop dead local `LetRec` bindings left behind after fusing their consumer.
+  if countLevel l body' == 0 then pure body'
   else pure (NeutralExpr (LetRec l bindings' body'))
-
-classifyLetRec :: Env -> Level -> NeutralExpr -> Env
-classifyLetRec env l fnExpr = case proveRange env.layouts l fnExpr of
-  Just rp -> env { ranges = Map.insert l rp env.ranges }
-  Nothing -> case proveFilter env.layouts Set.empty l fnExpr of
-    Just fp -> env { filters = Map.insert l fp env.filters }
-    Nothing -> case proveDirectFold env.layouts l fnExpr of
-      Just df -> env { folds = Map.insert l df env.folds }
-      Nothing -> env
 
 optimize :: BackendModule -> ListFusionResult
 optimize mod
@@ -335,6 +166,8 @@ optimize mod
 emptyResult :: BackendModule -> ListFusionResult
 emptyResult mod = { module_: mod, privateNames: Set.empty, phpWorkers: [], phpArities: Map.empty }
 
+-- | Scan the module even when `layouts` is empty because `ArrayRange` fuses
+-- | `Data.Array.rangeImpl` pipelines without local list `DataDecl`s.
 runFusion :: BackendModule -> Array ListLayout -> ListFusionResult
 runFusion mod layouts =
   let
@@ -354,8 +187,8 @@ runFusion mod layouts =
           )
           mod.bindings
       )
-    loopPrefix = freshPrefixFor "__phpurs_lf_" mod
-    sieveIdent = Ident (freshPrefixFor "__phpurs_sieve_" mod <> "0")
+    loopPrefix = freshPrefixFor loopFamily mod
+    sieveIdent = Ident (freshPrefixFor sieveFamily mod <> "0")
     env0 =
       { modName: mod.name
       , layouts
@@ -370,12 +203,13 @@ runFusion mod layouts =
       { fuel: Budget.stateFuel, nextLoop: 0, loopWorkers: [], sieveWorker: Nothing }
     loopGroups = map (\w -> { recursive: true, bindings: [ Tuple w.name w.body ] })
       final.loopWorkers
-    modPrefix = String.joinWith "_" (String.split (Pattern ".") (unwrap mod.name)) <> "_"
+    -- Negative arity offset encodes a direct PHP function with exact arity 3
+    -- (see `Phpurs.PhpAst.directExactArityOffset`).
     Tuple phpWorkers phpArities = case final.sieveWorker of
       Nothing -> Tuple [] Map.empty
       Just sId ->
         let
-          fullName = modPrefix <> unwrap sId
+          fullName = modPrefix mod.name <> unwrap sId
         in
           Tuple [ makeSievePhpWorker fullName ]
             (Map.singleton fullName (-3 - directExactArityOffset))

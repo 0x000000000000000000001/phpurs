@@ -1,16 +1,12 @@
 -- | Producer discovery for `Phpurs.TastPass.CountedEndoFusion`: proves
 -- | recursive base builders and additive/multiplicative compositions.
 module Phpurs.TastPass.CountedEndoFusion.Discover
-  ( Binder
-  , Context
-  , builderType
+  ( Context
   , callArgs
-  , chain
   , discoverProducers
   , level
   , oneAbs
   , sameModuleVar
-  , unary
   ) where
 
 import Prelude
@@ -24,7 +20,9 @@ import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr
-  ( bounded
+  ( Binder
+  , bounded
+  , distinct
   , hasType
   , integer
   , local
@@ -32,7 +30,7 @@ import Phpurs.TastPass.Common.NeutralExpr
   , require
   , signature
   )
-import Phpurs.TastPass.CountedEndoFusion.Emit (CountExpr(..), mkMul)
+import Phpurs.TastPass.CountedEndoFusion.Emit (CountExpr(..), chain, mkMul, unary)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident, ModuleName, Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr)
@@ -46,14 +44,7 @@ import PureScript.Backend.Optimizer.Syntax
   , Pair(..)
   )
 
-type Binder = Tuple (Maybe Ident) Level
 type Context = { name :: ModuleName, originals :: Map Ident NeutralExpr }
-
-unary :: ExprType
-unary = Func [ Int ] Int
-
-chain :: ExprType
-chain = Func [ unary, Int ] Int
 
 builderType :: ExprType
 builderType = Func [ Int, unary, Int ] Int
@@ -147,9 +138,9 @@ matchSuccClosure nLvl accLvl rest = case oneAbs rest of
           Just val ->
             let
               xLvl = level val.binder
-              distinct = A.length (A.nub [ nLvl, accLvl, fLvl, bLvl, xLvl ]) == 5
+              allDistinct = distinct [ nLvl, accLvl, fLvl, bLvl, xLvl ]
             in
-              distinct && localCall accLvl [ fLvl ] boundExpr && case callArgs val.body of
+              allDistinct && localCall accLvl [ fLvl ] boundExpr && case callArgs val.body of
                 Just outer -> local fLvl outer.fn && case outer.args of
                   [ innerApp ] -> localCall bLvl [ xLvl ] innerApp
                   _ -> false
@@ -159,9 +150,9 @@ matchSuccClosure nLvl accLvl rest = case oneAbs rest of
           Just val ->
             let
               xLvl = level val.binder
-              distinct = A.length (A.nub [ nLvl, accLvl, fLvl, xLvl ]) == 4
+              allDistinct = distinct [ nLvl, accLvl, fLvl, xLvl ]
             in
-              distinct && case callArgs val.body of
+              allDistinct && case callArgs val.body of
                 Just outer -> local fLvl outer.fn && case outer.args of
                   [ innerApp ] -> localCall accLvl [ fLvl, xLvl ] innerApp
                   _ -> false
@@ -204,7 +195,7 @@ matchBinCompose nLvl lLvl rLvl lc rc inner = do
   let
     fLvl = level fn.binder
     xLvl = level val.binder
-  require (A.length (A.nub [ nLvl, lLvl, rLvl, fLvl, xLvl ]) == 5)
+  require (distinct [ nLvl, lLvl, rLvl, fLvl, xLvl ])
   require (hasType chain inner && hasType unary fn.body && hasType Int val.body)
   c <- callArgs val.body
   require (local lLvl c.fn)
@@ -215,7 +206,7 @@ matchBinCompose nLvl lLvl rLvl lc rc inner = do
     _ -> Nothing
 
 discoverProducers :: Context -> BackendModule -> Map Ident CountExpr
-discoverProducers ctx mod = fixpoint 16 bases
+discoverProducers ctx mod = fixpoint Budget.endoChainMaxSteps bases
   where
   bases = Map.fromFoldable
     ( A.mapMaybe

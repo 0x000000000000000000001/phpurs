@@ -55,6 +55,8 @@ type CheckState =
 
 type Check a = StateT CheckState Maybe a
 
+-- | Explicit work list: even a rejected deep/wide body must not exhaust the JS
+-- | stack before its budget can be checked. The same bound protects `State` walks.
 regionNodeCount :: Int -> NeutralExpr -> Int
 regionNodeCount cap expr = go 0 (Cons (Tuple 0 expr) Nil)
   where

@@ -1,4 +1,4 @@
--- | General TAST hoisting & scalar-replacement helpers for `Phpurs.TastPass.Simplify`:
+-- | General TAST hoisting and scalar-replacement helpers for `Phpurs.TastPass.Simplify`:
 -- | 1. Inline `Let x (Var q) body` when `x` is only called directly (turns indirect
 -- |    `$GLOBALS` closure calls into direct calls / `new` constructors).
 -- | 2. Push single-field `GetCtorField` projections through `Branch`/`Let`/`EffectBind`
@@ -20,15 +20,18 @@ import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.Simplify.DataElim (matchCtorVal)
-import Phpurs.TastPass.Simplify.Scope (countLevel, mapNonShadowed, maxLevel)
-import Phpurs.TastPass.Simplify.Support
-  ( collectFlatApps
-  , exprSize
-  , isCheapPure
-  , isLocalLevel
-  , peel
+import Phpurs.TastPass.Common.NeutralExpr (collectFlatApps, local, peel, qualified)
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowed
+  , countLevel
+  , foldNonShadowed
+  , mapNonShadowed
+  , maxLevel
+  , renameLevelWithIdent
+  , replaceLevelWithExpr
   )
+import Phpurs.TastPass.Simplify.DataElim (tryProjectTaggedCtorField)
+import Phpurs.TastPass.Simplify.Support (exprSize)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
@@ -47,7 +50,7 @@ import PureScript.Backend.Optimizer.Syntax
 tryInlineVarCallLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlineVarCallLet lvl val body = case peel val of
   Var _ | countLevel lvl body > 0 && allUsesAreCallHead lvl body ->
-    Just (replaceLocal lvl val body)
+    Just (replaceLevelWithExpr lvl val body)
   _ -> Nothing
 
 allUsesAreCallHead :: Level -> NeutralExpr -> Boolean
@@ -55,23 +58,8 @@ allUsesAreCallHead target = go
   where
   go (NeutralExpr syntax) = case syntax of
     Local _ l -> l /= target
-    App fn args
-      | isLocalLevel target fn -> A.all go (NEA.toArray args)
-    Let _ l v b -> go v && (l == target || go b)
-    EffectBind _ l v b -> go v && (l == target || go b)
-    Abs ps b -> A.any (\(Tuple _ l) -> l == target) (NEA.toArray ps) || go b
-    UncurriedAbs ps b -> A.any (\(Tuple _ l) -> l == target) ps || go b
-    UncurriedEffectAbs ps b -> A.any (\(Tuple _ l) -> l == target) ps || go b
-    LetRec l binds b ->
-      l == target || (A.all (\(Tuple _ v) -> go v) (NEA.toArray binds) && go b)
-    other -> foldl (\acc child -> acc && go child) true other
-
-replaceLocal :: Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
-replaceLocal target rep = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local _ l | l == target -> rep
-    other -> mapNonShadowed target go other
+    App fn args | local target fn -> A.all go (NEA.toArray args)
+    other -> allNonShadowed target go other
 
 -- | Push a uniform single-field constructor projection on a `Let` or `EffectBind`
 -- | binder into all leaves of its RHS (`Branch`/`Let`/`EffectBind`/`EffectPure`).
@@ -106,34 +94,15 @@ findUniformCtorProj target expr = case scan expr ProjNone of
     ProjInvalid -> ProjInvalid
     _ -> case syntax of
       Local _ l | l == target -> ProjInvalid
-      Accessor arg (GetCtorField ctor _ _ _ _ idx) | isLocalLevel target arg ->
+      Accessor arg (GetCtorField ctor _ _ _ _ idx) | local target arg ->
         merge st ctor idx
-      Let _ l v b ->
-        let
-          st1 = scan v st
-        in
-          if l == target then st1 else scan b st1
-      EffectBind _ l v b ->
-        let
-          st1 = scan v st
-        in
-          if l == target then st1 else scan b st1
-      Abs ps b ->
-        if A.any (\(Tuple _ l) -> l == target) (NEA.toArray ps) then st else scan b st
-      UncurriedAbs ps b ->
-        if A.any (\(Tuple _ l) -> l == target) ps then st else scan b st
-      UncurriedEffectAbs ps b ->
-        if A.any (\(Tuple _ l) -> l == target) ps then st else scan b st
-      LetRec l binds b ->
-        if l == target then st
-        else scan b (foldl (\s (Tuple _ v) -> scan v s) st (NEA.toArray binds))
-      other -> foldl (\s child -> scan child s) st other
+      other -> foldNonShadowed target (\s child -> scan child s) st other
 
 rewriteUniformProj :: Level -> Maybe Ident -> NeutralExpr -> NeutralExpr
 rewriteUniformProj target ident = go
   where
   go (NeutralExpr syntax) = case syntax of
-    Accessor arg (GetCtorField _ _ _ _ _ _) | isLocalLevel target arg ->
+    Accessor arg (GetCtorField _ _ _ _ _ _) | local target arg ->
       NeutralExpr (Local ident target)
     other -> mapNonShadowed target go other
 
@@ -155,22 +124,14 @@ projectValue isEffect sawControl ctor idx expr = case peel expr of
   EffectPure v | isEffect && sawControl ->
     NeutralExpr <<< EffectPure <$> projectValue false true ctor idx v
   _ | not isEffect && sawControl ->
-    extractCtorField ctor idx expr
-  _ -> Nothing
-
-extractCtorField :: Qualified Ident -> Int -> NeutralExpr -> Maybe NeutralExpr
-extractCtorField ctor idx expr = case matchCtorVal expr of
-  Just { qual, fields } | qual == ctor ->
-    case A.index fields idx of
-      Just (Tuple _ v)
-        | A.all (\(Tuple i (Tuple _ e)) -> i == idx || isCheapPure e)
-            (A.mapWithIndex Tuple fields) -> Just v
-      _ -> Nothing
+    tryProjectTaggedCtorField ctor idx expr
   _ -> Nothing
 
 -- | Float a uniform leading `Abs` parameter out of pure O(1) `Branch`/`Let`
 -- | dispatch in a self-recursive binding when the body self-applies with an extra
 -- | argument, turning closure-returning monadic recursion into direct TCO.
+-- | Intentionally strips any outer stale arity-`k` `Typed` wrapper when
+-- | producing an arity-`k+1` `Abs`.
 tryFloatRecAbs :: ModuleName -> Ident -> NeutralExpr -> NeutralExpr
 tryFloatRecAbs modName ident expr = case peel expr of
   Abs params body
@@ -202,7 +163,7 @@ floatOneAbs fresh expr = case peel expr of
   Abs ps body ->
     let
       Tuple _ pLvl = NEA.head ps
-      body' = renameBinder pLvl (Just (Ident "s")) fresh body
+      body' = renameLevelWithIdent pLvl (Just (Ident "s")) fresh body
     in
       case NEA.fromArray (NEA.tail ps) of
         Just rest -> Just (NeutralExpr (Abs rest body'))
@@ -221,13 +182,6 @@ floatOneAbs fresh expr = case peel expr of
             def' <- floatOneAbs fresh def
             pure (NeutralExpr (Branch pairs' def'))
   _ -> Nothing
-
-renameBinder :: Level -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr
-renameBinder old newIdent newLvl = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local _ l | l == old -> NeutralExpr (Local newIdent newLvl)
-    other -> mapNonShadowed old go other
 
 isCheapFloatExpr :: NeutralExpr -> Boolean
 isCheapFloatExpr expr = exprSize expr <= Budget.inputNodes && go expr
@@ -266,16 +220,22 @@ isCheapFloatExpr expr = exprSize expr <= Budget.inputNodes && go expr
     Lit (LitInt k) -> k /= 0
     _ -> false
 
+-- | Verify that some single scrutinee local is exhaustively matched across
+-- | every constructor of `Data.Maybe` or `Data.Either` so `Fail` is unreachable.
 isTotalTagBranch :: Array (Pair NeutralExpr) -> Boolean
 isTotalTagBranch pairs =
   let
-    tags = A.mapMaybe (\(Pair c _) -> matchIsTag c) pairs
-    has m i = A.elem (Qualified (Just (ModuleName m)) (Ident i)) tags
+    matched = A.mapMaybe (\(Pair c _) -> matchIsTag c) pairs
+    hasFor l m i = A.elem (Tuple l (qualified m i)) matched
   in
-    (has "Data.Maybe" "Just" && has "Data.Maybe" "Nothing")
-      || (has "Data.Either" "Left" && has "Data.Either" "Right")
+    A.any
+      ( \(Tuple l _) ->
+          (hasFor l "Data.Maybe" "Just" && hasFor l "Data.Maybe" "Nothing")
+            || (hasFor l "Data.Either" "Left" && hasFor l "Data.Either" "Right")
+      )
+      matched
 
-matchIsTag :: NeutralExpr -> Maybe (Qualified Ident)
+matchIsTag :: NeutralExpr -> Maybe (Tuple Level (Qualified Ident))
 matchIsTag expr = case peel expr of
-  PrimOp (Op1 (OpIsTag tag) _) -> Just tag
+  PrimOp (Op1 (OpIsTag tag) subj) | Local _ l <- peel subj -> Just (Tuple l tag)
   _ -> Nothing

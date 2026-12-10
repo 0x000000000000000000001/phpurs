@@ -1,30 +1,32 @@
 -- | Deforestation of primitive `Data.Ord.ord*Impl` comparisons tested solely
--- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`.
+-- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`, including 2-level lexicographical
+-- | comparisons. Preserves `Number` non-totality (`NaN` violates trichotomy,
+-- | so exhaustive 3-arm collapsing only fires when both comparisons are total).
 module Phpurs.TastPass.Simplify.OrdDeforest
   ( matchOrdImpl
   , ordTagOf
   , tryDeforestOrdLet
-  , tryFoldTrichotomyBranch
   ) where
 
 import Prelude
 
-import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (any, foldl)
+import Data.Foldable (any)
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope
-  ( bindsLevel
+import Phpurs.TastPass.Common.NeutralExpr (peel)
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowed
+  , bindsLevel
   , countLevel
   , freeLevels
-  , isAtomicSafe
   , mapNonShadowed
   , maxLevel
   )
-import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, isCheapPure, peel, samePurePath)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
+import Phpurs.TastPass.Simplify.Scope (isAtomicSafe)
+import Phpurs.TastPass.Simplify.Support (flattenNeutralCall, isPureAllocOrAtom)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
@@ -37,6 +39,23 @@ import PureScript.Backend.Optimizer.Syntax
   , Pair(..)
   )
 
+type OrdMatch =
+  { op :: BackendOperatorOrd -> BackendOperator2
+  , left :: NeutralExpr
+  , right :: NeutralExpr
+  , total :: Boolean
+  }
+
+data OrdTag = OrdLT | OrdEQ | OrdGT
+
+derive instance Eq OrdTag
+
+ordTagOp :: OrdTag -> BackendOperatorOrd
+ordTagOp = case _ of
+  OrdLT -> OpLt
+  OrdEQ -> OpEq
+  OrdGT -> OpGt
+
 -- | Deforest `let c = ord<T>Impl LT EQ GT a b in ...` when `c` is only inspected
 -- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`, or chained in a 2-level lexicographical
 -- | comparison (`let c2 = if isTag EQ c then ord2 a2 b2 else c in ...`).
@@ -45,22 +64,20 @@ tryDeforestOrdLet lvl val body = do
   ord1 <- matchOrdImpl val
   if countLevel lvl body == 0 then Nothing
   else if allUsesAreOrdTag lvl body then
-    Just (emitSingleOrdDeforest lvl ord1 body)
+    Just (emitSingleOrdDeforest lvl ord1.op ord1.left ord1.right body)
   else
     tryDeforestLexOrd lvl ord1 body
 
 emitSingleOrdDeforest
   :: Level
-  -> { op :: BackendOperatorOrd -> BackendOperator2
-     , left :: NeutralExpr
-     , right :: NeutralExpr
-     , total :: Boolean
-     }
+  -> (BackendOperatorOrd -> BackendOperator2)
   -> NeutralExpr
   -> NeutralExpr
-emitSingleOrdDeforest lvl { op, left, right } body =
+  -> NeutralExpr
+  -> NeutralExpr
+emitSingleOrdDeforest lvl op left right body =
   let
-    nextLvl = maxLevel body + 1
+    nextLvl = max (maxLevel body) (max (maxLevel left) (maxLevel right)) + 1
     leftAtomic = isAtomicSafe left body
     rightAtomic = isAtomicSafe right body
     lLvl = Level nextLvl
@@ -73,15 +90,7 @@ emitSingleOrdDeforest lvl { op, left, right } body =
   in
     if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl left withRight)
 
-tryDeforestLexOrd
-  :: Level
-  -> { op :: BackendOperatorOrd -> BackendOperator2
-     , left :: NeutralExpr
-     , right :: NeutralExpr
-     , total :: Boolean
-     }
-  -> NeutralExpr
-  -> Maybe NeutralExpr
+tryDeforestLexOrd :: Level -> OrdMatch -> NeutralExpr -> Maybe NeutralExpr
 tryDeforestLexOrd lvl ord1 body = case peel body of
   Let _ lvl2 brExpr inner
     | lvl2 /= lvl
@@ -91,7 +100,7 @@ tryDeforestLexOrd lvl ord1 body = case peel body of
     , Branch pairs def <- peel brExpr
     , [ Pair cond rhs2 ] <- NEA.toArray pairs
     , PrimOp (Op1 (OpIsTag eqTag) eqArg) <- peel cond
-    , ordTagOf eqTag == Just OpEq
+    , matchOrdTag eqTag == Just OrdEQ
     , Local _ lEq <- peel eqArg
     , lEq == lvl
     , Local _ lDef <- peel def
@@ -104,34 +113,36 @@ tryDeforestLexOrd lvl ord1 body = case peel body of
             && not (Set.member lvl2 fvs2)
             && not (any (\l -> bindsLevel l inner) fvs2)
         if not safe2 then Nothing
-        else
-          let
-            nextLvl =
-              max (maxLevel body)
-                ( max (max (maxLevel ord1.left) (maxLevel ord1.right))
-                    (max (maxLevel ord2.left) (maxLevel ord2.right))
-                ) + 1
-            leftAtomic = isAtomicSafe ord1.left inner
-            rightAtomic = isAtomicSafe ord1.right inner
-            lLvl = Level nextLvl
-            rLvl = Level (nextLvl + 1)
-            a1 = if leftAtomic then ord1.left else NeutralExpr (Local Nothing lLvl)
-            b1 = if rightAtomic then ord1.right else NeutralExpr (Local Nothing rLvl)
-            rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right
-              (if ord1.total && ord2.total then dropExhaustiveOrdArm lvl2 inner else inner)
-            withRight =
-              if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl ord1.right rewritten)
-          in
-            Just
-              (if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl ord1.left withRight))
+        else Just (emitLexOrdDeforest lvl2 ord1 ord2 body inner)
   _ -> Nothing
+
+emitLexOrdDeforest :: Level -> OrdMatch -> OrdMatch -> NeutralExpr -> NeutralExpr -> NeutralExpr
+emitLexOrdDeforest lvl2 ord1 ord2 body inner =
+  let
+    nextLvl =
+      max (maxLevel body)
+        ( max (max (maxLevel ord1.left) (maxLevel ord1.right))
+            (max (maxLevel ord2.left) (maxLevel ord2.right))
+        ) + 1
+    leftAtomic = isAtomicSafe ord1.left inner
+    rightAtomic = isAtomicSafe ord1.right inner
+    lLvl = Level nextLvl
+    rLvl = Level (nextLvl + 1)
+    a1 = if leftAtomic then ord1.left else NeutralExpr (Local Nothing lLvl)
+    b1 = if rightAtomic then ord1.right else NeutralExpr (Local Nothing rLvl)
+    targetInner = if ord1.total && ord2.total then dropExhaustiveOrdArm lvl2 inner else inner
+    rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right targetInner
+    withRight =
+      if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl ord1.right rewritten)
+  in
+    if leftAtomic then withRight else NeutralExpr (Let Nothing lLvl ord1.left withRight)
 
 dropExhaustiveOrdArm :: Level -> NeutralExpr -> NeutralExpr
 dropExhaustiveOrdArm target = go
   where
   tagOfCond c = case peel c of
     PrimOp (Op1 (OpIsTag tag) arg)
-      | Just o <- ordTagOf tag
+      | Just o <- matchOrdTag tag
       , Local _ l <- peel arg
       , l == target -> Just o
     _ -> Nothing
@@ -168,23 +179,15 @@ replaceLexOrdTags target op1 a1 b1 op2 a2 b2 = go
       )
   go (NeutralExpr syntax) = case syntax of
     PrimOp (Op1 (OpIsTag tag) arg)
-      | Just cmpOp <- ordTagOf tag
+      | Just ordTag <- matchOrdTag tag
       , Local _ l <- peel arg
-      , l == target -> case cmpOp of
-          OpEq -> bothEq
-          OpLt -> lexSide OpLt
-          OpGt -> lexSide OpGt
-          _ -> NeutralExpr syntax
+      , l == target -> case ordTag of
+          OrdEQ -> bothEq
+          OrdLT -> lexSide OpLt
+          OrdGT -> lexSide OpGt
     other -> mapNonShadowed target go other
 
-matchOrdImpl
-  :: NeutralExpr
-  -> Maybe
-       { op :: BackendOperatorOrd -> BackendOperator2
-       , left :: NeutralExpr
-       , right :: NeutralExpr
-       , total :: Boolean
-       }
+matchOrdImpl :: NeutralExpr -> Maybe OrdMatch
 matchOrdImpl expr =
   let
     Tuple head args = flattenNeutralCall expr
@@ -192,29 +195,15 @@ matchOrdImpl expr =
     case peel head, args of
       Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)), [ lt, eq, gt, left, right ]
         | isOrdering "LT" lt && isOrdering "EQ" eq && isOrdering "GT" gt ->
-            map (\{ op, total } -> { op, left, right, total }) (ordImplOpFor name)
+            map (\{ op, total } -> { op, left, right, total }) (ordOpFor true name)
       Accessor dict (GetProp "compare"), [ left, right ] ->
         map (\{ op, total } -> { op, left, right, total }) (ordDictOpFor dict)
       Var (Qualified (Just (ModuleName "Data.Ord")) (Ident "compare")), [ dict, left, right ] ->
         map (\{ op, total } -> { op, left, right, total }) (ordDictOpFor dict)
       _, _ -> Nothing
   where
-  ordImplOpFor = case _ of
-    "ordIntImpl" -> Just { op: OpIntOrd, total: true }
-    "ordNumberImpl" -> Just { op: OpNumberOrd, total: false }
-    "ordStringImpl" -> Just { op: OpStringOrd, total: true }
-    "ordCharImpl" -> Just { op: OpCharOrd, total: true }
-    "ordBooleanImpl" -> Just { op: OpBooleanOrd, total: true }
-    _ -> Nothing
-
   ordDictOpFor d = case peel d of
-    Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) -> case name of
-      "ordInt" -> Just { op: OpIntOrd, total: true }
-      "ordNumber" -> Just { op: OpNumberOrd, total: false }
-      "ordString" -> Just { op: OpStringOrd, total: true }
-      "ordChar" -> Just { op: OpCharOrd, total: true }
-      "ordBoolean" -> Just { op: OpBooleanOrd, total: true }
-      _ -> Nothing
+    Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name)) -> ordOpFor false name
     _ -> Nothing
 
   isOrdering tag e = case peel e of
@@ -224,38 +213,41 @@ matchOrdImpl expr =
       name == tag
     _ -> false
 
-ordTagOf :: Qualified Ident -> Maybe BackendOperatorOrd
-ordTagOf = case _ of
-  Qualified (Just (ModuleName "Data.Ordering")) (Ident "LT") -> Just OpLt
-  Qualified (Just (ModuleName "Data.Ordering")) (Ident "GT") -> Just OpGt
-  Qualified (Just (ModuleName "Data.Ordering")) (Ident "EQ") -> Just OpEq
+-- | Primitive `Ord` operator table. `Number` has `total: false` because `NaN`
+-- | violates trichotomy.
+ordOpFor
+  :: Boolean -> String -> Maybe { op :: BackendOperatorOrd -> BackendOperator2, total :: Boolean }
+ordOpFor isImpl name =
+  let
+    sfx = if isImpl then "Impl" else ""
+  in
+    if name == "ordInt" <> sfx then Just { op: OpIntOrd, total: true }
+    else if name == "ordNumber" <> sfx then Just { op: OpNumberOrd, total: false }
+    else if name == "ordString" <> sfx then Just { op: OpStringOrd, total: true }
+    else if name == "ordChar" <> sfx then Just { op: OpCharOrd, total: true }
+    else if name == "ordBoolean" <> sfx then Just { op: OpBooleanOrd, total: true }
+    else Nothing
+
+matchOrdTag :: Qualified Ident -> Maybe OrdTag
+matchOrdTag = case _ of
+  Qualified (Just (ModuleName "Data.Ordering")) (Ident "LT") -> Just OrdLT
+  Qualified (Just (ModuleName "Data.Ordering")) (Ident "GT") -> Just OrdGT
+  Qualified (Just (ModuleName "Data.Ordering")) (Ident "EQ") -> Just OrdEQ
   _ -> Nothing
 
+ordTagOf :: Qualified Ident -> Maybe BackendOperatorOrd
+ordTagOf = map ordTagOp <<< matchOrdTag
+
 allUsesAreOrdTag :: Level -> NeutralExpr -> Boolean
-allUsesAreOrdTag target (NeutralExpr syntax) = case syntax of
-  Local _ l -> l /= target
-  PrimOp (Op1 (OpIsTag tag) arg)
-    | Just _ <- ordTagOf tag
-    , Local _ l <- peel arg
-    , l == target -> true
-  Let _ l val body ->
-    allUsesAreOrdTag target val && (l == target || allUsesAreOrdTag target body)
-  EffectBind _ l val body ->
-    allUsesAreOrdTag target val && (l == target || allUsesAreOrdTag target body)
-  Abs params body ->
-    A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) || allUsesAreOrdTag target body
-  UncurriedAbs params body ->
-    A.any (\(Tuple _ l) -> l == target) params || allUsesAreOrdTag target body
-  UncurriedEffectAbs params body ->
-    A.any (\(Tuple _ l) -> l == target) params || allUsesAreOrdTag target body
-  LetRec l binds body ->
-    l == target ||
-      ( A.all (\(Tuple _ v) -> allUsesAreOrdTag target v) (NEA.toArray binds) && allUsesAreOrdTag
-          target
-          body
-      )
-  other ->
-    foldl (\acc child -> acc && allUsesAreOrdTag target child) true other
+allUsesAreOrdTag target = go
+  where
+  go (NeutralExpr syntax) = case syntax of
+    Local _ l -> l /= target
+    PrimOp (Op1 (OpIsTag tag) arg)
+      | Just _ <- matchOrdTag tag
+      , Local _ l <- peel arg
+      , l == target -> true
+    other -> allNonShadowed target go other
 
 replaceOrdTags
   :: Level
@@ -278,99 +270,4 @@ isPureRepeatable :: NeutralExpr -> Boolean
 isPureRepeatable e = case peel e of
   Accessor base (GetProp _) -> isPureRepeatable base
   Accessor base (GetCtorField _ _ _ _ _ _) -> isPureRepeatable base
-  _ -> isCheapPure e
-
-data TotalOrdKind = TOInt | TOString | TOChar | TOBoolean
-
-derive instance Eq TotalOrdKind
-
-totalOrdOp :: TotalOrdKind -> BackendOperatorOrd -> BackendOperator2
-totalOrdOp = case _ of
-  TOInt -> OpIntOrd
-  TOString -> OpStringOrd
-  TOChar -> OpCharOrd
-  TOBoolean -> OpBooleanOrd
-
-matchTotalOrdCond
-  :: NeutralExpr
-  -> Maybe
-       { kind :: TotalOrdKind
-       , ord :: BackendOperatorOrd
-       , left :: NeutralExpr
-       , right :: NeutralExpr
-       }
-matchTotalOrdCond cond = case peel cond of
-  PrimOp (Op2 op left right)
-    | isPureAtom left && isPureAtom right -> case op of
-        OpIntOrd o | isStrictTrichotomy o -> Just { kind: TOInt, ord: o, left, right }
-        OpStringOrd o | isStrictTrichotomy o -> Just { kind: TOString, ord: o, left, right }
-        OpCharOrd o | isStrictTrichotomy o -> Just { kind: TOChar, ord: o, left, right }
-        OpBooleanOrd o | isStrictTrichotomy o -> Just { kind: TOBoolean, ord: o, left, right }
-        _ -> Nothing
-  _ -> Nothing
-  where
-  isStrictTrichotomy = case _ of
-    OpLt -> true
-    OpEq -> true
-    OpGt -> true
-    _ -> false
-
-isPureAtom :: NeutralExpr -> Boolean
-isPureAtom e = case peel e of
-  Local _ _ -> true
-  Lit (LitInt _) -> true
-  Lit (LitString _) -> true
-  Lit (LitChar _) -> true
-  Lit (LitBoolean _) -> true
-  Accessor base (GetProp _) -> isPureAtom base
-  Accessor base (GetCtorField _ _ _ _ _ _) -> isPureAtom base
-  _ -> false
-
-samePureAtom :: NeutralExpr -> NeutralExpr -> Boolean
-samePureAtom a b
-  | samePurePath a b = true
-  | otherwise = case peel a, peel b of
-      Lit (LitInt x), Lit (LitInt y) -> x == y
-      Lit (LitString x), Lit (LitString y) -> x == y
-      Lit (LitChar x), Lit (LitChar y) -> x == y
-      Lit (LitBoolean x), Lit (LitBoolean y) -> x == y
-      Var q1, Var q2 -> q1 == q2
-      _, _ -> false
-
-combineTwoOrds :: BackendOperatorOrd -> BackendOperatorOrd -> Maybe BackendOperatorOrd
-combineTwoOrds a b = case a, b of
-  OpLt, OpEq -> Just OpLte
-  OpEq, OpLt -> Just OpLte
-  OpGt, OpEq -> Just OpGte
-  OpEq, OpGt -> Just OpGte
-  OpLt, OpGt -> Just OpNotEq
-  OpGt, OpLt -> Just OpNotEq
-  _, _ -> Nothing
-
--- | Fold a 3-arm total-order trichotomy (`<` / `===` / `>` on the same pure
--- | `Int`/`String`/`Char`/`Boolean` operands): merges identical adjacent arms
--- | (`min`/`max` -> 1-arm branch) and drops the redundant 3rd condition & `Fail`.
-tryFoldTrichotomyBranch :: Array (Pair NeutralExpr) -> Maybe NeutralExpr
-tryFoldTrichotomyBranch = case _ of
-  [ Pair c1 e1, Pair c2 e2, Pair c3 e3 ] -> do
-    m1 <- matchTotalOrdCond c1
-    m2 <- matchTotalOrdCond c2
-    m3 <- matchTotalOrdCond c3
-    let
-      sameKind = m1.kind == m2.kind && m1.kind == m3.kind
-      sameOps = samePureAtom m1.left m2.left && samePureAtom m1.left m3.left
-        && samePureAtom m1.right m2.right
-        && samePureAtom m1.right m3.right
-      allThree = m1.ord /= m2.ord && m1.ord /= m3.ord && m2.ord /= m3.ord
-    if not (sameKind && sameOps && allThree) then Nothing
-    else if samePureAtom e2 e3 then
-      Just (NeutralExpr (Branch (NEA.singleton (Pair c1 e1)) e2))
-    else case combineTwoOrds m1.ord m2.ord of
-      Just mergedOrd | samePureAtom e1 e2 ->
-        let
-          mergedCond = NeutralExpr (PrimOp (Op2 (totalOrdOp m1.kind mergedOrd) m1.left m1.right))
-        in
-          Just (NeutralExpr (Branch (NEA.singleton (Pair mergedCond e1)) e3))
-      _ ->
-        Just (NeutralExpr (Branch (NEA.cons' (Pair c1 e1) [ Pair c2 e2 ]) e3))
-  _ -> Nothing
+  _ -> isPureAllocOrAtom e

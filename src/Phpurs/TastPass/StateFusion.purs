@@ -23,29 +23,28 @@ workerBudget :: Int
 workerBudget = Budget.workerLimit
 
 optimize :: BackendModule -> Result
-optimize mod
-  | not (smallModule mod) =
-      { module_: mod, privateNames: Set.empty, checkedDepths: Set.empty }
-  | otherwise =
-      let
-        helpers = Map.fromFoldable
-          ( A.concatMap
-              ( \g ->
-                  if g.recursive then []
-                  else A.filter (\(Tuple _ e) -> bounded Budget.proofNodes e) g.bindings
-              )
-              mod.bindings
-          )
-        builders = Map.fromFoldable
-          ( A.mapMaybe
-              ( \g -> case g.recursive, g.bindings of
-                  true, [ Tuple ident expr ] -> Tuple ident <$> proveBuilder mod.name helpers ident
-                    expr
-                  _, _ -> Nothing
-              )
-              mod.bindings
-          )
-      in
-        if Map.isEmpty builders then unchanged else fuseModule mod builders
-      where
-      unchanged = { module_: mod, privateNames: Set.empty, checkedDepths: Set.empty }
+optimize mod =
+  if not (smallModule mod) then unchanged
+  else
+    let
+      helpers = Map.fromFoldable
+        ( A.concatMap
+            ( \g ->
+                if g.recursive then []
+                else A.filter (\(Tuple _ e) -> bounded Budget.proofNodes e) g.bindings
+            )
+            mod.bindings
+        )
+      builders = Map.fromFoldable
+        ( A.mapMaybe
+            ( \g -> case g.recursive, g.bindings of
+                true, [ Tuple ident expr ] -> Tuple ident <$> proveBuilder mod.name helpers ident
+                  expr
+                _, _ -> Nothing
+            )
+            mod.bindings
+        )
+    in
+      if Map.isEmpty builders then unchanged else fuseModule mod builders
+  where
+  unchanged = { module_: mod, privateNames: Set.empty, checkedDepths: Set.empty }

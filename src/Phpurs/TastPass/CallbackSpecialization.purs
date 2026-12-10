@@ -1,6 +1,13 @@
--- | Specialize a proven list fold at a known native binary Int callback. Keep
--- the public fold, its callback expression and every native numeric check.
-module Phpurs.TastPass.CallbackSpecialization (nativeCallback, optimize, workerBudget) where
+-- | Specialize a proven polymorphic 2-constructor list fold at a known native
+-- | binary `Int` callback (from foreign contracts or local `nativeCallback`
+-- | declarations). Preserves the public fold, callback evaluation, and all
+-- | native numeric checks.
+module Phpurs.TastPass.CallbackSpecialization
+  ( collectLocalNativeCallbacks
+  , nativeCallback
+  , optimize
+  , workerBudget
+  ) where
 
 import Prelude
 
@@ -16,12 +23,13 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.Foreign.NativeCallbacks (Callbacks)
 import Phpurs.Budget as Budget
+import Phpurs.Foreign.NativeCallbacks (Callbacks)
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr
   ( Binder
   , bounded
+  , distinctBinderLevels
   , hasType
   , integer
   , isLocalBinder
@@ -62,14 +70,8 @@ type Layout =
 
 type Selection = Tuple Ident (Qualified Ident)
 
-nodeBudget :: Int
-nodeBudget = Budget.proofNodes
-
 workerBudget :: Int
 workerBudget = Budget.workerLimit
-
-distinct :: Array Binder -> Boolean
-distinct args = A.length (A.nub (map (\(Tuple _ level) -> level) args)) == A.length args
 
 -- Match the emitter's actual native lambda extraction, not just its type.
 -- In particular a branch/let returning a function is not another native arg.
@@ -88,7 +90,7 @@ nativeCallback expr = case proof of
   Nothing -> false
   where
   proof = do
-    require (bounded nodeBudget expr)
+    require (bounded Budget.proofNodes expr)
     case expr of
       -- The local arity table uses the outer Func's argument count. Unlike
       -- foreign wrappers, a nested function type is not flattened there.
@@ -96,7 +98,7 @@ nativeCallback expr = case proof of
       _ -> Nothing
     case function expr of
       { params: [ left, right ], body } -> do
-        require (distinct [ left, right ])
+        require (distinctBinderLevels [ left, right ])
         case peel body of
           PrimOp (Op2 (OpIntNum op) a b) ->
             require
@@ -105,6 +107,25 @@ nativeCallback expr = case proof of
               )
           _ -> Nothing
       _ -> Nothing
+
+-- | Union foreign native callbacks with non-recursive local `nativeCallback`
+-- | bindings in `mod`. Shared with `Phpurs.TastPass.ArrayCallbacks`.
+collectLocalNativeCallbacks :: Callbacks -> BackendModule -> Callbacks
+collectLocalNativeCallbacks foreignCallbacks mod = Set.union foreignCallbacks
+  ( Set.fromFoldable
+      ( A.concatMap
+          ( \g ->
+              if g.recursive then []
+              else A.mapMaybe
+                ( \(Tuple ident expr) ->
+                    if nativeCallback expr then Just (Qualified (Just mod.name) ident)
+                    else Nothing
+                )
+                g.bindings
+          )
+          mod.bindings
+      )
+  )
 
 layoutFor :: ModuleName -> String -> DataDecl -> Maybe Layout
 layoutFor mn fqn decl = do
@@ -120,15 +141,15 @@ layoutFor mn fqn decl = do
       require (head /= tail)
       pure
         { typeName: decl.name
-        , empty: qualified empty.name
-        , cons: qualified cons.name
+        , empty: qual empty.name
+        , cons: qual cons.name
         , consName: cons.name
         , head
         , tail
         }
     _ -> Nothing
   where
-  qualified name = Qualified (Just mn) (Ident name)
+  qual name = Qualified (Just mn) (Ident name)
 
 -- A generic accumulator and element, with the same accumulator flowing back
 -- from the callback. The concrete native callback supplies the Int invariant.
@@ -179,50 +200,52 @@ field layout list index expr = case peel expr of
       index
   _ -> false
 
+matchConsRecurse
+  :: ModuleName -> Ident -> Layout -> Binder -> Binder -> Binder -> NeutralExpr -> Maybe Unit
+matchConsRecurse mn ident layout callback acc list next = case peel next of
+  App callee inputs -> case peel callee, NEA.toArray inputs of
+    Var name, [ sameCallback, nextAcc, rest ] -> do
+      require
+        ( name == Qualified (Just mn) ident && isLocalBinder callback sameCallback
+            && field layout list layout.tail rest
+        )
+      case peel nextAcc of
+        App fn args -> case NEA.toArray args of
+          [ value, item ] -> require
+            ( isLocalBinder callback fn && isLocalBinder acc value
+                && field layout list layout.head item
+            )
+          _ -> Nothing
+        _ -> Nothing
+    _, _ -> Nothing
+  _ -> Nothing
+
 proveFold :: BackendModule -> Ident -> NeutralExpr -> Maybe Fold
 proveFold mod ident expr = do
-  require (bounded nodeBudget expr)
+  require (bounded Budget.proofNodes expr)
   fqn <- foldType expr
   require (nativeFoldType fqn expr)
   layout <- A.findMap (layoutFor mod.name fqn) mod.dataDecls
   case function expr of
     { params: params@[ callback, acc, list ], body } -> do
-      require (distinct params)
+      require (distinctBinderLevels params)
       case peel body of
         Branch branches fallback -> case NEA.toArray branches, peel fallback of
           [ Pair emptyTest base, Pair consTest next ], Fail _ -> do
             require
-              ( isTag list layout.empty emptyTest && isLocalBinder acc base && isTag list
-                  layout.cons
-                  consTest
+              ( isTag list layout.empty emptyTest && isLocalBinder acc base
+                  && isTag list layout.cons consTest
               )
-            case peel next of
-              App callee inputs -> case peel callee, NEA.toArray inputs of
-                Var name, [ sameCallback, nextAcc, rest ] -> do
-                  require
-                    ( name == Qualified (Just mod.name) ident && isLocalBinder callback sameCallback
-                        && field layout list layout.tail rest
-                    )
-                  case peel nextAcc of
-                    App fn args -> case NEA.toArray args of
-                      [ value, item ] -> do
-                        require
-                          ( isLocalBinder callback fn && isLocalBinder acc value && field layout
-                              list
-                              layout.head
-                              item
-                          )
-                        pure { expr, callback, params }
-                      _ -> Nothing
-                    _ -> Nothing
-                _, _ -> Nothing
-              _ -> Nothing
+            matchConsRecurse mod.name ident layout callback acc list next
+            pure { expr, callback, params }
           _, _ -> Nothing
         _ -> Nothing
     _ -> Nothing
 
--- The fold's only nonrecursive callback use is the proven saturated site.
--- Keep callback forwarding, parameter order, branches and reads unchanged.
+-- The fold's only nonrecursive callback use is the proven saturated site, and
+-- `matchConsRecurse` proves `args` are strictly `(acc, head)` (containing no
+-- nested calls to `proof.callback`), so replacing `App callee args` directly
+-- without descending into `args` is exact.
 makeCopy :: Qualified Ident -> Qualified Ident -> Qualified Ident -> Fold -> NeutralExpr
 makeCopy original worker callback proof = rewrite proof.expr
   where
@@ -286,21 +309,7 @@ optimize foreignCallbacks mod
   | not (smallModule mod) || A.length mod.dataDecls > Budget.dataDecls = unchanged mod
   | otherwise =
       let
-        callbacks = Set.union foreignCallbacks
-          ( Set.fromFoldable
-              ( A.concatMap
-                  ( \g ->
-                      if g.recursive then []
-                      else A.mapMaybe
-                        ( \(Tuple ident expr) ->
-                            if nativeCallback expr then Just (Qualified (Just mod.name) ident)
-                            else Nothing
-                        )
-                        g.bindings
-                  )
-                  mod.bindings
-              )
-          )
+        callbacks = collectLocalNativeCallbacks foreignCallbacks mod
         folds = Map.fromFoldable
           ( A.mapMaybe
               ( \g -> case g.recursive, g.bindings of
@@ -324,24 +333,28 @@ specialize mod folds callbacks =
     Tuple bindings selected = runState
       (scanGroups (scan mod.name prefix folds callbacks) mod)
       { fuel: Budget.stateFuel, copies: Map.empty }
-    copies = A.mapMaybe
-      ( \(Tuple (Tuple original callback) worker) -> do
-          proof <- Map.lookup original folds
-          pure
-            { recursive: true
-            , bindings:
-                [ Tuple worker
-                    ( makeCopy
-                        (Qualified (Just mod.name) original)
-                        (Qualified (Just mod.name) worker)
-                        callback
-                        proof
-                    )
-                ]
-            }
-      )
-      (Map.toUnfoldable selected.copies :: Array (Tuple Selection Ident))
   in
-    { module_: mod { bindings = bindings <> copies }
-    , privateNames: Set.fromFoldable (Map.values selected.copies)
-    }
+    if Map.isEmpty selected.copies then unchanged mod
+    else
+      let
+        copies = A.mapMaybe
+          ( \(Tuple (Tuple original callback) worker) -> do
+              proof <- Map.lookup original folds
+              pure
+                { recursive: true
+                , bindings:
+                    [ Tuple worker
+                        ( makeCopy
+                            (Qualified (Just mod.name) original)
+                            (Qualified (Just mod.name) worker)
+                            callback
+                            proof
+                        )
+                    ]
+                }
+          )
+          (Map.toUnfoldable selected.copies :: Array (Tuple Selection Ident))
+      in
+        { module_: mod { bindings = bindings <> copies }
+        , privateNames: Set.fromFoldable (Map.values selected.copies)
+        }

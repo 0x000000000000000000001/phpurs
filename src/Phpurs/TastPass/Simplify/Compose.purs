@@ -9,10 +9,10 @@ import Data.Array.NonEmpty as NEA
 import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
-import Data.String.CodeUnits as SCU
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope (maxLevel)
-import Phpurs.TastPass.Simplify.Support (collectFlatApps, peel, rewrapLetFrames)
+import Phpurs.TastPass.Common.Names (isUpperStart)
+import Phpurs.TastPass.Common.NeutralExpr (LetFrame, collectFlatApps, peel, rewrapLetFrames)
+import Phpurs.TastPass.Common.Scope (maxLevel)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
@@ -87,6 +87,8 @@ lowerComposeAbs f g mbP pLvl fBody =
               )
           )
 
+-- | Lower `(fHead fArgs) <<< g` while preserving left-to-right argument-then-`g`
+-- | evaluation order via hoisted `Let` frames.
 lowerComposeCtorApp :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 lowerComposeCtorApp f g =
   let
@@ -98,44 +100,50 @@ lowerComposeCtorApp f g =
         && (isPureCtorHead fHead fArgs || (isCombinator && isSimpleCallee g)) then
       let
         base0 = max (maxLevel f) (maxLevel g) + 1
-        bindArg acc arg =
-          if isSimpleCallee arg || isCheapLit arg || (isCombinator && isImmediateValue arg) then
-            { next: acc.next, frames: acc.frames, refs: A.snoc acc.refs arg }
-          else
-            let
-              lvl = Level acc.next
-              id = Just (Ident ("__cmp_a" <> show (A.length acc.frames)))
-            in
-              { next: acc.next + 1
-              , frames: A.snoc acc.frames { ident: id, level: lvl, value: arg }
-              , refs: A.snoc acc.refs (NeutralExpr (Local id lvl))
-              }
-        boundArgs = foldl bindArg { next: base0, frames: [], refs: [] } fArgs
-        gBound =
-          if isSimpleCallee g then
-            { next: boundArgs.next, frames: boundArgs.frames, ref: g }
-          else
-            let
-              gLvl = Level boundArgs.next
-              gId = Just (Ident "__cmp_g")
-            in
-              { next: boundArgs.next + 1
-              , frames: A.snoc boundArgs.frames { ident: gId, level: gLvl, value: g }
-              , ref: NeutralExpr (Local gId gLvl)
-              }
+        boundArgs = foldl (bindComposeArg isCombinator) { next: base0, frames: [], refs: [] } fArgs
+        gBound = bindComposeG boundArgs g
         xLvl = Level gBound.next
         xBinder = Tuple (Just (Ident "__cmp_x")) xLvl
         xRef = NeutralExpr (Local (Just (Ident "__cmp_x")) xLvl)
         innerCall = NeutralExpr (App gBound.ref (NEA.singleton xRef))
       in
-        case NEA.fromArray (A.snoc boundArgs.refs innerCall) of
-          Just fullArgs ->
-            let
-              lam = NeutralExpr (Abs (NEA.singleton xBinder) (NeutralExpr (App fHead fullArgs)))
-            in
-              Just (rewrapLetFrames gBound.frames lam)
-          Nothing -> Nothing
+        ( \fullArgs ->
+            rewrapLetFrames gBound.frames
+              (NeutralExpr (Abs (NEA.singleton xBinder) (NeutralExpr (App fHead fullArgs))))
+        ) <$> NEA.fromArray (A.snoc boundArgs.refs innerCall)
     else Nothing
+
+type ComposeBoundArgs = { next :: Int, frames :: Array LetFrame, refs :: Array NeutralExpr }
+
+bindComposeArg :: Boolean -> ComposeBoundArgs -> NeutralExpr -> ComposeBoundArgs
+bindComposeArg isCombinator acc arg =
+  if isSimpleCallee arg || isCheapLit arg || (isCombinator && isImmediateValue arg) then
+    acc { refs = A.snoc acc.refs arg }
+  else
+    let
+      lvl = Level acc.next
+      id = Just (Ident ("__cmp_a" <> show (A.length acc.frames)))
+    in
+      { next: acc.next + 1
+      , frames: A.snoc acc.frames { ident: id, level: lvl, value: arg }
+      , refs: A.snoc acc.refs (NeutralExpr (Local id lvl))
+      }
+
+bindComposeG
+  :: ComposeBoundArgs
+  -> NeutralExpr
+  -> { next :: Int, frames :: Array LetFrame, ref :: NeutralExpr }
+bindComposeG boundArgs g =
+  if isSimpleCallee g then { next: boundArgs.next, frames: boundArgs.frames, ref: g }
+  else
+    let
+      gLvl = Level boundArgs.next
+      gId = Just (Ident "__cmp_g")
+    in
+      { next: boundArgs.next + 1
+      , frames: A.snoc boundArgs.frames { ident: gId, level: gLvl, value: g }
+      , ref: NeutralExpr (Local gId gLvl)
+      }
 
 isPureCombinatorHead :: NeutralExpr -> Array NeutralExpr -> Boolean
 isPureCombinatorHead h args = case peel h of
@@ -162,7 +170,7 @@ isSimpleCallee :: NeutralExpr -> Boolean
 isSimpleCallee e = case peel e of
   Local _ _ -> true
   Var _ -> true
-  Abs params _ | A.length (NEA.toArray params) == 1 -> true
+  Abs params _ | NEA.length params == 1 -> true
   _ -> false
 
 isCheapLit :: NeutralExpr -> Boolean
@@ -177,9 +185,7 @@ isCheapLit e = case peel e of
 isPureCtorHead :: NeutralExpr -> Array NeutralExpr -> Boolean
 isPureCtorHead h args = case peel h of
   CtorDef _ _ _ fields -> A.length fields > A.length args
-  Var (Qualified (Just _) (Ident name)) -> case SCU.charAt 0 name of
-    Just c -> c >= 'A' && c <= 'Z'
-    Nothing -> false
+  Var (Qualified (Just _) (Ident name)) -> isUpperStart name
   _ -> false
 
 isImmediateValue :: NeutralExpr -> Boolean

@@ -17,17 +17,14 @@ import Data.Array as A
 import Data.Foldable (any, foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
-import Data.String.CodeUnits as SCU
+import Data.Set (Set)
+import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.LetRecLift.Support
-  ( flattenAbs
-  , peel
-  , peelOuterTyped
-  , rewrapOuterTyped
-  , sanitizeIdent
-  )
+import Phpurs.TastPass.Common.Names (isUpperStart)
+import Phpurs.TastPass.Common.NeutralExpr (peel, peelOuterTyped, rewrapOuterTyped)
+import Phpurs.TastPass.LetRecLift.Support (flattenAbs, sanitizeIdent)
 import PureScript.Backend.Optimizer.Convert (BackendBindingGroup, BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
@@ -51,7 +48,8 @@ type LiftedMethod =
 liftDictMethods :: String -> BackendModule -> BackendModule
 liftDictMethods prefix mod =
   let
-    candidates = A.concatMap (collectGroupCandidates prefix mod.name mod.bindings) mod.bindings
+    accessed = collectAccessedProps mod.name mod.bindings
+    candidates = A.concatMap (collectGroupCandidates prefix accessed) mod.bindings
   in
     if A.null candidates then mod
     else
@@ -59,91 +57,67 @@ liftDictMethods prefix mod =
         replaceMap = Map.fromFoldable
           (map (\c -> Tuple (Tuple c.dictIdent c.fieldName) c.methodIdent) candidates)
         byDict = buildByDictMap candidates
-        rewrittenGroups = A.concatMap
-          (rewriteGroup mod.name replaceMap byDict)
-          mod.bindings
+        rewrittenGroups = A.concatMap (rewriteGroup mod.name replaceMap byDict) mod.bindings
       in
         mod { bindings = rewrittenGroups }
+
+-- | Single upfront O(AST) pass collecting every intra-module `dict.prop` access
+-- | so candidate method checks are O(log K) instead of rescanning the module.
+collectAccessedProps
+  :: ModuleName -> Array (BackendBindingGroup Ident NeutralExpr) -> Set DictFieldKey
+collectAccessedProps modName =
+  foldl (\acc g -> foldl (\a (Tuple _ e) -> go e a) acc g.bindings) Set.empty
+  where
+  go (NeutralExpr syntax) acc = case syntax of
+    Accessor target (GetProp prop) ->
+      let
+        acc' = case peel target of
+          Var (Qualified (Just m) id) | m == modName -> Set.insert (Tuple id prop) acc
+          _ -> acc
+      in
+        go target acc'
+    other -> foldl (\a child -> go child a) acc other
 
 buildByDictMap :: Array LiftedMethod -> Map Ident (Array LiftedMethod)
 buildByDictMap = foldl
   ( \acc c ->
       let
-        prev = case Map.lookup c.dictIdent acc of
-          Just xs -> xs
-          Nothing -> []
+        prev = fromMaybe [] (Map.lookup c.dictIdent acc)
       in
         Map.insert c.dictIdent (A.snoc prev c) acc
   )
   Map.empty
 
 collectGroupCandidates
-  :: String
-  -> ModuleName
-  -> Array (BackendBindingGroup Ident NeutralExpr)
-  -> BackendBindingGroup Ident NeutralExpr
-  -> Array LiftedMethod
-collectGroupCandidates prefix modName allGroups group =
-  A.concatMap (collectBindingCandidates prefix modName allGroups) group.bindings
+  :: String -> Set DictFieldKey -> BackendBindingGroup Ident NeutralExpr -> Array LiftedMethod
+collectGroupCandidates prefix accessed group =
+  A.concatMap (collectBindingCandidates prefix accessed) group.bindings
 
 collectBindingCandidates
-  :: String
-  -> ModuleName
-  -> Array (BackendBindingGroup Ident NeutralExpr)
-  -> Tuple Ident NeutralExpr
-  -> Array LiftedMethod
-collectBindingCandidates prefix modName allGroups (Tuple dictIdent expr) =
-  case peel expr of
-    Lit (LitRecord props) ->
-      A.mapMaybe (checkProp prefix modName allGroups dictIdent) props
-    _ -> []
+  :: String -> Set DictFieldKey -> Tuple Ident NeutralExpr -> Array LiftedMethod
+collectBindingCandidates prefix accessed (Tuple dictIdent expr) = case peel expr of
+  Lit (LitRecord props) -> A.mapMaybe (checkProp prefix accessed dictIdent) props
+  _ -> []
 
-checkProp
-  :: String
-  -> ModuleName
-  -> Array (BackendBindingGroup Ident NeutralExpr)
-  -> Ident
-  -> Prop NeutralExpr
-  -> Maybe LiftedMethod
-checkProp prefix modName allGroups dictIdent (Prop fieldName fieldVal) =
+checkProp :: String -> Set DictFieldKey -> Ident -> Prop NeutralExpr -> Maybe LiftedMethod
+checkProp prefix accessed dictIdent (Prop fieldName fieldVal) =
+  -- Skip uppercase-initial fields (typeclass superclass dictionary projections
+  -- like `Eq0` or `Semigroup0`, which are thunks/records rather than methods).
   if isUpperStart fieldName then Nothing
   else case flattenAbs fieldVal of
-    Just { params } | not (A.null params) ->
-      if anyGroupAccesses modName dictIdent fieldName allGroups then
-        let
-          methodName = prefix <> "dict_" <> sanitizeIdent (unwrap dictIdent) <> "_"
-            <> sanitizeIdent fieldName
-        in
-          Just
-            { dictIdent
-            , fieldName
-            , methodIdent: Ident methodName
-            , methodExpr: fieldVal
-            }
-      else Nothing
+    Just { params }
+      | not (A.null params) && Set.member (Tuple dictIdent fieldName) accessed ->
+          let
+            methodName = prefix <> "dict_" <> sanitizeIdent (unwrap dictIdent) <> "_"
+              <> sanitizeIdent fieldName
+          in
+            Just
+              { dictIdent
+              , fieldName
+              , methodIdent: Ident methodName
+              , methodExpr: fieldVal
+              }
     _ -> Nothing
-
-isUpperStart :: String -> Boolean
-isUpperStart s = case SCU.charAt 0 s of
-  Just c -> c >= 'A' && c <= 'Z'
-  Nothing -> false
-
-anyGroupAccesses
-  :: ModuleName
-  -> Ident
-  -> String
-  -> Array (BackendBindingGroup Ident NeutralExpr)
-  -> Boolean
-anyGroupAccesses modName dictIdent fieldName =
-  any (\g -> any (\(Tuple _ e) -> exprAccesses modName dictIdent fieldName e) g.bindings)
-
-exprAccesses :: ModuleName -> Ident -> String -> NeutralExpr -> Boolean
-exprAccesses modName dictIdent fieldName (NeutralExpr syntax) = case syntax of
-  Accessor target (GetProp prop)
-    | prop == fieldName
-    , Var (Qualified (Just m) id) <- peel target
-    , m == modName && id == dictIdent -> true
-  other -> any (exprAccesses modName dictIdent fieldName) other
 
 rewriteGroup
   :: ModuleName
@@ -153,11 +127,7 @@ rewriteGroup
   -> Array (BackendBindingGroup Ident NeutralExpr)
 rewriteGroup modName replaceMap byDict group =
   let
-    liftedHere = A.concatMap
-      ( \(Tuple ident _) -> case Map.lookup ident byDict of
-          Just ms -> ms
-          Nothing -> []
-      )
+    liftedHere = A.concatMap (\(Tuple ident _) -> fromMaybe [] (Map.lookup ident byDict))
       group.bindings
     methodGroups =
       if A.null liftedHere then []
@@ -166,12 +136,9 @@ rewriteGroup modName replaceMap byDict group =
           rewrittenMethods = map
             (\m -> Tuple m.methodIdent (replaceAccesses modName replaceMap m.methodExpr))
             liftedHere
-          methodGroupRec =
-            if A.length rewrittenMethods == 1 then
-              case A.index rewrittenMethods 0 of
-                Just (Tuple mid me) -> exprMentionsVar modName mid me
-                Nothing -> false
-            else true
+          methodGroupRec = case rewrittenMethods of
+            [ Tuple mid me ] -> exprMentionsVar modName mid me
+            _ -> true
         in
           [ { recursive: methodGroupRec, bindings: rewrittenMethods } ]
     rewrittenBindings = map

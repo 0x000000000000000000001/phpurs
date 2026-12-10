@@ -1,5 +1,6 @@
--- | Apply a proven enum region: private layouts, constructor copies and call
--- | sites.
+-- | Apply a proven enum/nullable region: emit private layouts, constructor
+-- | copies, unboxed integer enum tags, and call-site rewrites while keeping
+-- | public workers and constructors untouched.
 module Phpurs.TastPass.EnumRegions.Rewrite (optimize) where
 
 import Prelude
@@ -19,12 +20,12 @@ import Data.String.Pattern (Pattern(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.EnumRegions.Proof (compactLayout, infer, isEnum, scalar)
-import Phpurs.TastPass.EnumRegions.Types (Context, initial, regionNodeCount)
 import Phpurs.PhpPass.NullableConstructors as Nullable
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr (peel, signature)
-import Phpurs.TastPass.Protocol (privateName, scanGroupsWithin)
+import Phpurs.TastPass.EnumRegions.Proof (compactLayout, infer, isEnum, scalar)
+import Phpurs.TastPass.EnumRegions.Types (Context, initial, regionNodeCount)
+import Phpurs.TastPass.Protocol (privateName, scanGroupsWithin, smallModule)
 import PureScript.Backend.Optimizer.Convert (BackendBindingGroup, BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( ConstructorType(..)
@@ -105,40 +106,41 @@ rewrite ctx prefix selected (NeutralExpr syntax) = NeutralExpr case map recur sy
   Typed ty inner -> Typed (renameType ctx prefix selected ty) inner
   Syn.TypeApp inner ty -> Syn.TypeApp inner (renameType ctx prefix selected ty)
   Var (Qualified mn ident) | mn == Just ctx.name && Set.member ident selected.workers ->
-    Var (Qualified mn (Ident (prefix <> unwrap ident)))
+    Var (Qualified mn (privateName prefix ident))
   Var q -> case Map.lookup q ctx.constructors of
     Just c | A.null c.fields -> case c.tag of
       Just tag -> Lit (LitInt tag)
-      _ ->
+      _ | isSelectedCtor q ->
         let
           renamed@(Qualified _ ident) = renameCtor q
         in
           CtorSaturated renamed c.constructorType (renameProper c.typeName) ident []
+      _ -> Var q
     _ -> Var q
   CtorSaturated q ct pn ident fields -> case Map.lookup q ctx.constructors >>= _.tag of
     Just tag -> Lit (LitInt tag)
-    _ -> CtorSaturated (renameCtor q) ct (renameProper pn) (renameIdent ident) fields
+    _ | isSelectedCtor q ->
+      CtorSaturated (renameCtor q) ct (renameProper pn) (privateName prefix ident) fields
+    _ -> CtorSaturated q ct pn ident fields
   PrimOp (Op1 (OpIsTag q) value) -> case Map.lookup q ctx.constructors >>= _.tag of
     Just tag -> PrimOp (Op2 (OpIntOrd OpEq) value (NeutralExpr (Lit (LitInt tag))))
     _ -> PrimOp (Op1 (OpIsTag (renameCtor q)) value)
-  Accessor value (GetCtorField q ct pn ident field index) ->
+  Accessor value (GetCtorField q ct pn ident field index) | isSelectedCtor q ->
     Accessor value
-      (GetCtorField (renameCtor q) ct (renameProper pn) (renameIdent ident) field index)
+      (GetCtorField (renameCtor q) ct (renameProper pn) (privateName prefix ident) field index)
   other -> other
   where
   recur = rewrite ctx prefix selected
-  renameIdent (Ident name) = Ident (prefix <> name)
   renameProper (ProperName name) = ProperName (prefix <> name)
-  renameCtor q@(Qualified mn ident) = case Map.lookup q ctx.constructors of
-    Just { type_: ADT name _ _ } | Set.member name selected.layouts -> Qualified mn
-      (renameIdent ident)
-    _ -> q
+  isSelectedCtor q = case Map.lookup q ctx.constructors of
+    Just { type_: ADT name _ _ } -> Set.member name selected.layouts
+    _ -> false
+  renameCtor q@(Qualified mn ident) =
+    if isSelectedCtor q then Qualified mn (privateName prefix ident) else q
 
 type ScanState =
   { fuel :: Int, attempts :: Int, workers :: Set Ident, layouts :: Set String, copied :: Int }
 
--- Explicit work list: even a rejected deep/wide body must not exhaust the JS
--- stack before its budget can be checked. The same bound protects State walks.
 -- A region may start at any saturated call to a local monomorphic worker that
 -- returns a scalar. The optimizer does not always keep a `Typed` annotation on
 -- such calls (for example as the direct argument of `EffectPure`), so the
@@ -262,42 +264,45 @@ assembleResult
   -> Array (BackendBindingGroup Ident NeutralExpr)
   -> ScanState
   -> OptimizeResult
-assembleResult mod ctx prefix bindings selected =
-  { module_: mod { bindings = bindings <> copies, dataDecls = mod.dataDecls <> layouts }
-  , privateNames: Set.map (privateName prefix) selected.workers
-  , privateConstructors: Set.fromFoldable
-      (A.concatMap (map _.name <<< _.constructors) layouts)
-  -- These names belong only to copied layouts whose complete uses passed
-  -- infer. The public layouts and arbitrary PHP values are never tagged.
-  , nullableConstructors: Map.fromFoldable
-      ( A.concatMap
-          ( \d -> case Nullable.layout d of
-              Just l -> [ Tuple l.empty true, Tuple l.boxed false ]
-              Nothing -> []
+assembleResult mod ctx prefix bindings selected
+  | Set.isEmpty selected.workers = emptyResult mod
+  | otherwise =
+      { module_: mod { bindings = bindings <> copies, dataDecls = mod.dataDecls <> layouts }
+      , privateNames: Set.map (privateName prefix) selected.workers
+      , privateConstructors: Set.fromFoldable
+          (A.concatMap (map _.name <<< _.constructors) layouts)
+      -- These names belong only to copied layouts whose complete uses passed
+      -- infer. The public layouts and arbitrary PHP values are never tagged.
+      , nullableConstructors: Map.fromFoldable
+          ( A.concatMap
+              ( \d -> case Nullable.layout d of
+                  Just l -> [ Tuple l.empty true, Tuple l.boxed false ]
+                  Nothing -> []
+              )
+              layouts
           )
-          layouts
-      )
-  , arrayLayouts
-  }
-  where
-  copies = copyWorkers ctx prefix selected mod
-  layouts = copyLayouts ctx prefix selected mod
-  -- Private nullable-product layouts (objects). Their full names let
-  -- CodeGen identify the worker parameters that may be updated in place.
-  arrayLayouts = Set.fromFoldable
-    ( A.mapMaybe
-        ( \d -> case Nullable.layout d of
-            Just _ -> Just (unwrap mod.name <> "." <> d.name)
-            Nothing -> Nothing
+      , arrayLayouts
+      }
+      where
+      copies = copyWorkers ctx prefix selected mod
+      layouts = copyLayouts ctx prefix selected mod
+      -- Private nullable-product layouts (objects). Field name `arrayLayouts`
+      -- is kept for `CodeGen` compatibility, which uses it to identify worker
+      -- parameters eligible for in-place updates.
+      arrayLayouts = Set.fromFoldable
+        ( A.mapMaybe
+            ( \d -> case Nullable.layout d of
+                Just _ -> Just (unwrap mod.name <> "." <> d.name)
+                Nothing -> Nothing
+            )
+            layouts
         )
-        layouts
-    )
 
 optimize :: BackendModule -> OptimizeResult
 optimize mod
   | not (A.any compactLayout mod.dataDecls)
       || A.length mod.dataDecls > Budget.regionDataDecls
-      || A.length mod.bindings > Budget.moduleBindings
+      || not (smallModule mod)
       || A.any wideData mod.dataDecls = emptyResult mod
   | otherwise =
       let

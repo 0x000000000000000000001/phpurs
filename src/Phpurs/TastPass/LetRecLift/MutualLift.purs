@@ -1,5 +1,5 @@
 -- | Lambda-lifting for mutually recursive local `LetRec` binding groups of
--- | 2..6 saturated workers.
+-- | saturated workers (up to `Budget.letRecLiftMaxRounds` members).
 module Phpurs.TastPass.LetRecLift.MutualLift (tryLiftMutual) where
 
 import Prelude
@@ -16,20 +16,22 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
+import Phpurs.TastPass.Common.NeutralExpr (Binder, collectFlatApps, distinct, peel)
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowed
+  , mapNonShadowed
+  , maxBinderLevel
+  , maxLevel
+  , renameLevelWithIdent
+  )
 import Phpurs.TastPass.LetRecLift.Support
-  ( Binder
-  , LiftState
+  ( LiftState
   , anyCallShadows
   , buildFvMapping
-  , collectFlatApps
   , collectFreeLocals
   , dedupBinders
   , descendLetRec
   , flattenWorker
-  , mapNonShadowed
-  , maxLevel
-  , peel
-  , renameLevelWithIdent
   , sanitizeIdent
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
@@ -39,22 +41,21 @@ import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 type ParsedMutual =
   { ident :: Ident
   , isUncurried :: Boolean
-  , params :: Array Binder
+  , params :: NEA.NonEmptyArray Binder
   , arity :: Int
   , body :: NeutralExpr
   }
 
--- | Lift a mutually recursive `LetRec` group of 2..6 `Abs` or `UncurriedAbs` bindings
+-- | Lift a mutually recursive `LetRec` group of `Abs` or `UncurriedAbs` bindings
 -- | when every reference to any member across the group and `recBody` is a saturated call.
 tryLiftMutual
   :: (NeutralExpr -> State LiftState NeutralExpr)
   -> Level
-  -> Array (Tuple Ident NeutralExpr)
   -> NEA.NonEmptyArray (Tuple Ident NeutralExpr)
   -> NeutralExpr
   -> State LiftState NeutralExpr
-tryLiftMutual liftExpr goLvl bindsArr binds recBody =
-  case parseMutualBindings bindsArr of
+tryLiftMutual liftExpr goLvl binds recBody =
+  case parseMutualBindings (NEA.toArray binds) of
     Nothing -> descendLetRec liftExpr goLvl binds recBody
     Just parsed ->
       let
@@ -69,7 +70,6 @@ tryLiftMutual liftExpr goLvl bindsArr binds recBody =
           let
             rawFvs = collectMutualFreeLocals goLvl parsed
             fvLevels = map (\(Tuple _ l) -> l) rawFvs
-            distinctFvLevels = A.length (A.nub fvLevels) == A.length fvLevels
             fvLevelSet = Set.fromFoldable fvLevels
             maxArity = foldl (\m p -> max m p.arity) 0 parsed
             shadowed =
@@ -77,7 +77,7 @@ tryLiftMutual liftExpr goLvl bindsArr binds recBody =
                 || anyCallShadows goLvl fvLevelSet recBody
           in
             if
-              not distinctFvLevels
+              not (distinct fvLevels)
                 || A.length rawFvs > Budget.letRecLiftMaxFvs
                 || A.length rawFvs + maxArity > Budget.letRecLiftMaxParams
                 || shadowed then
@@ -86,21 +86,17 @@ tryLiftMutual liftExpr goLvl bindsArr binds recBody =
               emitMutualWorkers liftExpr goLvl parsed rawFvs recBody
 
 parseMutualBindings :: Array (Tuple Ident NeutralExpr) -> Maybe (Array ParsedMutual)
-parseMutualBindings arr = go arr []
-  where
-  go xs acc = case A.uncons xs of
-    Nothing -> Just acc
-    Just { head: Tuple id val, tail } -> case flattenWorker val of
-      Just { isUncurried, params, body } | not (A.null params) ->
-        go tail (A.snoc acc { ident: id, isUncurried, params, arity: A.length params, body })
-      _ -> Nothing
+parseMutualBindings = traverse \(Tuple id val) -> do
+  { isUncurried, params, body } <- flattenWorker val
+  neParams <- NEA.fromArray params
+  Just { ident: id, isUncurried, params: neParams, arity: NEA.length neParams, body }
 
 collectMutualFreeLocals :: Level -> Array ParsedMutual -> Array Binder
 collectMutualFreeLocals goLvl parsed = dedupBinders
   ( A.concatMap
       ( \p ->
           let
-            pLvls = Set.fromFoldable (map (\(Tuple _ l) -> l) p.params)
+            pLvls = Set.fromFoldable (map (\(Tuple _ l) -> l) (NEA.toArray p.params))
           in
             collectFreeLocals (Set.insert goLvl pLvls) p.body
       )
@@ -134,7 +130,11 @@ emitMutualWorkers liftExpr goLvl parsed rawFvs recBody = do
   st <- get
   let startIdx = st.nextWorker
   let
-    freshBase = max (foldl (\m p -> max m (maxLevel p.body)) 0 parsed) (maxLevel recBody) + 1
+    maxMemberLvl = foldl
+      (\m p -> max m (max (maxBinderLevel (NEA.toArray p.params)) (maxLevel p.body)))
+      0
+      parsed
+    freshBase = max (unwrap goLvl) (max maxMemberLvl (maxLevel recBody)) + 1
     fvMapping = buildFvMapping freshBase rawFvs
     fvBinders = map (\m -> Tuple m.newId m.newLvl) fvMapping
     fvWorkerRefs = map (\m -> NeutralExpr (Local m.newId m.newLvl)) fvMapping
@@ -159,9 +159,11 @@ emitMutualWorkers liftExpr goLvl parsed rawFvs recBody = do
             fvMapping
           rewritten = rewriteMutualCalls goLvl workerMap fvWorkerRefs renamed
         liftedBody <- liftExpr rewritten
-        case NEA.fromArray (fvBinders <> w.orig.params) of
-          Just allParams -> pure (Tuple w.workerIdent (NeutralExpr (Abs allParams liftedBody)))
-          Nothing -> pure (Tuple w.workerIdent liftedBody)
+        let
+          allParams = case NEA.fromArray fvBinders of
+            Just neFvs -> neFvs <> w.orig.params
+            Nothing -> w.orig.params
+        pure (Tuple w.workerIdent (NeutralExpr (Abs allParams liftedBody)))
     )
     workerEntries
   modify_ \s -> s
@@ -172,37 +174,20 @@ allMutualCallsSaturated
   :: Level -> Map Ident { arity :: Int, isUncurried :: Boolean } -> NeutralExpr -> Boolean
 allMutualCallsSaturated target arityMap = go
   where
+  checkCall isUncurried head args = case peel head of
+    Local (Just id) l | l == target -> case Map.lookup id arityMap of
+      Just entry | entry.isUncurried == isUncurried -> A.length args == entry.arity && all go args
+      _ -> false
+    _ -> go head && all go args
   go expr@(NeutralExpr syntax) = case syntax of
     Local _ l -> l /= target
     App _ _ ->
       let
         Tuple head allArgs = collectFlatApps expr
       in
-        case peel head of
-          Local (Just id) l | l == target ->
-            case Map.lookup id arityMap of
-              Just entry | not entry.isUncurried -> A.length allArgs == entry.arity && all go
-                allArgs
-              _ -> false
-          _ -> go head && all go allArgs
-    UncurriedApp fn args ->
-      case peel fn of
-        Local (Just id) l | l == target ->
-          case Map.lookup id arityMap of
-            Just entry | entry.isUncurried -> A.length args == entry.arity && all go args
-            _ -> false
-        _ -> go fn && all go args
-    Let _ l val body -> go val && (l == target || go body)
-    EffectBind _ l val body -> go val && (l == target || go body)
-    Abs params body ->
-      A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) || go body
-    UncurriedAbs params body ->
-      A.any (\(Tuple _ l) -> l == target) params || go body
-    UncurriedEffectAbs params body ->
-      A.any (\(Tuple _ l) -> l == target) params || go body
-    LetRec l binds body ->
-      l == target || (all (\(Tuple _ v) -> go v) (NEA.toArray binds) && go body)
-    other -> foldl (\acc child -> acc && go child) true other
+        checkCall false head allArgs
+    UncurriedApp fn args -> checkCall true fn args
+    other -> allNonShadowed target go other
 
 rewriteMutualCalls
   :: Level
@@ -212,30 +197,21 @@ rewriteMutualCalls
   -> NeutralExpr
 rewriteMutualCalls target workerMap extraArgs = go
   where
+  rewriteCall isUncurried head args syntax = case peel head of
+    Local (Just id) l
+      | l == target
+      , Just entry <- Map.lookup id workerMap
+      , entry.isUncurried == isUncurried
+      , A.length args == entry.arity ->
+          case NEA.fromArray (extraArgs <> map go args) of
+            Just neArgs -> NeutralExpr (App entry.var neArgs)
+            Nothing -> NeutralExpr (map go syntax)
+    _ -> NeutralExpr (map go syntax)
   go expr@(NeutralExpr syntax) = case syntax of
     App _ _ ->
       let
         Tuple head allArgs = collectFlatApps expr
       in
-        case peel head of
-          Local (Just id) l
-            | l == target
-            , Just entry <- Map.lookup id workerMap
-            , not entry.isUncurried
-            , A.length allArgs == entry.arity ->
-                case NEA.fromArray (extraArgs <> map go allArgs) of
-                  Just neArgs -> NeutralExpr (App entry.var neArgs)
-                  Nothing -> NeutralExpr (map go syntax)
-          _ -> NeutralExpr (map go syntax)
-    UncurriedApp fn args ->
-      case peel fn of
-        Local (Just id) l
-          | l == target
-          , Just entry <- Map.lookup id workerMap
-          , entry.isUncurried
-          , A.length args == entry.arity ->
-              case NEA.fromArray (extraArgs <> map go args) of
-                Just neArgs -> NeutralExpr (App entry.var neArgs)
-                Nothing -> NeutralExpr (map go syntax)
-        _ -> NeutralExpr (map go syntax)
+        rewriteCall false head allArgs syntax
+    UncurriedApp fn args -> rewriteCall true fn args syntax
     other -> mapNonShadowed target go other

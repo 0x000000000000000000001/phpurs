@@ -1,23 +1,21 @@
 -- | Hoist free variables accessed solely through a single constant record
 -- | property out of a recursive worker before lifting or TCO lowering.
+-- | Precondition: callers must only invoke `hoistSinglePropFvs` when `recBody`
+-- | calls the worker unconditionally so hoisted property reads cannot fire
+-- | speculatively.
 module Phpurs.TastPass.LetRecLift.PropHoist (hoistSinglePropFvs) where
 
 import Prelude
 
 import Data.Array as A
-import Data.Array.NonEmpty as NEA
 import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
+import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.LetRecLift.Support
-  ( Binder
-  , LetFrame
-  , collectFreeLocals
-  , mapNonShadowed
-  , maxLevel
-  , peel
-  )
+import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, distinctBinderLevels, peel)
+import Phpurs.TastPass.Common.Scope (foldNonShadowed, mapNonShadowed, maxBinderLevel, maxLevel)
+import Phpurs.TastPass.LetRecLift.Support (collectFreeLocals)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level(..))
@@ -32,12 +30,15 @@ hoistSinglePropFvs goLvl qs goBody recBody =
   let
     paramLvls = Set.fromFoldable (map (\(Tuple _ l) -> l) qs)
     rawFvs = collectFreeLocals (Set.insert goLvl paramLvls) goBody
-    distinctFvLevels = A.length (A.nub (map (\(Tuple _ l) -> l) rawFvs)) == A.length rawFvs
   in
-    if not distinctFvLevels then Tuple [] goBody
+    -- Guard against the same `Level` appearing with distinct `Maybe Ident`
+    -- spellings in `dedupBinders` (which deduplicates on the full `Binder`).
+    if not (distinctBinderLevels rawFvs) then Tuple [] goBody
     else
       let
-        base = max (maxLevel goBody) (maxLevel recBody) + 1
+        base =
+          max (unwrap goLvl)
+            (max (maxBinderLevel qs) (max (maxLevel goBody) (maxLevel recBody))) + 1
         step acc (Tuple mbId fvLvl) =
           case soleRecordProp fvLvl goBody of
             Just prop ->
@@ -75,23 +76,7 @@ soleRecordProp target expr = case go expr of
       | Local _ l <- peel inner
       , l == target -> SingleProp prop
     Local _ l -> if l == target then NonProp else Unused
-    Let _ l val body ->
-      combinePropUsage (go val) (if l == target then Unused else go body)
-    EffectBind _ l val body ->
-      combinePropUsage (go val) (if l == target then Unused else go body)
-    Abs params body ->
-      if A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) then Unused else go body
-    UncurriedAbs params body ->
-      if A.any (\(Tuple _ l) -> l == target) params then Unused else go body
-    UncurriedEffectAbs params body ->
-      if A.any (\(Tuple _ l) -> l == target) params then Unused else go body
-    LetRec l binds body ->
-      if l == target then Unused
-      else
-        combinePropUsage
-          (foldl (\acc (Tuple _ v) -> combinePropUsage acc (go v)) Unused (NEA.toArray binds))
-          (go body)
-    other -> foldl (\acc child -> combinePropUsage acc (go child)) Unused other
+    other -> foldNonShadowed target (\acc child -> combinePropUsage acc (go child)) Unused other
 
 replacePropAccess :: Level -> String -> NeutralExpr -> NeutralExpr -> NeutralExpr
 replacePropAccess target prop replacement = go

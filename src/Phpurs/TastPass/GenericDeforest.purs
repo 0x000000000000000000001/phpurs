@@ -20,11 +20,13 @@ import Data.Foldable (foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.GenericDeforest.Eq (deforestEq, parseEqTree)
-import Phpurs.TastPass.GenericDeforest.Ord (deforestOrd, parseOrdTree)
+import Phpurs.Budget as Budget
+import Phpurs.TastPass.Common.NeutralExpr (collectFlatApps, peel)
+import Phpurs.TastPass.GenericDeforest.Eq (tryDeforestEq)
+import Phpurs.TastPass.GenericDeforest.Ord (tryDeforestOrd)
 import Phpurs.TastPass.GenericDeforest.Parse (parseGenericDict, resolveGeneric)
-import Phpurs.TastPass.GenericDeforest.Show (deforestShow, parseShowTree)
-import Phpurs.TastPass.GenericDeforest.Support (Env, collectFlatApps, peel)
+import Phpurs.TastPass.GenericDeforest.Show (tryDeforestShow)
+import Phpurs.TastPass.GenericDeforest.Support (Env)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
@@ -37,7 +39,7 @@ optimize mod =
     topBindings = Map.fromFoldable allBindings
     genericMap = Map.fromFoldable
       ( A.mapMaybe
-          (\(Tuple ident expr) -> map (\g -> Tuple ident g) (parseGenericDict expr))
+          (\(Tuple ident expr) -> Tuple ident <$> parseGenericDict expr)
           allBindings
       )
   in
@@ -115,18 +117,15 @@ tryDeforestGeneric env expr =
         | A.length allArgs >= 2
         , [ genArg, dictArg ] <- A.take 2 allArgs -> do
             shape <- resolveGeneric env genArg
-            tree <- parseEqTree 32 env dictArg
-            deforestEq expr shape tree (A.drop 2 allArgs)
+            tryDeforestEq Budget.genericMaxDepth env expr shape dictArg (A.drop 2 allArgs)
       Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericCompare"))
         | A.length allArgs >= 2
         , [ genArg, dictArg ] <- A.take 2 allArgs -> do
             shape <- resolveGeneric env genArg
-            tree <- parseOrdTree 32 env dictArg
-            deforestOrd expr shape tree (A.drop 2 allArgs)
+            tryDeforestOrd Budget.genericMaxDepth env expr shape dictArg (A.drop 2 allArgs)
       Var (Qualified (Just (ModuleName "Data.Show.Generic")) (Ident "genericShow"))
         | A.length allArgs >= 2
         , [ genArg, dictArg ] <- A.take 2 allArgs -> do
             shape <- resolveGeneric env genArg
-            tree <- parseShowTree 32 env dictArg
-            deforestShow expr shape tree (A.drop 2 allArgs)
+            tryDeforestShow Budget.genericMaxDepth env expr shape dictArg (A.drop 2 allArgs)
       _ -> Nothing

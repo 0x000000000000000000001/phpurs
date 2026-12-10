@@ -39,29 +39,8 @@ makeFilteredLoopWorker
   -> Level
   -> NeutralExpr
   -> NeutralExpr
-makeFilteredLoopWorker name predElemLvl predExpr stepAccLvl stepElemLvl stepBody =
-  typed (Func [ Int, Int, Int ] Int) $ NeutralExpr $ Abs
-    ( NEA.cons' (Tuple (Just (Ident "lo")) (Level 0))
-        [ Tuple (Just (Ident "curr")) (Level 1)
-        , Tuple (Just (Ident "acc")) (Level 2)
-        ]
-    )
-    body
-  where
-  lo = typed Int (NeutralExpr (Local (Just (Ident "lo")) (Level 0)))
-  curr = typed Int (NeutralExpr (Local (Just (Ident "curr")) (Level 1)))
-  acc = typed Int (NeutralExpr (Local (Just (Ident "acc")) (Level 2)))
-  condExit = NeutralExpr (PrimOp (Op2 (OpIntOrd OpLt) curr lo))
-  nextCurr = typed Int (NeutralExpr (PrimOp (Op2 (OpIntNum OpSubtract) curr (int 1))))
-  predRebound = substLvl predElemLvl curr predExpr
-  stepRebound = substTwoLvls stepAccLvl acc stepElemLvl curr stepBody
-  recurseWith nextAcc = typed Int
-    (NeutralExpr (App (NeutralExpr (Var name)) (NEA.cons' lo [ nextCurr, nextAcc ])))
-  stepBranch = typed Int
-    ( NeutralExpr
-        (Branch (NEA.singleton (Pair predRebound (recurseWith stepRebound))) (recurseWith acc))
-    )
-  body = typed Int (NeutralExpr (Branch (NEA.singleton (Pair condExit acc)) stepBranch))
+makeFilteredLoopWorker = makeDirectedFilteredWorker
+  { boundName: "lo", cmpOp: OpLt, stepOp: OpSubtract }
 
 -- | Emit ascending filtered TCO worker for `foldl (filter pred (range lo hi)) seed`:
 -- | `worker hi curr acc = if curr > hi then acc else worker hi (curr + 1) (if pred(curr) then step(acc, curr) else acc)`
@@ -73,24 +52,42 @@ makeAscFilteredLoopWorker
   -> Level
   -> NeutralExpr
   -> NeutralExpr
-makeAscFilteredLoopWorker name predElemLvl predExpr stepAccLvl stepElemLvl stepBody =
+makeAscFilteredLoopWorker = makeDirectedFilteredWorker
+  { boundName: "hi", cmpOp: OpGt, stepOp: OpAdd }
+
+type FilterLoopDir =
+  { boundName :: String
+  , cmpOp :: BackendOperatorOrd
+  , stepOp :: BackendOperatorNum
+  }
+
+makeDirectedFilteredWorker
+  :: FilterLoopDir
+  -> Qualified Ident
+  -> Level
+  -> NeutralExpr
+  -> Level
+  -> Level
+  -> NeutralExpr
+  -> NeutralExpr
+makeDirectedFilteredWorker dir name predElemLvl predExpr stepAccLvl stepElemLvl stepBody =
   typed (Func [ Int, Int, Int ] Int) $ NeutralExpr $ Abs
-    ( NEA.cons' (Tuple (Just (Ident "hi")) (Level 0))
+    ( NEA.cons' (Tuple (Just (Ident dir.boundName)) (Level 0))
         [ Tuple (Just (Ident "curr")) (Level 1)
         , Tuple (Just (Ident "acc")) (Level 2)
         ]
     )
     body
   where
-  hi = typed Int (NeutralExpr (Local (Just (Ident "hi")) (Level 0)))
+  bound = typed Int (NeutralExpr (Local (Just (Ident dir.boundName)) (Level 0)))
   curr = typed Int (NeutralExpr (Local (Just (Ident "curr")) (Level 1)))
   acc = typed Int (NeutralExpr (Local (Just (Ident "acc")) (Level 2)))
-  condExit = NeutralExpr (PrimOp (Op2 (OpIntOrd OpGt) curr hi))
-  nextCurr = typed Int (NeutralExpr (PrimOp (Op2 (OpIntNum OpAdd) curr (int 1))))
+  condExit = NeutralExpr (PrimOp (Op2 (OpIntOrd dir.cmpOp) curr bound))
+  nextCurr = typed Int (NeutralExpr (PrimOp (Op2 (OpIntNum dir.stepOp) curr (int 1))))
   predRebound = substLvl predElemLvl curr predExpr
   stepRebound = substTwoLvls stepAccLvl acc stepElemLvl curr stepBody
   recurseWith nextAcc = typed Int
-    (NeutralExpr (App (NeutralExpr (Var name)) (NEA.cons' hi [ nextCurr, nextAcc ])))
+    (NeutralExpr (App (NeutralExpr (Var name)) (NEA.cons' bound [ nextCurr, nextAcc ])))
   stepBranch = typed Int
     ( NeutralExpr
         (Branch (NEA.singleton (Pair predRebound (recurseWith stepRebound))) (recurseWith acc))
@@ -169,6 +166,8 @@ makeSievePhpWorker fullName =
       ]
   }
 
+-- | Precondition: `predExpr` and `stepBody` come from pure scalar recognizers
+-- | and contain only `Local`, `Lit`, and `PrimOp` nodes (no internal binders).
 substLvl :: Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
 substLvl target rep = go
   where

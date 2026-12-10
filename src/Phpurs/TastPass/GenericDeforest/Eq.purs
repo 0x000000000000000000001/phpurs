@@ -1,10 +1,6 @@
 -- | Deforest `Data.Eq.Generic.genericEq` into direct tag and field equality
 -- | checks without intermediate representation allocations.
-module Phpurs.TastPass.GenericDeforest.Eq
-  ( EqTree(..)
-  , deforestEq
-  , parseEqTree
-  ) where
+module Phpurs.TastPass.GenericDeforest.Eq (tryDeforestEq) where
 
 import Prelude
 
@@ -14,22 +10,20 @@ import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.TastPass.Common.NeutralExpr (peel, rewrapLetFrames)
+import Phpurs.TastPass.Common.Scope (maxLevel)
 import Phpurs.TastPass.GenericDeforest.Support
   ( DeforestEntry
   , Env
   , FieldOp
-  , GenericShape(..)
-  , PathStep(..)
-  , RepVal(..)
+  , GenericShape
   , applyArgs
-  , collectFlatApps
+  , collectEntries
   , hoistFieldDicts
   , maxDictLevel
-  , maxLevel
-  , peel
+  , parseArgsTree
+  , parseSumTree
   , readField
-  , resolveAlias
-  , rewrapLetFrames
   )
 import PureScript.Backend.Optimizer.CoreFn
   ( ExprType(..)
@@ -50,74 +44,25 @@ import PureScript.Backend.Optimizer.Syntax
   , Pair(..)
   )
 
-data EqTree
-  = EqSum EqTree EqTree
-  | EqCtor EqTree
-  | EqProduct EqTree EqTree
-  | EqArg NeutralExpr
-  | EqNoArgs
-  | EqNoCtors
-
-parseEqTree :: Int -> Env -> NeutralExpr -> Maybe EqTree
-parseEqTree fuel env e
-  | fuel <= 0 = Nothing
-  | otherwise =
-      let
-        Tuple head args = collectFlatApps e
-      in
-        case peel head, args of
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqSum")), [ l, r ] ->
-            EqSum <$> parseEqTree (fuel - 1) env l <*> parseEqTree (fuel - 1) env r
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqConstructor")),
-          [ inner ] ->
-            EqCtor <$> parseEqTree (fuel - 1) env inner
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqProduct")),
-          [ l, r ] ->
-            EqProduct <$> parseEqTree (fuel - 1) env l <*> parseEqTree (fuel - 1) env r
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqArgument")),
-          [ dict ] ->
-            Just (EqArg dict)
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqNoArguments")), [] ->
-            Just EqNoArgs
-          Var (Qualified (Just (ModuleName "Data.Eq.Generic")) (Ident "genericEqNoConstructors")),
-          [] ->
-            Just EqNoCtors
-          _, [] -> case resolveAlias fuel env e of
-            Just resolved -> parseEqTree (fuel - 1) env resolved
-            Nothing -> Nothing
-          _, _ -> Nothing
-
-walkEqSum :: Array PathStep -> EqTree -> Maybe EqTree
-walkEqSum path tree = case A.uncons path, tree of
-  Nothing, EqCtor inner -> Just inner
-  Just { head: GoInl, tail }, EqSum l _ -> walkEqSum tail l
-  Just { head: GoInr, tail }, EqSum _ r -> walkEqSum tail r
-  _, _ -> Nothing
-
-zipEqRep :: RepVal -> EqTree -> Maybe (Array FieldOp)
-zipEqRep rep tree = case rep, tree of
-  RepNoArgs, EqNoArgs -> Just []
-  RepField f, EqArg d -> Just [ { field: f, dict: d } ]
-  RepProduct rl rr, EqProduct tl tr -> (<>) <$> zipEqRep rl tl <*> zipEqRep rr tr
-  _, _ -> Nothing
-
--- | Deforest `genericEq`.
-deforestEq :: NeutralExpr -> GenericShape -> EqTree -> Array NeutralExpr -> Maybe NeutralExpr
-deforestEq origExpr shape tree extraArgs = do
-  entries <- case shape of
-    SingleCtor rep -> case tree of
-      EqCtor inner -> do
-        ops <- zipEqRep rep inner
-        Just [ { ctorQual: Nothing, ctorName: "", ops } ]
-      _ -> Nothing
-    MultiCtor ctors ->
-      traverse
-        ( \c -> do
-            inner <- walkEqSum c.sumPath tree
-            ops <- zipEqRep c.repVal inner
-            Just { ctorQual: Just c.ctorQual, ctorName: "", ops }
-        )
-        ctors
+-- | Parse a `GenericEq` dictionary tree and deforest `genericEq`.
+tryDeforestEq
+  :: Int
+  -> Env
+  -> NeutralExpr
+  -> GenericShape
+  -> NeutralExpr
+  -> Array NeutralExpr
+  -> Maybe NeutralExpr
+tryDeforestEq fuel env origExpr shape dictArg extraArgs = do
+  tree <- parseSumTree "Data.Eq.Generic" "genericEqSum" "genericEqConstructor"
+    ( \f e -> case _ of
+        [ inner ] -> parseArgsTree "Data.Eq.Generic" "genericEq" f e inner
+        _ -> Nothing
+    )
+    fuel
+    env
+    dictArg
+  entries <- collectEntries (\args -> { ctorName: "", args }) shape tree
   let
     base0 = max (maxLevel origExpr) (maxDictLevel (A.concatMap _.ops entries)) + 1
     hoisted = hoistFieldDicts base0 entries

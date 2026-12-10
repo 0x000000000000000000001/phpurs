@@ -1,18 +1,17 @@
--- | Lexical scope queries, capture-avoiding traversals and binder freshening
--- | shared across TAST simplification rules.
+-- | Simplification-specific scope helpers: binder freshening, saturation
+-- | predicates, atomic safety checks, and linear-time single-occurrence descent.
 module Phpurs.TastPass.Simplify.Scope
-  ( allUsesAreSaturatedCalls
+  ( UniqueConfig
+  , UniqueResult
+  , UniqueStep(..)
+  , allUsesAreSaturatedCalls
   , allUsesAreSaturatedUncurriedCalls
-  , bindsLevel
-  , countLevel
-  , freeLevels
   , freshLevel
+  , freshenAbsM
   , freshenBindersM
+  , hasFreeLevel
   , isAtomicSafe
-  , mapNonShadowed
-  , maxLevel
-  , renameLevel
-  , traverseNonShadowed
+  , replaceUniqueOccurrence
   ) where
 
 import Prelude
@@ -20,89 +19,27 @@ import Prelude
 import Control.Monad.State (State, get, modify_)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
+import Data.Foldable (foldM)
+import Data.List (List(..))
+import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Support (collectFlatApps, peel)
-import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..))
+import Phpurs.TastPass.Common.NeutralExpr (Binder, collectFlatApps, peel)
+import Phpurs.TastPass.Common.Scope (allNonShadowedTracking, anyNonShadowed, bindsLevel)
+import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
-
-mapNonShadowed
-  :: Level -> (NeutralExpr -> NeutralExpr) -> BackendSyntax NeutralExpr -> NeutralExpr
-mapNonShadowed target go = case _ of
-  Let ident l val body ->
-    NeutralExpr (Let ident l (go val) (if l == target then body else go body))
-  EffectBind ident l val body ->
-    NeutralExpr (EffectBind ident l (go val) (if l == target then body else go body))
-  Abs params body ->
-    NeutralExpr
-      ( Abs params
-          (if A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) then body else go body)
-      )
-  UncurriedAbs params body ->
-    NeutralExpr
-      ( UncurriedAbs params
-          (if A.any (\(Tuple _ l) -> l == target) params then body else go body)
-      )
-  UncurriedEffectAbs params body ->
-    NeutralExpr
-      ( UncurriedEffectAbs params
-          (if A.any (\(Tuple _ l) -> l == target) params then body else go body)
-      )
-  LetRec l binds body ->
-    if l == target then NeutralExpr (LetRec l binds body)
-    else NeutralExpr (LetRec l (map (\(Tuple id v) -> Tuple id (go v)) binds) (go body))
-  other -> NeutralExpr (map go other)
-
-traverseNonShadowed
-  :: forall m
-   . Applicative m
-  => Level
-  -> (NeutralExpr -> m NeutralExpr)
-  -> BackendSyntax NeutralExpr
-  -> m NeutralExpr
-traverseNonShadowed target go = case _ of
-  Let ident l v b ->
-    (\v' b' -> NeutralExpr (Let ident l v' b'))
-      <$> go v
-      <*> (if l == target then pure b else go b)
-  EffectBind ident l v b ->
-    (\v' b' -> NeutralExpr (EffectBind ident l v' b'))
-      <$> go v
-      <*> (if l == target then pure b else go b)
-  Abs params b ->
-    if A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) then
-      pure (NeutralExpr (Abs params b))
-    else (\b' -> NeutralExpr (Abs params b')) <$> go b
-  UncurriedAbs params b ->
-    if A.any (\(Tuple _ l) -> l == target) params then
-      pure (NeutralExpr (UncurriedAbs params b))
-    else (\b' -> NeutralExpr (UncurriedAbs params b')) <$> go b
-  UncurriedEffectAbs params b ->
-    if A.any (\(Tuple _ l) -> l == target) params then
-      pure (NeutralExpr (UncurriedEffectAbs params b))
-    else (\b' -> NeutralExpr (UncurriedEffectAbs params b')) <$> go b
-  LetRec l binds b ->
-    if l == target then pure (NeutralExpr (LetRec l binds b))
-    else
-      (\binds' b' -> NeutralExpr (LetRec l binds' b'))
-        <$> traverse (\(Tuple id v) -> Tuple id <$> go v) binds
-        <*> go b
-  other -> NeutralExpr <$> traverse go other
-
-renameLevel :: Level -> Level -> NeutralExpr -> NeutralExpr
-renameLevel oldLvl newLvl = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local id l -> NeutralExpr (Local id (if l == oldLvl then newLvl else l))
-    other -> mapNonShadowed oldLvl go other
+import PureScript.Backend.Optimizer.Syntax
+  ( BackendOperator(..)
+  , BackendSyntax(..)
+  , Level(..)
+  , Pair(..)
+  )
+import PureScript.Backend.Optimizer.Syntax as Syn
 
 freshLevel :: State Int Level
 freshLevel = do
@@ -110,67 +47,82 @@ freshLevel = do
   modify_ (_ + 1)
   pure (Level n)
 
-freshenPair
-  :: Map Level Level
-  -> Tuple (Maybe Ident) Level
-  -> State Int (Tuple (Map Level Level) (Tuple (Maybe Ident) Level))
+freshenPair :: Map Level Level -> Binder -> State Int (Tuple (Map Level Level) Binder)
 freshenPair env (Tuple mbId l) = do
   l' <- freshLevel
   pure (Tuple (Map.insert l l' env) (Tuple mbId l'))
 
 freshenBindersArr
-  :: Map Level Level
-  -> Array (Tuple (Maybe Ident) Level)
-  -> State Int (Tuple (Map Level Level) (Array (Tuple (Maybe Ident) Level)))
-freshenBindersArr env = foldl goPair (pure (Tuple env []))
+  :: Map Level Level -> Array Binder -> State Int (Tuple (Map Level Level) (Array Binder))
+freshenBindersArr env0 bs = do
+  Tuple env' rev <- foldM step (Tuple env0 Nil) bs
+  pure (Tuple env' (A.fromFoldable (List.reverse rev)))
   where
-  goPair accM b = do
-    Tuple e acc <- accM
-    Tuple e' b' <- freshenPair e b
-    pure (Tuple e' (A.snoc acc b'))
+  step (Tuple env acc) b = do
+    Tuple env' b' <- freshenPair env b
+    pure (Tuple env' (Cons b' acc))
+
+freshenBindersNea
+  :: Map Level Level
+  -> NEA.NonEmptyArray Binder
+  -> State Int (Tuple (Map Level Level) (NEA.NonEmptyArray Binder))
+freshenBindersNea env0 ps = do
+  let { head, tail } = NEA.uncons ps
+  Tuple env1 h' <- freshenPair env0 head
+  Tuple env2 t' <- freshenBindersArr env1 tail
+  pure (Tuple env2 (NEA.cons' h' t'))
 
 -- | Alpha-rename all binders introduced inside an expression to fresh levels
 -- | using a monotonic `State Int` counter so multiple inlined copies never collide.
 freshenBindersM :: NeutralExpr -> State Int NeutralExpr
-freshenBindersM = go Map.empty
-  where
-  go :: Map Level Level -> NeutralExpr -> State Int NeutralExpr
-  go env (NeutralExpr syntax) = case syntax of
-    Local mbId l ->
-      case Map.lookup l env of
-        Just l' -> pure (NeutralExpr (Local mbId l'))
-        Nothing -> pure (NeutralExpr (Local mbId l))
-    Let ident l v b -> do
-      v' <- go env v
-      l' <- freshLevel
-      b' <- go (Map.insert l l' env) b
-      pure (NeutralExpr (Let ident l' v' b'))
-    EffectBind ident l v b -> do
-      v' <- go env v
-      l' <- freshLevel
-      b' <- go (Map.insert l l' env) b
-      pure (NeutralExpr (EffectBind ident l' v' b'))
-    Abs params b -> do
-      Tuple env' ps' <- freshenBindersArr env (NEA.toArray params)
-      b' <- go env' b
-      case NEA.fromArray ps' of
-        Just nePs -> pure (NeutralExpr (Abs nePs b'))
-        Nothing -> pure (NeutralExpr (Abs params b'))
-    UncurriedAbs params b -> do
-      Tuple env' ps' <- freshenBindersArr env params
-      b' <- go env' b
-      pure (NeutralExpr (UncurriedAbs ps' b'))
-    UncurriedEffectAbs params b -> do
-      Tuple env' ps' <- freshenBindersArr env params
-      b' <- go env' b
-      pure (NeutralExpr (UncurriedEffectAbs ps' b'))
-    LetRec l binds b -> do
-      l' <- freshLevel
-      let env' = Map.insert l l' env
-      binds' <- traverse (\(Tuple id v) -> Tuple id <$> go env' v) binds
-      b' <- go env' b
-      pure (NeutralExpr (LetRec l' binds' b'))
-    other -> NeutralExpr <$> traverse (go env) other
+freshenBindersM = freshenWithEnv Map.empty
+
+-- | Alpha-rename an `Abs` directly into `(freshParams, freshBody)` without
+-- | wrapping/unwrapping an intermediate `NeutralExpr`.
+freshenAbsM
+  :: NEA.NonEmptyArray Binder
+  -> NeutralExpr
+  -> State Int (Tuple (NEA.NonEmptyArray Binder) NeutralExpr)
+freshenAbsM params body = do
+  Tuple env' ps' <- freshenBindersNea Map.empty params
+  body' <- freshenWithEnv env' body
+  pure (Tuple ps' body')
+
+freshenWithEnv :: Map Level Level -> NeutralExpr -> State Int NeutralExpr
+freshenWithEnv env (NeutralExpr syntax) = case syntax of
+  Local mbId l ->
+    case Map.lookup l env of
+      Just l' -> pure (NeutralExpr (Local mbId l'))
+      Nothing -> pure (NeutralExpr (Local mbId l))
+  Let ident l v b -> do
+    v' <- freshenWithEnv env v
+    l' <- freshLevel
+    b' <- freshenWithEnv (Map.insert l l' env) b
+    pure (NeutralExpr (Let ident l' v' b'))
+  EffectBind ident l v b -> do
+    v' <- freshenWithEnv env v
+    l' <- freshLevel
+    b' <- freshenWithEnv (Map.insert l l' env) b
+    pure (NeutralExpr (EffectBind ident l' v' b'))
+  Abs params b -> do
+    Tuple env' ps' <- freshenBindersNea env params
+    b' <- freshenWithEnv env' b
+    pure (NeutralExpr (Abs ps' b'))
+  UncurriedAbs params b -> do
+    Tuple env' ps' <- freshenBindersArr env params
+    b' <- freshenWithEnv env' b
+    pure (NeutralExpr (UncurriedAbs ps' b'))
+  UncurriedEffectAbs params b -> do
+    Tuple env' ps' <- freshenBindersArr env params
+    b' <- freshenWithEnv env' b
+    pure (NeutralExpr (UncurriedEffectAbs ps' b'))
+  LetRec l binds b -> do
+    l' <- freshLevel
+    let env' = Map.insert l l' env
+    binds' <- traverse (\(Tuple id v) -> Tuple id <$> freshenWithEnv env' v) binds
+    b' <- freshenWithEnv env' b
+    pure (NeutralExpr (LetRec l' binds' b'))
+  other -> NeutralExpr <$> traverse (freshenWithEnv env) other
 
 allUsesAreSaturatedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
 allUsesAreSaturatedCalls target minArity repFvs = go false
@@ -181,33 +133,8 @@ allUsesAreSaturatedCalls target minArity repFvs = go false
       | Tuple head callArgs <- collectFlatApps expr
       , Local _ l <- peel head
       , l == target ->
-          not shadowed
-            && A.length callArgs >= minArity
-            && A.all (go shadowed) callArgs
-    Let _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    EffectBind _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    Abs params b ->
-      let
-        ps = NEA.toArray params
-      in
-        A.any (\(Tuple _ l) -> l == target) ps
-          || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) ps) b
-    UncurriedAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    UncurriedEffectAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    LetRec l binds b ->
-      if l == target then true
-      else
-        let
-          sh' = shadowed || Set.member l repFvs
-        in
-          A.all (\(Tuple _ v) -> go sh' v) (NEA.toArray binds) && go sh' b
-    other -> foldl (\acc child -> acc && go shadowed child) true other
+          not shadowed && A.length callArgs >= minArity && A.all (go shadowed) callArgs
+    other -> allNonShadowedTracking target repFvs shadowed go other
 
 allUsesAreSaturatedUncurriedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
 allUsesAreSaturatedUncurriedCalls target exactArity repFvs = go false
@@ -217,33 +144,8 @@ allUsesAreSaturatedUncurriedCalls target exactArity repFvs = go false
     UncurriedApp fn callArgs
       | Local _ l <- peel fn
       , l == target ->
-          not shadowed
-            && A.length callArgs == exactArity
-            && A.all (go shadowed) callArgs
-    Let _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    EffectBind _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    Abs params b ->
-      let
-        ps = NEA.toArray params
-      in
-        A.any (\(Tuple _ l) -> l == target) ps
-          || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) ps) b
-    UncurriedAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    UncurriedEffectAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    LetRec l binds b ->
-      if l == target then true
-      else
-        let
-          sh' = shadowed || Set.member l repFvs
-        in
-          A.all (\(Tuple _ v) -> go sh' v) (NEA.toArray binds) && go sh' b
-    other -> foldl (\acc child -> acc && go shadowed child) true other
+          not shadowed && A.length callArgs == exactArity && A.all (go shadowed) callArgs
+    other -> allNonShadowedTracking target repFvs shadowed go other
 
 isAtomicSafe :: NeutralExpr -> NeutralExpr -> Boolean
 isAtomicSafe e body = case peel e of
@@ -255,83 +157,169 @@ isAtomicSafe e body = case peel e of
   Local _ l -> not (bindsLevel l body)
   _ -> false
 
-bindsLevel :: Level -> NeutralExpr -> Boolean
-bindsLevel target (NeutralExpr syntax) = case syntax of
-  Let _ l val body -> l == target || bindsLevel target val || bindsLevel target body
-  EffectBind _ l val body -> l == target || bindsLevel target val || bindsLevel target body
-  Abs params body -> A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) || bindsLevel target
-    body
-  UncurriedAbs params body -> A.any (\(Tuple _ l) -> l == target) params || bindsLevel target body
-  UncurriedEffectAbs params body -> A.any (\(Tuple _ l) -> l == target) params || bindsLevel target
-    body
-  LetRec l binds body ->
-    l == target || A.any (\(Tuple _ v) -> bindsLevel target v) (NEA.toArray binds) || bindsLevel
-      target
-      body
-  other -> foldl (\acc child -> acc || bindsLevel target child) false other
-
-maxLevel :: NeutralExpr -> Int
-maxLevel (NeutralExpr syntax) = case syntax of
-  Local _ l -> unwrap l
-  Let _ l val body -> max (unwrap l) (max (maxLevel val) (maxLevel body))
-  EffectBind _ l val body -> max (unwrap l) (max (maxLevel val) (maxLevel body))
-  Abs params body ->
-    max (foldl (\m (Tuple _ l) -> max m (unwrap l)) 0 (NEA.toArray params)) (maxLevel body)
-  UncurriedAbs params body ->
-    max (foldl (\m (Tuple _ l) -> max m (unwrap l)) 0 params) (maxLevel body)
-  UncurriedEffectAbs params body ->
-    max (foldl (\m (Tuple _ l) -> max m (unwrap l)) 0 params) (maxLevel body)
-  LetRec l binds body ->
-    max (unwrap l)
-      (max (foldl (\m (Tuple _ v) -> max m (maxLevel v)) 0 (NEA.toArray binds)) (maxLevel body))
-  other -> foldl (\m child -> max m (maxLevel child)) 0 other
-
-countLevel :: Level -> NeutralExpr -> Int
-countLevel target (NeutralExpr syntax) = case syntax of
-  Local _ l -> if l == target then 1 else 0
-  Let _ l val body ->
-    countLevel target val + (if l == target then 0 else countLevel target body)
-  EffectBind _ l val body ->
-    countLevel target val + (if l == target then 0 else countLevel target body)
-  Abs params body ->
-    if A.any (\(Tuple _ l) -> l == target) (NEA.toArray params) then 0 else countLevel target body
-  UncurriedAbs params body ->
-    if A.any (\(Tuple _ l) -> l == target) params then 0 else countLevel target body
-  UncurriedEffectAbs params body ->
-    if A.any (\(Tuple _ l) -> l == target) params then 0 else countLevel target body
-  LetRec l binds body ->
-    if l == target then 0
-    else foldl (\acc (Tuple _ v) -> acc + countLevel target v) 0 (NEA.toArray binds)
-      + countLevel target body
-  other -> foldl (\acc child -> acc + countLevel target child) 0 other
-
-freeLevels :: NeutralExpr -> Set Level
-freeLevels = go Set.empty
+-- | Short-circuiting check for any free occurrence of `target`.
+hasFreeLevel :: Level -> NeutralExpr -> Boolean
+hasFreeLevel target = go
   where
-  go bound (NeutralExpr syntax) = case syntax of
-    Local _ l -> if Set.member l bound then Set.empty else Set.singleton l
-    Let _ l val body -> Set.union (go bound val) (go (Set.insert l bound) body)
-    EffectBind _ l val body -> Set.union (go bound val) (go (Set.insert l bound) body)
-    Abs params body ->
-      let
-        bound' = foldl (\s (Tuple _ l) -> Set.insert l s) bound (NEA.toArray params)
-      in
-        go bound' body
-    UncurriedAbs params body ->
-      let
-        bound' = foldl (\s (Tuple _ l) -> Set.insert l s) bound params
-      in
-        go bound' body
-    UncurriedEffectAbs params body ->
-      let
-        bound' = foldl (\s (Tuple _ l) -> Set.insert l s) bound params
-      in
-        go bound' body
-    LetRec l binds body ->
-      let
-        bound' = Set.insert l bound
-      in
-        Set.union
-          (foldl (\s (Tuple _ v) -> Set.union s (go bound' v)) Set.empty (NEA.toArray binds))
-          (go bound' body)
-    other -> foldl (\s child -> Set.union s (go bound child)) Set.empty other
+  go (NeutralExpr syntax) = case syntax of
+    Local _ l -> l == target
+    other -> anyNonShadowed target go other
+
+-- | Result of descending to the unique free occurrence of a `Level`:
+-- | - `NotFound`: 0 free occurrences in this subtree.
+-- | - `Replaced x`: the unique occurrence was found and rewritten to `x`.
+-- | - `Blocked`: an occurrence was found inside a disallowed or capturing scope.
+data UniqueStep a
+  = NotFound
+  | Replaced a
+  | Blocked
+
+type UniqueResult = UniqueStep NeutralExpr
+
+type UniqueConfig =
+  { target :: Level
+  , repFvs :: Set Level
+  , crossEffectBind :: Boolean
+  , crossPureOps :: Boolean
+  , onApp ::
+      (NeutralExpr -> UniqueResult)
+      -> NeutralExpr
+      -> NeutralExpr
+      -> NEA.NonEmptyArray NeutralExpr
+      -> Maybe UniqueResult
+  , onUncurriedApp ::
+      NeutralExpr -> Array NeutralExpr -> Maybe UniqueResult
+  }
+
+-- | Linear-time descent to a single free occurrence of `cfg.target` (precondition:
+-- | `countLevel cfg.target root == 1`). Visits every AST node at most once instead
+-- | of re-counting subtrees at each ancestor.
+replaceUniqueOccurrence :: UniqueConfig -> NeutralExpr -> Maybe NeutralExpr
+replaceUniqueOccurrence cfg root = case descendUnique cfg root of
+  Replaced e -> Just e
+  _ -> Nothing
+
+descendUnique :: UniqueConfig -> NeutralExpr -> UniqueResult
+descendUnique cfg expr@(NeutralExpr syntax) = case syntax of
+  Local _ l -> if l == cfg.target then Blocked else NotFound
+  App fn args -> case cfg.onApp go expr fn args of
+    Just res -> res
+    Nothing -> goBinary go (\f a -> NeutralExpr (App f a)) fn args (goNea go)
+  UncurriedApp fn args -> case cfg.onUncurriedApp fn args of
+    Just res -> res
+    Nothing -> goBinary go (\f a -> NeutralExpr (UncurriedApp f a)) fn args (goArr go)
+  Let ident bLvl v b ->
+    descendBind cfg (\v' b' -> NeutralExpr (Let ident bLvl v' b')) bLvl v b
+  EffectBind ident bLvl v b | cfg.crossEffectBind ->
+    descendBind cfg (\v' b' -> NeutralExpr (EffectBind ident bLvl v' b')) bLvl v b
+  EffectPure e | cfg.crossEffectBind -> mapUnique (NeutralExpr <<< EffectPure) (go e)
+  Typed ty e -> mapUnique (NeutralExpr <<< Typed ty) (go e)
+  Syn.TypeApp e ty -> mapUnique (\e' -> NeutralExpr (Syn.TypeApp e' ty)) (go e)
+  Accessor e acc | cfg.crossPureOps -> mapUnique (\e' -> NeutralExpr (Accessor e' acc)) (go e)
+  PrimOp (Op1 op1 e) | cfg.crossPureOps -> mapUnique (NeutralExpr <<< PrimOp <<< Op1 op1) (go e)
+  PrimOp (Op2 op2 e1 e2) | cfg.crossPureOps ->
+    goBinary go (\a b -> NeutralExpr (PrimOp (Op2 op2 a b))) e1 e2 go
+  CtorSaturated qual ct tyName tag fields ->
+    goCtorFields go fields (\fs -> NeutralExpr (CtorSaturated qual ct tyName tag fs))
+  Branch pairs def -> case go def of
+    Replaced d' -> Replaced (NeutralExpr (Branch pairs d'))
+    Blocked -> Blocked
+    NotFound -> goPairs go pairs (\ps -> NeutralExpr (Branch ps def))
+  other ->
+    if anyNonShadowed cfg.target (hasFreeLevel cfg.target) other then Blocked else NotFound
+  where
+  go = descendUnique cfg
+
+mapUnique :: forall a b. (a -> b) -> UniqueStep a -> UniqueStep b
+mapUnique f = case _ of
+  Replaced x -> Replaced (f x)
+  Blocked -> Blocked
+  NotFound -> NotFound
+
+descendBind
+  :: UniqueConfig
+  -> (NeutralExpr -> NeutralExpr -> NeutralExpr)
+  -> Level
+  -> NeutralExpr
+  -> NeutralExpr
+  -> UniqueResult
+descendBind cfg rebuild bLvl v b = case descendUnique cfg v of
+  Replaced v' -> Replaced (rebuild v' b)
+  Blocked -> Blocked
+  NotFound ->
+    if bLvl == cfg.target then NotFound
+    else if Set.member bLvl cfg.repFvs then
+      if hasFreeLevel cfg.target b then Blocked else NotFound
+    else mapUnique (rebuild v) (descendUnique cfg b)
+
+goBinary
+  :: forall b
+   . (NeutralExpr -> UniqueResult)
+  -> (NeutralExpr -> b -> NeutralExpr)
+  -> NeutralExpr
+  -> b
+  -> (b -> UniqueStep b)
+  -> UniqueResult
+goBinary goLeft rebuild left right goRight = case goLeft left of
+  Replaced l' -> Replaced (rebuild l' right)
+  Blocked -> Blocked
+  NotFound -> mapUnique (rebuild left) (goRight right)
+
+goArr :: (NeutralExpr -> UniqueResult) -> Array NeutralExpr -> UniqueStep (Array NeutralExpr)
+goArr go arr = loop 0
+  where
+  loop i = case A.index arr i of
+    Nothing -> NotFound
+    Just el -> case go el of
+      Replaced el' -> case A.updateAt i el' arr of
+        Just arr' -> Replaced arr'
+        Nothing -> Blocked
+      Blocked -> Blocked
+      NotFound -> loop (i + 1)
+
+goNea
+  :: (NeutralExpr -> UniqueResult)
+  -> NEA.NonEmptyArray NeutralExpr
+  -> UniqueStep (NEA.NonEmptyArray NeutralExpr)
+goNea go nea = case goArr go (NEA.toArray nea) of
+  Replaced arr' -> case NEA.fromArray arr' of
+    Just nea' -> Replaced nea'
+    Nothing -> Blocked
+  Blocked -> Blocked
+  NotFound -> NotFound
+
+goCtorFields
+  :: (NeutralExpr -> UniqueResult)
+  -> Array (Tuple String NeutralExpr)
+  -> (Array (Tuple String NeutralExpr) -> NeutralExpr)
+  -> UniqueResult
+goCtorFields go fields rebuild = loop 0
+  where
+  loop i = case A.index fields i of
+    Nothing -> NotFound
+    Just (Tuple fName el) -> case go el of
+      Replaced el' -> case A.updateAt i (Tuple fName el') fields of
+        Just fs' -> Replaced (rebuild fs')
+        Nothing -> Blocked
+      Blocked -> Blocked
+      NotFound -> loop (i + 1)
+
+goPairs
+  :: (NeutralExpr -> UniqueResult)
+  -> NEA.NonEmptyArray (Pair NeutralExpr)
+  -> (NEA.NonEmptyArray (Pair NeutralExpr) -> NeutralExpr)
+  -> UniqueResult
+goPairs go pairs rebuild = loop 0 (NEA.toArray pairs)
+  where
+  updatePair i p arr = case A.updateAt i p arr >>= NEA.fromArray of
+    Just nePs -> Replaced (rebuild nePs)
+    Nothing -> Blocked
+  loop i arr = case A.index arr i of
+    Nothing -> NotFound
+    Just (Pair c b) -> case go c of
+      Replaced c' -> updatePair i (Pair c' b) arr
+      Blocked -> Blocked
+      NotFound -> case go b of
+        Replaced b' -> updatePair i (Pair c b') arr
+        Blocked -> Blocked
+        NotFound -> loop (i + 1) arr

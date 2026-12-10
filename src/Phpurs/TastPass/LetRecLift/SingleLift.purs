@@ -13,24 +13,31 @@ import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.LetRecLift.PropHoist (hoistSinglePropFvs)
-import Phpurs.TastPass.LetRecLift.Support
+import Phpurs.TastPass.Common.NeutralExpr
   ( Binder
   , LetFrame
-  , LiftState
+  , collectFlatApps
+  , distinct
+  , peel
+  , rewrapLetFrames
+  )
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowed
+  , countLevel
+  , mapNonShadowed
+  , maxBinderLevel
+  , maxLevel
+  , renameLevelWithIdent
+  )
+import Phpurs.TastPass.LetRecLift.PropHoist (hoistSinglePropFvs)
+import Phpurs.TastPass.LetRecLift.Support
+  ( LiftState
   , allCallsSaturated
   , anyCallShadows
   , buildFvMapping
-  , collectFlatApps
   , collectFreeLocals
-  , countLevel
   , descendLetRec
   , flattenWorker
-  , mapNonShadowed
-  , maxLevel
-  , peel
-  , renameLevelWithIdent
-  , rewrapLetFrames
   , sanitizeIdent
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
@@ -86,6 +93,9 @@ keepSingleUseTco liftExpr goLvl goIdent binds qs goBodyProp recBody propFrames =
   case NEA.fromArray qs of
     Just neQs ->
       let
+        -- Outer `Typed` annotations on `goVal` are intentionally dropped here
+        -- because `Statements.purs` inlines the local self-TCO loop directly
+        -- into a `goto` loop without a PHP function signature.
         newVal = NeutralExpr (Abs neQs goBody')
         newLetRec = NeutralExpr
           (LetRec goLvl (NEA.singleton (Tuple goIdent newVal)) recBody')
@@ -110,11 +120,10 @@ liftSingletonWorker liftExpr isUncurried goLvl goIdent binds qs goBodyProp recBo
     paramLvls = Set.fromFoldable (map (\(Tuple _ l) -> l) qs)
     rawFvs = collectFreeLocals (Set.insert goLvl paramLvls) goBodyProp
     fvLevels = map (\(Tuple _ l) -> l) rawFvs
-    distinctFvLevels = A.length (A.nub fvLevels) == A.length fvLevels
     fvLevelSet = Set.fromFoldable fvLevels
   in
     if
-      not distinctFvLevels
+      not (distinct fvLevels)
         || A.length rawFvs > Budget.letRecLiftMaxFvs
         || A.length rawFvs + arity > Budget.letRecLiftMaxParams
         || anyCallShadows goLvl fvLevelSet goBodyProp
@@ -140,11 +149,14 @@ emitSingletonWorker liftExpr isUncurried goLvl goIdent binds qs goBodyProp recBo
   do
     st <- get
     let arity = A.length qs
-    let rewriteCalls = if isUncurried then rewriteSaturatedUncurriedCalls else rewriteSaturatedCalls
     let workerIdx = st.nextWorker
     let workerIdent = Ident (st.prefix <> show workerIdx <> "_" <> sanitizeIdent (unwrap goIdent))
     let workerVar = NeutralExpr (Var (Qualified (Just st.modName) workerIdent))
-    let fvMapping = buildFvMapping (max (maxLevel goBodyProp) (maxLevel recBody) + 1) rawFvs
+    let
+      freshBase =
+        max (unwrap goLvl)
+          (max (maxBinderLevel qs) (max (maxLevel goBodyProp) (maxLevel recBody))) + 1
+    let fvMapping = buildFvMapping freshBase rawFvs
     let fvBinders = map (\m -> Tuple m.newId m.newLvl) fvMapping
     let fvWorkerRefs = map (\m -> NeutralExpr (Local m.newId m.newLvl)) fvMapping
     let fvCallSiteRefs = map (\m -> NeutralExpr (Local m.oldMb m.oldLvl)) fvMapping
@@ -153,8 +165,9 @@ emitSingletonWorker liftExpr isUncurried goLvl goIdent binds qs goBodyProp recBo
         (\b m -> renameLevelWithIdent m.oldLvl m.newId m.newLvl b)
         goBodyProp
         fvMapping
-    let workerBodyRaw = rewriteCalls goLvl arity workerVar fvWorkerRefs renamedBody
-    let newRecBodyRaw = rewriteCalls goLvl arity workerVar fvCallSiteRefs recBody
+    let
+      workerBodyRaw = rewriteWorkerCalls isUncurried goLvl arity workerVar fvWorkerRefs renamedBody
+    let newRecBodyRaw = rewriteWorkerCalls isUncurried goLvl arity workerVar fvCallSiteRefs recBody
     case NEA.fromArray (fvBinders <> qs) of
       Just allParams -> do
         -- Reserve worker index & name BEFORE descending into workerBodyRaw / newRecBodyRaw
@@ -212,73 +225,32 @@ allCallsInTailPos target arity expr = case peel expr of
   _ -> countLevel target expr == 0
 
 allUncurriedCallsSaturated :: Level -> Int -> NeutralExpr -> Boolean
-allUncurriedCallsSaturated target arity (NeutralExpr syntax) = case syntax of
-  Local _ l -> l /= target
-  UncurriedApp fn args ->
-    case peel fn of
-      Local _ l | l == target ->
-        A.length args == arity && all (allUncurriedCallsSaturated target arity) args
-      _ ->
-        allUncurriedCallsSaturated target arity fn
-          && all (allUncurriedCallsSaturated target arity) args
-  Let _ l val body ->
-    allUncurriedCallsSaturated target arity val
-      && (l == target || allUncurriedCallsSaturated target arity body)
-  EffectBind _ l val body ->
-    allUncurriedCallsSaturated target arity val
-      && (l == target || allUncurriedCallsSaturated target arity body)
-  Abs params body ->
-    A.any (\(Tuple _ l) -> l == target) (NEA.toArray params)
-      || allUncurriedCallsSaturated target arity body
-  UncurriedAbs params body ->
-    A.any (\(Tuple _ l) -> l == target) params
-      || allUncurriedCallsSaturated target arity body
-  UncurriedEffectAbs params body ->
-    A.any (\(Tuple _ l) -> l == target) params
-      || allUncurriedCallsSaturated target arity body
-  LetRec l binds body ->
-    l == target
-      ||
-        ( all (\(Tuple _ v) -> allUncurriedCallsSaturated target arity v) (NEA.toArray binds)
-            && allUncurriedCallsSaturated target arity body
-        )
-  other -> foldl (\acc child -> acc && allUncurriedCallsSaturated target arity child) true other
+allUncurriedCallsSaturated target arity = go
+  where
+  go (NeutralExpr syntax) = case syntax of
+    Local _ l -> l /= target
+    UncurriedApp fn args -> case peel fn of
+      Local _ l | l == target -> A.length args == arity && all go args
+      _ -> go fn && all go args
+    other -> allNonShadowed target go other
 
-rewriteSaturatedUncurriedCalls
-  :: Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
-rewriteSaturatedUncurriedCalls target arity workerVar extraArgs (NeutralExpr syntax) =
-  let
-    recur = rewriteSaturatedUncurriedCalls target arity workerVar extraArgs
-  in
-    case syntax of
-      UncurriedApp fn args ->
-        case peel fn of
-          Local _ l
-            | l == target
-            , A.length args == arity ->
-                case NEA.fromArray (extraArgs <> map recur args) of
-                  Just neArgs -> NeutralExpr (App workerVar neArgs)
-                  Nothing -> NeutralExpr (map recur syntax)
-          _ -> NeutralExpr (map recur syntax)
-      other -> mapNonShadowed target recur other
-
-rewriteSaturatedCalls
-  :: Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
-rewriteSaturatedCalls target arity workerVar extraArgs expr@(NeutralExpr syntax) =
-  let
-    recur = rewriteSaturatedCalls target arity workerVar extraArgs
-  in
-    case syntax of
-      App _ _ ->
-        let
-          Tuple head allArgs = collectFlatApps expr
-        in
-          case peel head of
-            Local _ l
-              | l == target
-              , A.length allArgs == arity ->
-                  case NEA.fromArray (extraArgs <> map recur allArgs) of
-                    Just neArgs -> NeutralExpr (App workerVar neArgs)
-                    Nothing -> NeutralExpr (map recur syntax)
-            _ -> NeutralExpr (map recur syntax)
-      other -> mapNonShadowed target recur other
+rewriteWorkerCalls
+  :: Boolean -> Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
+rewriteWorkerCalls isUncurried target arity workerVar extraArgs = go
+  where
+  rewriteCall fn args syntax = case peel fn of
+    Local _ l
+      | l == target
+      , A.length args == arity ->
+          case NEA.fromArray (extraArgs <> map go args) of
+            Just neArgs -> NeutralExpr (App workerVar neArgs)
+            Nothing -> NeutralExpr (map go syntax)
+    _ -> NeutralExpr (map go syntax)
+  go expr@(NeutralExpr syntax) = case syntax of
+    UncurriedApp fn args | isUncurried -> rewriteCall fn args syntax
+    App _ _ | not isUncurried ->
+      let
+        Tuple head allArgs = collectFlatApps expr
+      in
+        rewriteCall head allArgs syntax
+    other -> mapNonShadowed target go other

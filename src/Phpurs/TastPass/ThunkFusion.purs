@@ -8,19 +8,17 @@ import Prelude
 import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
-import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.Names (freshPrefixFor)
 import Phpurs.TastPass.Common.NeutralExpr
-  ( bounded
+  ( Binder
+  , bounded
   , hasType
   , int
   , integer
@@ -30,6 +28,7 @@ import Phpurs.TastPass.Common.NeutralExpr
   , typed
   )
 import Phpurs.TastPass.Common.ScalarWorker (Step, call, makeWorker)
+import Phpurs.TastPass.Common.Scope (descendLocals)
 import Phpurs.TastPass.Protocol (Result, privateName, scanGroups, smallModule, unchanged)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
@@ -127,7 +126,7 @@ proveBuilder name expr = do
 
 -- Only eager lexical bindings can be read before constructing the chain.
 -- Recursive locals may still be uninitialized, even with an Int annotation.
-type Locals = Set (Tuple (Maybe Ident) Level)
+type Locals = Set Binder
 
 -- A literal or an already evaluated Int capture has no calls, exceptions or
 -- stack observations. The thunk's own Unit parameter is never a scalar seed.
@@ -187,39 +186,6 @@ matchCandidate moduleName builders available = case _ of
     _, _ -> Nothing
   _ -> Nothing
 
-descendSyntax
-  :: ModuleName
-  -> String
-  -> String
-  -> Map Ident Step
-  -> Locals
-  -> BackendSyntax NeutralExpr
-  -> State ScanState NeutralExpr
-descendSyntax moduleName prefix guardPrefix builders available syntax =
-  NeutralExpr <$> case syntax of
-    Abs args body -> Abs args <$> recur (Set.union available (Set.fromFoldable args)) body
-    UncurriedAbs args body -> UncurriedAbs args <$> recur
-      (Set.union available (Set.fromFoldable args))
-      body
-    UncurriedEffectAbs args body -> UncurriedEffectAbs args <$> recur
-      (Set.union available (Set.fromFoldable args))
-      body
-    Let ident level value body -> Let ident level <$> recur available value <*> recur
-      (Set.insert (Tuple ident level) available)
-      body
-    EffectBind ident level value body -> EffectBind ident level <$> recur available value <*>
-      recur (Set.insert (Tuple ident level) available) body
-    LetRec level bindings body ->
-      let
-        outside = foldl (\s (Tuple ident _) -> Set.delete (Tuple (Just ident) level) s)
-          available
-          bindings
-      in
-        LetRec level <$> traverse (traverse (recur outside)) bindings <*> recur outside body
-    _ -> traverse (recur available) syntax
-  where
-  recur = scan moduleName prefix guardPrefix builders
-
 scan
   :: ModuleName
   -> String
@@ -245,15 +211,12 @@ scan moduleName prefix guardPrefix builders available expr@(NeutralExpr syntax) 
             let selectedPrefix = if dynamic then guardPrefix else prefix
             pure
               ( typed Int
-                  ( call (Qualified (Just moduleName) (Ident (selectedPrefix <> unwrap ident)))
+                  ( call (Qualified (Just moduleName) (privateName selectedPrefix ident))
                       count
                       seed
                   )
               )
-      _ -> descendSyntax moduleName prefix guardPrefix builders available syntax
-
-freshPrefix :: BackendModule -> String
-freshPrefix = freshPrefixFor "__phpurs_fuse_"
+      _ -> descendLocals (scan moduleName prefix guardPrefix builders) available syntax
 
 optimize :: BackendModule -> Result
 optimize mod
@@ -277,37 +240,42 @@ optimize mod
 fuseModule :: BackendModule -> Map Ident Step -> Result
 fuseModule mod builders =
   let
-    prefix = freshPrefix mod
+    prefix = freshPrefixFor "__phpurs_fuse_" mod
     guardPrefix = freshPrefixFor "__phpurs_force_" mod
     Tuple bindings selected = runState
       (scanGroups (scan mod.name prefix guardPrefix builders Set.empty) mod)
       { fuel: Budget.stateFuel, workers: Set.empty, guards: Set.empty }
-    renamed = privateName prefix
-    copies = A.mapMaybe
-      ( \ident -> do
-          step <- Map.lookup ident builders
-          let name = renamed ident
-          pure
-            { recursive: true
-            , bindings: [ Tuple name (makeWorker (Qualified (Just mod.name) name) step) ]
-            }
-      )
-      (Set.toUnfoldable selected.workers :: Array Ident)
-    guarded = privateName guardPrefix
-    guards = map
-      ( \ident ->
-          { recursive: false
-          , bindings:
-              [ Tuple (guarded ident)
-                  ( makeGuard
-                      (Qualified (Just mod.name) ident)
-                      (Qualified (Just mod.name) (renamed ident))
-                  )
-              ]
-          }
-      )
-      (Set.toUnfoldable selected.guards :: Array Ident)
   in
-    { module_: mod { bindings = bindings <> copies <> guards }
-    , privateNames: Set.union (Set.map renamed selected.workers) (Set.map guarded selected.guards)
-    }
+    if Set.isEmpty selected.workers then unchanged mod
+    else
+      let
+        renamed = privateName prefix
+        copies = A.mapMaybe
+          ( \ident -> do
+              step <- Map.lookup ident builders
+              let name = renamed ident
+              pure
+                { recursive: true
+                , bindings: [ Tuple name (makeWorker (Qualified (Just mod.name) name) step) ]
+                }
+          )
+          (Set.toUnfoldable selected.workers :: Array Ident)
+        guarded = privateName guardPrefix
+        guards = map
+          ( \ident ->
+              { recursive: false
+              , bindings:
+                  [ Tuple (guarded ident)
+                      ( makeGuard
+                          (Qualified (Just mod.name) ident)
+                          (Qualified (Just mod.name) (renamed ident))
+                      )
+                  ]
+              }
+          )
+          (Set.toUnfoldable selected.guards :: Array Ident)
+      in
+        { module_: mod { bindings = bindings <> copies <> guards }
+        , privateNames:
+            Set.union (Set.map renamed selected.workers) (Set.map guarded selected.guards)
+        }

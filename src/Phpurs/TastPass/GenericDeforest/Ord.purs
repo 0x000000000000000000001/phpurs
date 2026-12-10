@@ -1,10 +1,6 @@
 -- | Deforest `Data.Ord.Generic.genericCompare` into direct constructor tag and
 -- | field comparisons without intermediate representation allocations.
-module Phpurs.TastPass.GenericDeforest.Ord
-  ( OrdTree(..)
-  , deforestOrd
-  , parseOrdTree
-  ) where
+module Phpurs.TastPass.GenericDeforest.Ord (tryDeforestOrd) where
 
 import Prelude
 
@@ -13,22 +9,20 @@ import Data.Array.NonEmpty as NEA
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.TastPass.Common.NeutralExpr (peel, qualified, rewrapLetFrames)
+import Phpurs.TastPass.Common.Scope (maxLevel)
 import Phpurs.TastPass.GenericDeforest.Support
   ( DeforestEntry
   , Env
   , FieldOp
-  , GenericShape(..)
-  , PathStep(..)
-  , RepVal(..)
+  , GenericShape
   , applyArgs
-  , collectFlatApps
+  , collectEntries
   , hoistFieldDicts
   , maxDictLevel
-  , maxLevel
-  , peel
+  , parseArgsTree
+  , parseSumTree
   , readField
-  , resolveAlias
-  , rewrapLetFrames
   )
 import PureScript.Backend.Optimizer.CoreFn
   ( ConstructorType(..)
@@ -51,75 +45,25 @@ import PureScript.Backend.Optimizer.Syntax
   , Pair(..)
   )
 
-data OrdTree
-  = OrdSum OrdTree OrdTree
-  | OrdCtor OrdTree
-  | OrdProduct OrdTree OrdTree
-  | OrdArg NeutralExpr
-  | OrdNoArgs
-  | OrdNoCtors
-
-parseOrdTree :: Int -> Env -> NeutralExpr -> Maybe OrdTree
-parseOrdTree fuel env e
-  | fuel <= 0 = Nothing
-  | otherwise =
-      let
-        Tuple head args = collectFlatApps e
-      in
-        case peel head, args of
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdSum")), [ l, r ] ->
-            OrdSum <$> parseOrdTree (fuel - 1) env l <*> parseOrdTree (fuel - 1) env r
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdConstructor")),
-          [ inner ] ->
-            OrdCtor <$> parseOrdTree (fuel - 1) env inner
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdProduct")),
-          [ l, r ] ->
-            OrdProduct <$> parseOrdTree (fuel - 1) env l <*> parseOrdTree (fuel - 1) env r
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdArgument")),
-          [ dict ] ->
-            Just (OrdArg dict)
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdNoArguments")),
-          [] ->
-            Just OrdNoArgs
-          Var (Qualified (Just (ModuleName "Data.Ord.Generic")) (Ident "genericOrdNoConstructors")),
-          [] ->
-            Just OrdNoCtors
-          _, [] -> case resolveAlias fuel env e of
-            Just resolved -> parseOrdTree (fuel - 1) env resolved
-            Nothing -> Nothing
-          _, _ -> Nothing
-
-walkOrdSum :: Array PathStep -> OrdTree -> Maybe OrdTree
-walkOrdSum path tree = case A.uncons path, tree of
-  Nothing, OrdCtor inner -> Just inner
-  Just { head: GoInl, tail }, OrdSum l _ -> walkOrdSum tail l
-  Just { head: GoInr, tail }, OrdSum _ r -> walkOrdSum tail r
-  _, _ -> Nothing
-
-zipOrdRep :: RepVal -> OrdTree -> Maybe (Array FieldOp)
-zipOrdRep rep tree = case rep, tree of
-  RepNoArgs, OrdNoArgs -> Just []
-  RepField f, OrdArg d -> Just [ { field: f, dict: d } ]
-  RepProduct rl rr, OrdProduct tl tr -> (<>) <$> zipOrdRep rl tl <*> zipOrdRep rr tr
-  _, _ -> Nothing
-
--- | Deforest `genericCompare`.
-deforestOrd :: NeutralExpr -> GenericShape -> OrdTree -> Array NeutralExpr -> Maybe NeutralExpr
-deforestOrd origExpr shape tree extraArgs = do
-  entries <- case shape of
-    SingleCtor rep -> case tree of
-      OrdCtor inner -> do
-        ops <- zipOrdRep rep inner
-        Just [ { ctorQual: Nothing, ctorName: "", ops } ]
-      _ -> Nothing
-    MultiCtor ctors ->
-      traverse
-        ( \c -> do
-            inner <- walkOrdSum c.sumPath tree
-            ops <- zipOrdRep c.repVal inner
-            Just { ctorQual: Just c.ctorQual, ctorName: "", ops }
-        )
-        ctors
+-- | Parse a `GenericOrd` dictionary tree and deforest `genericCompare`.
+tryDeforestOrd
+  :: Int
+  -> Env
+  -> NeutralExpr
+  -> GenericShape
+  -> NeutralExpr
+  -> Array NeutralExpr
+  -> Maybe NeutralExpr
+tryDeforestOrd fuel env origExpr shape dictArg extraArgs = do
+  tree <- parseSumTree "Data.Ord.Generic" "genericOrdSum" "genericOrdConstructor"
+    ( \f e -> case _ of
+        [ inner ] -> parseArgsTree "Data.Ord.Generic" "genericOrd" f e inner
+        _ -> Nothing
+    )
+    fuel
+    env
+    dictArg
+  entries <- collectEntries (\args -> { ctorName: "", args }) shape tree
   let
     base0 = max (maxLevel origExpr) (maxDictLevel (A.concatMap _.ops entries)) + 1
     hoisted = hoistFieldDicts base0 entries
@@ -242,26 +186,15 @@ emitOrdField xRef yRef op =
       _ ->
         NeutralExpr (App (NeutralExpr (Accessor op.dict (GetProp "compare"))) (NEA.cons' a [ b ]))
 
+orderingCtor :: String -> NeutralExpr
+orderingCtor name = NeutralExpr
+  (CtorSaturated (qualified "Data.Ordering" name) SumType (ProperName "Ordering") (Ident name) [])
+
 orderingCtorLT :: NeutralExpr
-orderingCtorLT = NeutralExpr
-  ( CtorSaturated (Qualified (Just (ModuleName "Data.Ordering")) (Ident "LT")) SumType
-      (ProperName "Ordering")
-      (Ident "LT")
-      []
-  )
+orderingCtorLT = orderingCtor "LT"
 
 orderingCtorEQ :: NeutralExpr
-orderingCtorEQ = NeutralExpr
-  ( CtorSaturated (Qualified (Just (ModuleName "Data.Ordering")) (Ident "EQ")) SumType
-      (ProperName "Ordering")
-      (Ident "EQ")
-      []
-  )
+orderingCtorEQ = orderingCtor "EQ"
 
 orderingCtorGT :: NeutralExpr
-orderingCtorGT = NeutralExpr
-  ( CtorSaturated (Qualified (Just (ModuleName "Data.Ordering")) (Ident "GT")) SumType
-      (ProperName "Ordering")
-      (Ident "GT")
-      []
-  )
+orderingCtorGT = orderingCtor "GT"

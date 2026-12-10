@@ -2,11 +2,11 @@
 -- | emission for `Phpurs.TastPass.CountedEndoFusion`.
 module Phpurs.TastPass.CountedEndoFusion.Emit
   ( CountExpr(..)
-  , emitCount
+  , chain
   , makeGuard
-  , makeWorker
   , maxSafeInput
   , mkMul
+  , unary
   ) where
 
 import Prelude
@@ -121,31 +121,6 @@ emitCount nextLvl nExpr = go nextLvl
               )
           )
 
-makeWorker :: Qualified Ident -> NeutralExpr -> NeutralExpr
-makeWorker name stepBody = typed (Func [ Int, Int ] Int) $ NeutralExpr $ Abs
-  ( NEA.cons' (Tuple (Just (Ident "remaining")) (Level 0))
-      [ Tuple (Just (Ident "value")) (Level 1) ]
-  )
-  ( typed Int
-      ( NeutralExpr
-          ( Branch
-              (NEA.singleton (Pair (cmp OpEq remaining (int 0)) value))
-              ( typed Int
-                  ( NeutralExpr
-                      ( App (NeutralExpr (Var name))
-                          (NEA.cons' (num OpSubtract remaining (int 1)) [ stepBody ])
-                      )
-                  )
-              )
-          )
-      )
-  )
-  where
-  remaining = typed Int (NeutralExpr (Local (Just (Ident "remaining")) (Level 0)))
-  value = typed Int (NeutralExpr (Local (Just (Ident "value")) (Level 1)))
-  cmp op l r = NeutralExpr (PrimOp (Op2 (OpIntOrd op) l r))
-  num op l r = typed Int (NeutralExpr (PrimOp (Op2 (OpIntNum op) l r)))
-
 -- | Guarded wrapper: keeps nested fallback calls so rescanning is idempotent.
 makeGuard
   :: Qualified Ident
@@ -187,6 +162,8 @@ makeGuard origProd worker countExpr maxN stepBody =
   fallback = typed Int (NeutralExpr (App step2 (NEA.singleton seed)))
   body = typed Int (NeutralExpr (Branch (NEA.singleton (Pair inRange fastCall)) fallback))
 
+-- | Precondition: `stepBody` comes from `pureEndoBody` and contains only
+-- | `Local`, `LitInt`, and `PrimOp` nodes (no internal binders that could shadow).
 rebindLevel :: Level -> Level -> NeutralExpr -> NeutralExpr
 rebindLevel old new (NeutralExpr syntax) = NeutralExpr case syntax of
   Local _ l | l == old -> Local (Just (Ident "x")) new

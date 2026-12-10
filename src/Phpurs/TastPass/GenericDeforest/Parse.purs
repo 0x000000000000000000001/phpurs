@@ -13,6 +13,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.TastPass.Common.NeutralExpr (distinct, peel)
 import Phpurs.TastPass.GenericDeforest.Support
   ( CtorRep
   , Env
@@ -20,7 +21,6 @@ import Phpurs.TastPass.GenericDeforest.Support
   , PathStep(..)
   , RepVal(..)
   , findProp
-  , peel
   )
 import PureScript.Backend.Optimizer.CoreFn
   ( Ident(..)
@@ -65,10 +65,7 @@ parseFromLambda expr = case peel expr of
                 ctors <- traverse (parseCtorBranch xLvl) (NEA.toArray pairs)
                 let quals = map _.ctorQual ctors
                 let paths = map _.sumPath ctors
-                if
-                  A.null ctors
-                    || A.length (A.nub quals) /= A.length quals
-                    || A.length (A.nub paths) /= A.length paths then Nothing
+                if A.null ctors || not (distinct quals) || not (distinct paths) then Nothing
                 else Just (MultiCtor (A.sortWith _.sumPath ctors))
           _ -> do
             Tuple sumPath repVal <- parseSumAndRep xLvl body
@@ -108,8 +105,8 @@ parseRepVal xLvl = go
     CtorSaturated (Qualified (Just (ModuleName "Data.Generic.Rep")) (Ident "Product")) _ _ _
       [ Tuple _ l, Tuple _ r ] ->
       RepProduct <$> go l <*> go r
-    Accessor subj (GetCtorField ctorQual _ tyName ctorIdent prop idx)
+    Accessor subj (GetCtorField ctorQual ctorType tyName ctorIdent prop idx)
       | Local _ l <- peel subj
       , l == xLvl ->
-          Just (RepField { ctorQual, tyName, ctorIdent, prop, idx })
+          Just (RepField { ctorQual, ctorType, tyName, ctorIdent, prop, idx })
     _ -> Nothing

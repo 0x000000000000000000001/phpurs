@@ -18,32 +18,36 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope
-  ( allUsesAreSaturatedCalls
+import Phpurs.Budget as Budget
+import Phpurs.TastPass.Common.NeutralExpr
+  ( Binder
+  , collectFlatApps
+  , extractLetFrames
+  , peel
+  , rewrapLetFrames
+  )
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowedTracking
   , countLevel
   , freeLevels
-  , freshenBindersM
   , mapNonShadowed
   , maxLevel
   , renameLevel
   , traverseNonShadowed
   )
+import Phpurs.TastPass.Simplify.Scope (allUsesAreSaturatedCalls, freshenBindersM)
 import Phpurs.TastPass.Simplify.Support
-  ( LetFrame
-  , SimplifyCtx
-  , collectFlatApps
+  ( SimplifyCtx
   , exprSize
-  , isCheapPure
+  , isPureAllocOrAtom
   , isStrictAtomicPure
-  , peel
-  , rewrapLetFrames
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
 
 -- | Inline `let x = Data.Function.const val in body` when every use of `x` is
--- | a saturated call `x arg [rest...]` and either `x` is used once or `val` is cheap/pure.
+-- | a saturated call `x arg [rest...]` and either `x` is used once or `val` is pure.
 tryInlineConstLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlineConstLet lvl val body =
   let
@@ -53,11 +57,9 @@ tryInlineConstLet lvl val body =
       Var (Qualified (Just (ModuleName "Data.Function")) (Ident "const")), [ a ] ->
         let
           uses = countLevel lvl body
-          aFvs = freeLevels a
         in
-          if uses == 0 then Nothing
-          else if uses > 1 && not (isCheapPure a) then Nothing
-          else if not (allUsesAreSaturatedCalls lvl 1 aFvs body) then Nothing
+          if uses == 0 || (uses > 1 && not (isPureAllocOrAtom a)) then Nothing
+          else if not (allUsesAreSaturatedCalls lvl 1 (freeLevels a) body) then Nothing
           else Just (replaceConstCalls lvl a (max (maxLevel val) (maxLevel body) + 1) body)
       _, _ -> Nothing
 
@@ -68,7 +70,7 @@ replaceConstCalls target aVal nextBase = go
     App fn callArgs
       | Local _ l <- peel fn
       , l == target
-      , Just { head: firstArg, tail: restArgs } <- A.uncons (NEA.toArray callArgs) ->
+      , { head: firstArg, tail: restArgs } <- NEA.uncons callArgs ->
           let
             firstArg' = go firstArg
             restArgs' = map go restArgs
@@ -76,13 +78,15 @@ replaceConstCalls target aVal nextBase = go
               Just neRest -> NeutralExpr (App aVal neRest)
               Nothing -> aVal
           in
-            if isCheapPure firstArg' then core
+            -- Reusing static `Level nextBase` across sites is safe because
+            -- the discarded `Let Nothing` binder is never referenced in `core`.
+            if isPureAllocOrAtom firstArg' then core
             else NeutralExpr (Let Nothing (Level nextBase) firstArg' core)
     other -> mapNonShadowed target go other
 
 -- | Elide pattern-guard failure thunks `let $pgfail = \_ -> failBody in body`
 -- | when `$pgfail` ignores its argument, every use is a saturated call with a
--- | cheap pure argument, and `failBody` is small (or used once). Eliminates
+-- | pure argument, and `failBody` is small (or used once). Eliminates
 -- | per-iteration closure allocation and unlocks TCO in guard fallback branches.
 tryInlinePgFailLet :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlinePgFailLet lvl val body = case peel val of
@@ -91,11 +95,14 @@ tryInlinePgFailLet lvl val body = case peel val of
     , countLevel paramLvl failBody == 0 ->
         let
           uses = countLevel lvl body
-          failFvs = freeLevels failBody
         in
           if uses == 0 then Nothing
-          else if uses > 1 && (uses > 3 || exprSize failBody > 45) then Nothing
-          else if not (allUsesAreCheapUnaryCalls lvl failFvs body) then Nothing
+          else if
+            uses > 1
+              &&
+                (uses > Budget.smallInlineMaxUses || exprSize failBody > Budget.smallInlineMaxNodes) then
+            Nothing
+          else if not (allUsesAreCheapUnaryCalls lvl (freeLevels failBody) body) then Nothing
           else Just (inlinePgFailCalls lvl failBody (max (maxLevel val) (maxLevel body) + 1) body)
   _ -> Nothing
 
@@ -108,32 +115,9 @@ allUsesAreCheapUnaryCalls target repFvs = go false
       | Local _ l <- peel fn
       , l == target ->
           case NEA.toArray callArgs of
-            [ arg ] -> not shadowed && isCheapPure arg && go shadowed arg
+            [ arg ] -> not shadowed && isPureAllocOrAtom arg && go shadowed arg
             _ -> false
-    Let _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    EffectBind _ l v b ->
-      go shadowed v && (l == target || go (shadowed || Set.member l repFvs) b)
-    Abs params b ->
-      let
-        ps = NEA.toArray params
-      in
-        A.any (\(Tuple _ l) -> l == target) ps
-          || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) ps) b
-    UncurriedAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    UncurriedEffectAbs params b ->
-      A.any (\(Tuple _ l) -> l == target) params
-        || go (shadowed || A.any (\(Tuple _ l) -> Set.member l repFvs) params) b
-    LetRec l binds b ->
-      if l == target then true
-      else
-        let
-          sh' = shadowed || Set.member l repFvs
-        in
-          A.all (\(Tuple _ v) -> go sh' v) (NEA.toArray binds) && go sh' b
-    other -> foldl (\acc child -> acc && go shadowed child) true other
+    other -> allNonShadowedTracking target repFvs shadowed go other
 
 inlinePgFailCalls :: Level -> NeutralExpr -> Int -> NeutralExpr -> NeutralExpr
 inlinePgFailCalls target failBody startBase e =
@@ -158,14 +142,12 @@ tryUncurrySaturatedLetRec goLvl binds recBody = case NEA.toArray binds of
   [ Tuple goIdent goVal ] -> case peel goVal of
     Abs ps body1 ->
       let
-        Tuple frames inner = extractAllLets body1
+        Tuple frames inner = extractLetFrames body1
       in
         case peel inner of
           Abs qs innerBody ->
             let
-              psArr = NEA.toArray ps
-              qsArr = NEA.toArray qs
-              totalArity = A.length psArr + A.length qsArr
+              totalArity = NEA.length ps + NEA.length qs
             in
               if
                 not (A.null frames)
@@ -173,51 +155,39 @@ tryUncurrySaturatedLetRec goLvl binds recBody = case NEA.toArray binds of
                   && allUsesAreSaturatedCalls goLvl totalArity Set.empty recBody then
                 let
                   base0 = max (maxLevel goVal) (maxLevel recBody) + 1
-                  freshened = freshenUncurryParams base0 qsArr innerBody
+                  freshened = freshenUncurryParams base0 (NEA.toArray qs) innerBody
+                  mergedParams = NEA.appendArray ps freshened.params
+                  newGoVal = NeutralExpr
+                    (Abs mergedParams (rewrapLetFrames frames freshened.body))
                 in
-                  case NEA.fromArray (psArr <> freshened.params) of
-                    Just mergedParams ->
-                      let
-                        newGoVal = NeutralExpr
-                          (Abs mergedParams (rewrapLetFrames frames freshened.body))
-                      in
-                        Just
-                          ( NeutralExpr
-                              (LetRec goLvl (NEA.singleton (Tuple goIdent newGoVal)) recBody)
-                          )
-                    Nothing -> Nothing
+                  Just
+                    (NeutralExpr (LetRec goLvl (NEA.singleton (Tuple goIdent newGoVal)) recBody))
               else Nothing
           _ -> Nothing
     _ -> Nothing
   _ -> Nothing
 
-extractAllLets :: NeutralExpr -> Tuple (Array LetFrame) NeutralExpr
-extractAllLets e = case peel e of
-  Let id l v b ->
-    let
-      Tuple rest inn = extractAllLets b
-    in
-      Tuple (A.cons { ident: id, level: l, value: v } rest) inn
-  _ -> Tuple [] e
-
 freshenUncurryParams
   :: Int
-  -> Array (Tuple (Maybe Ident) Level)
+  -> Array Binder
   -> NeutralExpr
-  -> { next :: Int, params :: Array (Tuple (Maybe Ident) Level), body :: NeutralExpr }
+  -> { params :: Array Binder, body :: NeutralExpr }
 freshenUncurryParams base0 qsArr innerBody =
-  foldl
-    ( \acc (Tuple mbId oldLvl) ->
-        let
-          newLvl = Level acc.next
-        in
-          { next: acc.next + 1
-          , params: A.snoc acc.params (Tuple mbId newLvl)
-          , body: renameLevel oldLvl newLvl acc.body
-          }
-    )
-    { next: base0, params: [], body: innerBody }
-    qsArr
+  let
+    res = foldl
+      ( \acc (Tuple mbId oldLvl) ->
+          let
+            newLvl = Level acc.next
+          in
+            { next: acc.next + 1
+            , params: A.snoc acc.params (Tuple mbId newLvl)
+            , body: renameLevel oldLvl newLvl acc.body
+            }
+      )
+      { next: base0, params: [], body: innerBody }
+      qsArr
+  in
+    { params: res.params, body: res.body }
 
 -- | Inline `let v = localFn a1..ak in body` when `localFn` is a known
 -- | module-local `Abs` with arity > k, `a1..ak` are strictly atomic & pure,

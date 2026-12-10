@@ -19,15 +19,12 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Simplify.Scope (freeLevels, maxLevel)
+import Phpurs.TastPass.Common.NeutralExpr (LetFrame, collectFlatApps, peel, rewrapLetFrames)
+import Phpurs.TastPass.Common.Scope (freeLevels, maxLevel)
 import Phpurs.TastPass.Simplify.Support
-  ( LetFrame
-  , SimplifyCtx
-  , collectFlatApps
-  , isCheapPure
+  ( SimplifyCtx
+  , isPureAllocOrAtom
   , isStrictAtomicPure
-  , peel
-  , rewrapLetFrames
   , wrapLets
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
@@ -95,7 +92,7 @@ tryLowerConst expr =
                 Just rest -> NeutralExpr (App a rest)
                 Nothing -> a
             in
-              if isCheapPure b then Just core
+              if isPureAllocOrAtom b then Just core
               else Just (NeutralExpr (Let Nothing (Level (maxLevel expr + 1)) b core))
           Just a, Nothing ->
             let
@@ -184,27 +181,23 @@ tryEtaExpandFoldCallback expr =
           _ -> false
     _ -> false
 
-betaReduceApp :: NeutralExpr -> Array NeutralExpr -> Maybe NeutralExpr
-betaReduceApp fn args = case peel fn of
+betaReduceApp :: NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> Maybe NeutralExpr
+betaReduceApp fn argsNea = case peel fn of
   Abs params body ->
     let
       ps = NEA.toArray params
+      args = NEA.toArray argsNea
       pLen = A.length ps
       aLen = A.length args
     in
-      if aLen == 0 then Nothing
-      else if pLen == aLen then
+      if pLen == aLen then
         Just (wrapLets (A.zip ps args) body)
       else if pLen > aLen then
-        case NEA.fromArray (A.drop aLen ps) of
-          Just remParams ->
-            Just (wrapLets (A.zip (A.take aLen ps) args) (NeutralExpr (Abs remParams body)))
-          Nothing -> Nothing
+        (\remParams -> wrapLets (A.zip (A.take aLen ps) args) (NeutralExpr (Abs remParams body)))
+          <$> NEA.fromArray (A.drop aLen ps)
       else
-        case NEA.fromArray (A.drop pLen args) of
-          Just remArgs ->
-            Just (wrapLets (A.zip ps (A.take pLen args)) (NeutralExpr (App body remArgs)))
-          Nothing -> Nothing
+        (\remArgs -> wrapLets (A.zip ps (A.take pLen args)) (NeutralExpr (App body remArgs)))
+          <$> NEA.fromArray (A.drop pLen args)
   _ -> Nothing
 
 -- | Flatten `(localFn a1..ak) b1..bm` when `localFn` is a known module-local

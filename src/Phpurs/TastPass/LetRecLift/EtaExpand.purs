@@ -1,8 +1,9 @@
--- | Top-level `LetRec` unwrapping and eta-expansion across cheap pure bindings,
--- | pure `Abs`-only `LetRec` workers, and pure-condition branches.
+-- | Top-level `LetRec` unwrapping and eta-expansion across cheap atomic
+-- | bindings, pure `Abs`-only `LetRec` workers, partial worker applications,
+-- | and pure-condition branches.
 module Phpurs.TastPass.LetRecLift.EtaExpand
-  ( floatBranchEffectDefer
-  , tryEtaExpandTopLetRec
+  ( tryEtaExpandTopLetRec
+  , tryEtaPartialTopLetRec
   , tryUnwrapTopLetRec
   ) where
 
@@ -14,32 +15,27 @@ import Data.Foldable (all, any, foldl, foldr)
 import Data.Maybe (Maybe(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.LetRecLift.Support
+import Phpurs.TastPass.Common.NeutralExpr
   ( Binder
   , LetFrame
-  , PureFrame(..)
-  , allCallsSaturated
   , collectFlatApps
-  , extractCheapLetFrames
-  , flattenAbs
-  , isCheapPure
-  , maxLevel
   , peel
   , peelOuterTyped
-  , renameLevelWithIdent
-  , replaceLevelWithExpr
   , rewrapLetFrames
   , rewrapOuterTyped
   )
-import PureScript.Backend.Optimizer.CoreFn (ExprType, Ident, ModuleName, Qualified(..))
-import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax
-  ( BackendAccessor(..)
-  , BackendOperator(..)
-  , BackendSyntax(..)
-  , Level(..)
-  , Pair(..)
+import Phpurs.TastPass.Common.Scope (maxLevel, renameLevelWithIdent, replaceLevelWithExpr)
+import Phpurs.TastPass.LetRecLift.EffectFloat (isPureBranchCond, tryFloatBranchEffectDefer)
+import Phpurs.TastPass.LetRecLift.Support
+  ( PureFrame(..)
+  , allCallsSaturated
+  , extractCheapLetFrames
+  , flattenAbs
+  , isCheapAtomicVal
   )
+import PureScript.Backend.Optimizer.CoreFn (ExprType, Ident(..), ModuleName, Qualified(..))
+import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..), Pair(..))
 
 type BranchDec = { frames :: Array LetFrame, params :: Array Binder, body :: NeutralExpr }
 
@@ -63,10 +59,11 @@ tryUnwrapTopLetRec modName ident expr =
               Just (rewrapOuterTyped outerTys replaced)
       _ -> Nothing
 
--- | 2. Eta-expand top-level functions whose body introduces only cheap pure
+-- | 2. Eta-expand top-level functions whose body introduces only cheap atomic
 -- |    bindings and pure `Abs`-only `LetRec` workers before returning either:
--- |    (a) a singleton `LetRec` worker `go` (e.g. `Data.Map.Internal.{lookup,insert}`), or
--- |    (b) a final lambda `\qs -> finalBody` (e.g. `Data.List.sortBy`).
+-- |    (a) a singleton `LetRec` worker `go` (e.g. `Data.Map.Internal.{lookup,insert}`),
+-- |    (b) a final lambda `\qs -> finalBody` (e.g. `Data.List.sortBy`), or
+-- |    (c) a pure-condition `Branch` whose arms all return lambdas or `EffectDefer`.
 tryEtaExpandTopLetRec :: NeutralExpr -> NeutralExpr
 tryEtaExpandTopLetRec expr =
   let
@@ -74,24 +71,64 @@ tryEtaExpandTopLetRec expr =
   in
     case flattenAbs core of
       Just { params: ps, body: afterAbs } ->
-        -- Case (a): cheap lets followed by `let rec go = \qs -> body in go`
         case tryEtaSingleton expr ps outerTys afterAbs of
           Just expanded -> expanded
-          Nothing ->
-            -- Case (b): cheap lets & pure `Abs`-only `LetRec`s followed by `\qs -> finalBody`
-            case tryEtaPastPureFrames expr ps outerTys afterAbs of
+          Nothing -> case tryEtaPastPureFrames expr ps outerTys afterAbs of
+            Just expanded -> expanded
+            Nothing -> case tryEtaLiftBranch expr ps outerTys afterAbs of
               Just expanded -> expanded
-              Nothing ->
-                -- Case (c): pure-condition `Branch` where every branch returns an `Abs`
-                -- (and/or `EffectDefer` after eta-lifting common parameters).
-                case tryEtaLiftBranch expr ps outerTys afterAbs of
-                  Just expanded -> expanded
-                  Nothing ->
-                    case tryFloatBranchEffectDefer afterAbs of
-                      Just floated | Just nePs <- NEA.fromArray ps ->
-                        rewrapOuterTyped outerTys (NeutralExpr (Abs nePs floated))
-                      _ -> expr
+              Nothing -> case tryFloatBranchEffectDefer afterAbs of
+                Just floated | Just nePs <- NEA.fromArray ps ->
+                  rewrapOuterTyped outerTys (NeutralExpr (Abs nePs floated))
+                _ -> expr
       Nothing -> expr
+
+-- | Eta-expand a top-level `let rec go = \ps -> ... in go a1..ak` where
+-- | `0 < k < |ps|` and all provided args are cheap atomic values.
+tryEtaPartialTopLetRec :: NeutralExpr -> NeutralExpr
+tryEtaPartialTopLetRec expr =
+  let
+    Tuple outerTys core = peelOuterTyped expr
+  in
+    case peel core of
+      LetRec goLvl binds retExpr
+        | [ Tuple _ goVal ] <- NEA.toArray binds
+        , Just { params: goPs } <- flattenAbs goVal ->
+            let
+              Tuple retHead retArgs = collectFlatApps retExpr
+              nGiven = A.length retArgs
+              nTotal = A.length goPs
+            in
+              case peel retHead of
+                Local _ retLvl
+                  | retLvl == goLvl
+                  , nGiven > 0
+                  , nGiven < nTotal
+                  , all isCheapAtomicVal retArgs ->
+                      let
+                        base = maxLevel core + 1
+                        freshPs = A.mapWithIndex
+                          ( \i (Tuple mbId _) ->
+                              Tuple
+                                ( case mbId of
+                                    Just nm -> Just nm
+                                    Nothing -> Just (Ident ("__eta_" <> show i))
+                                )
+                                (Level (base + i))
+                          )
+                          (A.drop nGiven goPs)
+                        freshRefs = map (\(Tuple mbId lvl) -> NeutralExpr (Local mbId lvl)) freshPs
+                      in
+                        case NEA.fromArray freshPs, NEA.fromArray (retArgs <> freshRefs) of
+                          Just nePs, Just fullArgs ->
+                            let
+                              newBody = NeutralExpr
+                                (LetRec goLvl binds (NeutralExpr (App retHead fullArgs)))
+                            in
+                              rewrapOuterTyped outerTys (NeutralExpr (Abs nePs newBody))
+                          _, _ -> expr
+                _ -> expr
+      _ -> expr
 
 tryEtaLiftBranch
   :: NeutralExpr -> Array Binder -> Array ExprType -> NeutralExpr -> Maybe NeutralExpr
@@ -103,7 +140,7 @@ tryEtaLiftBranch expr ps outerTys afterAbs =
       Branch pairs def
         | all (\(Pair c _) -> isPureBranchCond c) pairs ->
             case
-              traverse (\(Pair c rhs) -> Tuple c <$> decomposeBranchAbs rhs) (NEA.toArray pairs),
+              traverse (\(Pair c rhs) -> Tuple c <$> decomposeBranchAbs rhs) pairs,
               decomposeBranchAbs def
               of
               Just pairDecs, Just defDec ->
@@ -123,20 +160,18 @@ rebuildLiftedBranch
   -> Array Binder
   -> Array ExprType
   -> Array LetFrame
-  -> Array (Tuple NeutralExpr BranchDec)
+  -> NEA.NonEmptyArray (Tuple NeutralExpr BranchDec)
   -> BranchDec
   -> Maybe NeutralExpr
 rebuildLiftedBranch expr ps outerTys outerFrames pairDecs defDec =
   let
-    allCounts = A.snoc (map (\(Tuple _ d) -> A.length d.params) pairDecs) (A.length defDec.params)
-    minK = foldl min (A.length defDec.params) allCounts
+    minK = foldl (\m (Tuple _ d) -> min m (A.length d.params)) (A.length defDec.params) pairDecs
   in
     if minK <= 0 then Nothing
     else
       let
         base = maxLevel expr + 1
-        qs' = A.mapWithIndex
-          (\i (Tuple mbId _) -> Tuple mbId (Level (base + i)))
+        qs' = A.mapWithIndex (\i (Tuple mbId _) -> Tuple mbId (Level (base + i)))
           (A.take minK defDec.params)
         rewriteDec d =
           let
@@ -153,11 +188,11 @@ rebuildLiftedBranch expr ps outerTys outerFrames pairDecs defDec =
               Nothing -> renamedBody
           in
             rewrapLetFrames d.frames innerExpr
-        newPairsArr = map (\(Tuple c d) -> Pair c (rewriteDec d)) pairDecs
+        nePairs = map (\(Tuple c d) -> Pair c (rewriteDec d)) pairDecs
         newDef = rewriteDec defDec
       in
-        case NEA.fromArray (ps <> qs'), NEA.fromArray newPairsArr of
-          Just allPs, Just nePairs ->
+        case NEA.fromArray (ps <> qs') of
+          Just allPs ->
             let
               rebuilt = rewrapLetFrames outerFrames (NeutralExpr (Branch nePairs newDef))
               finalBody = case tryFloatBranchEffectDefer rebuilt of
@@ -165,111 +200,7 @@ rebuildLiftedBranch expr ps outerTys outerFrames pairDecs defDec =
                 Nothing -> rebuilt
             in
               Just (rewrapOuterTyped outerTys (NeutralExpr (Abs allPs finalBody)))
-          _, _ -> Nothing
-
-floatBranchEffectDefer :: NeutralExpr -> NeutralExpr
-floatBranchEffectDefer expr =
-  let
-    Tuple outerTys core = peelOuterTyped expr
-  in
-    case peel core of
-      UncurriedAbs ps body | not (A.null ps) ->
-        case tryFloatBranchEffectDefer body of
-          Just floated -> rewrapOuterTyped outerTys (NeutralExpr (UncurriedAbs ps floated))
-          Nothing -> expr
-      _ -> case flattenAbs core of
-        Just { params: ps, body } ->
-          case tryFloatBranchEffectDefer body, NEA.fromArray ps of
-            Just floated, Just nePs ->
-              rewrapOuterTyped outerTys (NeutralExpr (Abs nePs floated))
-            _, _ -> expr
-        Nothing -> expr
-
-tryFloatBranchEffectDefer :: NeutralExpr -> Maybe NeutralExpr
-tryFloatBranchEffectDefer body =
-  let
-    Tuple outerFrames inner = extractPureBranchLets body
-  in
-    case peel inner of
-      Branch pairs def
-        | all (\(Pair c _) -> isPureBranchCond c) pairs ->
-            case
-              traverse (\(Pair c rhs) -> Tuple c <$> decomposeEffArm rhs) (NEA.toArray pairs),
-              decomposeEffArm def
-              of
-              Just pairArms, Just defArm
-                | defArm.explicit || any (\(Tuple _ a) -> a.explicit) pairArms ->
-                    case NEA.fromArray (map (\(Tuple c a) -> Pair c a.expr) pairArms) of
-                      Just nePairs ->
-                        Just
-                          ( NeutralExpr
-                              ( EffectDefer
-                                  ( rewrapLetFrames outerFrames
-                                      (NeutralExpr (Branch nePairs defArm.expr))
-                                  )
-                              )
-                          )
-                      Nothing -> Nothing
-              _, _ -> Nothing
-      _ -> Nothing
-
-extractPureBranchLets :: NeutralExpr -> Tuple (Array LetFrame) NeutralExpr
-extractPureBranchLets expr = case peel expr of
-  Let ident lvl val body | isCheapPure val || isPureBranchCond val ->
-    let
-      Tuple rest inner = extractPureBranchLets body
-    in
-      Tuple (A.cons { ident, level: lvl, value: val } rest) inner
-  _ -> Tuple [] expr
-
-decomposeEffArm :: NeutralExpr -> Maybe { explicit :: Boolean, expr :: NeutralExpr }
-decomposeEffArm br =
-  let
-    Tuple brFrames brInner = extractPureBranchLets br
-  in
-    case peel brInner of
-      EffectDefer eff -> Just { explicit: true, expr: rewrapLetFrames brFrames eff }
-      _ | isEffectBranchNode brInner ->
-        Just { explicit: true, expr: rewrapLetFrames brFrames brInner }
-      _ | isPureEffectCall brInner ->
-        Just { explicit: false, expr: rewrapLetFrames brFrames brInner }
-      Branch _ _ -> case tryFloatBranchEffectDefer brInner of
-        Just (NeutralExpr (EffectDefer innerEff)) ->
-          Just { explicit: true, expr: rewrapLetFrames brFrames innerEff }
-        _ -> Nothing
-      _ -> Nothing
-
-isPureEffectCall :: NeutralExpr -> Boolean
-isPureEffectCall e =
-  let
-    Tuple head args = collectFlatApps e
-  in
-    not (A.null args) && isCallableRef head && all isPureBranchCond args
-  where
-  isCallableRef h = case peel h of
-    Var _ -> true
-    Local _ _ -> true
-    _ -> false
-
-isEffectBranchNode :: NeutralExpr -> Boolean
-isEffectBranchNode e = case peel e of
-  EffectBind _ _ _ _ -> true
-  EffectPure _ -> true
-  PrimEffect _ -> true
-  UncurriedEffectApp _ _ -> true
-  Let _ _ _ b -> isEffectBranchNode b
-  _ -> false
-
-isPureBranchCond :: NeutralExpr -> Boolean
-isPureBranchCond e = case peel e of
-  Lit _ -> true
-  Local _ _ -> true
-  Var _ -> true
-  Accessor t (GetProp _) -> isPureBranchCond t
-  Accessor t (GetCtorField _ _ _ _ _ _) -> isPureBranchCond t
-  PrimOp (Op1 _ a) -> isPureBranchCond a
-  PrimOp (Op2 _ a b) -> isPureBranchCond a && isPureBranchCond b
-  _ -> false
+          Nothing -> Nothing
 
 tryEtaSingleton
   :: NeutralExpr -> Array Binder -> Array ExprType -> NeutralExpr -> Maybe NeutralExpr
@@ -286,9 +217,7 @@ tryEtaSingleton expr ps outerTys afterAbs =
         , allCallsSaturated goLvl (A.length qs) goBody ->
             let
               base = maxLevel expr + 1
-              qs' = A.mapWithIndex
-                (\i (Tuple mbId _) -> Tuple mbId (Level (base + i)))
-                qs
+              qs' = A.mapWithIndex (\i (Tuple mbId _) -> Tuple mbId (Level (base + i))) qs
               callArgs = map (\(Tuple mbId l) -> NeutralExpr (Local mbId l)) qs'
             in
               case NEA.fromArray (ps <> qs'), NEA.fromArray callArgs of
@@ -314,9 +243,7 @@ tryEtaPastPureFrames expr ps outerTys afterAbs =
       Just { params: qs, body: finalBody } | not (A.null qs) ->
         let
           base = maxLevel expr + 1
-          qs' = A.mapWithIndex
-            (\i (Tuple mbId _) -> Tuple mbId (Level (base + i)))
-            qs
+          qs' = A.mapWithIndex (\i (Tuple mbId _) -> Tuple mbId (Level (base + i))) qs
           renamedBody = foldl
             ( \b (Tuple (Tuple _ oldL) (Tuple newId newL)) ->
                 renameLevelWithIdent oldL newId newL b
@@ -339,7 +266,7 @@ tryEtaPastPureFrames expr ps outerTys afterAbs =
 
 extractPureFrames :: NeutralExpr -> Tuple (Array PureFrame) NeutralExpr
 extractPureFrames expr = case peel expr of
-  Let ident lvl val body | isCheapPure val ->
+  Let ident lvl val body | isCheapAtomicVal val ->
     let
       Tuple rest inner = extractPureFrames body
     in

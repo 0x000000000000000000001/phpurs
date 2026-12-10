@@ -1,5 +1,7 @@
--- | Specialize only explicitly contracted FFI traversals. The generated PHP
--- templates keep their index/foreach protocols, collections and native checks.
+-- | Specialize explicitly contracted FFI array traversals (`foldlArray` at a
+-- | known native binary `Int` callback and `filterImpl` at a closed pure `Int`
+-- | predicate) into private PHP loop templates. Preserves index/foreach
+-- | protocols, non-list fallbacks, and native numeric checks.
 module Phpurs.TastPass.ArrayCallbacks (optimize, workerBudget) where
 
 import Prelude
@@ -16,14 +18,14 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.CallbackSpecialization (nativeCallback)
+import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Operators (translateOperator1, translateOperator2)
-import Phpurs.Foreign.Traversals (Traversal(..), Traversals)
 import Phpurs.Foreign.NativeCallbacks (Callbacks)
+import Phpurs.Foreign.Traversals (Traversal(..), Traversals)
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
 import Phpurs.Printer (printExpr, safeFuncName)
-import Phpurs.Budget as Budget
-import Phpurs.TastPass.Common.Names (freshPrefixFor)
+import Phpurs.TastPass.CallbackSpecialization (collectLocalNativeCallbacks)
+import Phpurs.TastPass.Common.Names (freshPrefixFor, modPrefix)
 import Phpurs.TastPass.Common.NeutralExpr
   ( Binder
   , bounded
@@ -31,6 +33,7 @@ import Phpurs.TastPass.Common.NeutralExpr
   , integer
   , isLocalBinder
   , peel
+  , qualified
   , require
   )
 import Phpurs.TastPass.Protocol (scanGroups, smallModule)
@@ -58,9 +61,6 @@ derive instance ordSelection :: Ord Selection
 
 workerBudget :: Int
 workerBudget = Budget.workerLimit
-
-qualified :: String -> String -> Qualified Ident
-qualified mn ident = Qualified (Just (ModuleName mn)) (Ident ident)
 
 -- Match only closures whose emitted parameter has no scalar PHP check. Keep
 -- the closure itself as a worker argument for all non-Int element fallbacks.
@@ -240,44 +240,30 @@ optimize
   -> Callbacks
   -> BackendModule
   -> { module_ :: BackendModule, workers :: Array PhpDecl, arities :: Map String Int }
-optimize contracts foreignCallbacks mod
-  | Set.isEmpty contracts || not (smallModule mod) || A.length mod.dataDecls > Budget.dataDecls =
-      { module_: mod, workers: [], arities: Map.empty }
-  | otherwise =
-      let
-        callbacks = Set.union foreignCallbacks
-          ( Set.fromFoldable
-              ( A.concatMap
-                  ( \g ->
-                      if g.recursive then []
-                      else A.mapMaybe
-                        ( \(Tuple ident expr) ->
-                            if nativeCallback expr then Just (Qualified (Just mod.name) ident)
-                            else Nothing
-                        )
-                        g.bindings
-                  )
-                  mod.bindings
-              )
-          )
-        prefix = freshPrefixFor "__phpurs_arraycb_" mod
-        Tuple bindings state = runState
-          (scanGroups (scan contracts callbacks mod.name prefix) mod)
-          { fuel: Budget.stateFuel, selected: Map.empty }
-        fullName ident = String.joinWith "_" (String.split (Pattern ".") (unwrap mod.name)) <> "_"
-          <> unwrap ident
-        selected = Map.toUnfoldable state.selected :: Array (Tuple Selection Ident)
-      in
-        { module_: mod { bindings = bindings }
-        , workers: map (\(Tuple key ident) -> worker (fullName ident) key) selected
-        , arities: Map.fromFoldable
-            ( map
-                ( \(Tuple key ident) -> Tuple (fullName ident)
-                    ( case key of
-                        FoldCallback _ -> 3
-                        FilterPredicate _ -> 2
-                    )
-                )
-                selected
-            )
-        }
+optimize contracts foreignCallbacks mod =
+  if Set.isEmpty contracts || not (smallModule mod) || A.length mod.dataDecls > Budget.dataDecls then
+    unchanged
+  else
+    let
+      callbacks = collectLocalNativeCallbacks foreignCallbacks mod
+      prefix = freshPrefixFor "__phpurs_arraycb_" mod
+      Tuple bindings state = runState
+        (scanGroups (scan contracts callbacks mod.name prefix) mod)
+        { fuel: Budget.stateFuel, selected: Map.empty }
+    in
+      if Map.isEmpty state.selected then unchanged
+      else
+        let
+          fullName ident = modPrefix mod.name <> unwrap ident
+          selected = Map.toUnfoldable state.selected :: Array (Tuple Selection Ident)
+          arityOf = case _ of
+            FoldCallback _ -> 3
+            FilterPredicate _ -> 2
+        in
+          { module_: mod { bindings = bindings }
+          , workers: map (\(Tuple key ident) -> worker (fullName ident) key) selected
+          , arities: Map.fromFoldable
+              (map (\(Tuple key ident) -> Tuple (fullName ident) (arityOf key)) selected)
+          }
+  where
+  unchanged = { module_: mod, workers: [], arities: Map.empty }

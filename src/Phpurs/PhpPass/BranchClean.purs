@@ -24,6 +24,11 @@ import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.BranchClean.AdtDispatch (armHotScore, foldTrichotomy, lowerAdtSwitches)
+import Phpurs.PhpPass.BranchClean.CopyCompact
+  ( compactTerminalCopies
+  , elimDeadTcoEntryCopies
+  , lowerSingleArmMatchStmt
+  )
 import Phpurs.PhpPass.BranchClean.Cse (cseBlock, isPureScrutinee)
 import Phpurs.PhpPass.BranchClean.Refine (refineKnownTags)
 import Phpurs.PhpPass.BranchClean.SnocCow (lowerSnocCow)
@@ -83,11 +88,13 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
     pass1 = step (map (cleanNested closedAdts allowSnocCow) stmts0)
     pass2 = step pass1
     noTemps = elimTcoTemps pass2
-    snocDone = if allowSnocCow then lowerSnocCow refParams noTemps else noTemps
+    matchLowered = lowerSingleArmMatchStmt noTemps
+    snocDone = if allowSnocCow then lowerSnocCow refParams matchLowered else matchLowered
     switched = lowerAdtSwitches snocDone
     withCse = cseBlock (allMentionedVars switched) switched
+    noLabels = stripUnusedLabels withCse
   in
-    stripUnusedLabels withCse
+    compactTerminalCopies refParams (elimDeadTcoEntryCopies noLabels)
 
 -- | 1. Drop unreachable statements after `goto`/`return`/`throw` up to the next
 -- | label, and drop redundant fallthrough `goto lbl;` immediately before `lbl:`.

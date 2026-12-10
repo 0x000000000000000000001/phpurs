@@ -5,6 +5,7 @@ module Phpurs.PhpPass.BranchClean.TcoTemps
   , buildClosedAdtMap
   , elimTcoTemps
   , exprReadsVar
+  , isPureOrderFree
   ) where
 
 import Prelude
@@ -244,6 +245,7 @@ isPureOrderFree = go
     PhpBinOp op a b -> op /= "/" && op /= "%" && go a && go b
     PhpUnaryOp _ e -> go e
     PhpTernary c t e -> go c && go t && go e
+    PhpMatch s cs d -> go s && all (\c -> go c.val && go c.body) cs && go d
     PhpInstanceOf e _ -> go e
     PhpRaw s -> not (String.contains (Pattern "$") s)
     PhpFunction _ _ _ _ -> true

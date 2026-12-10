@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (227 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (229 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -13,7 +13,7 @@ Generated from module headers by `npm run docs:source-map` (227 modules across 1
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 52 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 58 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 61 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 63 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -223,6 +223,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.ArrayRefs.Support`](../../src/Phpurs/PhpPass/ArrayRefs/Support.purs) | Small PHP-AST helpers shared by ownership analysis and rebuild rewriting. |
 | [`Phpurs.PhpPass.BranchClean`](../../src/Phpurs/PhpPass/BranchClean.purs) | General PHP-AST control-flow and branch cleanup:   1. |
 | [`Phpurs.PhpPass.BranchClean.AdtDispatch`](../../src/Phpurs/PhpPass/BranchClean/AdtDispatch.purs) | ADT dispatch optimizations for `Phpurs.PhpPass.BranchClean`: 1. |
+| [`Phpurs.PhpPass.BranchClean.CopyCompact`](../../src/Phpurs/PhpPass/BranchClean/CopyCompact.purs) | General PHP-AST copy compaction and 1-arm `match` statement lowering:   1. |
 | [`Phpurs.PhpPass.BranchClean.Cse`](../../src/Phpurs/PhpPass/BranchClean/Cse.purs) | Flow-sensitive local common-subexpression elimination for repeated immutable ADT constructor property reads (`$x->value0`, `$x->value1`, ...). |
 | [`Phpurs.PhpPass.BranchClean.Refine`](../../src/Phpurs/PhpPass/BranchClean/Refine.purs) | Path-sensitive closed-ADT `instanceof` refinement for `BranchClean`. |
 | [`Phpurs.PhpPass.BranchClean.SnocCow`](../../src/Phpurs/PhpPass/BranchClean/SnocCow.purs) | In-place PHP copy-on-write lowering for `Data.Array.snoc`. |
@@ -246,6 +247,7 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.OrdSpec.Support`](../../src/Phpurs/PhpPass/OrdSpec/Support.purs) | Shared types, constants, AST predicates, mention counters, and runtime comparator guard helpers for `Phpurs.PhpPass.OrdSpec`. |
 | [`Phpurs.PhpPass.OrdSpec.Validate`](../../src/Phpurs/PhpPass/OrdSpec/Validate.purs) | Comparator-use validation and peer-call scanning for `OrdSpec`. |
 | [`Phpurs.PhpPass.PropPromote`](../../src/Phpurs/PhpPass/PropPromote.purs) | General loop-invariant non-aliasing object property register promotion and one-time `TcoRecordOpt` clone peeling for call-free TCO loops. |
+| [`Phpurs.PhpPass.PropPromote.LicmAdt`](../../src/Phpurs/PhpPass/PropPromote/LicmAdt.purs) | Guarded loop-invariant ADT property hoisting for TCO traversal loops. |
 | [`Phpurs.PhpPass.PropPromote.LicmProps`](../../src/Phpurs/PhpPass/PropPromote/LicmProps.purs) | Loop-invariant read-only record property hoisting for `while` and TCO loops. |
 | [`Phpurs.PhpPass.ReturnUnbox`](../../src/Phpurs/PhpPass/ReturnUnbox.purs) | General return-product unboxing for intra-module workers. |
 | [`Phpurs.PhpPass.ReturnUnbox.Analyze`](../../src/Phpurs/PhpPass/ReturnUnbox/Analyze.purs) | Eligibility extraction and fixed-point product-signature analysis for `Phpurs.PhpPass.ReturnUnbox`. |

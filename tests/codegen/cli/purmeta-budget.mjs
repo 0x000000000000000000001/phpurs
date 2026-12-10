@@ -16,9 +16,9 @@ import {
 import * as Cache from '../../../output/PureScript.Backend.Optimizer.Cache/index.js';
 import { parseBudget, withBudget } from '../../../output/Phpurs.Build.PurmetaBudget/index.js';
 import { writeFixture } from '../fixtures/cache-inputs.mjs';
-import { temporaryRoot } from '../fixtures/cli.mjs';
+import { resolveCliBin, runPhp, snapshotFiles, temporaryRoot } from '../fixtures/cli.mjs';
 
-const cli = fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
+const cli = resolveCliBin({ requireJs: true });
 const probe = fileURLToPath(new URL('../fixtures/purmeta-profile-probe.mjs', import.meta.url));
 const flag = '--purmeta-cache-mib';
 const mib = 1024 * 1024;
@@ -74,21 +74,12 @@ function build(root, args, { status = 0, profiled = true } = {}) {
 }
 
 function output(root) {
-  return Object.fromEntries(
-    fs
-      .readdirSync(path.join(root, 'output'), { recursive: true })
-      .filter((file) => /\.php$|composer\.json$|\.phpurs-outputs\.json$/.test(file))
-      .sort()
-      .map((file) => [file, fs.readFileSync(path.join(root, 'output', file))]),
-  );
+  return snapshotFiles(root);
 }
 
 function execute(root, expected = '43\n') {
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
-    const result = spawnSync('php', ['-d', 'opcache.enable_cli=0', 'output/Main/' + entry], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const result = runPhp(root, 'output/Main/' + entry);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, expected);
     assert.equal(result.stderr, '');

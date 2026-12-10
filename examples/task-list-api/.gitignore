@@ -1,4 +1,7 @@
-/output/
+output/
+vendor/
+.purmeta/
+.mu-cache/
 *.db
 *.db-shm
 *.db-wal

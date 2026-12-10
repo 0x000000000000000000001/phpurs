@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
@@ -15,7 +14,8 @@ import * as T from '../../../output/PureScript.Backend.Optimizer.CoreFn/index.js
 import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { sharedRuntime, sharedRuntimeFile } from '../../../output/Phpurs.Printer.Runtime/index.js';
-import { withRuntime } from '../fixtures/runtime.mjs';
+import { temporaryRoot } from '../fixtures/cli.mjs';
+import { execPhpCode, withRuntime } from '../fixtures/runtime.mjs';
 
 const int = T.Int.value;
 const str = T.String.value;
@@ -43,42 +43,21 @@ const mkBindings = (entries) =>
     entries.map(([name, type]) => new Tuple(name, new Just(type))),
   );
 
-const runPhp = (code) => {
-  const res = spawnSync('php', ['-d', 'opcache.enable_cli=0'], {
-    input: code,
-    encoding: 'utf8',
-    timeout: 10000,
-  });
-  assert.equal(res.status, 0, res.stdout + res.stderr);
-  assert.equal(res.stderr, '');
-  return res.stdout;
-};
+const runPhp = (code) => execPhpCode(code, { raw: true });
 
-test('runtime primitives: PhpursCancelToken, phpurs_aff*, phpurs_effect/spawn, Maybe/Either', () => {
-  const code = `<?php
+const revoltAndAmpStubs = `
 namespace Amp {
-  final class DeferredCancellation {
+  interface Cancellation {}
+  final class DeferredCancellation implements Cancellation {
     public bool $cancelled = false;
     public $cause = null;
     public function cancel(?\\Throwable $e = null): void {
       $this->cancelled = true;
       $this->cause = $e;
     }
-    public function getCancellation(): object { return $this; }
+    public function getCancellation(): Cancellation { return $this; }
   }
 }
-
-namespace Data\\Maybe {
-  final class Data_Maybe_Just { public const TAG = 'Just'; public function __construct(public $value0) {} }
-  final class Data_Maybe_Nothing { public const TAG = 'Nothing'; public static $instance; }
-  Data_Maybe_Nothing::$instance = new Data_Maybe_Nothing();
-}
-
-namespace Data\\Either {
-  final class Data_Either_Left { public const TAG = 'Left'; public function __construct(public $value0) {} }
-  final class Data_Either_Right { public const TAG = 'Right'; public function __construct(public $value0) {} }
-}
-
 namespace Revolt {
   final class EventLoop {
     public static array $queue = [];
@@ -91,148 +70,9 @@ namespace Revolt {
     }
   }
 }
-
-namespace {
-${sharedRuntime}
-
-function ok($cond, $msg): void { if (!$cond) throw new \\RuntimeException($msg); }
-
-// 1. PhpursCancelToken + Amp bridge
-$tok = new \\PhpursCancelToken();
-ok(!$tok->isCancelled(), 'fresh token not cancelled');
-$tok->throwIfCancelled();
-$log = [];
-$id1 = $tok->onCancel(function($r) use (&$log) { $log[] = 'a:' . $r; });
-$id2 = $tok->onCancel(function($r) use (&$log) { $log[] = 'b:' . $r; });
-$tok->offCancel($id2);
-$amp = $tok->toAmp();
-$tok->cancel('stop');
-$tok->cancel('ignored');
-ok($tok->isCancelled() && $tok->getReason() === 'stop', 'token cancelled once');
-ok($amp->cancelled === true, 'Amp cancellation bridged');
-$tok->onCancel(function($r) use (&$log) { $log[] = 'late:' . $r; });
-ok($log === ['a:stop', 'late:stop'], 'onCancel before/after + offCancel');
-$threw = false;
-try { $tok->throwIfCancelled(); } catch (\\RuntimeException $e) { $threw = $e->getMessage() === 'stop'; }
-ok($threw, 'throwIfCancelled throws');
-
-// 2. phpurs_aff (async via Revolt, replayable, one-winner cancel)
-$runs = 0;
-$aff = \\phpurs_aff(function(\\PhpursCancelToken $c) use (&$runs) {
-  $runs++;
-  if ($runs === 2) throw new \\RuntimeException('fail2');
-  return ['run' => $runs];
-}, 'phpurs_record');
-$res1 = null;
-$aff(fn($e) => ok(false, 'no err1'), function($v) use (&$res1) { $res1 = $v; });
-ok($res1 === null, 'phpurs_aff queued asynchronously on Revolt');
-\\Revolt\\EventLoop::flush();
-ok($res1 instanceof \\stdClass && $res1->run === 1, 'phpurs_aff resolves + maps record');
-
-$err2 = null;
-$aff(function($e) use (&$err2) { $err2 = $e->getMessage(); }, fn($v) => ok(false, 'no ok2'));
-\\Revolt\\EventLoop::flush();
-ok($err2 === 'fail2', 'phpurs_aff replays and rejects on Throwable');
-
-$cancelledFlag = false;
-$cancellable = \\phpurs_aff(function(\\PhpursCancelToken $c) use (&$cancelledFlag) {
-  $c->onCancel(function() use (&$cancelledFlag) { $cancelledFlag = true; });
-  return 'too-late';
-});
-$lateVal = null;
-$cancelFn = $cancellable(fn($e) => ok(false, 'no err3'), function($v) use (&$lateVal) { $lateVal = $v; });
-$cancelDone = false;
-$cancelFn('kill', fn($e) => ok(false, 'no cancel err'), function() use (&$cancelDone) { $cancelDone = true; });
-\\Revolt\\EventLoop::flush();
-ok($cancelDone && $lateVal === null, 'phpurs_aff cancel suppresses queued run');
-
-// 3. phpurs_aff_sync (runs synchronously without Revolt queue)
-$syncRes = null;
-$syncAff = \\phpurs_aff_sync(fn() => ['x' => 7], 'phpurs_record');
-$syncAff(fn($e) => ok(false, 'no sync err'), function($v) use (&$syncRes) { $syncRes = $v; });
-ok($syncRes instanceof \\stdClass && $syncRes->x === 7, 'phpurs_aff_sync immediate resolve');
-$syncErr = null;
-\\phpurs_aff_sync(function() { throw new \\RuntimeException('syncboom'); })(
-  function($e) use (&$syncErr) { $syncErr = $e->getMessage(); },
-  fn($v) => ok(false, 'no sync ok')
-);
-ok($syncErr === 'syncboom', 'phpurs_aff_sync rejects on Throwable');
-
-// 4. phpurs_aff_callback (one-winner + cleanup)
-$cleaned = 0;
-$resolveRef = null;
-$cbAff = \\phpurs_aff_callback(function($resolve, $reject) use (&$resolveRef, &$cleaned) {
-  $resolveRef = $resolve;
-  return function() use (&$cleaned) { $cleaned++; };
-}, 'phpurs_record');
-$cbOut = [];
-$cbCancel = $cbAff(fn($e) => ok(false, 'no cb err'), function($v) use (&$cbOut) { $cbOut[] = $v; });
-$resolveRef(['k' => 9]);
-$resolveRef(['k' => 10]); // ignored (one-winner)
-$cbCancel('late', fn($e) => null, fn() => null);
-ok(count($cbOut) === 1 && $cbOut[0]->k === 9 && $cleaned === 0, 'callback one-winner resolve');
-
-$cleaned = 0;
-$cbOut = [];
-$cbCancel2 = $cbAff(fn($e) => ok(false, 'no cb err2'), function($v) use (&$cbOut) { $cbOut[] = $v; });
-$cbCancel2('abort', fn($e) => null, fn() => null);
-$cbCancel2('abort-again', fn($e) => null, fn() => null);
-$resolveRef(['k' => 99]); // ignored after cancel
-ok($cleaned === 1 && count($cbOut) === 0, 'callback cancel idempotent + suppresses late resolve');
-
-// 5. phpurs_effect & phpurs_spawn
-$effRuns = 0;
-$eff = \\phpurs_effect(function() use (&$effRuns) { return ++$effRuns; });
-ok($effRuns === 0 && $eff() === 1 && $eff() === 2, 'phpurs_effect lazy');
-$spawned = false;
-\\phpurs_spawn(function() use (&$spawned) { $spawned = true; });
-ok(!$spawned, 'phpurs_spawn queued on Revolt');
-\\Revolt\\EventLoop::flush();
-ok($spawned, 'phpurs_spawn ran on flush');
-
-// 6. Maybe / Either helpers use real Data_Maybe / Data_Either classes
-$j = \\phpurs_just(42);
-$n = \\phpurs_nothing();
-ok($j instanceof \\Data\\Maybe\\Data_Maybe_Just && $j->value0 === 42, 'phpurs_just');
-ok($n === \\Data\\Maybe\\Data_Maybe_Nothing::$instance, 'phpurs_nothing');
-ok(\\phpurs_to_nullable(\\phpurs_from_nullable('abc')) === 'abc', 'from/to nullable Just');
-ok(\\phpurs_to_nullable(\\phpurs_from_nullable(null)) === null, 'from/to nullable Nothing');
-ok(\\phpurs_left('e') instanceof \\Data\\Either\\Data_Either_Left, 'phpurs_left');
-ok(\\phpurs_right(1) instanceof \\Data\\Either\\Data_Either_Right, 'phpurs_right');
-
-echo "ok\\n";
-}
 `;
-  assert.equal(runPhp(code), 'ok\n');
-});
 
-test('legacy $exports adapts EffectFnAff record returns via phpurs_aff_map', () => {
-  const bindings = mkBindings([['fetchRec', affOf(record([new Tuple('a', int)]))]]);
-  const ffi = genForeignModule({
-    moduleName: 'LegacyAff',
-    bindings,
-    source: `<?php
-$exports['fetchRec'] = \\phpurs_aff_sync(fn() => ['a' => 123]);
-`,
-  });
-  assert.deepEqual(ffi.errors, []);
-  const file = { namespace: ['LegacyAff'], imports: [], decls: [], rawDecls: [], arities: empty };
-  const php = withRuntime(`<?php
-${printPhpFile(true)(ffi.code)(ffi.arities)(file)}
-namespace LegacyAff {
-  $out = null;
-  ($GLOBALS['LegacyAff_fetchRec'])(
-    function($e) { throw $e; },
-    function($v) use (&$out) { $out = $v; }
-  );
-  if (!($out instanceof \\stdClass) || $out->a !== 123) exit(1);
-  echo "ok\\n";
-}
-`);
-  assert.equal(runPhp(php), 'ok\n');
-});
-
-test('idiomatic PHP FFI: pure, const, attributes, Effect, EffectFnAff, Cancellation, callbacks (bundle + modular)', () => {
+function compileIdiomaticDemo() {
   const bindings = mkBindings([
     ['answer', int],
     ['empty', record([new Tuple('k', int)])],
@@ -337,10 +177,6 @@ function sumUnc2(int $a, int $b): int {
 
   const ffi = genForeignModule({ moduleName: 'Demo.Idiom', bindings, source });
   assert.deepEqual(ffi.errors, []);
-  // Compiled idiomatic EffectFnAff passes static $wantsToken bool (zero ReflectionFunction at runtime)
-  assert.ok(ffi.code.includes("'phpurs_record', false)"), 'no-cancel Aff passes static false');
-  assert.ok(ffi.code.includes('null, true)'), 'cancellable Aff passes static true');
-
   const file = {
     namespace: ['Demo', 'Idiom'],
     imports: [],
@@ -348,29 +184,12 @@ function sumUnc2(int $a, int $b): int {
     rawDecls: [],
     arities: empty,
   };
+  return { ffi, file };
+}
 
-  // 1. Bundle mode execution
-  const bundleCode = `<?php
-namespace Amp {
-  interface Cancellation {}
-  final class DeferredCancellation implements Cancellation {
-    public bool $cancelled = false;
-    public function cancel(?\\Throwable $e = null): void { $this->cancelled = true; }
-    public function getCancellation(): Cancellation { return $this; }
-  }
-}
-namespace Revolt {
-  final class EventLoop {
-    public static array $queue = [];
-    public static function queue(callable $cb): void { self::$queue[] = $cb; }
-    public static function flush(): void {
-      while (!empty(self::$queue)) {
-        $cb = \\array_shift(self::$queue);
-        $cb();
-      }
-    }
-  }
-}
+function runIdiomaticBundle(ffi, file, checks) {
+  const code = `<?php
+${revoltAndAmpStubs}
 namespace {
 ${sharedRuntime}
 $GLOBALS['Data_Unit_unit'] = 1;
@@ -379,6 +198,171 @@ function ok($cond, $msg): void { if (!$cond) throw new \\RuntimeException($msg);
 }
 ${printPhpFile(true)(ffi.code)(ffi.arities)(file)}
 namespace {
+${checks}
+echo "ok\\n";
+}
+`;
+  assert.equal(runPhp(code), 'ok\n');
+}
+
+test('runtime primitives: PhpursCancelToken, phpurs_aff*, phpurs_effect/spawn, Maybe/Either', () => {
+  const code = `<?php
+${revoltAndAmpStubs}
+namespace Data\\Maybe {
+  final class Data_Maybe_Just { public const TAG = 'Just'; public function __construct(public $value0) {} }
+  final class Data_Maybe_Nothing { public const TAG = 'Nothing'; public static $instance; }
+  Data_Maybe_Nothing::$instance = new Data_Maybe_Nothing();
+}
+namespace Data\\Either {
+  final class Data_Either_Left { public const TAG = 'Left'; public function __construct(public $value0) {} }
+  final class Data_Either_Right { public const TAG = 'Right'; public function __construct(public $value0) {} }
+}
+namespace {
+${sharedRuntime}
+
+function ok($cond, $msg): void { if (!$cond) throw new \\RuntimeException($msg); }
+
+// 1. PhpursCancelToken + Amp bridge
+$tok = new \\PhpursCancelToken();
+ok(!$tok->isCancelled(), 'fresh token not cancelled');
+$tok->throwIfCancelled();
+$log = [];
+$id1 = $tok->onCancel(function($r) use (&$log) { $log[] = 'a:' . $r; });
+$id2 = $tok->onCancel(function($r) use (&$log) { $log[] = 'b:' . $r; });
+$tok->offCancel($id2);
+$amp = $tok->toAmp();
+$tok->cancel('stop');
+$tok->cancel('ignored');
+ok($tok->isCancelled() && $tok->getReason() === 'stop', 'token cancelled once');
+ok($amp->cancelled === true, 'Amp cancellation bridged');
+$tok->onCancel(function($r) use (&$log) { $log[] = 'late:' . $r; });
+ok($log === ['a:stop', 'late:stop'], 'onCancel before/after + offCancel');
+$threw = false;
+try { $tok->throwIfCancelled(); } catch (\\RuntimeException $e) { $threw = $e->getMessage() === 'stop'; }
+ok($threw, 'throwIfCancelled throws');
+
+// 2. phpurs_aff (async via Revolt, replayable, one-winner cancel)
+$runs = 0;
+$aff = \\phpurs_aff(function(\\PhpursCancelToken $c) use (&$runs) {
+  $runs++;
+  if ($runs === 2) throw new \\RuntimeException('fail2');
+  return ['run' => $runs];
+}, 'phpurs_record');
+$res1 = null;
+$aff(fn($e) => ok(false, 'no err1'), function($v) use (&$res1) { $res1 = $v; });
+ok($res1 === null, 'phpurs_aff queued asynchronously on Revolt');
+\\Revolt\\EventLoop::flush();
+ok($res1 instanceof \\stdClass && $res1->run === 1, 'phpurs_aff resolves + maps record');
+
+$err2 = null;
+$aff(function($e) use (&$err2) { $err2 = $e->getMessage(); }, fn($v) => ok(false, 'no ok2'));
+\\Revolt\\EventLoop::flush();
+ok($err2 === 'fail2', 'phpurs_aff replays and rejects on Throwable');
+
+$cancelledFlag = false;
+$cancellable = \\phpurs_aff(function(\\PhpursCancelToken $c) use (&$cancelledFlag) {
+  $c->onCancel(function() use (&$cancelledFlag) { $cancelledFlag = true; });
+  return 'too-late';
+});
+$lateVal = null;
+$cancelFn = $cancellable(fn($e) => ok(false, 'no err3'), function($v) use (&$lateVal) { $lateVal = $v; });
+$cancelDone = false;
+$cancelFn('kill', fn($e) => ok(false, 'no cancel err'), function() use (&$cancelDone) { $cancelDone = true; });
+\\Revolt\\EventLoop::flush();
+ok($cancelDone && $lateVal === null, 'phpurs_aff cancel suppresses queued run');
+
+// 3. phpurs_aff_sync (runs synchronously without Revolt queue)
+$syncRes = null;
+$syncAff = \\phpurs_aff_sync(fn() => ['x' => 7], 'phpurs_record');
+$syncAff(fn($e) => ok(false, 'no sync err'), function($v) use (&$syncRes) { $syncRes = $v; });
+ok($syncRes instanceof \\stdClass && $syncRes->x === 7, 'phpurs_aff_sync immediate resolve');
+$syncErr = null;
+\\phpurs_aff_sync(function() { throw new \\RuntimeException('syncboom'); })(
+  function($e) use (&$syncErr) { $syncErr = $e->getMessage(); },
+  fn($v) => ok(false, 'no sync ok')
+);
+ok($syncErr === 'syncboom', 'phpurs_aff_sync rejects on Throwable');
+
+// 4. phpurs_aff_callback (one-winner + cleanup)
+$cleaned = 0;
+$resolveRef = null;
+$cbAff = \\phpurs_aff_callback(function($resolve, $reject) use (&$resolveRef, &$cleaned) {
+  $resolveRef = $resolve;
+  return function() use (&$cleaned) { $cleaned++; };
+}, 'phpurs_record');
+$cbOut = [];
+$cbCancel = $cbAff(fn($e) => ok(false, 'no cb err'), function($v) use (&$cbOut) { $cbOut[] = $v; });
+$resolveRef(['k' => 9]);
+$resolveRef(['k' => 10]);
+$cbCancel('late', fn($e) => null, fn() => null);
+ok(count($cbOut) === 1 && $cbOut[0]->k === 9 && $cleaned === 0, 'callback one-winner resolve');
+
+$cleaned = 0;
+$cbOut = [];
+$cbCancel2 = $cbAff(fn($e) => ok(false, 'no cb err2'), function($v) use (&$cbOut) { $cbOut[] = $v; });
+$cbCancel2('abort', fn($e) => null, fn() => null);
+$cbCancel2('abort-again', fn($e) => null, fn() => null);
+$resolveRef(['k' => 99]);
+ok($cleaned === 1 && count($cbOut) === 0, 'callback cancel idempotent + suppresses late resolve');
+
+// 5. phpurs_effect & phpurs_spawn
+$effRuns = 0;
+$eff = \\phpurs_effect(function() use (&$effRuns) { return ++$effRuns; });
+ok($effRuns === 0 && $eff() === 1 && $eff() === 2, 'phpurs_effect lazy');
+$spawned = false;
+\\phpurs_spawn(function() use (&$spawned) { $spawned = true; });
+ok(!$spawned, 'phpurs_spawn queued on Revolt');
+\\Revolt\\EventLoop::flush();
+ok($spawned, 'phpurs_spawn ran on flush');
+
+// 6. Maybe / Either helpers use real Data_Maybe / Data_Either classes
+$j = \\phpurs_just(42);
+$n = \\phpurs_nothing();
+ok($j instanceof \\Data\\Maybe\\Data_Maybe_Just && $j->value0 === 42, 'phpurs_just');
+ok($n === \\Data\\Maybe\\Data_Maybe_Nothing::$instance, 'phpurs_nothing');
+ok(\\phpurs_to_nullable(\\phpurs_from_nullable('abc')) === 'abc', 'from/to nullable Just');
+ok(\\phpurs_to_nullable(\\phpurs_from_nullable(null)) === null, 'from/to nullable Nothing');
+ok(\\phpurs_left('e') instanceof \\Data\\Either\\Data_Either_Left, 'phpurs_left');
+ok(\\phpurs_right(1) instanceof \\Data\\Either\\Data_Either_Right, 'phpurs_right');
+
+echo "ok\\n";
+}
+`;
+  assert.equal(runPhp(code), 'ok\n');
+});
+
+test('legacy $exports adapts EffectFnAff record returns via phpurs_aff_map', () => {
+  const bindings = mkBindings([['fetchRec', affOf(record([new Tuple('a', int)]))]]);
+  const ffi = genForeignModule({
+    moduleName: 'LegacyAff',
+    bindings,
+    source: `<?php
+$exports['fetchRec'] = \\phpurs_aff_sync(fn() => ['a' => 123]);
+`,
+  });
+  assert.deepEqual(ffi.errors, []);
+  const file = { namespace: ['LegacyAff'], imports: [], decls: [], rawDecls: [], arities: empty };
+  const php = withRuntime(`<?php
+${printPhpFile(true)(ffi.code)(ffi.arities)(file)}
+namespace LegacyAff {
+  $out = null;
+  ($GLOBALS['LegacyAff_fetchRec'])(
+    function($e) { throw $e; },
+    function($v) use (&$out) { $out = $v; }
+  );
+  if (!($out instanceof \\stdClass) || $out->a !== 123) exit(1);
+  echo "ok\\n";
+}
+`);
+  assert.equal(runPhp(php), 'ok\n');
+});
+
+test('idiomatic PHP FFI: constants, PhpursExport attributes, pure currying, and lazy Effects', () => {
+  const { ffi, file } = compileIdiomaticDemo();
+  runIdiomaticBundle(
+    ffi,
+    file,
+    `
   ok($GLOBALS['Demo_Idiom_answer'] === 42, 'const');
   ok($GLOBALS['Demo_Idiom_empty'] instanceof \\stdClass && $GLOBALS['Demo_Idiom_empty']->k === 7, 'const record + PhpursExport');
   ok(($GLOBALS['Demo_Idiom_add'])(3, 4) === 7, 'saturated pure');
@@ -386,7 +370,6 @@ namespace {
   ok(($GLOBALS['Demo_Idiom_match'])('bc', 'abcd') === 1, 'keyword PhpursExport');
   ok(($GLOBALS['Demo_Idiom_withDefault'])(5) === 15, 'default php param');
 
-  // Lazy Effect (multi-arg + 0-arg void -> Data_Unit_unit)
   $eff = ($GLOBALS['Demo_Idiom_bump'])(6);
   ok($GLOBALS['bump_log'] === [], 'Effect is lazy');
   ok($eff() === 12 && $GLOBALS['bump_log'] === [6], 'Effect executes on demand');
@@ -394,8 +377,19 @@ namespace {
   ok(($GLOBALS['side_runs'] ?? 0) === 0, '0-arg Effect is lazy');
   $u = ($GLOBALS['Demo_Idiom_sideEffect'])();
   ok($u === 1 && $GLOBALS['side_runs'] === 1, 'void Effect returns Data_Unit_unit');
+`,
+  );
+});
 
-  // Plain throwing EffectFnAff (queued on Revolt + record adapted)
+test('idiomatic PHP FFI: EffectFnAff Revolt scheduling, Cancellation injection, and void Aff', () => {
+  const { ffi, file } = compileIdiomaticDemo();
+  assert.ok(ffi.code.includes("'phpurs_record', false)"), 'no-cancel Aff passes static false');
+  assert.ok(ffi.code.includes('null, true)'), 'cancellable Aff passes static true');
+
+  runIdiomaticBundle(
+    ffi,
+    file,
+    `
   $syncOut = null;
   (($GLOBALS['Demo_Idiom_syncAff'])('hi'))(
     fn($e) => ok(false, 'unexpected err'),
@@ -412,7 +406,6 @@ namespace {
   \\Revolt\\EventLoop::flush();
   ok($syncErr === 'sync-err', 'syncAff Throwable -> onError');
 
-  // Async EffectFnAff with PhpursCancelToken
   $asyncOut = null;
   (($GLOBALS['Demo_Idiom_asyncCancelAff'])('job1'))(
     fn($e) => ok(false, 'no err'),
@@ -422,7 +415,6 @@ namespace {
   \\Revolt\\EventLoop::flush();
   ok($asyncOut === 'done:job1', 'async resolved');
 
-  // Cancellation before flush suppresses result
   $suppressed = false;
   $canceler = (($GLOBALS['Demo_Idiom_asyncCancelAff'])('job2'))(
     fn($e) => ok(false, 'no err2'),
@@ -432,7 +424,6 @@ namespace {
   \\Revolt\\EventLoop::flush();
   ok(!$suppressed, 'cancelled queued async Aff does not resolve');
 
-  // Amp\\Cancellation alias injection
   $ampOut = null;
   (($GLOBALS['Demo_Idiom_ampCancelAff'])('req1'))(
     fn($e) => ok(false, 'no amp err'),
@@ -441,7 +432,6 @@ namespace {
   \\Revolt\\EventLoop::flush();
   ok($ampOut === 'amp:req1' && $GLOBALS['amp_cancel_obj'] instanceof \\Amp\\DeferredCancellation, 'Amp Cancellation injected');
 
-  // 0-arg void EffectFnAff -> Data_Unit_unit
   $unitOut = null;
   ($GLOBALS['Demo_Idiom_unitAff'])(
     fn($e) => ok(false, 'no unit err'),
@@ -449,8 +439,16 @@ namespace {
   );
   \\Revolt\\EventLoop::flush();
   ok($unitOut === 1 && $GLOBALS['unit_aff_ran'] === true, 'void EffectFnAff returns Data_Unit_unit');
+`,
+  );
+});
 
-  // Typed callbacks auto-executing returned Effect
+test('idiomatic PHP FFI: typed Effect callbacks, uncurried EffectFnN/FnN, and modular mode', (t) => {
+  const { ffi, file } = compileIdiomaticDemo();
+  runIdiomaticBundle(
+    ffi,
+    file,
+    `
   $cbLog = [];
   (($GLOBALS['Demo_Idiom_runEffectCb'])(function($s, $n) use (&$cbLog) {
     return function() use (&$cbLog, $s, $n) { $cbLog[] = "$s:$n"; };
@@ -461,7 +459,6 @@ namespace {
   (($GLOBALS['Demo_Idiom_runZeroEffectCb'])(function() use (&$zeroRan) { $zeroRan = true; }))();
   ok($zeroRan, '0-arg Effect callback auto-executed');
 
-  // Uncurried EffectFnN and FnN
   $client = ($GLOBALS['Demo_Idiom_mkClient3'])('eu-west', 'k', 's');
   ok($client instanceof \\stdClass && $client->region === 'eu-west', 'EffectFn3 + record adapt');
   $ticked = false;
@@ -471,39 +468,31 @@ namespace {
   });
   ok($ticked && $GLOBALS['tick_ms'] === 50 && $tickUnit === 1, 'EffectFn2 void + Effect callback');
   ok(($GLOBALS['Demo_Idiom_sumUnc2'])(19, 23) === 42, 'Fn2 uncurried');
+`,
+  );
 
-  echo "bundle-ok\\n";
-}
-`;
-  assert.equal(runPhp(bundleCode), 'bundle-ok\n');
-
-  // 2. Modular mode output (separate runtime.php + Demo.Idiom/index.php)
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-idiomatic-'));
-  try {
-    fs.writeFileSync(path.join(tmpDir, 'runtime.php'), sharedRuntimeFile);
-    const modDir = path.join(tmpDir, 'Demo.Idiom');
-    fs.mkdirSync(modDir);
-    const modularPhp = printPhpFile(false)(ffi.code)(ffi.arities)(file);
-    assert.match(modularPhp, /require_once __DIR__ \. '\/\.\.\/runtime\.php';/);
-    assert.match(modularPhp, /namespace Demo\\Idiom\\Ffi \{/);
-    fs.writeFileSync(path.join(modDir, 'index.php'), modularPhp);
-    const modCheck = spawnSync(
-      'php',
-      [
-        '-d',
-        'opcache.enable_cli=0',
-        '-r',
-        `require ${JSON.stringify(path.join(modDir, 'index.php'))};
-         if (($GLOBALS['Demo_Idiom_add'])(20, 22) !== 42) exit(1);
-         echo "modular-ok\\n";`,
-      ],
-      { encoding: 'utf8', timeout: 10000 },
-    );
-    assert.equal(modCheck.status, 0, modCheck.stdout + modCheck.stderr);
-    assert.equal(modCheck.stdout, 'modular-ok\n');
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  const tmpDir = temporaryRoot(t, 'phpurs-idiomatic-');
+  fs.writeFileSync(path.join(tmpDir, 'runtime.php'), sharedRuntimeFile);
+  const modDir = path.join(tmpDir, 'Demo.Idiom');
+  fs.mkdirSync(modDir);
+  const modularPhp = printPhpFile(false)(ffi.code)(ffi.arities)(file);
+  assert.match(modularPhp, /require_once __DIR__ \. '\/\.\.\/runtime\.php';/);
+  assert.match(modularPhp, /namespace Demo\\Idiom\\Ffi \{/);
+  fs.writeFileSync(path.join(modDir, 'index.php'), modularPhp);
+  const modCheck = spawnSync(
+    'php',
+    [
+      '-d',
+      'opcache.enable_cli=0',
+      '-r',
+      `require ${JSON.stringify(path.join(modDir, 'index.php'))};
+       if (($GLOBALS['Demo_Idiom_add'])(20, 22) !== 42) exit(1);
+       echo "modular-ok\\n";`,
+    ],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  assert.equal(modCheck.status, 0, modCheck.stdout + modCheck.stderr);
+  assert.equal(modCheck.stdout, 'modular-ok\n');
 });
 
 test('idiomatic PHP FFI: bracketed namespace and static validation errors', () => {

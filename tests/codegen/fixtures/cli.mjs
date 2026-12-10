@@ -1,8 +1,34 @@
-// Shared temporary-root lifecycle, PHP execution and output snapshots.
+// Shared temporary-root lifecycle, CLI binary resolution, PHP execution and output snapshots.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const defaultJsCli = fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
+
+export function resolveCliBin({ requireJs = false } = {}) {
+  const configured = process.env.PHPURS_TEST_CLI;
+  if (requireJs) {
+    return configured && /\.[cm]?js$/.test(configured) ? configured : defaultJsCli;
+  }
+  return configured || defaultJsCli;
+}
+
+export function spawnCli(args, options = {}) {
+  const cliBin = options.cli ?? resolveCliBin({ requireJs: options.requireJs });
+  const isJs = /\.[cm]?js$/.test(cliBin);
+  const command = isJs ? process.execPath : cliBin;
+  const nodeArgs = options.nodeArgs ?? [];
+  const fullArgs = isJs ? [...nodeArgs, cliBin, ...args] : args;
+  return spawnSync(command, fullArgs, {
+    cwd: options.cwd,
+    encoding: 'utf8',
+    timeout: options.timeout ?? 30000,
+    maxBuffer: options.maxBuffer,
+    env: options.env ? { ...process.env, ...options.env } : process.env,
+  });
+}
 
 export function temporaryRoot(t, prefix) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));

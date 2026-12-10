@@ -1,30 +1,30 @@
-# Golden PHP corpus
+# Golden PHP Corpus
 
-Les cas de `cases/` rendent une entrée figée en un ensemble de fichiers PHP.
-`expected/` contient la sortie de référence, commitée : toute variation devient
-un diff relisible en revue.
+Each case in `cases/` renders a fixed input into one or more PHP files.
+`expected/` stores the committed reference output so any codegen variation
+surfaces as a reviewable diff.
 
 ```sh
-npm run test:golden     # compare (échec si un octet change)
-npm run golden:update   # réécrit expected/ après un changement voulu
+npm run test:golden     # compare (fails if a single byte changes)
+npm run golden:update   # rewrite expected/ after an intentional change
 ```
 
-Un cas est un module ESM exportant :
+A golden case is an ESM module exporting:
 
-- `name` : nom du dossier dans `expected/` ;
-- `render()` : fonction pure retournant `{ '<fichier>': '<contenu>' }`.
+- `name`: directory name under `expected/`;
+- `render()`: pure function returning `{ '<file>': '<contents>' }`.
 
-Les cas importent le compilateur compilé depuis `output/` : lancer
-`npm run build` avant `npm run test:golden` sur un clone neuf. Le corpus ne
-dépend ni de PHP, ni du fork TAST, ni de Spago : il compare uniquement la
-sortie du générateur.
+Cases import the compiled backend from `output/`: run `npm run build` before
+`npm run test:golden` on a fresh checkout. The corpus depends on neither PHP,
+the TAST compiler fork, nor Spago; it compares only the generator output.
 
-Règles :
+Rules:
 
-- Un changement de sortie intentionnel met à jour `expected/` dans la même PR,
-  et le diff correspondant est relu.
-- Un nouveau cas couvre une famille de sortie stable (ADT, TCO, records, FFI,
-  Aff, entrypoints). Ne pas dupliquer un cas déjà couvert par un test direct :
-  le golden fige la sortie, les tests directs prouvent les contrats.
-- Ne jamais normaliser la sortie (pas de trim, pas de réécriture de chemins) :
-  le but est l'égalité octet pour octet.
+- Update `expected/` in the same PR as any intentional output change and review
+  the resulting diff.
+- Add a new case when introducing a stable output family (ADT, TCO, records,
+  FFI, runtime, entrypoints, bundle). Do not duplicate behavioral contracts
+  already proven by `tests/codegen/`: golden tests freeze output shape, while
+  codegen tests verify semantics.
+- Never normalize output (no trimming, no path rewriting): the check is strict
+  byte-for-byte equality.

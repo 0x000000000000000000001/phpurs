@@ -1,5 +1,7 @@
-// Wrap generated PHP with the shared global runtime so unit tests can execute
-// printed modules without emitting the output tree.
+// Wrap generated PHP with the shared global runtime and execute isolated PHP
+// snippets with OPcache CLI disabled.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { sharedRuntime } from '../../../output/Phpurs.Printer.Runtime/index.js';
 
 export function withRuntime(php) {
@@ -42,4 +44,34 @@ export function moduleBlock(php) {
     out += `namespace ${markers[i][1]} {\n${cleaned.slice(start, end)}\n}\n`;
   }
   return out;
+}
+
+// Strip the PHP opening tag, single top-level namespace header, and runtime
+// require guard so a printed module can be embedded inside a custom namespace block.
+export function stripPhpModuleWrapper(php) {
+  return php
+    .replace(/^<\?php\s*/, '')
+    .replace(/^namespace\s+[^;]+;\s*/m, '')
+    .replace(/^if \(!\\function_exists.*$/gm, '');
+}
+
+// Execute raw PHP source on stdin with OPcache CLI and Xdebug disabled.
+export function execPhpCode(code, options = {}) {
+  const res = spawnSync('php', ['-d', 'xdebug.mode=off', '-d', 'opcache.enable_cli=0'], {
+    input: code,
+    encoding: 'utf8',
+    timeout: options.timeout ?? 10000,
+  });
+  assert.equal(res.status, 0, `PHP failed:\n${res.stderr}\n${res.stdout}`);
+  if (!options.allowStderr) {
+    assert.equal(res.stderr, '');
+  }
+  return options.raw ? res.stdout : res.stdout.trim();
+}
+
+// Wrap printed PHP module output with the shared runtime, append a global-namespace
+// check script, and return its stdout.
+export function execPhpWithRuntime(php, script, options = {}) {
+  const code = `${withRuntime(php)}\nnamespace {\n${script}\n}\n`;
+  return execPhpCode(code, options);
 }

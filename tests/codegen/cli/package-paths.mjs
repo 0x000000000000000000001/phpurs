@@ -1,7 +1,6 @@
 // Resolve real competing files to verify lookup priority and per-build roots.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
@@ -9,16 +8,16 @@ import {
   resolvePackagePaths,
   findForeignFile,
 } from '../../../output/Phpurs.Build.PackagePaths/index.js';
+import { temporaryRoot } from '../fixtures/cli.mjs';
 
-function withProject(run) {
+function withProject(t, run) {
   const cwd = process.cwd();
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-paths-')));
+  const root = temporaryRoot(t, 'phpurs-paths-');
   try {
     process.chdir(root);
     run(root);
   } finally {
     process.chdir(cwd);
-    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -33,15 +32,14 @@ function found(roots, moduleName, modulePath) {
   return path.resolve(result.value0);
 }
 
-test('package paths: adjacent, root and filename precedence with bounded lookup', () =>
-  withProject((root) => {
+test('package paths: adjacent, root and filename precedence with bounded lookup', (t) =>
+  withProject(t, (root) => {
     const candidates = [
       'local/src/Data/Example.php',
       '.spago/example/v1.0.0/src/Data/Example.php',
       '.spago/example/v1.0.0/src/Data.Example.php',
       '.spago/example/v1.0.0/Data.Example.php',
       'spago.d/example/src/Data/Example.php',
-      'bak/spago.d/php/p/example/src/Data/Example.php',
       'ffi/src/Data/Example.php',
       'src/Data/Example.php',
     ];
@@ -69,8 +67,8 @@ test('package paths: adjacent, root and filename precedence with bounded lookup'
     }
   }));
 
-test('package paths: roots follow each build and FFI option in the same process', () =>
-  withProject((root) => {
+test('package paths: roots follow each build and FFI option in the same process', (t) =>
+  withProject(t, (root) => {
     write('one/ffi/Client.php');
     write('one/other/Client.php');
     write('two/ffi/Client.php');

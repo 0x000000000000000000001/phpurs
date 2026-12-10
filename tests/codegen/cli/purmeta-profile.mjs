@@ -5,9 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { writeFixture } from '../fixtures/cache-inputs.mjs';
-import { temporaryRoot } from '../fixtures/cli.mjs';
+import { resolveCliBin, runPhp, snapshotFiles, temporaryRoot } from '../fixtures/cli.mjs';
 
-const cli = fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
+const cli = resolveCliBin({ requireJs: true });
 const probe = fileURLToPath(new URL('../fixtures/purmeta-profile-probe.mjs', import.meta.url));
 
 function build(root, args, status = 0) {
@@ -55,13 +55,7 @@ function build(root, args, status = 0) {
 }
 
 function output(root) {
-  return Object.fromEntries(
-    fs
-      .readdirSync(path.join(root, 'output'), { recursive: true })
-      .filter((file) => /\.php$|composer\.json$|\.phpurs-outputs\.json$/.test(file))
-      .sort()
-      .map((file) => [file, fs.readFileSync(path.join(root, 'output', file))]),
-  );
+  return snapshotFiles(root);
 }
 
 test('purmeta profile: full compilation and restored modules expose independent PBO counters with identical PHP', (t) => {
@@ -85,10 +79,7 @@ test('purmeta profile: full compilation and restored modules expose independent 
   assert.equal(hot.profile.writes.serializations, 3);
   assert.deepEqual(output(root), expected);
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
-    const run = spawnSync('php', ['-d', 'opcache.enable_cli=0', 'output/Main/' + entry], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const run = runPhp(root, 'output/Main/' + entry);
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.equal(run.stdout, '43\n');
     assert.equal(run.stderr, '');

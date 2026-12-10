@@ -59,6 +59,7 @@ function markTaskDoneImpl(PDO $pdo, int $id, callable $just, mixed $nothing): mi
     if (!\is_array($row)) {
         return $nothing;
     }
+    // \phpurs_record is provided by the generated phpurs shared runtime.
     return $just(\phpurs_record(rowToTask($row)));
 }
 

@@ -3,7 +3,7 @@
 Demonstrates idiomatic PHP 8 FFI in `phpurs` with zero `$exports` boilerplate:
 
 - `declare(strict_types=1);` and a normal PHP `namespace`
-- `#[\PhpursExport('empty')]` mapping a PHP constant to a reserved keyword name
+- `#[\PhpursExport('empty')]` mapping a 0-arg PHP function to a PureScript constant whose name is a PHP keyword
 - Automatic recursive associative `array` → PureScript `Record` adaptation
 - Pure multi-argument functions with automatic currying
 - Lazy `Effect Unit` from ordinary `: void` PHP functions

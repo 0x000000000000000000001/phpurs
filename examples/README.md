@@ -7,5 +7,5 @@ Want to scaffold a fresh project right now? Run `phpurs init hello` (see the [Qu
 | Example | What it demonstrates |
 | --- | --- |
 | [hello-world](hello-world/README.md) | Minimal PureScript ADT and tail-recursive `fib` loop calling ordinary PHP 8 functions with zero dependencies. |
-| [hello-ffi](hello-ffi/README.md) | Idiomatic PHP 8 FFI: `declare(strict_types=1);`, `namespace`, `#[\PhpursExport('empty')]` constant, associative `array` → PureScript `Record` adaptation, lazy `Effect`, and typed `Effect` callbacks. |
+| [hello-ffi](hello-ffi/README.md) | Idiomatic PHP 8 FFI: `declare(strict_types=1);`, `namespace`, `#[\PhpursExport('empty')]` constant, associative `array` → PureScript `Record` adaptation, and lazy `Effect`. |
 | [task-list-api](task-list-api/README.md) | Complete HTTP JSON API with PureScript routing/ADTs, SQLite (`PDO`) persistence, graceful `SIGTERM` shutdown, and automated end-to-end tests. |

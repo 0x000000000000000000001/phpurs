@@ -100,12 +100,7 @@ const runScenario = async (bin, label, extraFlags, entrypointRel, jit) => {
       const badJson = await request(s1.url, 'POST', '/tasks', '{bad');
       assert.equal(badJson.status, 400);
 
-      const emptyTitle = await request(
-        s1.url,
-        'POST',
-        '/tasks',
-        JSON.stringify({ title: '   ' }),
-      );
+      const emptyTitle = await request(s1.url, 'POST', '/tasks', JSON.stringify({ title: '   ' }));
       assert.equal(emptyTitle.status, 400);
 
       const created = await request(
@@ -128,7 +123,11 @@ const runScenario = async (bin, label, extraFlags, entrypointRel, jit) => {
       assert.equal(unknown.status, 404);
     } finally {
       const stopped = await s1.stop();
-      assert.equal(stopped.code, 0, `expected exit 0; stdout=${stopped.stdout}; stderr=${stopped.stderr}`);
+      assert.equal(
+        stopped.code,
+        0,
+        `expected exit 0; stdout=${stopped.stdout}; stderr=${stopped.stderr}`,
+      );
       assert.match(stopped.stdout, /STOPPED/);
       assert.equal(stopped.stderr, '');
     }
@@ -152,7 +151,11 @@ const runScenario = async (bin, label, extraFlags, entrypointRel, jit) => {
       assert.deepEqual(afterDel.json, { tasks: [] });
     } finally {
       const stopped = await s2.stop();
-      assert.equal(stopped.code, 0, `expected exit 0; stdout=${stopped.stdout}; stderr=${stopped.stderr}`);
+      assert.equal(
+        stopped.code,
+        0,
+        `expected exit 0; stdout=${stopped.stdout}; stderr=${stopped.stderr}`,
+      );
       assert.match(stopped.stdout, /STOPPED/);
     }
 
@@ -169,7 +172,13 @@ const main = async () => {
     execFileSync('php', ['-l', path.join(exampleDir, rel)], { stdio: 'pipe' });
   }
   await runScenario(bin, 'release modular + JIT', [], 'Main/main.mod.php', true);
-  await runScenario(bin, 'release bundle-only + JIT', ['--bundle-only'], 'Main/main.bundle.php', true);
+  await runScenario(
+    bin,
+    'release bundle-only + JIT',
+    ['--bundle-only'],
+    'Main/main.bundle.php',
+    true,
+  );
   await runScenario(bin, 'dev modular', ['--dev'], 'Main/main.mod.php', false);
 };
 

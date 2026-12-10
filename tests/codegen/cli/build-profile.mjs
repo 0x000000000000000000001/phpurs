@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Right } from '../../../output/Data.Either/index.js';
 import {
@@ -15,10 +13,9 @@ import {
 } from '../../../output/Effect.Aff/index.js';
 import * as Profile from '../../../output/Phpurs.Build.Profile/index.js';
 import { writeFixture } from '../fixtures/cache-inputs.mjs';
-import { temporaryRoot } from '../fixtures/cli.mjs';
+import { resolveCliBin, runPhp, snapshotFiles, spawnCli, temporaryRoot } from '../fixtures/cli.mjs';
 
-const cli =
-  process.env.PHPURS_TEST_CLI || fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
+const cli = resolveCliBin();
 const names = ['Library', 'Consumer', 'Main'];
 const run = (action) =>
   new Promise((resolve, reject) =>
@@ -35,11 +32,10 @@ function fixture(t) {
   return root;
 }
 function build(root, args, status = 0, jobs = '1') {
-  const result = spawnSync(process.execPath, [cli, '--main', 'Main', ...args], {
+  const result = spawnCli(['--main', 'Main', ...args], {
+    cli,
     cwd: root,
-    encoding: 'utf8',
-    timeout: 30000,
-    env: { ...process.env, GOPURS_JOBS: jobs },
+    env: { GOPURS_JOBS: jobs },
   });
   assert.equal(result.status, status, result.stdout + result.stderr);
   const reports = [...result.stderr.matchAll(/^\[phpurs\] build-profile: (.+)$/gm)].map((m) =>
@@ -62,13 +58,7 @@ function build(root, args, status = 0, jobs = '1') {
   return { ...result, profile };
 }
 function outputs(root) {
-  return Object.fromEntries(
-    fs
-      .readdirSync(path.join(root, 'output'), { recursive: true })
-      .filter((file) => /\.php$|composer\.json$|\.phpurs-outputs\.json$/.test(file))
-      .sort()
-      .map((file) => [file, fs.readFileSync(path.join(root, 'output', file))]),
-  );
+  return snapshotFiles(root);
 }
 
 for (const [mode, args, prints, writes] of [
@@ -116,10 +106,7 @@ for (const [mode, args, prints, writes] of [
     for (const entry of ['main.mod.php', 'main.bundle.php']) {
       const filename = path.join(root, 'output/Main', entry);
       if (!fs.existsSync(filename)) continue;
-      const execution = spawnSync('php', ['-d', 'opcache.enable_cli=0', filename], {
-        cwd: root,
-        encoding: 'utf8',
-      });
+      const execution = runPhp(root, filename);
       assert.equal(execution.status, 0, execution.stdout + execution.stderr);
       assert.equal(execution.stdout, '43\n');
       assert.equal(execution.stderr, '');

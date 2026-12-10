@@ -7,10 +7,9 @@ import test from 'node:test';
 import { Left, Right } from '../../../output/Data.Either/index.js';
 import { parseLimit } from '../../../output/Phpurs.Build.RewriteLimit/index.js';
 import { corefn, write, writeFixture } from '../fixtures/cache-inputs.mjs';
-import { temporaryRoot } from '../fixtures/cli.mjs';
+import { resolveCliBin, runPhp, snapshotFiles, temporaryRoot } from '../fixtures/cli.mjs';
 
-const cli =
-  process.env.PHPURS_TEST_CLI || fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
+const cli = resolveCliBin({ requireJs: true });
 const probe = fileURLToPath(new URL('../fixtures/cache-cli-probe.mjs', import.meta.url));
 function fixture(t) {
   const root = temporaryRoot(t, 'phpurs-rewrite-limit-');
@@ -43,21 +42,11 @@ function build(root, flags = [], status = 0) {
   };
 }
 function outputs(root) {
-  return Object.fromEntries(
-    fs
-      .readdirSync(path.join(root, 'output'), { recursive: true })
-      .filter((file) => /\.php$|composer\.json$|\.phpurs-outputs\.json$/.test(file))
-      .sort()
-      .map((file) => [file, fs.readFileSync(path.join(root, 'output', file))]),
-  );
+  return snapshotFiles(root);
 }
 function runtime(root) {
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
-    const run = spawnSync(
-      'php',
-      ['-d', 'opcache.enable_cli=0', path.join(root, 'output/Main', entry)],
-      { cwd: root, encoding: 'utf8' },
-    );
+    const run = runPhp(root, path.join(root, 'output/Main', entry));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.equal(run.stdout, '43\n');
     assert.equal(run.stderr, '');
@@ -246,7 +235,7 @@ test('rewrite limit CLI: a real multi-pass binding fails at a low limit even aft
   assert.deepEqual(build(root, ['--rewrite-limit 100']).cache, [4, 0, 0]);
   assert.deepEqual(outputs(root), expected);
   runtime(root);
-  const run = spawnSync('php', [], {
+  const run = spawnSync('php', ['-d', 'opcache.enable_cli=0'], {
     cwd: root,
     encoding: 'utf8',
     input:

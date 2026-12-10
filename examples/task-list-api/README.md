@@ -57,4 +57,4 @@ curl -i -X DELETE http://127.0.0.1:8080/tasks/1
 node examples/task-list-api/test.mjs
 ```
 
-The test compiles the API in both modular and `--bundle-only` modes, exercises every endpoint and error case (`400`/`404`), restarts the server to verify SQLite persistence, and verifies graceful `SIGTERM` shutdown.
+The test compiles the API in release modular, `--bundle-only`, and `--dev` modular modes, exercises every endpoint and error case (`400`/`404`), restarts the server to verify SQLite persistence, and verifies graceful `SIGTERM` shutdown.

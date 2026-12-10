@@ -2,9 +2,9 @@
 // or just the module's own CoreFn. CLI wiring is covered in cache-cli.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { temporaryRoot } from '../fixtures/cli.mjs';
 import { Left, Right } from '../../../output/Data.Either/index.js';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
 import { empty } from '../../../output/Data.Map/index.js';
@@ -221,57 +221,49 @@ test('cache keys: ambiguous or unsupported module orders return no partial plan'
   assert.ok(planKeys(config)(modules()) instanceof Left, 'working directory must be explicit');
 });
 
-test('cache keys: exact CoreFn and compiler bytes override size, mtime and UTF-8 decoding', () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-key-bytes-')));
-  try {
-    const file = path.join(root, 'corefn.json');
-    const original = Buffer.from('{"value":50,"annotation":{"type":1}}');
-    const updated = Buffer.from('{"value":51,"annotation":{"type":1}}');
-    fs.writeFileSync(file, original);
-    const time = new Date('2001-01-01T00:00:00Z');
-    fs.utimesSync(file, time, time);
-    const readPlan = () =>
-      plan([{ ...input('Shared', ''), coreFn: fingerprintBytes(fs.readFileSync(file)) }]);
-    const before = readPlan();
-    fs.utimesSync(file, new Date(), new Date());
-    assert.deepEqual(readPlan(), before, 'mtime alone must not invalidate content');
-    fs.writeFileSync(file, updated);
-    fs.utimesSync(file, time, time);
-    assert.equal(original.length, updated.length);
-    assert.notEqual(
-      readPlan().key,
-      before.key,
-      'same-size edit with the old mtime must invalidate',
-    );
-    assert.notEqual(
-      plan([input('Shared', '{"value":50,"annotation":{"type":2}}')]).key,
-      plan([input('Shared', original)]).key,
-      'type annotations belong to the CoreFn identity',
-    );
-    const bad = Buffer.from([0xff]);
-    const replacement = Buffer.from('\uFFFD');
-    assert.equal(bad.toString('utf8'), replacement.toString('utf8'));
-    assert.notEqual(fingerprintBytes(bad), fingerprintBytes(replacement));
-    const config = context();
-    const compiler = path.join(root, 'backend.js');
-    fs.writeFileSync(compiler, 'compiler A');
-    config.toolchain.backend = fingerprintBytes(fs.readFileSync(compiler));
-    const first = plan(modules(), config);
-    fs.writeFileSync(compiler, 'compiler B');
-    config.toolchain.backend = fingerprintBytes(fs.readFileSync(compiler));
-    assert.notEqual(
-      plan(modules(), config).key,
-      first.key,
-      'same version strings do not hide compiler edits',
-    );
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test('cache keys: exact CoreFn and compiler bytes override size, mtime and UTF-8 decoding', (t) => {
+  const root = temporaryRoot(t, 'phpurs-key-bytes-');
+  const file = path.join(root, 'corefn.json');
+  const original = Buffer.from('{"value":50,"annotation":{"type":1}}');
+  const updated = Buffer.from('{"value":51,"annotation":{"type":1}}');
+  fs.writeFileSync(file, original);
+  const time = new Date('2001-01-01T00:00:00Z');
+  fs.utimesSync(file, time, time);
+  const readPlan = () =>
+    plan([{ ...input('Shared', ''), coreFn: fingerprintBytes(fs.readFileSync(file)) }]);
+  const before = readPlan();
+  fs.utimesSync(file, new Date(), new Date());
+  assert.deepEqual(readPlan(), before, 'mtime alone must not invalidate content');
+  fs.writeFileSync(file, updated);
+  fs.utimesSync(file, time, time);
+  assert.equal(original.length, updated.length);
+  assert.notEqual(readPlan().key, before.key, 'same-size edit with the old mtime must invalidate');
+  assert.notEqual(
+    plan([input('Shared', '{"value":50,"annotation":{"type":2}}')]).key,
+    plan([input('Shared', original)]).key,
+    'type annotations belong to the CoreFn identity',
+  );
+  const bad = Buffer.from([0xff]);
+  const replacement = Buffer.from('\uFFFD');
+  assert.equal(bad.toString('utf8'), replacement.toString('utf8'));
+  assert.notEqual(fingerprintBytes(bad), fingerprintBytes(replacement));
+  const config = context();
+  const compiler = path.join(root, 'backend.js');
+  fs.writeFileSync(compiler, 'compiler A');
+  config.toolchain.backend = fingerprintBytes(fs.readFileSync(compiler));
+  const first = plan(modules(), config);
+  fs.writeFileSync(compiler, 'compiler B');
+  config.toolchain.backend = fingerprintBytes(fs.readFileSync(compiler));
+  assert.notEqual(
+    plan(modules(), config).key,
+    first.key,
+    'same version strings do not hide compiler edits',
+  );
 });
 
-test('cache keys: FFI misses, bytes and winning paths are re-evaluated before reuse', () => {
+test('cache keys: FFI misses, bytes and winning paths are re-evaluated before reuse', (t) => {
   const cwd = process.cwd();
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-key-ffi-')));
+  const root = temporaryRoot(t, 'phpurs-key-ffi-');
   try {
     process.chdir(root);
     const config = context();
@@ -320,6 +312,5 @@ test('cache keys: FFI misses, bytes and winning paths are re-evaluated before re
     assert.deepEqual(readPlan(), missing);
   } finally {
     process.chdir(cwd);
-    fs.rmSync(root, { recursive: true, force: true });
   }
 });

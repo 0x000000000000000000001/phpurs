@@ -1,20 +1,32 @@
 // Option parsing is pure and precedes every build; invalid values must fail
 // before any output is touched.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isLeft, isRight } from '../../../output/Data.Either/index.js';
 import { parseOptions, phpursVersion } from '../../../output/Main.Options/index.js';
+import { resolveCliBin, runPhp, spawnCli, temporaryRoot } from '../fixtures/cli.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const cliBin = path.join(root, 'bin/phpurs');
+const cliBin = resolveCliBin();
 
 const parse = (args) => parseOptions(args);
+
+function runCliOk(args, cwd) {
+  const res = spawnCli(args, { cli: cliBin, cwd });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  return res.stdout;
+}
+
+function runPhpOk(cwd, file) {
+  const res = runPhp(cwd, file);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  return res.stdout;
+}
 
 test('options: defaults', () => {
   const result = parse([]);
@@ -69,118 +81,82 @@ test('options: invalid budget, rewrite limit, and conflicting flags fail', () =>
   assert.equal(devWatch.quiet, true);
 });
 
-test('cli: --version matches package.json and init scaffolds a runnable project', () => {
+test('cli: --version matches package.json and init scaffolds a runnable project', (t) => {
   assert.equal(phpursVersion, pkg.version);
-  const env = { ...process.env, PHPURS_JS: '1' };
-  const out = execFileSync(cliBin, ['--version'], { env, encoding: 'utf8' }).trim();
+  const out = runCliOk(['--version'], root).trim();
   assert.equal(out, `phpurs ${pkg.version}`);
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-init-cli-'));
-  try {
-    const projectDir = path.join(dir, 'hello');
-    execFileSync(cliBin, ['init', projectDir], { env, encoding: 'utf8' });
-    assert.ok(fs.existsSync(path.join(projectDir, 'spago.yaml')));
-    assert.ok(fs.existsSync(path.join(projectDir, 'src/Main.purs')));
-    assert.ok(fs.existsSync(path.join(projectDir, 'src/Main.php')));
+  const dir = temporaryRoot(t, 'phpurs-init-cli-');
+  const projectDir = path.join(dir, 'hello');
+  runCliOk(['init', projectDir], dir);
+  assert.ok(fs.existsSync(path.join(projectDir, 'spago.yaml')));
+  assert.ok(fs.existsSync(path.join(projectDir, 'src/Main.purs')));
+  assert.ok(fs.existsSync(path.join(projectDir, 'src/Main.php')));
 
-    // Re-running without --force must fail cleanly.
-    assert.throws(() => execFileSync(cliBin, ['init', projectDir], { env, stdio: 'pipe' }));
-    // Re-running with --force succeeds.
-    execFileSync(cliBin, ['init', projectDir, '--force'], { env, encoding: 'utf8' });
+  // Re-running without --force must fail cleanly.
+  assert.notEqual(spawnCli(['init', projectDir], { cli: cliBin, cwd: dir }).status, 0);
+  // Re-running with --force succeeds.
+  runCliOk(['init', projectDir, '--force'], dir);
 
-    // Compile and run both modular and bundle outputs.
-    execFileSync(cliBin, ['--main', 'Main', '--bundle'], {
-      cwd: projectDir,
-      env,
-      encoding: 'utf8',
-    });
-    const modOut = execFileSync('php', ['-d', 'opcache.enable_cli=0', 'output/Main/main.mod.php'], {
-      cwd: projectDir,
-      encoding: 'utf8',
-    });
-    const bundleOut = execFileSync(
-      'php',
-      ['-d', 'opcache.enable_cli=0', 'output/Main/main.bundle.php'],
-      { cwd: projectDir, encoding: 'utf8' },
-    );
-    assert.equal(modOut, 'Hello from phpurs!\nfib(35) = 9227465\n');
-    assert.equal(bundleOut, modOut);
+  // Compile and run both modular and bundle outputs.
+  runCliOk(['--main', 'Main', '--bundle'], projectDir);
+  const modOut = runPhpOk(projectDir, 'output/Main/main.mod.php');
+  const bundleOut = runPhpOk(projectDir, 'output/Main/main.bundle.php');
+  assert.equal(modOut, 'Hello from phpurs!\nfib(35) = 9227465\n');
+  assert.equal(bundleOut, modOut);
 
-    // --dev + -q must compile silently and produce identical runtime output.
-    const quietDev = execFileSync(cliBin, ['--dev', '-q', '--main', 'Main', '--bundle'], {
-      cwd: projectDir,
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    assert.equal(quietDev, '');
-    const devModOut = execFileSync(
-      'php',
-      ['-d', 'opcache.enable_cli=0', 'output/Main/main.mod.php'],
-      { cwd: projectDir, encoding: 'utf8' },
-    );
-    const devBundleOut = execFileSync(
-      'php',
-      ['-d', 'opcache.enable_cli=0', 'output/Main/main.bundle.php'],
-      { cwd: projectDir, encoding: 'utf8' },
-    );
-    assert.equal(devModOut, modOut);
-    assert.equal(devBundleOut, modOut);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  // --dev + -q must compile silently and produce identical runtime output.
+  const quietDev = runCliOk(['--dev', '-q', '--main', 'Main', '--bundle'], projectDir);
+  assert.equal(quietDev, '');
+  assert.equal(runPhpOk(projectDir, 'output/Main/main.mod.php'), modOut);
+  assert.equal(runPhpOk(projectDir, 'output/Main/main.bundle.php'), modOut);
 });
 
-test('cli: --watch rebuilds on source change and exits cleanly on SIGTERM', async () => {
-  const env = { ...process.env, PHPURS_JS: '1' };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-watch-cli-'));
-  try {
-    const projectDir = path.join(dir, 'app');
-    execFileSync(cliBin, ['init', projectDir], { env, encoding: 'utf8' });
-    const child = spawn(cliBin, ['--dev', '--watch', '--main', 'Main'], {
-      cwd: projectDir,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+test('cli: --watch rebuilds on source change and exits cleanly on SIGTERM', async (t) => {
+  const dir = temporaryRoot(t, 'phpurs-watch-cli-');
+  const projectDir = path.join(dir, 'app');
+  runCliOk(['init', projectDir], dir);
+  const isJs = /\.[cm]?js$/.test(cliBin);
+  const child = spawn(
+    isJs ? process.execPath : cliBin,
+    [...(isJs ? [cliBin] : []), '--dev', '--watch', '--main', 'Main'],
+    { cwd: projectDir, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const waitFor = (pattern, timeoutMs = 15000) =>
+    new Promise((resolve, reject) => {
+      const started = Date.now();
+      const check = () => {
+        if (pattern.test(stderr)) return resolve();
+        if (Date.now() - started > timeoutMs) {
+          return reject(new Error(`Timed out waiting for ${pattern}; stderr:\n${stderr}`));
+        }
+        setTimeout(check, 50);
+      };
+      check();
     });
-    let stderr = '';
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    const waitFor = (pattern, timeoutMs = 15000) =>
-      new Promise((resolve, reject) => {
-        const started = Date.now();
-        const check = () => {
-          if (pattern.test(stderr)) return resolve();
-          if (Date.now() - started > timeoutMs) {
-            return reject(new Error(`Timed out waiting for ${pattern}; stderr:\n${stderr}`));
-          }
-          setTimeout(check, 50);
-        };
-        check();
-      });
 
-    await waitFor(/--watch: watching \d+ file\(s\)/);
-    const mainPurs = path.join(projectDir, 'src/Main.purs');
-    const updated = fs
-      .readFileSync(mainPurs, 'utf8')
-      .replace('Hello from phpurs!', 'Hello from watch!');
-    fs.writeFileSync(mainPurs, updated);
+  await waitFor(/--watch: watching \d+ file\(s\)/);
+  const mainPurs = path.join(projectDir, 'src/Main.purs');
+  const updated = fs
+    .readFileSync(mainPurs, 'utf8')
+    .replace('Hello from phpurs!', 'Hello from watch!');
+  fs.writeFileSync(mainPurs, updated);
 
-    await waitFor(/--watch: change detected, rebuilding/);
-    await waitFor(/--watch: change detected, rebuilding[\s\S]*--watch: watching \d+ file\(s\)/);
+  await waitFor(/--watch: change detected, rebuilding/);
+  await waitFor(/--watch: change detected, rebuilding[\s\S]*--watch: watching \d+ file\(s\)/);
 
-    child.kill('SIGTERM');
-    const code = await new Promise((resolve) => child.once('exit', (c) => resolve(c)));
-    assert.equal(code, 0, `expected exit 0 on SIGTERM; stderr:\n${stderr}`);
-    assert.match(stderr, /--watch: stopped cleanly/);
+  child.kill('SIGTERM');
+  const code = await new Promise((resolve) => child.once('exit', (c) => resolve(c)));
+  assert.equal(code, 0, `expected exit 0 on SIGTERM; stderr:\n${stderr}`);
+  assert.match(stderr, /--watch: stopped cleanly/);
 
-    const out = execFileSync('php', ['-d', 'opcache.enable_cli=0', 'output/Main/main.mod.php'], {
-      cwd: projectDir,
-      encoding: 'utf8',
-    });
-    assert.equal(out, 'Hello from watch!\nfib(35) = 9227465\n');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  assert.equal(
+    runPhpOk(projectDir, 'output/Main/main.mod.php'),
+    'Hello from watch!\nfib(35) = 9227465\n',
+  );
 });

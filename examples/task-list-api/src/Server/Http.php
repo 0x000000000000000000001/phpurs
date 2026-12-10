@@ -109,6 +109,7 @@ function serve(string $host, int $port, callable $handler, callable $onStop): vo
             try {
                 $req = readHttpRequest($conn);
                 if ($req !== null) {
+                    // Provided by the generated phpurs shared runtime.
                     $resp = $handler(\phpurs_record($req));
                     $status = (int) $resp->status;
                     $contentType = (string) $resp->contentType;

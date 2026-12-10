@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Just, Nothing } from '../../../output/Data.Maybe/index.js';
 import { empty, fromFoldable, union } from '../../../output/Data.Map/index.js';
@@ -15,7 +12,8 @@ import * as P from '../../../output/Phpurs.PhpAst/index.js';
 import { genForeignModule } from '../../../output/Phpurs.Foreign/index.js';
 import { printExpr, printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { corefn, write } from '../fixtures/cache-inputs.mjs';
-import { withRuntime } from '../fixtures/runtime.mjs';
+import { runPhp, spawnCli, temporaryRoot } from '../fixtures/cli.mjs';
+import { execPhpCode, withRuntime } from '../fixtures/runtime.mjs';
 
 const int = T.Int.value,
   any = T.Any.value;
@@ -85,14 +83,8 @@ ${printPhpFile(true)(ffi.code)(ffi.arities)(file)}
 namespace Foreign\\Values { ${helpers}\n${body(expr)}\necho "Done\\n"; }
 `;
   assert.doesNotMatch(code, /public function __invoke\(\.\.\.\$args\) \{ return \$this;/);
-  const result = spawnSync('php', ['-d', 'opcache.enable_cli=0'], {
-    input: withRuntime(code),
-    encoding: 'utf8',
-    timeout: 10000,
-  });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.stderr, '');
-  assert.equal(result.stdout, 'Done\n');
+  const out = execPhpCode(withRuntime(code), { raw: true });
+  assert.equal(out, 'Done\n');
 }
 
 for (const [label, source] of [
@@ -196,11 +188,8 @@ test('foreign values: null, raw callables, identity, prime names and native chec
   );
 });
 
-const cli =
-  process.env.PHPURS_TEST_CLI || fileURLToPath(new URL('../../../bin/phpurs.js', import.meta.url));
 function fixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-missing-ffi-')));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = temporaryRoot(t, 'phpurs-missing-ffi-');
   const variable = (moduleName, identifier, type) => ({
     type: 'Var',
     annotation: { type },
@@ -256,11 +245,7 @@ function fixture(t) {
   return root;
 }
 function build(root, args) {
-  const result = spawnSync(process.execPath, [cli, '--verbose', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 30000,
-  });
+  const result = spawnCli(['--verbose', ...args], { cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.doesNotMatch(result.stderr, /Failed to decode|Failed to read purmeta/);
   const stats = result.stderr.match(/cache: (\d+) hits, (\d+) misses, (\d+) stores/);
@@ -282,12 +267,7 @@ function runEntries(root, mode, expected, missingName = null) {
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
     const file = path.join(root, 'output/Main', entry);
     if (!fs.existsSync(file)) continue;
-    const result = spawnSync('php', ['-d', 'opcache.enable_cli=0', file], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-      env: { ...process.env, FFI_MODE: mode },
-    });
+    const result = runPhp(root, file, { env: { FFI_MODE: mode } });
     assert.equal(result.stderr, '', result.stderr);
     assert.equal(result.status, missingName ? 1 : 0, result.stdout + result.stderr);
     if (missingName)
@@ -390,12 +370,7 @@ test('missing FFI: an unloaded module is filtered from modular and bundle output
   write(root, 'output/Unused/corefn.json', JSON.stringify(unused));
   build(root, ['--bundle']);
   const run = (entry) =>
-    spawnSync('php', ['-d', 'opcache.enable_cli=0', path.join(root, 'output/Main', entry)], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-      env: { ...process.env, FFI_MODE: 'none' },
-    });
+    runPhp(root, path.join(root, 'output/Main', entry), { env: { FFI_MODE: 'none' } });
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
     const result = run(entry);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -431,12 +406,7 @@ test('missing FFI: a reachable evaluated initializer still demands its value', (
   write(root, 'output/Main/corefn.json', JSON.stringify(main));
   build(root, ['--bundle']);
   const run = (entry) =>
-    spawnSync('php', ['-d', 'opcache.enable_cli=0', path.join(root, 'output/Main', entry)], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 10000,
-      env: { ...process.env, FFI_MODE: 'none' },
-    });
+    runPhp(root, path.join(root, 'output/Main', entry), { env: { FFI_MODE: 'none' } });
   for (const entry of ['main.mod.php', 'main.bundle.php']) {
     const result = run(entry);
     assert.notEqual(result.status, 0);

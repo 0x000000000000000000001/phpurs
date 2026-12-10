@@ -1,4 +1,4 @@
-// Independent I/O accounting for the CLI regression and the b8x assay.
+// Independent .purmeta I/O and RSS accounting probe for purmeta-profile and purmeta-budget CLI tests.
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 

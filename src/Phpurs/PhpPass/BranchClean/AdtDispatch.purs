@@ -2,26 +2,30 @@
 -- | 1. Multi-constructor `switch ($v::class)` dispatch for >= 4 consecutive
 -- |    mutually-exclusive `instanceof` arms (O(1) Zend string hash jump table,
 -- |    guarded by `\is_object($v)` so non-objects still reach pattern-match fail).
--- | 2. Hot-arm priority scoring (TCO back-edge > recursive/field-reading > leaf).
+-- | 2. Hot-arm reordering for mutually-exclusive closed-ADT `instanceof` chains
+-- |    (TCO back-edge > recursive/field-reading > leaf).
 -- | 3. 3-way total-order trichotomy folding (`< / === / >` with two equal arms).
 module Phpurs.PhpPass.BranchClean.AdtDispatch
-  ( armHotScore
-  , foldTrichotomy
+  ( foldTrichotomy
   , lowerAdtSwitches
+  , reorderHotTagChains
   ) where
 
 import Prelude
 
 import Data.Array as A
 import Data.Foldable (any)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (blockTerminates, isTcoLoopLabel)
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren)
-import Phpurs.PhpPass.StArrayHoist.Analyze (isTcoLoopLabel)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
+import Phpurs.PhpPass.BranchClean.Cse (isPureScrutinee)
+import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap)
 
 -- | Priority score for mutually-exclusive closed-ADT `instanceof` arm ordering:
 -- | 2 = contains a TCO back-edge; 1 = contains a direct call or reads a
@@ -47,6 +51,51 @@ hasCallOrFieldRead scrut = go
     PhpPropertyAccess e _ | e == scrut -> true
     other -> any go (localChildren other)
 
+-- | Reorder mutually-exclusive closed-ADT `instanceof` chains so TCO back-edge
+-- | arms execute before loop-exiting base cases, preserving exact failure
+-- | semantics on every possible PHP value.
+reorderHotTagChains :: ClosedAdtMap -> Array PhpExpr -> Array PhpExpr
+reorderHotTagChains closedAdts stmts0 =
+  go [] (map (mapBlocks (reorderHotTagChains closedAdts)) stmts0)
+  where
+  go acc remaining = case A.uncons remaining of
+    Nothing -> acc
+    Just { head, tail } -> case matchTagChain closedAdts remaining of
+      Just { scrut, arms, rest } ->
+        let
+          tier2 = A.filter (\a -> armHotScore scrut a == 2) arms
+          tier1 = A.filter (\a -> armHotScore scrut a == 1) arms
+          tier0 = A.filter (\a -> armHotScore scrut a == 0) arms
+          reordered = tier2 <> tier1 <> tier0
+        in
+          go (acc <> reordered) rest
+      Nothing -> go (A.snoc acc head) tail
+
+matchTagChain
+  :: ClosedAdtMap
+  -> Array PhpExpr
+  -> Maybe { scrut :: PhpExpr, arms :: Array PhpExpr, rest :: Array PhpExpr }
+matchTagChain closedAdts stmts = case A.head stmts of
+  Just (PhpIf (PhpInstanceOf scrut firstCls) firstBody [])
+    | isPureScrutinee scrut && blockTerminates firstBody -> do
+        family <- Map.lookup firstCls closedAdts
+        let res = collectTagChain scrut family [] Set.empty stmts
+        if A.length res.arms >= 2 then Just { scrut, arms: res.arms, rest: res.rest } else Nothing
+  _ -> Nothing
+
+collectTagChain
+  :: PhpExpr
+  -> Set String
+  -> Array PhpExpr
+  -> Set String
+  -> Array PhpExpr
+  -> { arms :: Array PhpExpr, rest :: Array PhpExpr }
+collectTagChain scrut family acc seen remaining = case A.uncons remaining of
+  Just { head: stmt@(PhpIf (PhpInstanceOf s cls) body []), tail }
+    | s == scrut && Set.member cls family && not (Set.member cls seen) && blockTerminates body ->
+        collectTagChain scrut family (A.snoc acc stmt) (Set.insert cls seen) tail
+  _ -> { arms: acc, rest: remaining }
+
 -- | Lower runs of >= `Budget.adtSwitchMinArms` consecutive terminating
 -- | `if ($v instanceof \Cls) { ... }` arms into an O(1) `switch ($v::class)`
 -- | guarded by `\is_object($v)`.
@@ -57,7 +106,7 @@ lowerAdtSwitches = go []
     Nothing -> acc
     Just { head, tail } -> case matchAdtSwitch remaining of
       Just { stmt, rest } -> go (A.snoc acc stmt) rest
-      Nothing -> go (A.snoc acc (mapSubBlocks lowerAdtSwitches head)) tail
+      Nothing -> go (A.snoc acc (mapBlocks lowerAdtSwitches head)) tail
 
 matchAdtSwitch :: Array PhpExpr -> Maybe { stmt :: PhpExpr, rest :: Array PhpExpr }
 matchAdtSwitch stmts = case A.head stmts of
@@ -103,8 +152,6 @@ hasBareContinue = case _ of
   PhpContinue -> true
   PhpWhile _ _ -> false
   PhpSwitch _ _ _ -> false
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
   other -> any hasBareContinue (localChildren other)
 
 -- | Fold 3-way total-order trichotomy (`< / === / >`) on an integer or string
@@ -117,7 +164,7 @@ foldTrichotomy = go []
     Nothing -> acc
     Just { head, tail } -> case matchTrichotomy head tail of
       Just { stmt, rest } -> go (A.snoc acc stmt) rest
-      Nothing -> go (A.snoc acc (mapSubBlocks foldTrichotomy head)) tail
+      Nothing -> go (A.snoc acc (mapBlocks foldTrichotomy head)) tail
 
 matchTrichotomy :: PhpExpr -> Array PhpExpr -> Maybe { stmt :: PhpExpr, rest :: Array PhpExpr }
 matchTrichotomy head tail = case head of
@@ -173,25 +220,3 @@ isTrichotomyOps a b c =
     s = Set.fromFoldable [ a, b, c ]
   in
     Set.size s == 3 && Set.member "<" s && Set.member "===" s && Set.member ">" s
-
-stmtTerminates :: PhpExpr -> Boolean
-stmtTerminates = case _ of
-  PhpGoto _ -> true
-  PhpReturn _ -> true
-  PhpThrow _ -> true
-  PhpIf _ t e -> blockTerminates t && blockTerminates e
-  _ -> false
-
-blockTerminates :: Array PhpExpr -> Boolean
-blockTerminates stmts = case A.last stmts of
-  Just s -> stmtTerminates s
-  Nothing -> false
-
-mapSubBlocks :: (Array PhpExpr -> Array PhpExpr) -> PhpExpr -> PhpExpr
-mapSubBlocks f = case _ of
-  PhpIf cond t e -> PhpIf cond (f t) (f e)
-  PhpWhile cond body -> PhpWhile cond (f body)
-  PhpTryCatch tryB errVar catchB -> PhpTryCatch (f tryB) errVar (f catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = f c.stmts }) cases) (map f mbDef)
-  other -> other

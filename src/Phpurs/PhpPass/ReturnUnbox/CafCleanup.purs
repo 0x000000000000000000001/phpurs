@@ -18,12 +18,12 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (mentionsVar)
+import Phpurs.PhpAst.Traversal (localChildren)
 import Phpurs.PhpPass.ReturnUnbox.Support
   ( CafInfo
   , isEligibleNew
   , isTrivialConst
-  , mentionsVarInExpr
   )
 
 -- | Recognize constant `new Cls(c0, ..., ck)` CAF slots emitted by `HoistCafs`
@@ -53,9 +53,10 @@ collectFromBlock xs = go 0 []
     | i >= len = acc
     | otherwise = case A.index xs i of
         Just (PhpRaw s) | Just v <- parseStaticNull s ->
-          case matchConstCafAt v xs i of
-            Just { info, step } -> go (i + step) (A.snoc acc (Tuple v info))
-            Nothing -> go (i + 1) acc
+          case matchCafInit v xs i of
+            Just m | isEligibleNew m.cls m.args && all isTrivialConst m.args ->
+              go (i + m.step) (A.snoc acc (Tuple v { cls: m.cls, args: m.args }))
+            _ -> go (i + 1) acc
         Just (PhpIf _ t e) -> go (i + 1) (acc <> collectFromBlock t <> collectFromBlock e)
         Just (PhpWhile _ b) -> go (i + 1) (acc <> collectFromBlock b)
         Just (PhpSwitch _ cases def) ->
@@ -68,8 +69,11 @@ collectFromBlock xs = go 0 []
             go (i + 1) (acc <> fromCases <> fromDef)
         _ -> go (i + 1) acc
 
-matchConstCafAt :: String -> Array PhpExpr -> Int -> Maybe { info :: CafInfo, step :: Int }
-matchConstCafAt v xs i = case A.index xs (i + 1), A.index xs (i + 2) of
+-- | Match either the 3-statement (`static $f = false; if (!$f) { $v = new ...; $f = true; }`)
+-- | or 2-statement (`if ($v === null) { $v = new ...; }`) static CAF init sequence.
+matchCafInit
+  :: String -> Array PhpExpr -> Int -> Maybe { cls :: String, args :: Array PhpExpr, step :: Int }
+matchCafInit v xs i = case A.index xs (i + 1), A.index xs (i + 2) of
   Just (PhpRaw s2),
   Just
     ( PhpIf (PhpUnaryOp "!" (PhpVar f))
@@ -77,13 +81,11 @@ matchConstCafAt v xs i = case A.index xs (i + 1), A.index xs (i + 2) of
         []
     )
     | Just fName <- parseStaticFalse s2
-    , f == fName && f2 == fName && v2 == v
-    , isEligibleNew cls args && all isTrivialConst args ->
-        Just { info: { cls, args }, step: 3 }
+    , f == fName && f2 == fName && v2 == v ->
+        Just { cls, args, step: 3 }
   Just (PhpIf (PhpBinOp "===" (PhpVar v1) PhpNull) [ PhpAssign v2 (PhpNew cls args) ] []), _
-    | v1 == v && v2 == v
-    , isEligibleNew cls args && all isTrivialConst args ->
-        Just { info: { cls, args }, step: 2 }
+    | v1 == v && v2 == v ->
+        Just { cls, args, step: 2 }
   _, _ -> Nothing
 
 parseStaticNull :: String -> Maybe String
@@ -111,9 +113,7 @@ countAssigns = foldl step Map.empty
           acc
       in
         step acc1 rhs
-    PhpFunction _ _ _ _ -> acc
-    PhpCompactFunction _ _ _ _ -> acc
-    other -> foldl step acc (children other)
+    other -> foldl step acc (localChildren other)
 
 -- | Remove hoisted `static $__phpurs_caf_N` init sequences whose variable is no
 -- | longer referenced after unboxing constant product returns.
@@ -130,19 +130,6 @@ stripDeadCafs cafs stmts =
       if Set.isEmpty deadVars then stmts
       else stripBlock deadVars stmts
 
-matchCafInitStep :: String -> Array PhpExpr -> Int -> Maybe Int
-matchCafInitStep v xs i = case A.index xs (i + 1), A.index xs (i + 2) of
-  Just (PhpRaw s2),
-  Just
-    ( PhpIf (PhpUnaryOp "!" (PhpVar f))
-        [ PhpAssign v2 (PhpNew _ _), PhpAssign f2 (PhpBoolean true) ]
-        []
-    )
-    | s2 == ("static $" <> f <> " = false") && v2 == v && f2 == f -> Just 3
-  Just (PhpIf (PhpBinOp "===" (PhpVar v1) PhpNull) [ PhpAssign v2 (PhpNew _ _) ] []), _
-    | v1 == v && v2 == v -> Just 2
-  _, _ -> Nothing
-
 isReadOutsideCafInit :: String -> Array PhpExpr -> Boolean
 isReadOutsideCafInit v xs = go 0
   where
@@ -152,25 +139,24 @@ isReadOutsideCafInit v xs = go 0
     | otherwise = case A.index xs i of
         Nothing -> false
         Just (PhpRaw s) | s == ("static $" <> v <> " = null") ->
-          case matchCafInitStep v xs i of
-            Just step -> go (i + step)
+          case matchCafInit v xs i of
+            Just m -> go (i + m.step)
             Nothing -> go (i + 1)
         Just (PhpIf cond t e) ->
-          mentionsVarInExpr v cond || isReadOutsideCafInit v t || isReadOutsideCafInit v e
+          mentionsVar v cond || isReadOutsideCafInit v t || isReadOutsideCafInit v e
             || go (i + 1)
         Just (PhpWhile cond b) ->
-          mentionsVarInExpr v cond || isReadOutsideCafInit v b || go (i + 1)
+          mentionsVar v cond || isReadOutsideCafInit v b || go (i + 1)
         Just (PhpSwitch subj cases def) ->
-          mentionsVarInExpr v subj
-            || any (\c -> any (mentionsVarInExpr v) c.matchCases || isReadOutsideCafInit v c.stmts)
-              cases
+          mentionsVar v subj
+            || any (\c -> any (mentionsVar v) c.matchCases || isReadOutsideCafInit v c.stmts) cases
             ||
               ( case def of
                   Just d -> isReadOutsideCafInit v d
                   Nothing -> false
               )
             || go (i + 1)
-        Just other -> mentionsVarInExpr v other || go (i + 1)
+        Just other -> mentionsVar v other || go (i + 1)
 
 stripBlock :: Set String -> Array PhpExpr -> Array PhpExpr
 stripBlock dead xs = go 0 []
@@ -181,8 +167,8 @@ stripBlock dead xs = go 0 []
     | otherwise = case A.index xs i of
         Nothing -> acc
         Just stmt@(PhpRaw s) -> case parseStaticNull s of
-          Just v | Set.member v dead -> case matchCafInitStep v xs i of
-            Just step -> go (i + step) acc
+          Just v | Set.member v dead -> case matchCafInit v xs i of
+            Just m -> go (i + m.step) acc
             Nothing -> go (i + 1) (A.snoc acc stmt)
           _ -> go (i + 1) (A.snoc acc stmt)
         Just (PhpIf cond t e) ->

@@ -19,16 +19,18 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (hasTryCatch)
 import Phpurs.PhpPass.OrdSpec.Support
   ( FnInfo
   , LeadingSpec
   , SpecTarget
   , cloneSuffix
-  , containsLoop
+  , containsLoopOrBranchLabel
   , isAssignedInStmts
   , isCapturedInStmts
+  , matchCompareProp
   , mentionsVarInStmts
+  , pairCloneSuffix
   )
 import Phpurs.PhpPass.OrdSpec.Validate
   ( hasDirectOrdUse
@@ -41,29 +43,23 @@ extractFnInfo :: String -> Set String -> PhpDecl -> Maybe FnInfo
 extractFnInfo modPrefix existingIds decl =
   let
     cloneId = decl.identifier <> cloneSuffix
+    pairCloneId = decl.identifier <> pairCloneSuffix
   in
-    if Set.member cloneId existingIds then Nothing
+    if Set.member cloneId existingIds || Set.member pairCloneId existingIds then Nothing
     else case String.stripPrefix (Pattern modPrefix) decl.identifier of
       Nothing -> Nothing
       Just localName -> case decl.expression of
-        PhpNativeFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
-              Just { declId: decl.identifier, localName, funcName, args, retType, body }
-        PhpUncurriedFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
-              Just { declId: decl.identifier, localName, funcName, args, retType, body }
-        PhpPrivateFunction funcName args retType body
-          | A.length args >= 2 && not (A.any (\a -> a.type_ == "&") args) && not (hasTryCatch body) ->
-              Just { declId: decl.identifier, localName, funcName, args, retType, body }
+        PhpNativeFunction funcName args _ body -> checkFn localName funcName args body
+        PhpUncurriedFunction funcName args _ body -> checkFn localName funcName args body
+        PhpPrivateFunction funcName args _ body -> checkFn localName funcName args body
         _ -> Nothing
   where
-  hasTryCatch = any go
-    where
-    go = case _ of
-      PhpTryCatch _ _ _ -> true
-      PhpFunction _ _ _ _ -> false
-      PhpCompactFunction _ _ _ _ -> false
-      other -> any go (children other)
+  checkFn localName funcName args body
+    | A.length args >= 2
+    , not (A.any (\a -> a.type_ == "&") args)
+    , not (hasTryCatch body) =
+        Just { declId: decl.identifier, localName, funcName, args, body }
+    | otherwise = Nothing
 
 -- | Greatest fixed point finding `(declId, paramIdx)` pairs whose comparator
 -- | parameter is exclusively consumed by valid `Ordering` tests or forwarded
@@ -179,8 +175,7 @@ recheckSingleTargets ns localToId fnMap = go
       Just a -> isValidComparatorParam ns localToId fnMap asSets fn a.name
 
 -- | Keep only functions that reach at least one direct Ordering comparison
--- | AND belong to a component with a loop or recursion (avoiding bloat on
--- | trivial 1-call non-recursive helpers).
+-- | AND belong to a component with a loop, branch label, or recursion.
 filterHotDirectTargets
   :: Array String
   -> Map String String
@@ -204,7 +199,7 @@ filterHotDirectTargets ns localToId fnMap pickedSingle =
     hasLoop = Set.fromFoldable
       ( A.mapMaybe
           ( \(Tuple declId _) -> case Map.lookup declId fnMap of
-              Just fn | containsLoop fn.body -> Just declId
+              Just fn | containsLoopOrBranchLabel fn.body -> Just declId
               _ -> Nothing
           )
           entries
@@ -275,28 +270,28 @@ canReachSelf edges start = go Set.empty (fromMaybe Set.empty (Map.lookup start e
 findLeadingExtractSpecs
   :: Array String
   -> Map String String
+  -> Map String FnInfo
   -> Map String SpecTarget
   -> Array FnInfo
   -> Map String LeadingSpec
-findLeadingExtractSpecs ns localToId specA fnList =
+findLeadingExtractSpecs ns localToId fnMap specA fnList =
   let
     specASets = map (\t -> Set.singleton t.paramIdx) specA
-    fnMap = Map.fromFoldable (map (\f -> Tuple f.declId f) fnList)
   in
-    Map.fromFoldable (A.mapMaybe (checkFn specASets fnMap) fnList)
+    Map.fromFoldable (A.mapMaybe (checkFn specASets) fnList)
   where
-  checkFn specASets fnMap fn
+  checkFn specASets fn
     | Map.member fn.declId specA = Nothing
     | otherwise = case A.uncons fn.body of
         Just { head: initStmt@(PhpAssign cVar rhs), tail: restStmts }
-          | Just dictParam <- matchCompareAccess rhs
+          | Just dictParam <- matchCompareProp rhs
           , A.any (\a -> a.name == dictParam) fn.args
           , not (A.any (\a -> a.name == cVar) fn.args)
-          , containsLoop restStmts
+          , containsLoopOrBranchLabel restStmts
           , not (isAssignedInStmts cVar restStmts)
           , not (isCapturedInStmts cVar restStmts)
           , hasDirectOrdUse cVar restStmts
-          , isValidComparatorStmts ns localToId fnMap specASets restStmts cVar restStmts ->
+          , isValidComparatorStmts ns localToId fnMap specASets cVar restStmts ->
               let
                 usedArgs = A.filter (\a -> mentionsVarInStmts a.name restStmts) fn.args
               in
@@ -309,12 +304,6 @@ findLeadingExtractSpecs ns localToId specA fnList =
                       , restStmts
                       , funcName: fn.funcName
                       , localName: fn.localName
-                      , retType: fn.retType
                       }
                   )
         _ -> Nothing
-
-  matchCompareAccess = case _ of
-    PhpRecordAccess (PhpVar v) "compare" -> Just v
-    PhpPropertyAccess (PhpVar v) "compare" -> Just v
-    _ -> Nothing

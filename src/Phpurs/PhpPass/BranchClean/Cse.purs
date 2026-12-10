@@ -16,8 +16,9 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (blockTerminates, freshLocalName, hasLocalLabel)
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks, mapChildren)
 
 type PropKey = Tuple String String
 
@@ -30,13 +31,14 @@ isPureScrutinee = case _ of
 
 -- | Hoist unconditionally evaluated immutable property accesses that appear at
 -- | least twice before the base variable is reassigned or a label is reached.
+-- | Nested closures are processed separately by `BranchClean.cleanNested`.
 cseBlock :: Set String -> Array PhpExpr -> Array PhpExpr
 cseBlock existing0 stmts =
-  if any hasPropWrite stmts then map (cseSubBlocks existing0) stmts
-  else (go existing0 0 [] stmts).out
+  if any hasPropWrite stmts then map (mapBlocks (cseBlock existing0)) stmts
+  else (go existing0 [] stmts).out
   where
-  go existing cid acc remaining = case A.uncons remaining of
-    Nothing -> { existing, cid, out: acc }
+  go existing acc remaining = case A.uncons remaining of
+    Nothing -> { existing, out: acc }
     Just { head, tail } ->
       let
         seg = A.cons head (takeUntilLabel tail)
@@ -45,53 +47,23 @@ cseBlock existing0 stmts =
         case findCandidate head seg of
           Just key@(Tuple base prop) ->
             let
-              res = freshCseName existing cid
-              cseVar = res.name
+              cseVar = freshLocalName existing "__cse_"
               existing' = Set.insert cseVar existing
               hoistStmt = PhpAssign cseVar (PhpPropertyAccess (PhpVar base) prop)
               seg' = substUntilMutated key (PhpVar cseVar) seg
             in
-              go existing' res.nextId (A.snoc acc hoistStmt) (seg' <> restAfter)
+              go existing' (A.snoc acc hoistStmt) (seg' <> restAfter)
           Nothing ->
-            go existing cid (A.snoc acc (cseSubBlocks existing head)) tail
-
-cseSubBlocks :: Set String -> PhpExpr -> PhpExpr
-cseSubBlocks existing = case _ of
-  PhpIf cond t e -> PhpIf cond (cseBlock existing t) (cseBlock existing e)
-  PhpWhile cond body -> PhpWhile cond (cseBlock existing body)
-  PhpTryCatch tryB errVar catchB ->
-    PhpTryCatch (cseBlock existing tryB) errVar (cseBlock existing catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = cseBlock existing c.stmts }) cases)
-      (map (cseBlock existing) mbDef)
-  PhpFunction caps args ret body -> PhpFunction caps args ret (cseBlock existing body)
-  PhpCompactFunction caps args ret body ->
-    PhpCompactFunction caps args ret (cseBlock existing body)
-  other -> other
-
-freshCseName :: Set String -> Int -> { name :: String, nextId :: Int }
-freshCseName existing cid =
-  let
-    cand = "__cse_" <> show cid
-  in
-    if Set.member cand existing then freshCseName existing (cid + 1)
-    else { name: cand, nextId: cid + 1 }
+            go existing (A.snoc acc (mapBlocks (cseBlock existing) head)) tail
 
 hasPropWrite :: PhpExpr -> Boolean
 hasPropWrite = case _ of
   PhpAssignExpr (PhpPropertyAccess _ _) _ -> true
   PhpAssignExpr (PhpRecordAccess _ _) _ -> true
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
   other -> any hasPropWrite (localChildren other)
 
 takeUntilLabel :: Array PhpExpr -> Array PhpExpr
 takeUntilLabel = A.takeWhile (not <<< hasLocalLabel)
-
-hasLocalLabel :: PhpExpr -> Boolean
-hasLocalLabel = case _ of
-  PhpLabel _ -> true
-  other -> any hasLocalLabel (localChildren other)
 
 findCandidate :: PhpExpr -> Array PhpExpr -> Maybe PropKey
 findCandidate firstStmt seg =
@@ -115,6 +87,7 @@ collectUncondProps = case _ of
 
 uncondInExpr :: PhpExpr -> Array PropKey
 uncondInExpr = case _ of
+  -- Exclude mutable `Ref`/`STRef` box field `->value`, which may be mutated across calls.
   PhpPropertyAccess (PhpVar base) prop | prop /= "value" -> [ Tuple base prop ]
   PhpPropertyAccess inner _ -> uncondInExpr inner
   PhpRecordAccess inner _ -> uncondInExpr inner
@@ -143,25 +116,10 @@ baseMutatedIn base = go
     PhpUnset v -> v == base || v == safeName base
     PhpRaw s -> String.contains rawPat s
     PhpAssignExpr (PhpVar v) rhs -> v == base || go rhs
-    PhpFunction _ _ _ _ -> false
-    PhpCompactFunction _ _ _ _ -> false
     other -> any go (localChildren other)
 
-stmtExits :: PhpExpr -> Boolean
-stmtExits = case _ of
-  PhpReturn _ -> true
-  PhpThrow _ -> true
-  PhpGoto _ -> true
-  PhpIf _ t e -> blockExits t && blockExits e
-  _ -> false
-
-blockExits :: Array PhpExpr -> Boolean
-blockExits stmts = case A.last stmts of
-  Just s -> stmtExits s
-  Nothing -> false
-
 countUsesUntilMutated :: PropKey -> Array PhpExpr -> Int
-countUsesUntilMutated key@(Tuple base _) = (go 0)
+countUsesUntilMutated key@(Tuple base _) = go 0
   where
   go acc stmts = case A.uncons stmts of
     Nothing -> acc
@@ -179,8 +137,8 @@ countUsesUntilMutated key@(Tuple base _) = (go 0)
           else
             let
               n2 = n1 + countUsesUntilMutated key t + countUsesUntilMutated key e
-              tMut = any (baseMutatedIn base) t && not (blockExits t)
-              eMut = any (baseMutatedIn base) e && not (blockExits e)
+              tMut = any (baseMutatedIn base) t && not (blockTerminates t)
+              eMut = any (baseMutatedIn base) e && not (blockTerminates e)
             in
               if tMut || eMut then n2 else go n2 tail
       PhpWhile _ _ -> acc
@@ -197,8 +155,6 @@ countInExpr (Tuple base prop) = go
   where
   go = case _ of
     PhpPropertyAccess (PhpVar v) p | v == base && p == prop -> 1
-    PhpFunction _ _ _ _ -> 0
-    PhpCompactFunction _ _ _ _ -> 0
     other -> foldl (\acc c -> acc + go c) 0 (localChildren other)
 
 substUntilMutated :: PropKey -> PhpExpr -> Array PhpExpr -> Array PhpExpr
@@ -223,8 +179,8 @@ substUntilMutated key@(Tuple base _) rep = go []
             let
               t' = substUntilMutated key rep t
               e' = substUntilMutated key rep e
-              tMut = any (baseMutatedIn base) t && not (blockExits t)
-              eMut = any (baseMutatedIn base) e && not (blockExits e)
+              tMut = any (baseMutatedIn base) t && not (blockTerminates t)
+              eMut = any (baseMutatedIn base) e && not (blockTerminates e)
               stmt' = PhpIf cond' t' e'
             in
               if tMut || eMut then A.snoc acc stmt' <> tail

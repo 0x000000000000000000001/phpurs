@@ -1,7 +1,8 @@
 -- | Sub-pass B of `TcoRecordOpt`: unique-ownership single-clone for non-escaping
 -- | TCO record updates. Clones the parameter once on the first mutation and
 -- | updates the owned copy in place on subsequent iterations, staging multi-field
--- | RHS reads to preserve simultaneous-update semantics.
+-- | RHS reads to preserve simultaneous-update semantics. Emits `__owned_*` flag
+-- | later peeled out of the loop by `PropPromote.PeelClones`.
 module Phpurs.PhpPass.TcoRecordOpt.InPlace
   ( trySingleCloneParam
   ) where
@@ -13,17 +14,20 @@ import Data.Foldable (all, any, foldl)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
+import Data.String as String
+import Data.String.Pattern (Pattern(..))
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (allMentionedVars, containsGoto, mentionsVar, stripRef)
+import Phpurs.PhpAst.Names (safeName)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
 import Phpurs.PhpPass.TcoRecordOpt.Support
   ( TailJumpSlice
+  , allocFreshOrDefault
   , collectReturnVars
-  , containsGoto
-  , mentionsAnyVar
   , parseTailJumpAt
   , sumMaybes
-  , traverseMaybe
   )
 
 type CloneUpdateSlice =
@@ -42,8 +46,7 @@ matchCloneUpdate param objVar prefix = do
   let rest = A.drop (cloneIdx + 1) prefix
   let Tuple writes afterWrites = peelObjWrites rest
   if A.null writes then Nothing
-  else if any (mentionsAnyVar objVar) beforeClone || any (mentionsAnyVar objVar) afterWrites then
-    Nothing
+  else if any (mentionsVar objVar) beforeClone || any (mentionsVar objVar) afterWrites then Nothing
   else
     Just { beforeClone, objVar, fieldWrites: writes, afterWrites }
   where
@@ -55,7 +58,7 @@ matchCloneUpdate param objVar prefix = do
     where
     go cur acc = case A.uncons cur of
       Just { head: PhpAssignExpr lhs rhs, tail }
-        | isDirectObjProp objVar lhs && not (mentionsAnyVar objVar rhs) ->
+        | isDirectObjProp objVar lhs && not (mentionsVar objVar rhs) ->
             go tail (A.snoc acc { lhs, rhs })
       _ -> Tuple acc cur
 
@@ -76,8 +79,10 @@ trySingleCloneParam label param body = do
   if cloneCount <= 0 then Nothing
   else
     let
-      ownedVar = "__owned_" <> param
-      rewritten = rewriteSingleCloneBlock label param ownedVar loopBody
+      used0 = allMentionedVars body
+      ownedVar = allocFreshOrDefault used0 ("__owned_" <> param)
+      used1 = Set.insert ownedVar used0
+      rewritten = rewriteSingleCloneBlock used1 label param ownedVar loopBody
     in
       Just (preLabel <> [ PhpAssign ownedVar (PhpBoolean false), PhpLabel label ] <> rewritten)
 
@@ -118,7 +123,7 @@ checkTailJumpClone label param retVars slice =
               savesOk = all
                 ( \s ->
                     s.tmp == pa.tmp
-                      || (not (mentionsAnyVar objVar s.rhs) && checkReadOnlyExpr param s.rhs)
+                      || (not (mentionsVar objVar s.rhs) && checkReadOnlyExpr param s.rhs)
                 )
                 slice.saves
             if writesOk && savesOk then (\s -> p1 + p2 + 1 + s) <$> suffRes
@@ -136,7 +141,7 @@ checkSingleCloneStmt label param retVars = case _ of
   PhpSwitch s cs md ->
     if not (checkReadOnlyExpr param s) then Nothing
     else do
-      cCounts <- traverseMaybe
+      cCounts <- traverse
         (\c -> if all (checkReadOnlyExpr param) c.matchCases then goBlock c.stmts else Nothing)
         cs
       dCount <- case md of
@@ -156,7 +161,8 @@ checkStmtSafe param retVars = go
     PhpAssign dst (PhpVar v) | v == param -> Set.member dst retVars
     PhpAssign v _ | v == param -> false
     PhpAssign _ rhs -> checkReadOnlyExpr param rhs
-    PhpAssignExpr lhs rhs -> not (mentionsAnyVar param lhs) && checkReadOnlyExpr param rhs
+    PhpAssignExpr lhs rhs -> not (mentionsVar param lhs) && checkReadOnlyExpr param rhs
+    PhpUnset v -> v /= param
     PhpIf c t e -> checkReadOnlyExpr param c && all go t && all go e
     PhpWhile c b -> checkReadOnlyExpr param c && all go b
     PhpSwitch s cs md ->
@@ -169,29 +175,33 @@ checkStmtSafe param retVars = go
     PhpThrow e -> checkReadOnlyExpr param e
     other -> checkReadOnlyExpr param other
 
--- | Only property reads on `param` (never passing `param` whole, storing, or capturing it).
+-- | Only property reads on `param` (never passing `param` whole, storing,
+-- | splicing into `PhpRaw`, unsetting, or capturing it).
 checkReadOnlyExpr :: String -> PhpExpr -> Boolean
 checkReadOnlyExpr param = go
   where
+  rawPat = Pattern ("$" <> safeName param)
   go = case _ of
     PhpPropertyAccess (PhpVar v) _ | v == param -> true
     PhpRecordAccess (PhpVar v) _ | v == param -> true
     PhpVar v -> v /= param
-    PhpFunction caps _ _ body ->
-      not (any (\c -> c == param || c == ("&" <> param)) caps) && all go body
-    PhpCompactFunction caps _ _ body ->
-      not (any (\c -> c == param || c == ("&" <> param)) caps) && all go body
-    other -> all go (children other)
+    PhpUnset v -> v /= param
+    PhpRaw s -> not (String.contains rawPat s)
+    PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == param) caps)
+    PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == param) caps)
+    other -> all go (localChildren other)
 
-rewriteSingleCloneBlock :: String -> String -> String -> Array PhpExpr -> Array PhpExpr
-rewriteSingleCloneBlock label param ownedVar stmts = case parseTailJumpAt label stmts of
-  Just slice -> rewriteSingleCloneJump label param ownedVar slice
-  Nothing -> map (rewriteSingleCloneStmt label param ownedVar) stmts
+rewriteSingleCloneBlock
+  :: Set String -> String -> String -> String -> Array PhpExpr -> Array PhpExpr
+rewriteSingleCloneBlock used label param ownedVar stmts = case parseTailJumpAt label stmts of
+  Just slice -> rewriteSingleCloneJump used label param ownedVar slice
+  Nothing -> map (mapBlocks (rewriteSingleCloneBlock used label param ownedVar)) stmts
 
-rewriteSingleCloneJump :: String -> String -> String -> TailJumpSlice -> Array PhpExpr
-rewriteSingleCloneJump label param ownedVar slice =
+rewriteSingleCloneJump
+  :: Set String -> String -> String -> String -> TailJumpSlice -> Array PhpExpr
+rewriteSingleCloneJump used label param ownedVar slice =
   let
-    goStmt = rewriteSingleCloneStmt label param ownedVar
+    goStmt = mapBlocks (rewriteSingleCloneBlock used label param ownedVar)
     suffix' = map goStmt slice.suffix
     tailStmts =
       map (\s -> PhpAssign s.tmp s.rhs) slice.saves
@@ -205,7 +215,7 @@ rewriteSingleCloneJump label param ownedVar slice =
           case matchCloneUpdate param objVar slice.prefix of
             Just cu ->
               map goStmt cu.beforeClone
-                <> buildCloneWrites param ownedVar objVar cu.fieldWrites
+                <> buildCloneWrites used param ownedVar objVar cu.fieldWrites
                 <> map goStmt cu.afterWrites
                 <> tailStmts
                 <> suffix'
@@ -214,8 +224,13 @@ rewriteSingleCloneJump label param ownedVar slice =
       Nothing -> fallback
 
 buildCloneWrites
-  :: String -> String -> String -> Array { lhs :: PhpExpr, rhs :: PhpExpr } -> Array PhpExpr
-buildCloneWrites param ownedVar objVar fieldWrites =
+  :: Set String
+  -> String
+  -> String
+  -> String
+  -> Array { lhs :: PhpExpr, rhs :: PhpExpr }
+  -> Array PhpExpr
+buildCloneWrites used param ownedVar objVar fieldWrites =
   let
     cloneGuard = PhpIf (PhpUnaryOp "!" (PhpVar ownedVar))
       [ PhpAssign objVar (PhpClone (PhpVar param))
@@ -229,18 +244,10 @@ buildCloneWrites param ownedVar objVar fieldWrites =
       -- Stage all field RHS expressions before in-place mutation so
       -- simultaneous swaps like `r { a = r.b, b = r.a }` stay exact.
       let
-        tmps = A.mapWithIndex (\i _ -> "__cu_" <> objVar <> "_" <> show i) fieldWrites
+        tmps = A.mapWithIndex
+          (\i _ -> allocFreshOrDefault used ("__cu_" <> objVar <> "_" <> show i))
+          fieldWrites
         stageStmts = A.zipWith (\t w -> PhpAssign t w.rhs) tmps fieldWrites
         applyStmts = A.zipWith (\t w -> PhpAssignExpr w.lhs (PhpVar t)) tmps fieldWrites
       in
         stageStmts <> [ cloneGuard ] <> applyStmts
-
-rewriteSingleCloneStmt :: String -> String -> String -> PhpExpr -> PhpExpr
-rewriteSingleCloneStmt label param ownedVar = case _ of
-  PhpIf c t e -> PhpIf c (goBlock t) (goBlock e)
-  PhpWhile c b -> PhpWhile c (goBlock b)
-  PhpSwitch s cs md ->
-    PhpSwitch s (map (\c -> c { stmts = goBlock c.stmts }) cs) (map goBlock md)
-  other -> other
-  where
-  goBlock = rewriteSingleCloneBlock label param ownedVar

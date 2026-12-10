@@ -27,11 +27,11 @@ import Data.Set as Set
 import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Names (safeFuncName)
 import Phpurs.PhpPass.ReturnUnbox.Analyze (computeProductSigs, extractFnInfo)
 import Phpurs.PhpPass.ReturnUnbox.RewriteCalls (rewriteCallStmts, rewriteInExpr)
 import Phpurs.PhpPass.ReturnUnbox.Support (FnInfo, ProductSig, UnboxTarget, unboxSuffix)
 import Phpurs.PhpPass.ReturnUnbox.UnboxBody (buildUnboxedClone)
-import Phpurs.Printer.Names (safeFuncName)
 
 optimize :: PhpFile -> PhpFile
 optimize file =
@@ -110,7 +110,7 @@ closeReachable edges = go
       if Set.size next == Set.size acc then acc else go next
 
 -- | Rewrite non-escaping call sites inside an original declaration (including
--- | nested closures inside top-level `PhpGlobalAssign` thunks!).
+-- | nested closures inside top-level `PhpGlobalAssign` thunks).
 rewriteDeclCalls
   :: Array String
   -> Map String String
@@ -118,29 +118,19 @@ rewriteDeclCalls
   -> PhpDecl
   -> { decl :: PhpDecl, used :: Set String }
 rewriteDeclCalls ns localToId targets decl = case decl.expression of
-  PhpNativeFunction name args ret body ->
-    let
-      r = rewriteCallStmts ns localToId targets (Set.fromFoldable (map _.name args)) 0 body
-    in
-      { decl: decl { expression = PhpNativeFunction name args ret r.stmts }, used: r.used }
-  PhpUncurriedFunction name args ret body ->
-    let
-      r = rewriteCallStmts ns localToId targets (Set.fromFoldable (map _.name args)) 0 body
-    in
-      { decl: decl { expression = PhpUncurriedFunction name args ret r.stmts }, used: r.used }
-  PhpPrivateFunction name args ret body ->
-    let
-      r = rewriteCallStmts ns localToId targets (Set.fromFoldable (map _.name args)) 0 body
-    in
-      { decl: decl { expression = PhpPrivateFunction name args ret r.stmts }, used: r.used }
-  PhpCompactLoop name args ret body ->
-    let
-      r = rewriteCallStmts ns localToId targets (Set.fromFoldable (map _.name args)) 0 body
-    in
-      { decl: decl { expression = PhpCompactLoop name args ret r.stmts }, used: r.used }
+  PhpNativeFunction name args ret body -> wrapBody (PhpNativeFunction name args ret) args body
+  PhpUncurriedFunction name args ret body -> wrapBody (PhpUncurriedFunction name args ret) args body
+  PhpPrivateFunction name args ret body -> wrapBody (PhpPrivateFunction name args ret) args body
+  PhpCompactLoop name args ret body -> wrapBody (PhpCompactLoop name args ret) args body
   PhpGlobalAssign name expr ->
     let
       r = rewriteInExpr ns localToId targets 0 expr
     in
       { decl: decl { expression = PhpGlobalAssign name r.expr }, used: r.used }
   _ -> { decl, used: Set.empty }
+  where
+  wrapBody mk args body =
+    let
+      r = rewriteCallStmts ns localToId targets (Set.fromFoldable (map _.name args)) 0 body
+    in
+      { decl: decl { expression = mk r.stmts }, used: r.used }

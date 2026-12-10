@@ -17,6 +17,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpPass.ArrayRefs.Support (fieldAccessor)
 
 -- | Unique local assignments of a body; an ambiguous local maps to Nothing.
 type Assigns = Map String (Maybe PhpExpr)
@@ -44,7 +45,6 @@ type LeafPlan =
 type EmitCtx =
   { cls :: String
   , assigns :: Assigns
-  , nodes :: Array AllocInfo
   , matched :: Map Int PhpExpr
   , varMap :: Map Int String
   , leafMap :: Map (Tuple Int Int) PhpExpr
@@ -76,7 +76,6 @@ emitReuseStmts cls assigns rootTree nodes matched =
     ctx =
       { cls
       , assigns
-      , nodes
       , matched
       , varMap: nodePlan.varMap
       , leafMap: leafPlan.leafMap
@@ -151,19 +150,10 @@ emitFieldWrite ctx allocId nodeExpr rnVar j = case _ of
     let
       valExpr = fromMaybe leafExpr (Map.lookup (Tuple allocId j) ctx.leafMap)
     in
-      Just (PhpAssignExpr (PhpPropertyAccess (PhpVar rnVar) ("value" <> show j)) valExpr)
-  AllocNode childId _ -> case Map.lookup childId ctx.matched of
+      Just (PhpAssignExpr (fieldAccessor rnVar j) valExpr)
+  child@(AllocNode childId _) -> case Map.lookup childId ctx.matched of
     Just childNodeExpr | isUnchangedField ctx.assigns nodeExpr j childNodeExpr -> Nothing
-    _ ->
-      Just
-        ( PhpAssignExpr (PhpPropertyAccess (PhpVar rnVar) ("value" <> show j))
-            (renderTree ctx (AllocNode childId (childArgsOf ctx.nodes childId)))
-        )
-
-childArgsOf :: Array AllocInfo -> Int -> Array AllocTree
-childArgsOf nodes cid = case Array.find (\n -> n.id == cid) nodes of
-  Just n -> n.args
-  Nothing -> []
+    _ -> Just (PhpAssignExpr (fieldAccessor rnVar j) (renderTree ctx child))
 
 needsStaging :: PhpExpr -> Boolean
 needsStaging = case _ of

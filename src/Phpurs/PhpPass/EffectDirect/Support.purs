@@ -1,11 +1,9 @@
--- | Shared types, call matchers, size metrics, and safety predicates for
+-- | Shared types, call matchers, and safety predicates for
 -- | `Phpurs.PhpPass.EffectDirect`.
 module Phpurs.PhpPass.EffectDirect.Support
   ( EffectTarget
   , InlineCandidate
-  , astNodeCount
   , effSuffix
-  , execHelperName
   , hasForbiddenInlineForm
   , hasLoopLabel
   , isEffectExecCall
@@ -14,14 +12,12 @@ module Phpurs.PhpPass.EffectDirect.Support
   , mentionsDeclInStmts
   , mentionsEffNameInStmts
   , splitSingleReturn
-  , stmtsNodeCount
-  , stripRef
   ) where
 
 import Prelude
 
 import Data.Array as A
-import Data.Foldable (any, foldl)
+import Data.Foldable (any)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -29,14 +25,15 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
-import Phpurs.Printer.Support (flattenCalls)
+import Phpurs.PhpAst.Analysis (flattenCalls, isTcoLoopLabel)
+import Phpurs.PhpAst.Traversal (children, localChildren)
+import Phpurs.RuntimeNames as RuntimeNames
 
 effSuffix :: String
 effSuffix = "__phpurs_eff"
 
 execHelperName :: String
-execHelperName = "\\phpurs_execute_effect"
+execHelperName = RuntimeNames.qualified RuntimeNames.executeEffect
 
 type EffectTarget =
   { declId :: String
@@ -54,11 +51,6 @@ type InlineCandidate =
   , prefixStmts :: Array PhpExpr
   , returnExpr :: PhpExpr
   }
-
-stripRef :: String -> String
-stripRef s = case String.stripPrefix (Pattern "&") s of
-  Just rest -> rest
-  Nothing -> s
 
 isEffectExecCall :: PhpExpr -> Maybe PhpExpr
 isEffectExecCall = case _ of
@@ -88,12 +80,6 @@ matchEffectTargetCall ns localToId targets expr =
       Just target | A.length args == A.length target.args -> Just { target, callArgs: args }
       _ -> Nothing
 
-astNodeCount :: PhpExpr -> Int
-astNodeCount expr = 1 + foldl (\acc child -> acc + astNodeCount child) 0 (children expr)
-
-stmtsNodeCount :: Array PhpExpr -> Int
-stmtsNodeCount = foldl (\acc s -> acc + astNodeCount s) 0
-
 hasForbiddenInlineForm :: Array PhpExpr -> Boolean
 hasForbiddenInlineForm = any exprHasForbiddenInlineForm
 
@@ -113,11 +99,8 @@ hasLoopLabel = any exprHasLoopLabel
 
 exprHasLoopLabel :: PhpExpr -> Boolean
 exprHasLoopLabel = case _ of
-  PhpLabel l ->
-    String.contains (Pattern "tco_loop_") l || String.contains (Pattern "tco_eff_loop_") l
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
-  other -> any exprHasLoopLabel (children other)
+  PhpLabel l -> isTcoLoopLabel l
+  other -> any exprHasLoopLabel (localChildren other)
 
 splitSingleReturn :: Array PhpExpr -> Maybe { prefix :: Array PhpExpr, ret :: PhpExpr }
 splitSingleReturn stmts = case A.unsnoc stmts of
@@ -128,9 +111,7 @@ splitSingleReturn stmts = case A.unsnoc stmts of
 exprContainsReturn :: PhpExpr -> Boolean
 exprContainsReturn = case _ of
   PhpReturn _ -> true
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
-  other -> any exprContainsReturn (children other)
+  other -> any exprContainsReturn (localChildren other)
 
 isPureDiscardable :: PhpExpr -> Boolean
 isPureDiscardable = case _ of
@@ -151,8 +132,6 @@ exprMentionsDecl :: Array String -> String -> PhpExpr -> Boolean
 exprMentionsDecl ns localName = case _ of
   PhpGlobalVar (Just callNs) n | callNs == ns && n == localName -> true
   PhpGlobalVar Nothing n | n == localName -> true
-  PhpFunction _ _ _ body -> any (exprMentionsDecl ns localName) body
-  PhpCompactFunction _ _ _ body -> any (exprMentionsDecl ns localName) body
   other -> any (exprMentionsDecl ns localName) (children other)
 
 mentionsEffNameInStmts :: String -> Array PhpExpr -> Boolean
@@ -162,6 +141,4 @@ exprMentionsEffName :: String -> PhpExpr -> Boolean
 exprMentionsEffName effPhpName = case _ of
   PhpNamedCall name args ->
     name == effPhpName || any (exprMentionsEffName effPhpName) args
-  PhpFunction _ _ _ body -> any (exprMentionsEffName effPhpName) body
-  PhpCompactFunction _ _ _ body -> any (exprMentionsEffName effPhpName) body
   other -> any (exprMentionsEffName effPhpName) (children other)

@@ -15,6 +15,7 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
+import Phpurs.PhpAst.Analysis (mentionsVar)
 import Phpurs.PhpPass.ReturnUnbox.CafCleanup (stripDeadCafs)
 import Phpurs.PhpPass.ReturnUnbox.RewriteCalls (rewriteCallStmts)
 import Phpurs.PhpPass.ReturnUnbox.Support
@@ -24,7 +25,6 @@ import Phpurs.PhpPass.ReturnUnbox.Support
   , collectTopReturns
   , collectTrackedVars
   , matchLocalCall
-  , mentionsVarInExpr
   , outParamPrefix
   , unboxSuffix
   )
@@ -58,35 +58,31 @@ buildUnboxedClone ns localToId targets fn = case Map.lookup fn.declId targets of
     let
       paramSet = Set.fromFoldable (map _.name fn.args)
       returns = collectTopReturns fn.body
+      { tracked } = collectTrackedVars paramSet fn returns
+      numOut = target.sig.numFields - 1
+      outNames = map (\i -> outParamPrefix <> show i) (A.range 1 numOut)
+      outParams = map (\name -> { name, type_: "&" }) outNames
+      outVars = map PhpVar outNames
+      cloneArgs = map (\a -> a { type_ = "" }) fn.args <> outParams
+      ctx = { ns, localToId, targets, fn, tracked, sig: target.sig, outNames, outVars }
+      -- Step 1: rewrite return sites & tracked assignments in body to write
+      -- field 0 into the return value and fields 1..k into out-parameters.
+      unboxedRes = unboxBodyStmts ctx fn.body
+      -- Drop dead CAF init statements for CAF vars no longer referenced.
+      cleanedStmts = stripDeadCafs fn.cafs unboxedRes.stmts
+      -- Step 2: rewrite non-escaping intra-module call sites inside the clone body.
+      cloneOutside = Set.fromFoldable (map _.name cloneArgs)
+      rewritten = rewriteCallStmts ns localToId targets cloneOutside 0 cleanedStmts
     in
-      case collectTrackedVars paramSet fn returns of
-        Nothing -> Nothing
-        Just { tracked } ->
-          let
-            numOut = target.sig.numFields - 1
-            outNames = map (\i -> outParamPrefix <> show i) (A.range 1 numOut)
-            outParams = map (\name -> { name, type_: "&" }) outNames
-            outVars = map PhpVar outNames
-            cloneArgs = map (\a -> a { type_ = "" }) fn.args <> outParams
-            ctx = { ns, localToId, targets, fn, tracked, sig: target.sig, outNames, outVars }
-            -- Step 1: rewrite return sites & tracked assignments in body to write
-            -- field 0 into the return value and fields 1..k into out-parameters.
-            unboxedRes = unboxBodyStmts ctx fn.body
-            -- Drop dead CAF init statements for CAF vars no longer referenced.
-            cleanedStmts = stripDeadCafs fn.cafs unboxedRes.stmts
-            -- Step 2: rewrite non-escaping intra-module call sites inside the clone body.
-            cloneOutside = Set.fromFoldable (map _.name cloneArgs)
-            rewritten = rewriteCallStmts ns localToId targets cloneOutside 0 cleanedStmts
-          in
-            Just
-              { declId: fn.declId
-              , decl:
-                  { identifier: fn.declId <> unboxSuffix
-                  , expression: PhpPrivateFunction (fn.funcName <> unboxSuffix) cloneArgs ""
-                      rewritten.stmts
-                  }
-              , used: Set.union unboxedRes.used rewritten.used
-              }
+      Just
+        { declId: fn.declId
+        , decl:
+            { identifier: fn.declId <> unboxSuffix
+            , expression: PhpPrivateFunction (fn.funcName <> unboxSuffix) cloneArgs ""
+                rewritten.stmts
+            }
+        , used: Set.union unboxedRes.used rewritten.used
+        }
 
 unboxBodyStmts :: UnboxCtx -> Array PhpExpr -> UnboxResult
 unboxBodyStmts ctx = foldl (unboxStmt ctx) { stmts: [], used: Set.empty }
@@ -155,9 +151,8 @@ emitFieldWrites ctx mbTarget rhs = case rhs of
     emitArgs ctx mbTarget args
   PhpVar v | Just caf <- Map.lookup v ctx.fn.cafs, caf.cls == ctx.sig.cls ->
     emitArgs ctx mbTarget caf.args
-  PhpVar v | Set.member v ctx.tracked -> case mbTarget of
-    Just tv -> Just { stmts: [ PhpAssign tv (PhpVar v) ], used: Set.empty }
-    Nothing -> Just { stmts: [ PhpReturn (PhpVar v) ], used: Set.empty }
+  PhpVar v | Set.member v ctx.tracked, Just tv <- mbTarget ->
+    Just { stmts: [ PhpAssign tv (PhpVar v) ], used: Set.empty }
   _ -> case matchLocalCall ctx.ns ctx.localToId rhs of
     Just { targetId, args }
       | Just peer <- Map.lookup targetId ctx.targets
@@ -181,7 +176,7 @@ emitArgs ctx mbTarget args = case A.uncons args of
     in
       case mbTarget of
         Just tv ->
-          if any (mentionsVarInExpr tv) restArgs then
+          if any (mentionsVar tv) restArgs then
             let
               tmp = outParamPrefix <> "0"
             in

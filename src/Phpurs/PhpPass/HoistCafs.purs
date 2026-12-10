@@ -15,37 +15,36 @@ import Control.Monad.State (State, runState)
 import Data.Array as A
 import Data.Set as Set
 import Data.String as String
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpPass.HoistCafs.Eligibility (hasLoop)
 import Phpurs.PhpPass.HoistCafs.Rewrite (hoistBody, hoistNestedFunctions)
-import Phpurs.PhpPass.HoistCafs.Slots (traverseArray)
 
 optimize :: PhpFile -> PhpFile
 optimize file =
   let
     nsPrefix = String.joinWith "_" file.namespace
-    Tuple decls' _ = runState (traverseArray (optimizeDecl nsPrefix) file.decls) 0
+    Tuple decls' _ = runState (traverse (optimizeDecl nsPrefix) file.decls) 0
   in
     file { decls = decls' }
 
 optimizeDecl :: String -> PhpDecl -> State Int PhpDecl
 optimizeDecl nsPrefix decl = case decl.expression of
-  PhpNativeFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
-    pure (decl { expression = PhpNativeFunction name args ret body' })
-  PhpUncurriedFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
-    pure (decl { expression = PhpUncurriedFunction name args ret body' })
-  PhpPrivateFunction name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
-    pure (decl { expression = PhpPrivateFunction name args ret body' })
-  PhpCompactLoop name args ret body | A.length args > 0 -> do
-    body' <- hoistBody nsPrefix (argSet args) false (hasLoop body) body
-    pure (decl { expression = PhpCompactLoop name args ret body' })
+  PhpNativeFunction name args ret body | A.length args > 0 ->
+    hoistDeclBody (PhpNativeFunction name args ret) args body
+  PhpUncurriedFunction name args ret body | A.length args > 0 ->
+    hoistDeclBody (PhpUncurriedFunction name args ret) args body
+  PhpPrivateFunction name args ret body | A.length args > 0 ->
+    hoistDeclBody (PhpPrivateFunction name args ret) args body
+  PhpCompactLoop name args ret body | A.length args > 0 ->
+    hoistDeclBody (PhpCompactLoop name args ret) args body
   PhpGlobalAssign name expr -> do
     expr' <- hoistNestedFunctions nsPrefix expr
     pure (decl { expression = PhpGlobalAssign name expr' })
   _ -> pure decl
   where
-  argSet args = Set.fromFoldable (map _.name args)
+  hoistDeclBody mk args body = do
+    let excluded = Set.fromFoldable (map _.name args)
+    body' <- hoistBody nsPrefix excluded false (hasLoop body) body
+    pure (decl { expression = mk body' })

@@ -1,7 +1,9 @@
--- | Return simplification and local renaming for tail inlining.
+-- | Return simplification, leaf copy compaction, and local renaming for tail
+-- | inlining. Unlike `BranchClean` (which runs late across full functions),
+-- | `simplifyReturns` and `compactCopies` run early inside `TailInline` and
+-- | `CopyCleanup` on small candidate/worker bodies to expose genuine tail calls.
 module Phpurs.PhpPass.TailInline.Rewrite
   ( compactCopies
-  , mapLocals
   , rename
   , renameWithSubst
   , simplifyReturns
@@ -15,9 +17,11 @@ import Data.List (List(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (mapBlocks)
-import Phpurs.PhpPass.TailInline.Proof (capturedNames, nodes, readNames, returnLabels)
+import Phpurs.PhpAst.Analysis (localNodes)
+import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren)
+import Phpurs.PhpPass.TailInline.Proof (capturedNames, readNames, returnLabels)
 
 collapsePairs :: Set.Set String -> Array PhpExpr -> Array PhpExpr
 collapsePairs captured xs' = Array.reverse (Array.fromFoldable (go 0 Nil))
@@ -52,10 +56,11 @@ stripDeadAfterReturn block = Array.reverse (Array.fromFoldable (go 0 Nil))
         Just head@(PhpThrow _) -> go (skipToLabel (i + 1)) (Cons head acc)
         Just head -> go (i + 1) (Cons head acc)
 
--- Thread only continuations that return one local. This turns generated result
--- assignments/gotos into genuine tail positions without moving expressions.
+-- | Thread only continuations that return one local. This turns generated result
+-- | assignments/gotos into genuine tail positions without moving expressions.
 simplifyReturns :: Array PhpExpr -> Array PhpExpr
-simplifyReturns original = clean 4 (settle 16 original)
+simplifyReturns original =
+  clean Budget.tailInlineCleanRounds (settle Budget.tailInlineSettleRounds original)
   where
   captured = Set.fromFoldable (foldMap capturedNames original)
   settle 0 xs = xs
@@ -74,7 +79,7 @@ simplifyReturns original = clean 4 (settle 16 original)
   clean 0 xs = xs
   clean n xs =
     let
-      ns = Array.concatMap nodes xs
+      ns = Array.concatMap localNodes xs
       reads = Set.fromFoldable (foldMap readNames xs)
       jumps = Set.fromFoldable $ Array.mapMaybe
         ( case _ of
@@ -92,33 +97,23 @@ simplifyReturns original = clean 4 (settle 16 original)
     in
       if next == xs then xs else clean (n - 1) next
 
--- Leaf bodies cannot recurse, invoke FFI/callbacks, loop or construct closures.
--- Typed PHP parameters/returns are excluded separately: bypassing their runtime
--- coercions/checks would require additional proof at the call site.
+-- | Rewrite local reads and writes within the current function scope without
+-- | descending into nested closures or top-level declaration wrappers.
 mapLocals :: (String -> PhpExpr) -> (String -> String) -> PhpExpr -> PhpExpr
 mapLocals readName writeName = go
   where
   go = case _ of
     PhpVar v -> readName v
     PhpAssign v e -> PhpAssign (writeName v) (go e)
-    PhpArray xs -> PhpArray (map go xs)
-    PhpAssocArray xs -> PhpAssocArray (map (\x -> x { value = go x.value }) xs)
-    PhpPropertyAccess e p -> PhpPropertyAccess (go e) p
-    PhpRecordAccess e p -> PhpRecordAccess (go e) p
-    PhpArrayIndex e ix -> PhpArrayIndex (go e) (go ix)
-    PhpIf c t e -> PhpIf (go c) (map go t) (map go e)
-    PhpMatch s cs d -> PhpMatch (go s) (map (\c -> { val: go c.val, body: go c.body }) cs) (go d)
-    PhpThrow e -> PhpThrow (go e)
-    PhpTernary c t e -> PhpTernary (go c) (go t) (go e)
-    PhpReturn e -> PhpReturn (go e)
-    PhpBinOp op a b -> PhpBinOp op (go a) (go b)
-    PhpUnaryOp op e -> PhpUnaryOp op (go e)
-    PhpNew cls args -> PhpNew cls (map go args)
-    PhpSwitch s cs d -> PhpSwitch (go s)
-      (map (\c -> { matchCases: map go c.matchCases, stmts: map go c.stmts }) cs)
-      (map (map go) d)
-    PhpInstanceOf e cls -> PhpInstanceOf (go e) cls
-    e -> e
+    PhpUnset v -> PhpUnset (writeName v)
+    fn@(PhpFunction _ _ _ _) -> fn
+    fn@(PhpCompactFunction _ _ _ _) -> fn
+    fn@(PhpCompactLoop _ _ _ _) -> fn
+    fn@(PhpNativeFunction _ _ _ _) -> fn
+    fn@(PhpUncurriedFunction _ _ _ _) -> fn
+    fn@(PhpPrivateFunction _ _ _ _) -> fn
+    g@(PhpGlobalAssign _ _) -> g
+    other -> mapChildren go other
 
 rename :: String -> PhpExpr -> PhpExpr
 rename prefix = mapLocals (\v -> PhpVar (prefix <> v)) (append prefix)
@@ -132,9 +127,9 @@ renameWithSubst subst prefix =
     )
     (append prefix)
 
--- Inline a single-use local/ADT-field read immediately before a return. Only
--- leaf bodies reach this pass, so there are no callbacks or property writes.
--- Work backwards to preserve dependencies between successive assignments.
+-- | Inline a single-use local/ADT-field read immediately before a return. Only
+-- | leaf bodies reach this pass, so there are no callbacks or property writes.
+-- | Work backwards to preserve dependencies between successive assignments.
 compactCopies :: Array PhpExpr -> Array PhpExpr
 compactCopies block = foldr step [] (map (mapBlocks compactCopies) block)
   where
@@ -151,4 +146,3 @@ compactCopies block = foldr step [] (map (mapBlocks compactCopies) block)
       | copy value && Array.length (Array.filter (eq name) (readNames e)) == 1 ->
           [ PhpReturn (mapLocals (\v -> if v == name then value else PhpVar v) identity e) ] <> tail
     _, _ -> [ stmt ] <> rest
-

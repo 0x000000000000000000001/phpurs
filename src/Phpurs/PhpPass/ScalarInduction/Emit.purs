@@ -1,4 +1,10 @@
 -- | Guarded closed-form code emission for `Phpurs.PhpPass.ScalarInduction`.
+-- |
+-- | Overflow safety invariant: every intermediate arithmetic step is evaluated
+-- | via an inline assignment inside a `\is_int($__si_* = <expr>)` short-circuit
+-- | conjunction before mutating any loop variable. In PHP, 64-bit integer
+-- | overflow silently promotes to `float`, so `\is_int(...)` immediately aborts
+-- | the guard and falls through untouched to the original TCO loop.
 module Phpurs.PhpPass.ScalarInduction.Emit
   ( ExitSpec(..)
   , VarRule(..)
@@ -13,7 +19,7 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (mapChildren)
+import Phpurs.PhpAst.Analysis (freshLocalName, substLocalVar)
 
 data ExitSpec = ExitSpec
   { iv :: String
@@ -46,14 +52,15 @@ emitClosedForm
   -> ExitSpec
   -> Array VarRule
   -> Array PhpExpr
-  -> Array PhpExpr
-  -> { existing :: Set String, emitted :: Array PhpExpr, afterLoop :: Array PhpExpr }
-emitClosedForm existing lbl exitIf (ExitSpec spec) rules loopBody afterLoop =
+  -> { existing :: Set String, emitted :: Array PhpExpr }
+emitClosedForm existing lbl exitIf (ExitSpec spec) rules loopBody =
   let
-    kVar = freshName existing "__si_k_" 0
-    ivfVar = freshName (Set.insert kVar existing) "__si_ivf_" 0
-    ivlVar = freshName (Set.insert ivfVar (Set.insert kVar existing)) "__si_ivl_" 0
-    used0 = Set.union existing (Set.fromFoldable [ kVar, ivfVar, ivlVar ])
+    kVar = freshLocalName existing "__si_k_"
+    used1 = Set.insert kVar existing
+    ivfVar = freshLocalName used1 "__si_ivf_"
+    used2 = Set.insert ivfVar used1
+    ivlVar = freshLocalName used2 "__si_ivl_"
+    used0 = Set.insert ivlVar used2
     baseGuards =
       [ isIntCall (PhpVar spec.iv)
       , isIntCall spec.bound
@@ -71,7 +78,7 @@ emitClosedForm existing lbl exitIf (ExitSpec spec) rules loopBody afterLoop =
     fastIf = PhpIf (andAll built.guards) (built.assigns <> exitBody) []
     emitted = [ exitIf, fastIf, PhpLabel lbl ] <> loopBody
   in
-    { existing: built.used, emitted, afterLoop }
+    { existing: built.used, emitted }
 
 buildRule :: String -> Int -> PhpExpr -> PhpExpr -> BuildState -> VarRule -> BuildState
 buildRule iv step kExpr ivlExpr st = case _ of
@@ -83,12 +90,12 @@ buildRule iv step kExpr ivlExpr st = case _ of
   FilteredSeries v isAdd modulus residue ->
     emitFilteredSeries st iv step v isAdd modulus residue ivlExpr
   LastWrite v rhs ->
-    st { assigns = A.snoc st.assigns (PhpAssign v (substOneVar iv ivlExpr rhs)) }
+    st { assigns = A.snoc st.assigns (PhpAssign v (substLocalVar iv ivlExpr rhs)) }
 
 emitSimpleLinear :: BuildState -> String -> String -> PhpExpr -> BuildState
 emitSimpleLinear st v op kExpr =
   let
-    resVar = freshName st.used ("__si_v_" <> show st.idx <> "_") 0
+    resVar = freshLocalName st.used ("__si_v_" <> show st.idx <> "_")
   in
     st
       { guards = st.guards
@@ -101,8 +108,9 @@ emitSimpleLinear st v op kExpr =
 emitScaledLinear :: BuildState -> String -> String -> PhpExpr -> PhpExpr -> BuildState
 emitScaledLinear st v op kExpr delta =
   let
-    prodVar = freshName st.used ("__si_p_" <> show st.idx <> "_") 0
-    resVar = freshName (Set.insert prodVar st.used) ("__si_v_" <> show st.idx <> "_") 0
+    prodVar = freshLocalName st.used ("__si_p_" <> show st.idx <> "_")
+    used1 = Set.insert prodVar st.used
+    resVar = freshLocalName used1 ("__si_v_" <> show st.idx <> "_")
   in
     st
       { guards = st.guards <>
@@ -112,18 +120,18 @@ emitScaledLinear st v op kExpr delta =
           , isIntCall (PhpAssign resVar (PhpBinOp op (PhpVar v) (PhpVar prodVar)))
           ]
       , assigns = A.snoc st.assigns (PhpAssign v (PhpVar resVar))
-      , used = Set.insert resVar (Set.insert prodVar st.used)
+      , used = Set.insert resVar used1
       , idx = st.idx + 1
       }
 
 emitSeries :: BuildState -> String -> String -> Boolean -> PhpExpr -> PhpExpr -> BuildState
 emitSeries st iv v isAdd kExpr ivlExpr =
   let
-    sumVar = freshName st.used ("__si_s_" <> show st.idx <> "_") 0
-    prodVar = freshName (Set.insert sumVar st.used) ("__si_p_" <> show st.idx <> "_") 0
-    resVar = freshName (Set.insert prodVar (Set.insert sumVar st.used))
-      ("__si_v_" <> show st.idx <> "_")
-      0
+    sumVar = freshLocalName st.used ("__si_s_" <> show st.idx <> "_")
+    used1 = Set.insert sumVar st.used
+    prodVar = freshLocalName used1 ("__si_p_" <> show st.idx <> "_")
+    used2 = Set.insert prodVar used1
+    resVar = freshLocalName used2 ("__si_v_" <> show st.idx <> "_")
     halfProd = PhpTernary
       (PhpBinOp "===" (PhpBinOp "&" kExpr (PhpInt 1)) (PhpInt 0))
       (PhpBinOp "*" (PhpNamedCall "\\intdiv" [ kExpr, PhpInt 2 ]) (PhpVar sumVar))
@@ -140,7 +148,7 @@ emitSeries st iv v isAdd kExpr ivlExpr =
           , isIntCall (PhpAssign resVar (PhpBinOp op (PhpVar v) (PhpVar prodVar)))
           ]
       , assigns = A.snoc st.assigns (PhpAssign v (PhpVar resVar))
-      , used = Set.insert resVar (Set.insert prodVar (Set.insert sumVar st.used))
+      , used = Set.insert resVar used2
       , idx = st.idx + 1
       }
 
@@ -149,12 +157,18 @@ emitFilteredSeries
 emitFilteredSeries st iv step v isAdd modulus residue ivlExpr =
   let
     pfx = "__si_f" <> show st.idx <> "_"
-    firstVar = freshName st.used (pfx <> "fst_") 0
-    cntVar = freshName st.used (pfx <> "cnt_") 0
-    lastVar = freshName st.used (pfx <> "lst_") 0
-    sumVar = freshName st.used (pfx <> "sum_") 0
-    halfVar = freshName st.used (pfx <> "hlf_") 0
-    resVar = freshName st.used (pfx <> "res_") 0
+    firstVar = freshLocalName st.used (pfx <> "fst_")
+    u1 = Set.insert firstVar st.used
+    cntVar = freshLocalName u1 (pfx <> "cnt_")
+    u2 = Set.insert cntVar u1
+    lastVar = freshLocalName u2 (pfx <> "lst_")
+    u3 = Set.insert lastVar u2
+    sumVar = freshLocalName u3 (pfx <> "sum_")
+    u4 = Set.insert sumVar u3
+    halfVar = freshLocalName u4 (pfx <> "hlf_")
+    u5 = Set.insert halfVar u4
+    resVar = freshLocalName u5 (pfx <> "res_")
+    used' = Set.insert resVar u5
     loE = if step == 1 then PhpVar iv else ivlExpr
     hiE = if step == 1 then ivlExpr else PhpVar iv
     mE = PhpInt modulus
@@ -181,8 +195,6 @@ emitFilteredSeries st iv step v isAdd modulus residue ivlExpr =
       (PhpBinOp ">" (PhpVar firstVar) hiE)
       (isIntCall (PhpAssign resVar (PhpVar v)))
       nonEmptyGuard
-    used' = Set.union st.used
-      (Set.fromFoldable [ firstVar, cntVar, lastVar, sumVar, halfVar, resVar ])
   in
     st
       { guards = st.guards <>
@@ -204,19 +216,3 @@ andAll :: Array PhpExpr -> PhpExpr
 andAll exprs = case A.uncons exprs of
   Nothing -> PhpBoolean true
   Just { head, tail } -> foldl (PhpBinOp "&&") head tail
-
-freshName :: Set String -> String -> Int -> String
-freshName used prefix n =
-  let
-    cand = prefix <> show n
-  in
-    if Set.member cand used then freshName used prefix (n + 1) else cand
-
-substOneVar :: String -> PhpExpr -> PhpExpr -> PhpExpr
-substOneVar target rep = go
-  where
-  go = case _ of
-    PhpVar v | v == target -> rep
-    e@(PhpFunction _ _ _ _) -> e
-    e@(PhpCompactFunction _ _ _ _) -> e
-    other -> mapChildren go other

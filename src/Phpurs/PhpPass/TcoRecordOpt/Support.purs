@@ -1,28 +1,28 @@
--- | Shared AST predicates, exit-return variable analysis, and tail-jump slice
--- | parsing for `Phpurs.PhpPass.TcoRecordOpt`.
+-- | Shared AST predicates, exit-return variable analysis, fresh temp helpers,
+-- | and tail-jump slice parsing for `Phpurs.PhpPass.TcoRecordOpt`.
 module Phpurs.PhpPass.TcoRecordOpt.Support
   ( TailJumpSlice
+  , allocFreshOrDefault
   , collectReturnVars
-  , containsGoto
   , hasLabel
-  , hasTryCatch
-  , mentionsAnyVar
   , parseTailJumpAt
   , sumMaybes
-  , traverseMaybe
   ) where
 
 import Prelude
 
 import Data.Array as A
 import Data.Foldable (all, any, foldl)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (freshLocalName, stripRef)
+import Phpurs.PhpAst.Names (safeName)
+import Phpurs.PhpAst.Traversal (children, localChildren)
 
 -- | Locate a tail-jump block ending in `PhpGoto label` inside a statement list
 -- | and parse the staged `$__tco_i = expr` / `$param = $__tco_i` assignments.
@@ -33,35 +33,16 @@ type TailJumpSlice =
   , suffix :: Array PhpExpr
   }
 
+-- | Return `base` directly when unused, otherwise allocate a fresh suffixed
+-- | local name that preserves `base` as a prefix.
+allocFreshOrDefault :: Set String -> String -> String
+allocFreshOrDefault used base =
+  if Set.member base used then freshLocalName used (base <> "_") else base
+
 hasLabel :: String -> PhpExpr -> Boolean
 hasLabel target = case _ of
   PhpLabel l -> l == target
   other -> any (hasLabel target) (children other)
-
-hasTryCatch :: PhpExpr -> Boolean
-hasTryCatch = case _ of
-  PhpTryCatch _ _ _ -> true
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
-  other -> any hasTryCatch (children other)
-
-containsGoto :: String -> PhpExpr -> Boolean
-containsGoto label = case _ of
-  PhpGoto l -> l == label
-  PhpFunction _ _ _ _ -> false
-  PhpCompactFunction _ _ _ _ -> false
-  other -> any (containsGoto label) (children other)
-
-mentionsAnyVar :: String -> PhpExpr -> Boolean
-mentionsAnyVar target = go
-  where
-  go = case _ of
-    PhpVar v -> v == target
-    PhpFunction caps _ _ body ->
-      any (\c -> c == target || c == ("&" <> target)) caps || any go body
-    PhpCompactFunction caps _ _ body ->
-      any (\c -> c == target || c == ("&" <> target)) caps || any go body
-    other -> any go (children other)
 
 -- | Identify local variables (like `$__t2`) whose sole purpose is holding a
 -- | branch result that is immediately returned (possibly chained `$__t1 = $__t2`).
@@ -113,10 +94,12 @@ collectCopySources retSet = A.concatMap goExpr
 isPureReturnVar :: Set String -> String -> Array PhpExpr -> Boolean
 isPureReturnVar retSet target = all checkStmt
   where
+  rawPat = Pattern ("$" <> safeName target)
   checkStmt = case _ of
     PhpReturn (PhpVar v) | v == target -> true
     PhpAssign dst (PhpVar v) | v == target -> Set.member dst retSet
     PhpAssign v rhs | v == target -> checkExpr rhs
+    PhpUnset v | v == target -> false
     PhpIf c t e -> checkExpr c && all checkStmt t && all checkStmt e
     PhpWhile c b -> checkExpr c && all checkStmt b
     PhpSwitch s cs md ->
@@ -129,11 +112,11 @@ isPureReturnVar retSet target = all checkStmt
 
   checkExpr = case _ of
     PhpVar v -> v /= target
-    PhpFunction caps _ _ body ->
-      not (any (\c -> c == target || c == ("&" <> target)) caps) && all checkExpr body
-    PhpCompactFunction caps _ _ body ->
-      not (any (\c -> c == target || c == ("&" <> target)) caps) && all checkExpr body
-    other -> all checkExpr (children other)
+    PhpUnset v -> v /= target
+    PhpRaw s -> not (String.contains rawPat s)
+    PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == target) caps)
+    PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == target) caps)
+    other -> all checkExpr (localChildren other)
 
 parseTailJumpAt :: String -> Array PhpExpr -> Maybe TailJumpSlice
 parseTailJumpAt label stmts =
@@ -159,7 +142,7 @@ parseTailJumpAt label stmts =
     where
     go cur acc = case A.unsnoc cur of
       Just { init, last: PhpAssign param (PhpVar tmp) }
-        | String.take 6 tmp == "__tco_" ->
+        | isJust (String.stripPrefix (Pattern "__tco_") tmp) ->
             go init (A.snoc acc { param, tmp })
       _ -> Tuple cur acc
 
@@ -170,15 +153,6 @@ parseTailJumpAt label stmts =
         | Set.member tmp tmpSet ->
             go init (A.snoc acc { tmp, rhs })
       _ -> Tuple cur acc
-
-traverseMaybe :: forall a b. (a -> Maybe b) -> Array a -> Maybe (Array b)
-traverseMaybe f arr = go arr []
-  where
-  go xs acc = case A.uncons xs of
-    Nothing -> Just acc
-    Just { head, tail } -> case f head of
-      Just y -> go tail (A.snoc acc y)
-      Nothing -> Nothing
 
 sumMaybes :: Array (Maybe Int) -> Maybe Int
 sumMaybes = foldl (\acc m -> (+) <$> acc <*> m) (Just 0)

@@ -2,6 +2,10 @@
 -- |   1. Dead `__tco_var_*` entry round-trip elimination after unused TCO label removal.
 -- |   2. Single-use pure copy compaction into terminal `return` statements.
 -- |   3. Statement-level 1-arm `match` lowering for identity-default and self-assign shapes.
+-- |
+-- | Runs late inside `BranchClean` across all functions after label removal and
+-- | branch lowering, complementing `CopyCleanup` (which runs early before
+-- | `ArrayRefs` exclusively on private enum-region workers/constructors).
 module Phpurs.PhpPass.BranchClean.CopyCompact
   ( compactTerminalCopies
   , elimDeadTcoEntryCopies
@@ -19,62 +23,62 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpAst.Analysis (stripRef, substLocalVar)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
 import Phpurs.PhpPass.BranchClean.TcoTemps (exprReadsVar, isPureOrderFree)
 
--- | 1. Drop dead `$__tco_var_* = $p; ...; $p = $__tco_var_*;` round-trips left
--- | behind when `stripUnusedLabels` deletes an unused `tco_loop_*:` label.
+-- | Drop dead leading `$__tco_var_* = $p; ...; $p = $__tco_var_*;` round-trips
+-- | left behind when `stripUnusedLabels` deletes an unused `tco_loop_*:` label.
 elimDeadTcoEntryCopies :: Array PhpExpr -> Array PhpExpr
-elimDeadTcoEntryCopies stmts = go 0 stmts
-  where
-  n = A.length stmts
-  go i cur
-    | i + 1 >= n = cur
-    | otherwise = case matchRoundTrip i cur of
+elimDeadTcoEntryCopies stmts
+  | A.length stmts < 2 = stmts
+  | otherwise =
+      case matchRoundTrip stmts of
         Just k ->
           let
-            after = A.drop (i + 2 * k) cur
-            temps = A.mapMaybe tempOf (A.slice i (i + k) cur)
+            after = A.drop (2 * k) stmts
+            temps = A.mapMaybe tempOf (A.take k stmts)
           in
-            if any (\t -> any (exprReadsVar t) after) temps then cur
-            else A.take i cur <> after
-        Nothing -> cur
+            if any (\t -> any (exprReadsVar t) after) temps then stmts
+            else after
+        Nothing -> stmts
+      where
+      tempOf = case _ of
+        PhpAssign t (PhpVar _) -> Just t
+        _ -> Nothing
 
-  tempOf = case _ of
-    PhpAssign t (PhpVar _) -> Just t
-    _ -> Nothing
-
-  matchRoundTrip start xs =
-    let
-      maxK = (A.length xs - start) / 2
-      findK k
-        | k <= 0 = Nothing
-        | otherwise =
-            let
-              saves = A.slice start (start + k) xs
-              restores = A.slice (start + k) (start + 2 * k) xs
-              okPair (PhpAssign t (PhpVar p)) (PhpAssign p' (PhpVar t')) =
-                isJust (String.stripPrefix (Pattern "__tco_var_") t) && t == t' && p == p' && t /= p
-              okPair _ _ = false
-              pairsOk = all identity (A.zipWith okPair saves restores)
-              temps = Set.fromFoldable (A.mapMaybe tempOf saves)
-              params = Set.fromFoldable
-                ( A.mapMaybe
-                    ( case _ of
-                        PhpAssign _ (PhpVar p) -> Just p
-                        _ -> Nothing
+      matchRoundTrip xs =
+        let
+          maxK = A.length xs / 2
+          findK k
+            | k <= 0 = Nothing
+            | otherwise =
+                let
+                  saves = A.slice 0 k xs
+                  restores = A.slice k (2 * k) xs
+                  okPair (PhpAssign t (PhpVar p)) (PhpAssign p' (PhpVar t')) =
+                    isJust (String.stripPrefix (Pattern "__tco_var_") t) && t == t' && p == p' && t
+                      /= p
+                  okPair _ _ = false
+                  pairsOk = all identity (A.zipWith okPair saves restores)
+                  temps = Set.fromFoldable (A.mapMaybe tempOf saves)
+                  params = Set.fromFoldable
+                    ( A.mapMaybe
+                        ( case _ of
+                            PhpAssign _ (PhpVar p) -> Just p
+                            _ -> Nothing
+                        )
+                        saves
                     )
-                    saves
-                )
-            in
-              if
-                pairsOk && Set.size temps == k && Set.size params == k && Set.isEmpty
-                  (Set.intersection temps params) then Just k
-              else findK (k - 1)
-    in
-      findK maxK
+                in
+                  if
+                    pairsOk && Set.size temps == k && Set.size params == k && Set.isEmpty
+                      (Set.intersection temps params) then Just k
+                  else findK (k - 1)
+        in
+          findK maxK
 
--- | 2. Compact single-use pure copy assignments immediately preceding `return`,
+-- | Compact single-use pure copy assignments immediately preceding `return`,
 -- | preserving writes to `&`-reference parameters and closure captures.
 compactTerminalCopies :: Set String -> Array PhpExpr -> Array PhpExpr
 compactTerminalCopies refParams stmts =
@@ -86,7 +90,7 @@ compactTerminalCopies refParams stmts =
 compactBlock :: Set String -> Array PhpExpr -> Array PhpExpr
 compactBlock captured stmts =
   let
-    recursed = map (mapSubBlocks (compactBlock captured)) stmts
+    recursed = map (mapBlocks (compactBlock captured)) stmts
   in
     case A.unsnoc recursed of
       Just { init, last: PhpReturn retExpr } ->
@@ -136,8 +140,6 @@ countLocalReads target = go
   where
   go = case _ of
     PhpVar v -> if v == target then 1 else 0
-    PhpFunction _ _ _ _ -> 0
-    PhpCompactFunction _ _ _ _ -> 0
     other -> foldl (\acc c -> acc + go c) 0 (localChildren other)
 
 -- | True when `target` only appears in unconditionally evaluated positions of `e`.
@@ -158,31 +160,19 @@ unconditionalRead target = go
     PhpCompactFunction _ _ _ _ -> false
     other -> all go (localChildren other)
 
-substLocalVar :: String -> PhpExpr -> PhpExpr -> PhpExpr
-substLocalVar target repl = go
-  where
-  go = case _ of
-    PhpVar v | v == target -> repl
-    e@(PhpFunction _ _ _ _) -> e
-    e@(PhpCompactFunction _ _ _ _) -> e
-    other -> mapChildren go other
-
 collectCapturedVars :: Array PhpExpr -> Set String
 collectCapturedVars = foldl (\acc e -> Set.union acc (go e)) Set.empty
   where
   go = case _ of
     PhpFunction caps _ _ body ->
-      Set.union (capSet caps) (collectCapturedVars body)
+      Set.union (Set.fromFoldable (map stripRef caps)) (collectCapturedVars body)
     PhpCompactFunction caps _ _ body ->
-      Set.union (capSet caps) (collectCapturedVars body)
+      Set.union (Set.fromFoldable (map stripRef caps)) (collectCapturedVars body)
     other -> foldl (\acc c -> Set.union acc (go c)) Set.empty (localChildren other)
-  capSet caps = Set.fromFoldable $ map
-    (\c -> if String.take 1 c == "&" then String.drop 1 c else c)
-    caps
 
--- | 3. Lower 1-arm statement-level `match` assignments in two common loop shapes:
--- |    a) `$v = match (subj) { k => a, default => subj }` -> `$v = subj; if ($v === k) { $v = a; }`
--- |    b) `$v = match (subj) { k => a, default => $v }`   -> `if (subj === k) { $v = a; }`
+-- | Lower 1-arm statement-level `match` assignments in two common loop shapes:
+-- |   a) `$v = match (subj) { k => a, default => subj }` -> `$v = subj; if ($v === k) { $v = a; }`
+-- |   b) `$v = match (subj) { k => a, default => $v }`   -> `if (subj === k) { $v = a; }`
 lowerSingleArmMatchStmt :: Array PhpExpr -> Array PhpExpr
 lowerSingleArmMatchStmt = A.concatMap rewriteStmt
   where
@@ -197,13 +187,4 @@ lowerSingleArmMatchStmt = A.concatMap rewriteStmt
           [ PhpAssign v subj
           , PhpIf (PhpBinOp "===" (PhpVar v) k) [ PhpAssign v a ] []
           ]
-    other -> [ mapSubBlocks lowerSingleArmMatchStmt other ]
-
-mapSubBlocks :: (Array PhpExpr -> Array PhpExpr) -> PhpExpr -> PhpExpr
-mapSubBlocks f = case _ of
-  PhpIf cond t e -> PhpIf cond (f t) (f e)
-  PhpWhile cond body -> PhpWhile cond (f body)
-  PhpTryCatch tryB errVar catchB -> PhpTryCatch (f tryB) errVar (f catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = f c.stmts }) cases) (map f mbDef)
-  other -> other
+    other -> [ mapBlocks lowerSingleArmMatchStmt other ]

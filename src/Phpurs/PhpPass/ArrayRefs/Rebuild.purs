@@ -11,11 +11,12 @@ import Data.Array as Array
 import Data.Foldable (foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (blockTerminates)
+import Phpurs.PhpPass.ArrayRefs.CallSites (statementsIn)
 import Phpurs.PhpPass.ArrayRefs.Reuse (Assigns, tryReuseTree)
 import Phpurs.PhpPass.ArrayRefs.Support (exprChildren, fieldAccessor)
 
@@ -28,14 +29,8 @@ type RebuildCtx =
   }
 
 collectAssigns :: Array PhpExpr -> Assigns
-collectAssigns statements = Array.foldl collect Map.empty (allStatements statements)
+collectAssigns statements = Array.foldl collect Map.empty (statementsIn statements)
   where
-  allStatements ss = Array.concatMap statementAndChildren ss
-  statementAndChildren st = Array.cons st case st of
-    PhpIf _ t e -> allStatements t <> allStatements e
-    PhpSwitch _ cases d -> Array.concatMap (\cs -> allStatements cs.stmts) cases <> fromMaybe [] d
-    PhpWhile _ body -> allStatements body
-    _ -> []
   collect acc st = case st of
     PhpAssign name e -> Map.insert name
       ( case Map.lookup name acc of
@@ -91,6 +86,8 @@ rewriteOne ctx nonNull st = case st of
       bodyNonNull = Array.nubEq (nonNull <> extractNonNull ctx.privateClasses cond)
     in
       [ PhpWhile cond (rewriteList ctx bodyNonNull wBody) ]
+  PhpTryCatch tryB errVar catchB ->
+    [ PhpTryCatch (rewriteList ctx nonNull tryB) errVar (rewriteList ctx nonNull catchB) ]
   other -> [ other ]
 
 rewriteAlloc
@@ -116,15 +113,8 @@ rewriteAlloc ctx nonNull wrap st expr cls args =
 -- | proven non-null in all following statements of the same block.
 postNonNull :: PhpExpr -> Array PhpExpr
 postNonNull = case _ of
-  PhpIf cond t [] | endsWithExit t -> extractNullChecked cond
+  PhpIf cond t [] | blockTerminates t -> extractNullChecked cond
   _ -> []
-
-endsWithExit :: Array PhpExpr -> Boolean
-endsWithExit ss = case Array.last ss of
-  Just (PhpReturn _) -> true
-  Just (PhpThrow _) -> true
-  Just (PhpGoto _) -> true
-  _ -> false
 
 extractNullChecked :: PhpExpr -> Array PhpExpr
 extractNullChecked = case _ of
@@ -145,7 +135,7 @@ tryParam table args p =
     entries = Array.mapWithIndex
       ( \j arg -> case arg of
           PhpVar v -> case Map.lookup v table of
-            Just (Just e) -> Just (Tuple j e)
+            Just (Just e) -> Just { j, v, e }
             _ -> Nothing
           _ -> Nothing
       )
@@ -153,12 +143,14 @@ tryParam table args p =
     pairs = Array.mapMaybe identity entries
   in
     if Array.length pairs /= Array.length args then Nothing
-    else if Array.all (\(Tuple j e) -> hasAccessor p j e && not (otherAccessor p j e)) pairs then
+    else if
+      Array.all (\entry -> hasAccessor p entry.j entry.e && not (otherAccessor p entry.j entry.e))
+        pairs then
       let
         writes = Array.mapMaybe
-          ( \(Tuple j e) ->
-              if e == fieldAccessor p j then Nothing
-              else Just (PhpAssignExpr (fieldAccessor p j) (localAt args j))
+          ( \entry ->
+              if entry.e == fieldAccessor p entry.j then Nothing
+              else Just (PhpAssignExpr (fieldAccessor p entry.j) (PhpVar entry.v))
           )
           pairs
       in
@@ -173,11 +165,6 @@ otherAccessor p j = case _ of
   PhpPropertyAccess (PhpVar q) f | q == p -> f /= ("value" <> show j)
   PhpArrayIndex (PhpVar q) (PhpInt f) | q == p -> f /= j
   e -> Array.any (otherAccessor p j) (exprChildren e)
-
-localAt :: Array PhpExpr -> Int -> PhpExpr
-localAt args j = case Array.index args j of
-  Just (PhpVar v) -> PhpVar v
-  _ -> PhpNull
 
 extractNonNull :: Set String -> PhpExpr -> Array PhpExpr
 extractNonNull privateClasses = go

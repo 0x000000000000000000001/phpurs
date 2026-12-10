@@ -18,18 +18,17 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
+import Phpurs.PhpAst.Analysis (hasTryCatch, mentionsVar)
 import Phpurs.PhpPass.ReturnUnbox.CafCleanup (collectConstNewCafs)
 import Phpurs.PhpPass.ReturnUnbox.Support
   ( FnInfo
   , ProductSig
   , collectTopReturns
   , collectTrackedVars
-  , containsTryCatch
   , isEligibleNew
   , isOutParamName
   , matchLocalCall
   , mentionsOutParam
-  , mentionsVarInExpr
   , unboxSuffix
   )
 
@@ -53,7 +52,7 @@ extractFnInfo modPrefix existingIds decl =
         || A.any (\a -> a.type_ == "&") args
         || A.any (\a -> isOutParamName a.name) args
         || mentionsOutParam body
-        || containsTryCatch body then Nothing
+        || hasTryCatch body then Nothing
     else
       Just
         { declId: decl.identifier
@@ -86,22 +85,14 @@ computeProductSigs ns localToId fnList = go Map.empty
 data RetAnalysis
   = RetInvalid
   | RetEmpty
-  | RetConcrete ProductSig
-  | RetForwardOnly ProductSig
+  | RetSig ProductSig
 
 mergeAnalysis :: RetAnalysis -> RetAnalysis -> RetAnalysis
 mergeAnalysis RetInvalid _ = RetInvalid
 mergeAnalysis _ RetInvalid = RetInvalid
 mergeAnalysis RetEmpty b = b
 mergeAnalysis a RetEmpty = a
-mergeAnalysis (RetConcrete s1) (RetConcrete s2) =
-  if s1 == s2 then RetConcrete s1 else RetInvalid
-mergeAnalysis (RetConcrete s1) (RetForwardOnly s2) =
-  if s1 == s2 then RetConcrete s1 else RetInvalid
-mergeAnalysis (RetForwardOnly s1) (RetConcrete s2) =
-  if s1 == s2 then RetConcrete s1 else RetInvalid
-mergeAnalysis (RetForwardOnly s1) (RetForwardOnly s2) =
-  if s1 == s2 then RetForwardOnly s1 else RetInvalid
+mergeAnalysis (RetSig s1) (RetSig s2) = if s1 == s2 then RetSig s1 else RetInvalid
 
 analyzeFnProduct
   :: Array String
@@ -115,29 +106,27 @@ analyzeFnProduct ns localToId known fn =
     returns = collectTopReturns fn.body
   in
     if A.null returns then Nothing
-    else case collectTrackedVars paramSet fn returns of
-      Nothing -> Nothing
-      Just { tracked, retExprs } ->
+    else
+      let
+        { tracked, retExprs } = collectTrackedVars paramSet fn returns
         -- Verify tracked variables are never captured, never read outside
         -- `return $v` or `$parent = $v` (where parent is tracked), and never
         -- assigned null except as dead-after-throw or pre-branch init.
-        let
-          validUses = all (\v -> isSafeTrackedVar tracked v fn.body)
-            (Set.toUnfoldable tracked :: Array String)
-        in
-          if not validUses then Nothing
-          else
-            let
-              resFromReturns = foldl
-                (\acc e -> mergeAnalysis acc (classifyRhs ns localToId known fn tracked e))
-                RetEmpty
-                retExprs
-              resFromAssigns = checkBlockAssigns ns localToId known fn tracked fn.body
-            in
-              case mergeAnalysis resFromReturns resFromAssigns of
-                RetConcrete sig -> Just sig
-                RetForwardOnly sig -> Just sig
-                _ -> Nothing
+        validUses = all (\v -> isSafeTrackedVar tracked v fn.body)
+          (Set.toUnfoldable tracked :: Array String)
+      in
+        if not validUses then Nothing
+        else
+          let
+            resFromReturns = foldl
+              (\acc e -> mergeAnalysis acc (classifyRhs ns localToId known fn tracked e))
+              RetEmpty
+              retExprs
+            resFromAssigns = checkBlockAssigns ns localToId known fn tracked fn.body
+          in
+            case mergeAnalysis resFromReturns resFromAssigns of
+              RetSig sig -> Just sig
+              _ -> Nothing
 
 -- | Check that a tracked return variable is never captured, never passed to
 -- | arbitrary expressions, and never left `null` on a live path.
@@ -164,7 +153,7 @@ checkTrackedStmt
 checkTrackedStmt tracked target checkStmts xs i = case _ of
   PhpAssign v PhpNull | v == target ->
     -- Allowed either before a branching statement (branch init)
-    -- or immediately after `PhpThrow` (unreachable dead code).
+    -- or immediately after `PhpThrow` / `PhpGoto` (unreachable dead code).
     let
       prevIsUnreachable = case A.index xs (i - 1) of
         Just (PhpThrow _) -> true
@@ -173,20 +162,20 @@ checkTrackedStmt tracked target checkStmts xs i = case _ of
       nextIsBranch = hasLaterBranchBeforeRead target (A.drop (i + 1) xs)
     in
       prevIsUnreachable || nextIsBranch
-  PhpAssign v rhs | v == target -> not (mentionsVarInExpr target rhs)
+  PhpAssign v rhs | v == target -> not (mentionsVar target rhs)
   PhpAssign lhs (PhpVar rhs) | rhs == target -> Set.member lhs tracked
-  PhpAssign _ rhs -> not (mentionsVarInExpr target rhs)
+  PhpAssign _ rhs -> not (mentionsVar target rhs)
   PhpReturn (PhpVar v) | v == target -> true
-  PhpReturn e -> not (mentionsVarInExpr target e)
-  PhpIf cond t e -> not (mentionsVarInExpr target cond) && checkStmts t && checkStmts e
-  PhpWhile cond b -> not (mentionsVarInExpr target cond) && checkStmts b
+  PhpReturn e -> not (mentionsVar target e)
+  PhpIf cond t e -> not (mentionsVar target cond) && checkStmts t && checkStmts e
+  PhpWhile cond b -> not (mentionsVar target cond) && checkStmts b
   PhpSwitch subj cases def ->
-    not (mentionsVarInExpr target subj)
-      && all (\c -> not (any (mentionsVarInExpr target) c.matchCases) && checkStmts c.stmts) cases
+    not (mentionsVar target subj)
+      && all (\c -> not (any (mentionsVar target) c.matchCases) && checkStmts c.stmts) cases
       && case def of
         Just d -> checkStmts d
         Nothing -> true
-  other -> not (mentionsVarInExpr target other)
+  other -> not (mentionsVar target other)
 
 hasLaterBranchBeforeRead :: String -> Array PhpExpr -> Boolean
 hasLaterBranchBeforeRead v ys = case A.uncons ys of
@@ -195,7 +184,7 @@ hasLaterBranchBeforeRead v ys = case A.uncons ys of
     PhpIf _ _ _ -> true
     PhpSwitch _ _ _ -> true
     PhpReturn _ -> false
-    other -> not (mentionsVarInExpr v other) && hasLaterBranchBeforeRead v r
+    other -> not (mentionsVar v other) && hasLaterBranchBeforeRead v r
 
 classifyRhs
   :: Array String
@@ -206,10 +195,10 @@ classifyRhs
   -> PhpExpr
   -> RetAnalysis
 classifyRhs ns localToId known fn tracked expr = case expr of
-  PhpNew cls args | isEligibleNew cls args -> RetConcrete { cls, numFields: A.length args }
+  PhpNew cls args | isEligibleNew cls args -> RetSig { cls, numFields: A.length args }
   PhpVar v
     | Just caf <- Map.lookup v fn.cafs ->
-        RetConcrete { cls: caf.cls, numFields: A.length caf.args }
+        RetSig { cls: caf.cls, numFields: A.length caf.args }
     | Set.member v tracked -> RetEmpty
   _ -> case matchLocalCall ns localToId expr of
     Just { targetId, args } ->
@@ -217,7 +206,7 @@ classifyRhs ns localToId known fn tracked expr = case expr of
         -- Self-recursive tail return; requires another concrete path in `fn`.
         RetEmpty
       else case Map.lookup targetId known of
-        Just sig -> RetForwardOnly sig
+        Just sig -> RetSig sig
         Nothing -> RetInvalid
     Nothing -> RetInvalid
 

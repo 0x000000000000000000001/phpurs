@@ -1,14 +1,9 @@
 -- | Call-site discovery for array-reference promotion.
 module Phpurs.PhpPass.ArrayRefs.CallSites
-  ( Call
-  , callsIn
+  ( callsIn
   , paramIndex
-  , statementsIn
-  , Site
-  , branchTail
-  , isTerminator
-  , isGoto
   , sitesIn
+  , statementsIn
   ) where
 
 import Prelude
@@ -16,34 +11,32 @@ import Prelude
 import Data.Array as A
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpPass.ArrayRefs.Support (callHead, exprChildren)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpPass.ArrayRefs.Support (callHead, exprChildren)
 
 type Call = { target :: String, args :: Array PhpExpr }
 
 callsIn :: PhpExpr -> Array Call
 callsIn e = case e of
   PhpDirectCall target args -> A.cons { target, args } (A.concatMap callsIn args)
-  PhpCall f args -> case callHead f of
-    Just head -> A.cons { target: head.target, args: head.args <> args }
-      (A.concatMap callsIn (A.cons f args))
+  PhpCall f args -> case callHead e of
+    Just head -> A.cons head (A.concatMap callsIn (A.cons f args))
     Nothing -> A.concatMap callsIn (A.cons f args)
   _ -> A.concatMap callsIn (exprChildren e)
 
 paramIndex :: Array String -> String -> Maybe Int
 paramIndex names name = A.findIndex (_ == name) names
 
--- Other-field reads of the parent stay allowed; re-reading the mutated field
--- or aliasing the parent would observe the update and is refused.
-
+-- | All statements, including nested blocks, in textual order.
 statementsIn :: Array PhpExpr -> Array PhpExpr
 statementsIn ss = A.concatMap stmtsOf ss
   where
   stmtsOf st = A.cons st case st of
     PhpIf _ t e -> statementsIn t <> statementsIn e
-    PhpSwitch _ cases d -> A.concatMap (\c -> statementsIn c.stmts) cases <> statementsIn
-      (fromMaybe [] d)
+    PhpSwitch _ cases d ->
+      A.concatMap (\c -> statementsIn c.stmts) cases <> statementsIn (fromMaybe [] d)
     PhpWhile _ b -> statementsIn b
+    PhpTryCatch tryB _ catchB -> statementsIn tryB <> statementsIn catchB
     _ -> []
 
 type Site = { statement :: Int, call :: Call, tail :: Array PhpExpr }
@@ -52,7 +45,6 @@ type Site = { statement :: Int, call :: Call, tail :: Array PhpExpr }
 -- | goto: in generated code that jumps to a branch merge point which reads
 -- | locals, never the mutated field. A branch without a goto falls through,
 -- | so the enclosing tail is appended.
-
 branchTail :: Array PhpExpr -> Array PhpExpr -> Array PhpExpr
 branchTail tail outerTail = case A.findIndex isTerminator tail of
   Just t -> A.take (t + 1) tail
@@ -80,6 +72,7 @@ sitesIn body = A.concatMap (\(Tuple i st) -> sitesOf i (branchTail (A.drop (i + 
     PhpSwitch _ cases d -> A.concatMap (sitesOfList topIndex rest) (map _.stmts cases) <>
       sitesOfList topIndex rest (fromMaybe [] d)
     PhpWhile _ b -> sitesOfList topIndex rest b
+    PhpTryCatch tryB _ catchB -> sitesOfList topIndex rest tryB <> sitesOfList topIndex rest catchB
     PhpReturn _ -> map (\c -> { statement: topIndex, call: c, tail: [] }) (callsIn st)
     PhpThrow _ -> map (\c -> { statement: topIndex, call: c, tail: [] }) (callsIn st)
     _ -> map (\c -> { statement: topIndex, call: c, tail: rest }) (callsIn st)

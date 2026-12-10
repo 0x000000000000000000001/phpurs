@@ -6,6 +6,7 @@ module Phpurs.PhpPass.BranchClean.TcoTemps
   , elimTcoTemps
   , exprReadsVar
   , isPureOrderFree
+  , knownStdlibClosedAdts
   ) where
 
 import Prelude
@@ -20,7 +21,9 @@ import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (localChildren)
+import Phpurs.PhpAst.Analysis (isTcoLoopLabel, stripRef)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
+import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.CoreFn (DataDecl)
 
 type ClosedAdtMap = Map String (Set String)
@@ -30,11 +33,13 @@ type StagedPair = { temp :: String, param :: String, rhs :: PhpExpr }
 -- | Canonical closed stdlib `data` ADTs (never `newtype`s).
 knownStdlibClosedAdts :: ClosedAdtMap
 knownStdlibClosedAdts = foldl addFamily Map.empty
-  [ [ "\\Data\\Maybe\\Data_Maybe_Nothing", "\\Data\\Maybe\\Data_Maybe_Just" ]
+  [ [ "\\Data\\Maybe\\" <> RuntimeNames.maybeNothingClass
+    , "\\Data\\Maybe\\" <> RuntimeNames.maybeJustClass
+    ]
   , [ "\\Data\\Either\\Data_Either_Left", "\\Data\\Either\\Data_Either_Right" ]
-  , [ "\\Data\\Ordering\\Data_Ordering_LT"
-    , "\\Data\\Ordering\\Data_Ordering_EQ"
-    , "\\Data\\Ordering\\Data_Ordering_GT"
+  , [ "\\Data\\Ordering\\" <> RuntimeNames.orderingLtClass
+    , "\\Data\\Ordering\\" <> RuntimeNames.orderingEqClass
+    , "\\Data\\Ordering\\" <> RuntimeNames.orderingGtClass
     ]
   , [ "\\Data\\List\\Types\\Data_List_Types_Nil", "\\Data\\List\\Types\\Data_List_Types_Cons" ]
   , [ "\\Data\\Map\\Internal\\Data_Map_Internal_Leaf"
@@ -72,39 +77,30 @@ qualifyCtor rawModName modPrefix name =
     <> modPrefix
     <> String.replaceAll (Pattern "'") (Replacement "_prime_") name
 
+-- | Recognize TCO back-edge staging temporaries emitted by TCO lowering
+-- | (`__tco_*`), `TcoRecordOpt.EffectLoop` (`__elt_*`), and
+-- | `TcoRecordOpt.Scalarize` (`__srt_*`).
 isTcoTemp :: String -> Boolean
 isTcoTemp name =
   isJust (String.stripPrefix (Pattern "__tco_") name)
-    || isJust (String.stripPrefix (Pattern "__elt__") name)
+    || isJust (String.stripPrefix (Pattern "__elt_") name)
     || isJust (String.stripPrefix (Pattern "__srt_") name)
 
 isTcoGoto :: PhpExpr -> Boolean
 isTcoGoto = case _ of
-  PhpGoto lbl ->
-    String.contains (Pattern "tco_loop_") lbl
-      || String.contains (Pattern "tco_eff_loop_") lbl
+  PhpGoto lbl -> isTcoLoopLabel lbl
   _ -> false
 
--- | Eliminate redundant `$__tco_*` / `$__elt__*` staging assignments before a
--- | TCO back-edge `goto` whenever updates are acyclic (preserving swap cycles
--- | and side-effect ordering).
+-- | Eliminate redundant `$__tco_*` / `$__elt_*` / `$__srt_*` staging
+-- | assignments before a TCO back-edge `goto` whenever updates are acyclic
+-- | (preserving swap cycles and side-effect ordering). Nested closures are
+-- | processed by the enclosing top-down walker (`BranchClean.cleanNested`).
 elimTcoTemps :: Array PhpExpr -> Array PhpExpr
 elimTcoTemps stmts =
   let
-    recursed = map elimSub stmts
+    recursed = map (mapBlocks elimTcoTemps) stmts
   in
     rewriteTailStaging recursed
-
-elimSub :: PhpExpr -> PhpExpr
-elimSub = case _ of
-  PhpIf cond t e -> PhpIf cond (elimTcoTemps t) (elimTcoTemps e)
-  PhpWhile cond body -> PhpWhile cond (elimTcoTemps body)
-  PhpTryCatch tryB errVar catchB -> PhpTryCatch (elimTcoTemps tryB) errVar (elimTcoTemps catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = elimTcoTemps c.stmts }) cases) (map elimTcoTemps mbDef)
-  PhpFunction caps args ret body -> PhpFunction caps args ret (elimTcoTemps body)
-  PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret (elimTcoTemps body)
-  other -> other
 
 rewriteTailStaging :: Array PhpExpr -> Array PhpExpr
 rewriteTailStaging stmts = case A.unsnoc stmts of
@@ -218,8 +214,8 @@ exprReadsVar target = go
   where
   go = case _ of
     PhpVar v -> v == target
-    PhpFunction caps _ _ body -> A.elem target caps || any go body
-    PhpCompactFunction caps _ _ body -> A.elem target caps || any go body
+    PhpFunction caps _ _ body -> any (\c -> stripRef c == target) caps || any go body
+    PhpCompactFunction caps _ _ body -> any (\c -> stripRef c == target) caps || any go body
     PhpRaw s
       | String.contains (Pattern "::$instance") s -> false
       | s == "\"Failed pattern match at \" . __FILE__ . \":\" . __LINE__" -> false

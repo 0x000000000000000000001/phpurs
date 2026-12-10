@@ -3,23 +3,29 @@
 module Phpurs.PhpPass.StArrayHoist.Fold
   ( foldStmts
   , isPureScalarExpr
-  , stmtMentionsVar
   ) where
 
 import Prelude
 
 import Data.Array as A
 import Data.Foldable (any, foldl)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis
+  ( allMentionedVars
+  , hasLocalLabel
+  , isSafePurePhpBuiltin
+  , mentionsVar
+  , stripRef
+  , substLocalVar
+  )
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
-import Phpurs.PhpPass.StArrayHoist.Analyze (hasLocalLabel, isSafePurePhpBuiltin)
 
 type UseInfo =
   { count :: Int
@@ -27,9 +33,12 @@ type UseInfo =
   , unsafe :: Boolean
   }
 
+-- | Recognize short-lived compiler temporaries eligible for alias/single-use
+-- | forwarding: `EffectDirect` (`__ed_`, `__ed2_`), `STArrayOps` (`__st_*`),
+-- | and `ArrayCallbacks` (`__ai_*`).
 isTempCopyVar :: String -> Boolean
 isTempCopyVar name =
-  any (\pfx -> String.take (String.length pfx) name == pfx)
+  any (\pfx -> isJust (String.stripPrefix (Pattern pfx) name))
     [ "__ed_", "__ed2_", "__st_a_", "__st_i_", "__st_v_", "__ai_xs_", "__ai_i_", "__ai_v_" ]
 
 pureScalarOps :: Set String
@@ -106,9 +115,9 @@ tryFoldAlias tmp src tail =
     Tuple prefix suffix = splitAtFirstLabel tail
     info = scanVarUsesInStmts tmp prefix
   in
-    if any (stmtMentionsVar tmp) suffix || info.unsafe then Nothing
+    if any (mentionsVar tmp) suffix || info.unsafe then Nothing
     else if info.count == 0 then Just tail
-    else case A.findLastIndex (stmtMentionsVar tmp) prefix of
+    else case A.findLastIndex (mentionsVar tmp) prefix of
       Nothing -> Nothing
       Just lastIdx ->
         let
@@ -117,18 +126,18 @@ tryFoldAlias tmp src tail =
           if any (varMutatedInExpr src) span then Nothing
           else
             let
-              span' = map (normalizeExpr <<< substVarExpr tmp (PhpVar src)) span
+              span' = map (normalizeExpr <<< substLocalVar tmp (PhpVar src)) span
             in
               Just (span' <> A.drop (lastIdx + 1) prefix <> suffix)
 
 tryFoldNullableCoalesce :: String -> PhpExpr -> Array PhpExpr -> Maybe (Array PhpExpr)
 tryFoldNullableCoalesce tmp inner tail = case A.uncons tail of
-  Just { head: nextStmt, tail: rest } | not (any (stmtMentionsVar tmp) rest) -> case nextStmt of
+  Just { head: nextStmt, tail: rest } | not (any (mentionsVar tmp) rest) -> case nextStmt of
     PhpAssign dst (PhpBinOp "??" (PhpVar v) def)
-      | v == tmp && not (stmtMentionsVar tmp def) ->
+      | v == tmp && not (mentionsVar tmp def) ->
           Just (A.cons (PhpAssign dst (PhpBinOp "??" inner def)) rest)
     PhpReturn (PhpBinOp "??" (PhpVar v) def)
-      | v == tmp && not (stmtMentionsVar tmp def) ->
+      | v == tmp && not (mentionsVar tmp def) ->
           Just (A.cons (PhpReturn (PhpBinOp "??" inner def)) rest)
     _ -> Nothing
   _ -> Nothing
@@ -139,14 +148,14 @@ tryFoldPureSingle tmp rhs tail =
     Tuple prefix suffix = splitAtFirstLabel tail
     info = scanVarUsesInStmts tmp prefix
   in
-    if any (stmtMentionsVar tmp) suffix || info.unsafe || info.inLoop then Nothing
+    if any (mentionsVar tmp) suffix || info.unsafe || info.inLoop then Nothing
     else if info.count == 0 then Just tail
     else if info.count /= 1 then Nothing
-    else case A.findIndex (stmtMentionsVar tmp) prefix of
+    else case A.findIndex (mentionsVar tmp) prefix of
       Nothing -> Nothing
       Just useIdx ->
         let
-          fvs = Set.toUnfoldable (freeVarsExpr rhs) :: Array String
+          fvs = Set.toUnfoldable (allMentionedVars [ rhs ]) :: Array String
           before = A.take useIdx prefix
           mutatedBefore = any (\s -> any (\fv -> varMutatedInExpr fv s) fvs) before
         in
@@ -154,7 +163,7 @@ tryFoldPureSingle tmp rhs tail =
             Just useStmt
               | not mutatedBefore && safeUseStmt fvs useStmt ->
                   let
-                    useStmt' = normalizeExpr (substVarExpr tmp rhs useStmt)
+                    useStmt' = normalizeExpr (substLocalVar tmp rhs useStmt)
                   in
                     Just (before <> [ useStmt' ] <> A.drop (useIdx + 1) prefix <> suffix)
             _ -> Nothing
@@ -163,35 +172,6 @@ safeUseStmt :: Array String -> PhpExpr -> Boolean
 safeUseStmt fvs = case _ of
   PhpAssign _ rhs -> not (any (\fv -> varMutatedInExpr fv rhs) fvs)
   stmt -> not (any (\fv -> varMutatedInExpr fv stmt) fvs)
-
-substVarExpr :: String -> PhpExpr -> PhpExpr -> PhpExpr
-substVarExpr target replacement = go
-  where
-  go = case _ of
-    PhpVar v | v == target -> replacement
-    e@(PhpFunction _ _ _ _) -> e
-    e@(PhpCompactFunction _ _ _ _) -> e
-    other -> mapChildren go other
-
-freeVarsExpr :: PhpExpr -> Set String
-freeVarsExpr = go Set.empty
-  where
-  go acc = case _ of
-    PhpVar v -> Set.insert v acc
-    other -> foldl go acc (localChildren other)
-
-stmtMentionsVar :: String -> PhpExpr -> Boolean
-stmtMentionsVar target = go
-  where
-  rawPat = Pattern ("$" <> safeName target)
-  go = case _ of
-    PhpVar v -> v == target
-    PhpAssign v rhs -> v == target || go rhs
-    PhpUnset v -> v == target || v == safeName target
-    PhpRaw s -> String.contains rawPat s
-    PhpFunction caps _ _ body -> A.elem target caps || any go body
-    PhpCompactFunction caps _ _ body -> A.elem target caps || any go body
-    other -> any go (localChildren other)
 
 scanVarUsesInStmts :: String -> Array PhpExpr -> UseInfo
 scanVarUsesInStmts target = foldl (scanExprUse false) { count: 0, inLoop: false, unsafe: false }
@@ -206,12 +186,10 @@ scanVarUsesInStmts target = foldl (scanExprUse false) { count: 0, inLoop: false,
     PhpRaw s | String.contains rawPat s -> acc { unsafe = true }
     PhpAssignExpr (PhpVar v) rhs ->
       scanExprUse inLoop (if v == target then acc { unsafe = true } else acc) rhs
-    PhpFunction caps _ _ body ->
-      if A.elem target caps || any (stmtMentionsVar target) body then acc { unsafe = true }
-      else acc
-    PhpCompactFunction caps _ _ body ->
-      if A.elem target caps || any (stmtMentionsVar target) body then acc { unsafe = true }
-      else acc
+    PhpFunction caps _ _ _ ->
+      if any (\c -> stripRef c == target) caps then acc { unsafe = true } else acc
+    PhpCompactFunction caps _ _ _ ->
+      if any (\c -> stripRef c == target) caps then acc { unsafe = true } else acc
     PhpWhile cond body -> foldl (scanExprUse true) (scanExprUse true acc cond) body
     other -> foldl (scanExprUse inLoop) acc (localChildren other)
 

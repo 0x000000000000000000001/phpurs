@@ -1,18 +1,14 @@
--- | Lazy slot emission (loop-local, global-backed, and static) and array
--- | state-traversal utilities for `HoistCafs`.
+-- | Lazy slot emission (loop-local, global-backed, and static) for `HoistCafs`.
 module Phpurs.PhpPass.HoistCafs.Slots
   ( HoistState
   , emitClosureHoist
   , emitLoopHoist
   , emitStaticHoist
-  , traverseArray
   ) where
 
 import Prelude
 
 import Control.Monad.State (State, modify_)
-import Data.Array as A
-import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
@@ -27,16 +23,9 @@ type HoistState =
   , loopInits :: Array PhpExpr
   , immutableLocals :: Set String
   , cafLocals :: Set String
+  , inLoop :: Boolean
+  , activeLoopLabels :: Set String
   }
-
-traverseArray :: forall a b s. (a -> State s b) -> Array a -> State s (Array b)
-traverseArray f arr = go arr []
-  where
-  go xs acc = case A.uncons xs of
-    Nothing -> pure acc
-    Just { head, tail } -> do
-      y <- f head
-      go tail (A.snoc acc y)
 
 emitLoopHoist
   :: HoistState
@@ -98,14 +87,14 @@ emitStaticHoist
 emitStaticHoist idx varName flagName expr' gidAfterNested = do
   modify_ \s -> s { nextId = idx + 1, nextGlobalId = gidAfterNested }
   let
-    lazyInit = case expr' of
-      PhpFunction _ _ _ _ ->
+    lazyInit =
+      if isNonNullResult expr' then
         [ PhpRaw ("static $" <> varName <> " = null")
         , PhpIf (PhpBinOp "===" (PhpVar varName) PhpNull)
             [ PhpAssign varName expr' ]
             []
         ]
-      _ ->
+      else
         [ PhpRaw ("static $" <> varName <> " = null")
         , PhpRaw ("static $" <> flagName <> " = false")
         , PhpIf (PhpUnaryOp "!" (PhpVar flagName))

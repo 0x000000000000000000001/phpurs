@@ -180,6 +180,8 @@ collectOwnedChildren assigns nonNull readBases ownedLocals baseRoots =
         && not (Array.elem cand aliasedChildExprs)
     _ -> false
 
+-- | True when `rhs` is a direct or curried call passing a promoted parameter
+-- | (or its child field) into a promoted reference parameter slot.
 isOwnedCallResult :: Map String (Set Int) -> Array String -> PhpExpr -> Boolean
 isOwnedCallResult byRef promoted rhs = case callHead rhs of
   Just { target, args } -> case Map.lookup target byRef of

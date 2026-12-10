@@ -1,6 +1,7 @@
 -- | General flat-record state scalarization for `Effect`/`ST` `tailRecM` loops
 -- | (`tco_eff_loop_*`). Replaces per-iteration `(object)[...]` state allocations
--- | with scalar local variables and simultaneous-update staging before `goto`.
+-- | with scalar local variables (`__el_*`) and simultaneous-update staging temps
+-- | (`__elt_*`, later eliminated when acyclic by `BranchClean.TcoTemps`).
 module Phpurs.PhpPass.TcoRecordOpt.EffectLoop
   ( optimizeEffectLoops
   ) where
@@ -8,7 +9,7 @@ module Phpurs.PhpPass.TcoRecordOpt.EffectLoop
 import Prelude
 
 import Data.Array as A
-import Data.Foldable (all, any)
+import Data.Foldable (all, any, foldl)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -18,22 +19,20 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children, mapChildren)
-import Phpurs.PhpPass.TcoRecordOpt.Support (hasLabel, hasTryCatch, mentionsAnyVar)
+import Phpurs.PhpAst.Analysis (allMentionedVars, hasTryCatch, mentionsVar, stripRef)
+import Phpurs.PhpAst.Names (safeName)
+import Phpurs.PhpAst.Traversal (localChildren, mapBlocks, mapChildren)
+import Phpurs.PhpPass.TcoRecordOpt.Support (allocFreshOrDefault, hasLabel)
 
 optimizeEffectLoops :: Array PhpExpr -> Array PhpExpr
 optimizeEffectLoops stmts = scanAt 0 (map descendStmt stmts)
 
 descendStmt :: PhpExpr -> PhpExpr
-descendStmt = case _ of
-  PhpIf c t e -> PhpIf c (optimizeEffectLoops t) (optimizeEffectLoops e)
-  PhpWhile c b -> PhpWhile c (optimizeEffectLoops b)
-  PhpTryCatch tb cv cb -> PhpTryCatch (optimizeEffectLoops tb) cv (optimizeEffectLoops cb)
-  PhpSwitch s cs md ->
-    PhpSwitch s (map (\c -> c { stmts = optimizeEffectLoops c.stmts }) cs)
-      (map optimizeEffectLoops md)
-  PhpAssign v rhs -> PhpAssign v (descendExpr rhs)
-  PhpReturn rhs -> PhpReturn (descendExpr rhs)
+descendStmt stmt = case stmt of
+  PhpIf _ _ _ -> mapBlocks optimizeEffectLoops stmt
+  PhpWhile _ _ -> mapBlocks optimizeEffectLoops stmt
+  PhpTryCatch _ _ _ -> mapBlocks optimizeEffectLoops stmt
+  PhpSwitch _ _ _ -> mapBlocks optimizeEffectLoops stmt
   other -> descendExpr other
 
 descendExpr :: PhpExpr -> PhpExpr
@@ -56,44 +55,51 @@ tryScalarizeAt i stmts =
     Just (PhpAssign resVar PhpNull),
     Just (PhpLabel loopLabel)
       | not (A.null initFields)
-      , Just suffix <- String.stripPrefix (Pattern "tco_eff_loop_") loopLabel ->
+      , Just suffix <- String.stripPrefix (Pattern "tco_eff_loop_") loopLabel -> do
+          let doneLabel = "tco_eff_done_" <> suffix
+          doneIdx <- findLabelIndex doneLabel (i + 3) stmts
           let
-            doneLabel = "tco_eff_done_" <> suffix
-          in
-            case findLabelIndex doneLabel (i + 3) stmts of
-              Nothing -> Nothing
-              Just doneIdx ->
-                let
-                  before = A.take i stmts
-                  loopBody = A.slice (i + 3) doneIdx stmts
-                  afterDone = A.drop (doneIdx + 1) stmts
-                  keys = map _.key initFields
-                  keySet = Set.fromFoldable keys
-                  scalarMap = Map.fromFoldable
-                    (map (\k -> Tuple k ("__el_" <> stateVar <> "_" <> k)) keys)
-                in
-                  if
-                    A.length (A.nub keys) /= A.length keys
-                      || any (mentionsAnyVar stateVar) afterDone
-                      || any hasTryCatch loopBody
-                      || any (hasLabel loopLabel) loopBody
-                      || not (checkBlockSafe loopLabel stateVar keys keySet loopBody) then Nothing
-                  else
-                    let
-                      initAssigns = map
-                        (\f -> PhpAssign ("__el_" <> stateVar <> "_" <> f.key) f.value)
-                        initFields
-                      rewrittenBody = rewriteBlock loopLabel stateVar scalarMap loopBody
-                    in
-                      Just
-                        ( before
-                            <> initAssigns
-                            <> [ PhpAssign resVar PhpNull, PhpLabel loopLabel ]
-                            <> rewrittenBody
-                            <> [ PhpLabel doneLabel ]
-                            <> afterDone
-                        )
+            before = A.take i stmts
+            loopBody = A.slice (i + 3) doneIdx stmts
+            afterDone = A.drop (doneIdx + 1) stmts
+            keys = map _.key initFields
+            keySet = Set.fromFoldable keys
+          if
+            A.length (A.nub keys) /= A.length keys
+              || any (mentionsVar stateVar) afterDone
+              || hasTryCatch loopBody
+              || any (hasLabel loopLabel) loopBody
+              || not (checkBlockSafe loopLabel stateVar keys keySet loopBody) then Nothing
+          else
+            let
+              used0 = allMentionedVars stmts
+              alloc = allocScalarMap used0 stateVar keys
+              initAssigns = A.mapMaybe
+                (\f -> map (\sv -> PhpAssign sv f.value) (Map.lookup f.key alloc.scalarMap))
+                initFields
+              rewrittenBody =
+                rewriteBlock alloc.used loopLabel stateVar alloc.scalarMap loopBody
+            in
+              Just
+                ( before
+                    <> initAssigns
+                    <> [ PhpAssign resVar PhpNull, PhpLabel loopLabel ]
+                    <> rewrittenBody
+                    <> [ PhpLabel doneLabel ]
+                    <> afterDone
+                )
     _, _, _ -> Nothing
+
+allocScalarMap
+  :: Set String -> String -> Array String -> { scalarMap :: Map String String, used :: Set String }
+allocScalarMap used0 stateVar = foldl step { scalarMap: Map.empty, used: used0 }
+  where
+  safeState = safeName stateVar
+  step acc k =
+    let
+      sv = allocFreshOrDefault acc.used ("__el_" <> safeState <> "_" <> safeName k)
+    in
+      { scalarMap: Map.insert k sv acc.scalarMap, used: Set.insert sv acc.used }
 
 findLabelIndex :: String -> Int -> Array PhpExpr -> Maybe Int
 findLabelIndex label idx stmts = case A.index stmts idx of
@@ -129,7 +135,8 @@ checkStmtSafe
 checkStmtSafe label stateVar keys keySet = case _ of
   PhpAssign _ rhs -> checkExprSafe stateVar keySet rhs
   PhpAssignExpr lhs rhs ->
-    not (mentionsAnyVar stateVar lhs) && checkExprSafe stateVar keySet rhs
+    not (mentionsVar stateVar lhs) && checkExprSafe stateVar keySet rhs
+  PhpUnset v -> v /= stateVar
   PhpIf c t e ->
     checkExprSafe stateVar keySet c
       && checkBlockSafe label stateVar keys keySet t
@@ -153,21 +160,22 @@ checkStmtSafe label stateVar keys keySet = case _ of
   other -> checkExprSafe stateVar keySet other
 
 checkExprSafe :: String -> Set String -> PhpExpr -> Boolean
-checkExprSafe stateVar keySet = case _ of
-  PhpPropertyAccess (PhpVar v) k | v == stateVar -> Set.member k keySet
-  PhpRecordAccess (PhpVar v) k | v == stateVar -> Set.member k keySet
-  PhpVar v -> v /= stateVar
-  PhpRaw s -> not (String.contains (Pattern ("$" <> stateVar)) s)
-  PhpFunction caps _ _ body ->
-    not (any (\c -> c == stateVar || c == ("&" <> stateVar)) caps)
-      && all (checkExprSafe stateVar keySet) body
-  PhpCompactFunction caps _ _ body ->
-    not (any (\c -> c == stateVar || c == ("&" <> stateVar)) caps)
-      && all (checkExprSafe stateVar keySet) body
-  other -> all (checkExprSafe stateVar keySet) (children other)
+checkExprSafe stateVar keySet = go
+  where
+  rawPat = Pattern ("$" <> safeName stateVar)
+  go = case _ of
+    PhpPropertyAccess (PhpVar v) k | v == stateVar -> Set.member k keySet
+    PhpRecordAccess (PhpVar v) k | v == stateVar -> Set.member k keySet
+    PhpVar v -> v /= stateVar
+    PhpUnset v -> v /= stateVar
+    PhpRaw s -> not (String.contains rawPat s)
+    PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == stateVar) caps)
+    PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == stateVar) caps)
+    other -> all go (localChildren other)
 
-rewriteBlock :: String -> String -> Map String String -> Array PhpExpr -> Array PhpExpr
-rewriteBlock label stateVar scalarMap stmts = goRewrite 0 []
+rewriteBlock
+  :: Set String -> String -> String -> Map String String -> Array PhpExpr -> Array PhpExpr
+rewriteBlock used label stateVar scalarMap stmts = goRewrite 0 []
   where
   goRewrite idx acc = case A.index stmts idx of
     Nothing -> acc
@@ -177,18 +185,19 @@ rewriteBlock label stateVar scalarMap stmts = goRewrite 0 []
         , Just (PhpGoto l) <- A.index stmts (idx + 1)
         , l == label ->
             let
-              jumpStmts = emitScalarJump label stateVar scalarMap nextFields
+              jumpStmts = emitScalarJump used label stateVar scalarMap nextFields
             in
               goRewrite (idx + 2) (acc <> jumpStmts)
-      _ -> goRewrite (idx + 1) (A.snoc acc (rewriteStmt label stateVar scalarMap stmt))
+      _ -> goRewrite (idx + 1) (A.snoc acc (rewriteStmt used label stateVar scalarMap stmt))
 
 emitScalarJump
-  :: String
+  :: Set String
+  -> String
   -> String
   -> Map String String
   -> Array { key :: String, value :: PhpExpr }
   -> Array PhpExpr
-emitScalarJump label stateVar scalarMap nextFields =
+emitScalarJump used label stateVar scalarMap nextFields =
   let
     updates = A.mapMaybe
       ( \f -> case Map.lookup f.key scalarMap of
@@ -200,38 +209,40 @@ emitScalarJump label stateVar scalarMap nextFields =
               if rhs' == PhpVar sv then Nothing else Just { sv, rhs: rhs' }
       )
       nextFields
+    safeState = safeName stateVar
+    -- Emit `__elt_*` staging temps recognized by `BranchClean.TcoTemps`.
     stages = A.mapWithIndex
-      (\k u -> { tmp: "__elt_" <> stateVar <> "_" <> show k, sv: u.sv, rhs: u.rhs })
+      ( \k u ->
+          let
+            tmp = allocFreshOrDefault used ("__elt_" <> safeState <> "_" <> show k)
+          in
+            { tmp, sv: u.sv, rhs: u.rhs }
+      )
       updates
     saveStmts = map (\s -> PhpAssign s.tmp s.rhs) stages
     assignStmts = map (\s -> PhpAssign s.sv (PhpVar s.tmp)) stages
   in
     saveStmts <> assignStmts <> [ PhpGoto label ]
 
-rewriteStmt :: String -> String -> Map String String -> PhpExpr -> PhpExpr
-rewriteStmt label stateVar scalarMap = case _ of
+rewriteStmt :: Set String -> String -> String -> Map String String -> PhpExpr -> PhpExpr
+rewriteStmt used label stateVar scalarMap = case _ of
   PhpIf c t e ->
     PhpIf (rewriteExpr stateVar scalarMap c)
-      (rewriteBlock label stateVar scalarMap t)
-      (rewriteBlock label stateVar scalarMap e)
+      (rewriteBlock used label stateVar scalarMap t)
+      (rewriteBlock used label stateVar scalarMap e)
   PhpWhile c b ->
-    PhpWhile (rewriteExpr stateVar scalarMap c) (rewriteBlock label stateVar scalarMap b)
+    PhpWhile (rewriteExpr stateVar scalarMap c) (rewriteBlock used label stateVar scalarMap b)
   PhpSwitch s cs md ->
     PhpSwitch (rewriteExpr stateVar scalarMap s)
       ( map
           ( \c ->
               { matchCases: map (rewriteExpr stateVar scalarMap) c.matchCases
-              , stmts: rewriteBlock label stateVar scalarMap c.stmts
+              , stmts: rewriteBlock used label stateVar scalarMap c.stmts
               }
           )
           cs
       )
-      (map (rewriteBlock label stateVar scalarMap) md)
-  PhpAssign v rhs -> PhpAssign v (rewriteExpr stateVar scalarMap rhs)
-  PhpAssignExpr lhs rhs ->
-    PhpAssignExpr (rewriteExpr stateVar scalarMap lhs) (rewriteExpr stateVar scalarMap rhs)
-  PhpReturn e -> PhpReturn (rewriteExpr stateVar scalarMap e)
-  PhpThrow e -> PhpThrow (rewriteExpr stateVar scalarMap e)
+      (map (rewriteBlock used label stateVar scalarMap) md)
   other -> rewriteExpr stateVar scalarMap other
 
 rewriteExpr :: String -> Map String String -> PhpExpr -> PhpExpr
@@ -242,6 +253,6 @@ rewriteExpr stateVar scalarMap expr = case expr of
   PhpRecordAccess (PhpVar v) k | v == stateVar -> case Map.lookup k scalarMap of
     Just sv -> PhpVar sv
     Nothing -> expr
-  PhpFunction caps args ret body -> PhpFunction caps args ret body
-  PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret body
+  fn@(PhpFunction _ _ _ _) -> fn
+  fn@(PhpCompactFunction _ _ _ _) -> fn
   other -> mapChildren (rewriteExpr stateVar scalarMap) other

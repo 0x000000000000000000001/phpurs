@@ -10,13 +10,21 @@ import Prelude
 import Data.Array as A
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpPass.ArrayRefs.Support (callHead, fieldIndexOf, usesVar, varsIn)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (stripRef)
+import Phpurs.PhpPass.ArrayRefs.Support
+  ( callHead
+  , fieldIndexOf
+  , mentionsRawVar
+  , usesVar
+  , varsIn
+  )
 
 type OwnershipContext =
   { owner :: String
@@ -58,19 +66,18 @@ scanStatement ctx st e = case e of
         PhpArrayIndex (PhpVar v) (PhpInt field) | v == ctx.owner -> st1
           { slots = Map.insert name field st1.slots }
         _ -> st1
-  PhpIf c t el -> scanStatements ctx (scanStatements ctx (scanRead ctx st c) t) el
-  PhpSwitch s cases d -> scanSwitch ctx st s cases d
-  PhpWhile c b -> scanStatements ctx (scanRead ctx st c) b
-  PhpReturn value -> scanReturn ctx st value
   _ -> scanExpression ctx st e
+
+isTcoVar :: String -> Boolean
+isTcoVar s = isJust (String.stripPrefix (Pattern "__tco_var_") s)
 
 scanAssignValue :: OwnershipContext -> ScanState -> String -> PhpExpr -> ScanState
 scanAssignValue ctx st name value
   | name == ctx.owner = case value of
-      PhpVar c | String.take 10 c == "__tco_var_" -> st
+      PhpVar c | isTcoVar c -> st
       _ -> st { bad = true }
   | otherwise = case value of
-      PhpVar v | v == ctx.owner && String.take 10 name == "__tco_var_" -> st
+      PhpVar v | v == ctx.owner && isTcoVar name -> st
       PhpVar v | v == ctx.owner -> st { bad = true }
       _ -> scanExpression ctx st value
 
@@ -105,10 +112,15 @@ scanExpression ctx st e = case e of
   PhpGlobalSlot _ -> st
   PhpUnset name | name == ctx.owner -> st { bad = true }
   PhpInstanceOf v _ -> scanRead ctx st v
-  PhpTernary c t el -> scanRead ctx (scanExpression ctx (scanExpression ctx st t) el) c
+  PhpTernary c t el -> scanExpression ctx (scanExpression ctx (scanRead ctx st c) t) el
   PhpIf c t el -> scanStatements ctx (scanStatements ctx (scanRead ctx st c) t) el
   PhpSwitch s cases d -> scanSwitch ctx st s cases d
   PhpWhile c b -> scanStatements ctx (scanRead ctx st c) b
+  PhpTryCatch tryB errVar catchB ->
+    let
+      st0 = if errVar == ctx.owner then st { bad = true } else st
+    in
+      scanStatements ctx (scanStatements ctx st0 tryB) catchB
   PhpAssign _ _ -> scanStatement ctx st e
   PhpAssignExpr lhs rhs ->
     if usesVar ctx.owner lhs || usesVar ctx.owner rhs then st { bad = true }
@@ -144,7 +156,7 @@ scanBaseAccess ctx st base
 
 scanArrayIndex :: OwnershipContext -> ScanState -> PhpExpr -> PhpExpr -> ScanState
 scanArrayIndex ctx st base idx
-  | isOwnerVar ctx base = st
+  | isOwnerVar ctx base = scanRead ctx st idx
   | usesVar ctx.owner base = st { bad = true }
   | otherwise = scanExpression ctx (scanRead ctx st idx) base
 
@@ -180,15 +192,15 @@ scanMatch
 scanMatch ctx st s cases d =
   let
     st1 = scanRead ctx st s
-    st2 = A.foldl (\acc c -> scanExpression ctx acc c.body) st1 cases
+    st2 = A.foldl (\acc c -> scanExpression ctx (scanRead ctx acc c.val) c.body) st1 cases
   in
     scanExpression ctx st2 d
 
 scanRaw :: OwnershipContext -> ScanState -> String -> ScanState
 scanRaw ctx st raw =
   let
-    mentionsOwner = String.contains (String.Pattern ("$" <> ctx.owner)) raw
-    mentionsSlot = A.any (\(Tuple name _) -> String.contains (String.Pattern ("$" <> name)) raw)
+    mentionsOwner = String.contains (Pattern ("$" <> ctx.owner)) raw
+    mentionsSlot = A.any (\(Tuple name _) -> String.contains (Pattern ("$" <> name)) raw)
       (Map.toUnfoldable st.slots :: Array (Tuple String Int))
   in
     if mentionsOwner || mentionsSlot then st { bad = true } else st
@@ -203,7 +215,8 @@ scanSwitch
 scanSwitch ctx st s cases d =
   let
     st1 = scanRead ctx st s
-    st2 = A.foldl (\acc c -> scanStatements ctx acc c.stmts) st1 cases
+    scanCase acc c = scanStatements ctx (A.foldl (scanRead ctx) acc c.matchCases) c.stmts
+    st2 = A.foldl scanCase st1 cases
   in
     case d of
       Just stmts -> scanStatements ctx st2 stmts
@@ -214,12 +227,14 @@ scanClosure ctx st captures body =
   let
     slotNames = map (\(Tuple name _) -> name)
       (Map.toUnfoldable st.slots :: Array (Tuple String Int))
-    bodyVars = A.concatMap varsIn body
+    capSet = Set.fromFoldable (map stripRef captures)
+    bodyVars = Set.fromFoldable (A.concatMap varsIn body)
+    mentionsAny name =
+      Set.member name capSet
+        || Set.member name bodyVars
+        || A.any (mentionsRawVar name) body
   in
-    if
-      A.elem ctx.owner captures || A.any (usesVar ctx.owner) body || A.any
-        (\name -> A.elem name captures || A.elem name bodyVars)
-        slotNames then st { bad = true }
+    if mentionsAny ctx.owner || A.any mentionsAny slotNames then st { bad = true }
     else st
 
 -- | A value stored as a field of a freshly built private node stays inside the

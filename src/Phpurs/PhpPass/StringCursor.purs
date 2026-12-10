@@ -1,13 +1,14 @@
--- | General PHP-AST string-slice cursor optimization for TCO loops consuming
--- | a `String` parameter exclusively via `Data.String.CodeUnits.{uncons, drop,
--- | countPrefix, length}`.
+-- | General PHP-AST string-slice cursor and ASCII indexing optimization for
+-- | TCO loops consuming `String` parameters via `Data.String.CodeUnits`:
+-- |   1. `uncons`/`drop`/`countPrefix`/`length` cursor lowering: on ASCII inputs
+-- |      (verified once via `phpurs_cu_is_ascii_prefix`), advances an integer
+-- |      offset `$__sc_off_*` over the original string (`O(N^2) -> O(N)`),
+-- |      falling back cleanly to the untouched UTF-16-exact loop on non-ASCII.
+-- |   2. `AsciiIndex` fallback sub-pass: hoists ASCII checks before `tco_loop_*`
+-- |      (or uses the 1-slot ASCII cache) for `charAt`/`slice`/`take`/`drop`/`length`.
 -- |
--- | On ASCII inputs (verified once at function entry via
--- | `phpurs_cu_is_ascii_prefix`), byte offsets equal UTF-16 code-unit offsets,
--- | allowing the loop to advance an integer cursor `$__sc_off` over the
--- | original string instead of copying suffixes via `substr` and re-scanning
--- | ASCII prefixes on every iteration (`O(N^2) -> O(N)`). Non-ASCII inputs fall
--- | through cleanly to the untouched UTF-16-exact loop.
+-- | Safety invariant: skips `Data.String.CodeUnits` itself to avoid rewriting
+-- | the runtime helper definitions in terms of themselves.
 module Phpurs.PhpPass.StringCursor (optimize) where
 
 import Prelude
@@ -16,25 +17,29 @@ import Data.Array as A
 import Data.Foldable (any, foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
+import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
-import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Data.String.Pattern (Pattern(..))
+import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile, exactSuffix)
+import Phpurs.PhpAst.Analysis (allMentionedVars, hasTryCatch)
+import Phpurs.PhpAst.Names (safeFuncName, safeName)
 import Phpurs.PhpPass.StringCursor.Analyze
   ( CursorAnalysis
   , UnconsLoopShape
+  , allocFreshOrDefault
   , analyzeCursorBody
+  , asciiCacheSlot
+  , cuIsAsciiPrefixHelper
   , endsWithReturn
   , hasClosureMentioning
   , hasLabel
-  , hasTryCatch
   , matchUnconsLoop
-  , mentionsVar
+  , mentionsVarInStmts
   )
 import Phpurs.PhpPass.StringCursor.AsciiIndex (tryHoistAsciiIndex)
 import Phpurs.PhpPass.StringCursor.Rewrite (rewriteCursorStmts, suffixLabels)
-import Phpurs.Printer.Context (exactSuffix)
-import Phpurs.Printer.Names (safeFuncName, safeName)
 
 optimize :: PhpFile -> PhpFile
 optimize file
@@ -93,53 +98,61 @@ optimizeBody modKeyPrefix localUnaryFns args body =
   in
     case A.uncons body of
       Just { head: PhpLabel label, tail }
-        | String.take 9 label == "tco_loop_"
+        | isJust (String.stripPrefix (Pattern "tco_loop_") label)
         , not (any (hasLabel label) tail)
-        , not (any hasTryCatch tail)
+        , not (hasTryCatch tail)
         , endsWithReturn tail ->
-            case tryCursorOnParams modKeyPrefix localUnaryFns label paramNames body tail of
-              Just rewritten -> rewritten
-              Nothing -> tryHoistAsciiIndex paramNames body
+            let
+              usedVars = Set.union (Set.fromFoldable paramNames) (allMentionedVars body)
+            in
+              case
+                tryCursorOnParams modKeyPrefix localUnaryFns usedVars label paramNames body tail
+                of
+                Just rewritten -> rewritten
+                Nothing -> tryHoistAsciiIndex paramNames body
       _ ->
-        if any hasTryCatch body then body
+        if hasTryCatch body then body
         else tryHoistAsciiIndex paramNames body
 
 tryCursorOnParams
   :: String
   -> Map String String
+  -> Set String
   -> String
   -> Array String
   -> Array PhpExpr
   -> Array PhpExpr
   -> Maybe (Array PhpExpr)
-tryCursorOnParams modKeyPrefix localUnaryFns label paramNames origBody tail =
+tryCursorOnParams modKeyPrefix localUnaryFns usedVars label paramNames origBody tail =
   case A.uncons paramNames of
     Nothing -> Nothing
     Just { head: p, tail: restParams } ->
-      case tryCursorParam modKeyPrefix localUnaryFns label p origBody tail of
+      case tryCursorParam modKeyPrefix localUnaryFns usedVars label p origBody tail of
         Just rewritten -> Just rewritten
-        Nothing -> tryCursorOnParams modKeyPrefix localUnaryFns label restParams origBody tail
+        Nothing ->
+          tryCursorOnParams modKeyPrefix localUnaryFns usedVars label restParams origBody tail
 
 tryCursorParam
   :: String
   -> Map String String
+  -> Set String
   -> String
   -> String
   -> Array PhpExpr
   -> Array PhpExpr
   -> Maybe (Array PhpExpr)
-tryCursorParam modKeyPrefix localUnaryFns label p origBody tail = do
+tryCursorParam modKeyPrefix localUnaryFns usedVars label p origBody tail = do
   shape <- matchUnconsLoop p tail
   -- `p` and `sVar` must not be read in `nothingStmts` or `afterIf`, nor captured by closures,
   -- nor read in `bodyStmts` (except as the LHS of valid TCO assignments to `p`).
   if
-    mentionsVar shape.sVar shape.nothingStmts
-      || mentionsVar shape.sVar shape.bodyStmts
-      || mentionsVar shape.sVar shape.afterIf
-      || mentionsVar p shape.nothingStmts
-      || mentionsVar p shape.afterIf
-      || mentionsVar shape.tVar shape.nothingStmts
-      || mentionsVar shape.tVar shape.afterIf
+    mentionsVarInStmts shape.sVar shape.nothingStmts
+      || mentionsVarInStmts shape.sVar shape.bodyStmts
+      || mentionsVarInStmts shape.sVar shape.afterIf
+      || mentionsVarInStmts p shape.nothingStmts
+      || mentionsVarInStmts p shape.afterIf
+      || mentionsVarInStmts shape.tVar shape.nothingStmts
+      || mentionsVarInStmts shape.tVar shape.afterIf
       || hasClosureMentioning (Set.fromFoldable [ p, shape.sVar, shape.tVar ]) shape.bodyStmts then
     Nothing
   else
@@ -149,20 +162,24 @@ tryCursorParam modKeyPrefix localUnaryFns label p origBody tail = do
       stagingInfo = analyzeCursorBody p shape.tVar shape.bodyStmts
     in
       if not stagingInfo.valid || not stagingInfo.hasTailJump then Nothing
-      else Just (buildFastPath modKeyPrefix localUnaryFns label p shape stagingInfo <> origBody)
+      else Just
+        (buildFastPath modKeyPrefix localUnaryFns usedVars label p shape stagingInfo <> origBody)
 
 buildFastPath
   :: String
   -> Map String String
+  -> Set String
   -> String
   -> String
   -> UnconsLoopShape
   -> CursorAnalysis
   -> Array PhpExpr
-buildFastPath modKeyPrefix localUnaryFns label p shape stagingInfo =
+buildFastPath modKeyPrefix localUnaryFns usedVars label p shape stagingInfo =
   let
-    offVar = "__sc_off_" <> p
-    lenVar = "__sc_len_" <> p
+    offVar = allocFreshOrDefault usedVars ("__sc_off_" <> p)
+    used1 = Set.insert offVar usedVars
+    lenVar = allocFreshOrDefault used1 ("__sc_len_" <> p)
+    used2 = Set.insert lenVar used1
     ctx =
       { modKeyPrefix
       , localUnaryFns
@@ -172,6 +189,7 @@ buildFastPath modKeyPrefix localUnaryFns label p shape stagingInfo =
       , tVar: shape.tVar
       , dropStages: stagingInfo.dropStages
       , copyStages: stagingInfo.copyStages
+      , usedVars: used2
       }
     rewrittenBody = rewriteCursorStmts ctx shape.bodyStmts
     asciiLoopBody =
@@ -185,10 +203,8 @@ buildFastPath modKeyPrefix localUnaryFns label p shape stagingInfo =
     asciiGuard = PhpBinOp "||"
       (PhpBinOp "===" (PhpVar lenVar) (PhpInt 0))
       ( PhpBinOp "||"
-          (PhpBinOp "===" (PhpVar p) (PhpBinOp "??" (PhpGlobalSlot "__phpurs_ascii_s") PhpNull))
-          ( PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_is_ascii_prefix"
-              [ PhpVar p, PhpVar lenVar ]
-          )
+          (PhpBinOp "===" (PhpVar p) (PhpBinOp "??" (PhpGlobalSlot asciiCacheSlot) PhpNull))
+          (PhpNamedCall cuIsAsciiPrefixHelper [ PhpVar p, PhpVar lenVar ])
       )
   in
     [ PhpAssign lenVar (PhpNamedCall "\\strlen" [ PhpVar p ])

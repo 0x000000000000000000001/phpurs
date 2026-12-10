@@ -12,9 +12,10 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (blockTerminates)
 import Phpurs.PhpAst.Traversal (mapChildren)
 import Phpurs.PhpPass.OrdSpec.Pairs (modeOrdCond, modeOrdCondNeg)
-import Phpurs.PhpPass.OrdSpec.Support (OrdMode, allOrdTags, endsWithExit, isOrdClass)
+import Phpurs.PhpPass.OrdSpec.Support (OrdMode, allOrdTags, isOrdClass)
 
 type SubstCtx =
   { mode :: OrdMode
@@ -77,7 +78,7 @@ substOrdTagIf ctx excluded cls t rest =
     else
       let
         cond' = modeOrdCond ctx.mode excluded cls ctx.aRef ctx.bRef ctx.mbPair0
-        excluded' = if endsWithExit t' then Set.insert cls excluded else excluded
+        excluded' = if blockTerminates t' then Set.insert cls excluded else excluded
       in
         A.cons (PhpIf cond' t' []) (substOrdBlock ctx excluded' rest)
 

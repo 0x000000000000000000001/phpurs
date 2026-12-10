@@ -1,5 +1,5 @@
 -- | Layout selection is consumed by the typed region proof. Lowering receives
--- only the fresh private constructor names emitted for those proven regions.
+-- | only the fresh private constructor names emitted for those proven regions.
 module Phpurs.PhpPass.NullableConstructors (Layout, layout, lower, nodeBudget, depthBudget) where
 
 import Prelude
@@ -34,10 +34,11 @@ nodeBudget = Budget.identityNodes
 depthBudget :: Int
 depthBudget = Budget.identityDepth
 
--- This decision is atomic for the whole module. Skipping just one oversized
--- worker could mix object E and null within the same private call graph.
--- The traversal includes function bodies: the scalar entry may be an Effect.
--- | PHP-AST counterpart of `Optimize.NeutralExpr.bounded`.
+-- | Guard whole-module AST size, depth, and immediate branching before nullable
+-- | lowering. The decision is atomic for the whole module: skipping one
+-- | oversized worker could mix object `E` and `null` within the same private
+-- | call graph. Includes nested function bodies because a scalar entry may be
+-- | an `Effect`.
 boundedPhp :: Array PhpExpr -> Boolean
 boundedPhp exprs = go 0 (foldr (\e xs -> Cons (Tuple 0 e) xs) Nil exprs)
   where
@@ -60,5 +61,5 @@ lower names file
       go expr = case mapChildren go expr of
         PhpNew name [] | Map.lookup name names == Just true -> PhpNull
         PhpInstanceOf value name | Just empty <- Map.lookup name names ->
-          PhpBinOp (if empty then "===" else "!==") value (PhpNull)
+          PhpBinOp (if empty then "===" else "!==") value PhpNull
         other -> other

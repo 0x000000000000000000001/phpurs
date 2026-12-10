@@ -7,14 +7,17 @@ module Phpurs.PhpPass.ReturnUnbox.RewriteCalls
 
 import Prelude
 
+import Control.Monad.State (State, get, modify_, runState)
 import Data.Array as A
-import Data.Foldable (foldl)
+import Data.Foldable (foldl, foldr)
 import Data.Map (Map)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (allMentionedVars, stripRef)
 import Phpurs.PhpPass.ReturnUnbox.Project
   ( RewrittenArgs
   , StepOut
@@ -32,9 +35,6 @@ import Phpurs.PhpPass.ReturnUnbox.Support
   , isPureCalleeExpr
   , matchTargetCall
   , parseValueFieldIndex
-  , stripRef
-  , varsInStmt
-  , varsInStmts
   )
 
 type CallCtx =
@@ -49,6 +49,8 @@ type ExprResult =
   , used :: Set String
   }
 
+type ExprState = { nextId :: Int, used :: Set String }
+
 rewriteCallStmts
   :: Array String
   -> Map String String
@@ -59,20 +61,42 @@ rewriteCallStmts
   -> RewriteResult
 rewriteCallStmts ns localToId targets = goBlock { ns, localToId, targets }
 
+-- | Precompute `suffixVars[i] = allMentionedVars (drop (i + 1) stmts)` in O(N)
+-- | so control-flow arms inside `goBlock` avoid O(N^2) tail rescans.
+buildSuffixVars :: Array PhpExpr -> Array (Set String)
+buildSuffixVars stmts =
+  let
+    step stmt acc = case A.head acc of
+      Nothing -> [ allMentionedVars [ stmt ], Set.empty ]
+      Just tailVars -> A.cons (Set.union (allMentionedVars [ stmt ]) tailVars) acc
+  in
+    A.drop 1 (foldr step [] stmts)
+
 goBlock :: CallCtx -> Set String -> Int -> Array PhpExpr -> RewriteResult
-goBlock ctx outside nid stmts = go outside nid stmts [] Set.empty
+goBlock ctx outside nid stmts = go outside nid 0 stmts [] Set.empty
   where
-  go out curId xs acc used = case A.uncons xs of
+  suffixVars = buildSuffixVars stmts
+  go out curId idx xs acc used = case A.uncons xs of
     Nothing -> { stmts: acc, nextId: curId, used }
     Just { head: stmt, tail: rest } ->
       let
-        step = rewriteStep ctx out curId stmt rest
-        out' = Set.union out (varsInStmts step.stmts)
+        restVars = fromMaybe Set.empty (A.index suffixVars idx)
+        usedVars = Set.union out restVars
+        step = rewriteStep ctx out restVars usedVars curId stmt rest
+        out' = Set.union out (allMentionedVars step.stmts)
       in
-        go out' step.nextId step.rest (acc <> step.stmts) (Set.union used step.used)
+        go out' step.nextId (idx + 1) step.rest (acc <> step.stmts) (Set.union used step.used)
 
-rewriteStep :: CallCtx -> Set String -> Int -> PhpExpr -> Array PhpExpr -> StepOut
-rewriteStep ctx outside nid stmt rest = case stmt of
+rewriteStep
+  :: CallCtx
+  -> Set String
+  -> Set String
+  -> Set String
+  -> Int
+  -> PhpExpr
+  -> Array PhpExpr
+  -> StepOut
+rewriteStep ctx outside restVars usedVars nid stmt rest = case stmt of
   -- Pattern A: `$v = f(args...)` where `$v` is strictly local to `rest`,
   -- projected at least once via `$v->valueI`, and never escapes or is reassigned.
   PhpAssign v rhs
@@ -82,12 +106,12 @@ rewriteStep ctx outside nid stmt rest = case stmt of
     , not (A.null rest)
     , hasProjectedRead v target.sig.numFields rest
     , isOnlyProjectedIn v target.sig.numFields rest ->
-        emitPatternA v target (rewriteArgs ctx nid callArgs) rest
+        emitPatternA usedVars v target (rewriteArgs ctx nid callArgs) rest
   -- Pattern B1: `$v = (f(args...))->valueI`
   PhpAssign v (PhpPropertyAccess callExpr prop)
     | Just { target, callArgs } <- matchTargetCall ctx.ns ctx.localToId ctx.targets callExpr
     , Just idx <- parseValueFieldIndex prop target.sig.numFields ->
-        emitPatternB1 v target idx (rewriteArgs ctx nid callArgs) rest
+        emitPatternB1 usedVars v target idx (rewriteArgs ctx nid callArgs) rest
   -- Pattern B2: `$v = fn((f(args...))->valueI, restArgs...)` where `fn` is side-effect-free lookup
   PhpAssign v (PhpCall callee cArgs)
     | isPureCalleeExpr callee
@@ -98,15 +122,15 @@ rewriteStep ctx outside nid stmt rest = case stmt of
           rArgs = rewriteArgs ctx nid callArgs
           rOther = rewriteArgs ctx rArgs.nextId otherCArgs
         in
-          emitPatternB2 v callee target idx rArgs rOther rest
+          emitPatternB2 usedVars v callee target idx rArgs rOther rest
   PhpReturn (PhpPropertyAccess callExpr prop)
     | Just { target, callArgs } <- matchTargetCall ctx.ns ctx.localToId ctx.targets callExpr
     , Just idx <- parseValueFieldIndex prop target.sig.numFields ->
-        emitReturnProj target idx (rewriteArgs ctx nid callArgs) rest
-  PhpIf cond t e -> rewriteIfCall ctx outside nid cond t e rest
-  PhpWhile cond b -> rewriteWhileCall ctx outside nid cond b rest
-  PhpTryCatch t errVar c -> rewriteTryCatchCall ctx outside nid t errVar c rest
-  PhpSwitch subj cases def -> rewriteSwitchCall ctx outside nid subj cases def rest
+        emitReturnProj usedVars target idx (rewriteArgs ctx nid callArgs) rest
+  PhpIf cond t e -> rewriteIfCall ctx outside restVars nid cond t e rest
+  PhpWhile cond b -> rewriteWhileCall ctx outside restVars nid cond b rest
+  PhpTryCatch t errVar c -> rewriteTryCatchCall ctx outside restVars nid t errVar c rest
+  PhpSwitch subj cases def -> rewriteSwitchCall ctx outside restVars nid subj cases def rest
   other ->
     let
       r = rewriteExprWith ctx nid other
@@ -116,19 +140,19 @@ rewriteStep ctx outside nid stmt rest = case stmt of
 rewriteIfCall
   :: CallCtx
   -> Set String
+  -> Set String
   -> Int
   -> PhpExpr
   -> Array PhpExpr
   -> Array PhpExpr
   -> Array PhpExpr
   -> StepOut
-rewriteIfCall ctx outside nid cond t e rest =
+rewriteIfCall ctx outside restVars nid cond t e rest =
   let
     rc = rewriteExprWith ctx nid cond
-    restVars = varsInStmts rest
-    condVars = varsInStmt rc.expr
-    tOutside = Set.union outside (Set.union condVars (Set.union (varsInStmts e) restVars))
-    eOutside = Set.union outside (Set.union condVars (Set.union (varsInStmts t) restVars))
+    condVars = allMentionedVars [ rc.expr ]
+    tOutside = Set.union outside (Set.union condVars (Set.union (allMentionedVars e) restVars))
+    eOutside = Set.union outside (Set.union condVars (Set.union (allMentionedVars t) restVars))
     rt = goBlock ctx tOutside rc.nextId t
     re = goBlock ctx eOutside rt.nextId e
   in
@@ -139,11 +163,18 @@ rewriteIfCall ctx outside nid cond t e rest =
     }
 
 rewriteWhileCall
-  :: CallCtx -> Set String -> Int -> PhpExpr -> Array PhpExpr -> Array PhpExpr -> StepOut
-rewriteWhileCall ctx outside nid cond b rest =
+  :: CallCtx
+  -> Set String
+  -> Set String
+  -> Int
+  -> PhpExpr
+  -> Array PhpExpr
+  -> Array PhpExpr
+  -> StepOut
+rewriteWhileCall ctx outside restVars nid cond b rest =
   let
     rc = rewriteExprWith ctx nid cond
-    bOutside = Set.union outside (Set.union (varsInStmt rc.expr) (varsInStmts rest))
+    bOutside = Set.union outside (Set.union (allMentionedVars [ rc.expr ]) restVars)
     rb = goBlock ctx bOutside rc.nextId b
   in
     { stmts: [ PhpWhile rc.expr rb.stmts ]
@@ -155,17 +186,17 @@ rewriteWhileCall ctx outside nid cond b rest =
 rewriteTryCatchCall
   :: CallCtx
   -> Set String
+  -> Set String
   -> Int
   -> Array PhpExpr
   -> String
   -> Array PhpExpr
   -> Array PhpExpr
   -> StepOut
-rewriteTryCatchCall ctx outside nid t errVar c rest =
+rewriteTryCatchCall ctx outside restVars nid t errVar c rest =
   let
-    restVars = varsInStmts rest
-    tOutside = Set.union outside (Set.insert errVar (Set.union (varsInStmts c) restVars))
-    cOutside = Set.union outside (Set.insert errVar (Set.union (varsInStmts t) restVars))
+    tOutside = Set.union outside (Set.insert errVar (Set.union (allMentionedVars c) restVars))
+    cOutside = Set.union outside (Set.insert errVar (Set.union (allMentionedVars t) restVars))
     rt = goBlock ctx tOutside nid t
     rc = goBlock ctx cOutside rt.nextId c
   in
@@ -178,19 +209,20 @@ rewriteTryCatchCall ctx outside nid t errVar c rest =
 rewriteSwitchCall
   :: CallCtx
   -> Set String
+  -> Set String
   -> Int
   -> PhpExpr
   -> Array { matchCases :: Array PhpExpr, stmts :: Array PhpExpr }
   -> Maybe (Array PhpExpr)
   -> Array PhpExpr
   -> StepOut
-rewriteSwitchCall ctx outside nid subj cases def rest =
+rewriteSwitchCall ctx outside restVars nid subj cases def rest =
   let
     rs = rewriteExprWith ctx nid subj
-    baseOutside = Set.union outside (Set.union (varsInStmt rs.expr) (varsInStmts rest))
-    allCaseVars = A.mapWithIndex (\i c -> Tuple i (varsInStmts c.stmts)) cases
+    baseOutside = Set.union outside (Set.union (allMentionedVars [ rs.expr ]) restVars)
+    allCaseVars = A.mapWithIndex (\i c -> Tuple i (allMentionedVars c.stmts)) cases
     defVars = case def of
-      Just d -> varsInStmts d
+      Just d -> allMentionedVars d
       Nothing -> Set.empty
     otherVarsExcept idx =
       foldl (\s (Tuple i vs) -> if i == idx then s else Set.union s vs) defVars allCaseVars
@@ -220,106 +252,56 @@ rewriteSwitchCall ctx outside nid subj cases def rest =
 rewriteArgs :: CallCtx -> Int -> Array PhpExpr -> RewrittenArgs
 rewriteArgs ctx nid args =
   let
-    r = rewriteExprArr ctx nid args
+    Tuple args' st = runState (traverse (rewriteExprM ctx) args) { nextId: nid, used: Set.empty }
   in
-    { args: r.exprs, nextId: r.nextId, used: r.used }
+    { args: args', nextId: st.nextId, used: st.used }
 
 rewriteInExpr
   :: Array String -> Map String String -> Map String UnboxTarget -> Int -> PhpExpr -> ExprResult
 rewriteInExpr ns localToId targets = rewriteExprWith { ns, localToId, targets }
 
 rewriteExprWith :: CallCtx -> Int -> PhpExpr -> ExprResult
-rewriteExprWith ctx nid = case _ of
-  PhpFunction caps args ret body ->
+rewriteExprWith ctx nid expr =
+  let
+    Tuple expr' st = runState (rewriteExprM ctx expr) { nextId: nid, used: Set.empty }
+  in
+    { expr: expr', nextId: st.nextId, used: st.used }
+
+rewriteExprM :: CallCtx -> PhpExpr -> State ExprState PhpExpr
+rewriteExprM ctx = go
+  where
+  goClosure mk caps args ret body = do
+    st <- get
     let
       outside = Set.fromFoldable (map _.name args <> map stripRef caps)
-      r = goBlock ctx outside nid body
-    in
-      { expr: PhpFunction caps args ret r.stmts, nextId: r.nextId, used: r.used }
-  PhpCompactFunction caps args ret body ->
-    let
-      outside = Set.fromFoldable (map _.name args <> map stripRef caps)
-      r = goBlock ctx outside nid body
-    in
-      { expr: PhpCompactFunction caps args ret r.stmts, nextId: r.nextId, used: r.used }
-  PhpAssign v rhs -> mapExpr (PhpAssign v) (rewriteExprWith ctx nid rhs)
-  PhpAssignExpr lhs rhs -> rewriteTwo ctx PhpAssignExpr nid lhs rhs
-  PhpReturn e -> mapExpr PhpReturn (rewriteExprWith ctx nid e)
-  PhpCall fn args ->
-    let
-      rf = rewriteExprWith ctx nid fn
-      ra = rewriteExprArr ctx rf.nextId args
-    in
-      { expr: PhpCall rf.expr ra.exprs, nextId: ra.nextId, used: Set.union rf.used ra.used }
-  PhpNamedCall name args -> rewriteList ctx (PhpNamedCall name) nid args
-  PhpDirectCall name args -> rewriteList ctx (PhpDirectCall name) nid args
-  PhpNew cls args -> rewriteList ctx (PhpNew cls) nid args
-  PhpArray args -> rewriteList ctx PhpArray nid args
-  PhpAssocArray props -> rewriteAssocProps ctx nid props
-  PhpPropertyAccess e p -> mapExpr (\e' -> PhpPropertyAccess e' p) (rewriteExprWith ctx nid e)
-  PhpRecordAccess e p -> mapExpr (\e' -> PhpRecordAccess e' p) (rewriteExprWith ctx nid e)
-  PhpArrayIndex a i -> rewriteTwo ctx PhpArrayIndex nid a i
-  PhpBinOp op l r -> rewriteTwo ctx (PhpBinOp op) nid l r
-  PhpUnaryOp op e -> mapExpr (PhpUnaryOp op) (rewriteExprWith ctx nid e)
-  PhpInstanceOf e cls -> mapExpr (\e' -> PhpInstanceOf e' cls) (rewriteExprWith ctx nid e)
-  PhpClone e -> mapExpr PhpClone (rewriteExprWith ctx nid e)
-  PhpTernary c t e ->
-    let
-      rc = rewriteExprWith ctx nid c
-      rt = rewriteExprWith ctx rc.nextId t
-      re = rewriteExprWith ctx rt.nextId e
-    in
-      { expr: PhpTernary rc.expr rt.expr re.expr
-      , nextId: re.nextId
-      , used: Set.union rc.used (Set.union rt.used re.used)
-      }
-  PhpThrow e -> mapExpr PhpThrow (rewriteExprWith ctx nid e)
-  other -> { expr: other, nextId: nid, used: Set.empty }
+      r = goBlock ctx outside st.nextId body
+    modify_ (\s -> { nextId: r.nextId, used: Set.union s.used r.used })
+    pure (mk caps args ret r.stmts)
 
-mapExpr :: (PhpExpr -> PhpExpr) -> ExprResult -> ExprResult
-mapExpr f r = r { expr = f r.expr }
-
-rewriteTwo :: CallCtx -> (PhpExpr -> PhpExpr -> PhpExpr) -> Int -> PhpExpr -> PhpExpr -> ExprResult
-rewriteTwo ctx build nid a b =
-  let
-    ra = rewriteExprWith ctx nid a
-    rb = rewriteExprWith ctx ra.nextId b
-  in
-    { expr: build ra.expr rb.expr, nextId: rb.nextId, used: Set.union ra.used rb.used }
-
-rewriteList :: CallCtx -> (Array PhpExpr -> PhpExpr) -> Int -> Array PhpExpr -> ExprResult
-rewriteList ctx build nid xs =
-  let
-    ra = rewriteExprArr ctx nid xs
-  in
-    { expr: build ra.exprs, nextId: ra.nextId, used: ra.used }
-
-rewriteExprArr
-  :: CallCtx
-  -> Int
-  -> Array PhpExpr
-  -> { exprs :: Array PhpExpr, nextId :: Int, used :: Set String }
-rewriteExprArr ctx nid = foldl step { exprs: [], nextId: nid, used: Set.empty }
-  where
-  step a x =
-    let
-      r = rewriteExprWith ctx a.nextId x
-    in
-      { exprs: A.snoc a.exprs r.expr, nextId: r.nextId, used: Set.union a.used r.used }
-
-rewriteAssocProps
-  :: CallCtx -> Int -> Array { key :: String, value :: PhpExpr } -> ExprResult
-rewriteAssocProps ctx nid props =
-  let
-    rp = foldl step { props: [], nextId: nid, used: Set.empty } props
-  in
-    { expr: PhpAssocArray rp.props, nextId: rp.nextId, used: rp.used }
-  where
-  step a p =
-    let
-      r = rewriteExprWith ctx a.nextId p.value
-    in
-      { props: A.snoc a.props (p { value = r.expr })
-      , nextId: r.nextId
-      , used: Set.union a.used r.used
-      }
+  go = case _ of
+    PhpFunction caps args ret body -> goClosure PhpFunction caps args ret body
+    PhpCompactFunction caps args ret body -> goClosure PhpCompactFunction caps args ret body
+    PhpAssign v rhs -> PhpAssign v <$> go rhs
+    PhpAssignExpr lhs rhs -> PhpAssignExpr <$> go lhs <*> go rhs
+    PhpReturn e -> PhpReturn <$> go e
+    PhpCall fn args -> PhpCall <$> go fn <*> traverse go args
+    PhpNamedCall name args -> PhpNamedCall name <$> traverse go args
+    PhpDirectCall name args -> PhpDirectCall name <$> traverse go args
+    PhpNew cls args -> PhpNew cls <$> traverse go args
+    PhpArray args -> PhpArray <$> traverse go args
+    PhpAssocArray props ->
+      PhpAssocArray <$> traverse (\p -> (\v -> p { value = v }) <$> go p.value) props
+    PhpPropertyAccess e p -> (\e' -> PhpPropertyAccess e' p) <$> go e
+    PhpRecordAccess e p -> (\e' -> PhpRecordAccess e' p) <$> go e
+    PhpArrayIndex a i -> PhpArrayIndex <$> go a <*> go i
+    PhpBinOp op l r -> PhpBinOp op <$> go l <*> go r
+    PhpUnaryOp op e -> PhpUnaryOp op <$> go e
+    PhpInstanceOf e cls -> (\e' -> PhpInstanceOf e' cls) <$> go e
+    PhpClone e -> PhpClone <$> go e
+    PhpTernary c t e -> PhpTernary <$> go c <*> go t <*> go e
+    PhpMatch s cs d ->
+      PhpMatch <$> go s
+        <*> traverse (\c -> { val: _, body: _ } <$> go c.val <*> go c.body) cs
+        <*> go d
+    PhpThrow e -> PhpThrow <$> go e
+    other -> pure other

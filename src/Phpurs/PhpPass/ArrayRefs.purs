@@ -17,22 +17,11 @@
 -- Assumption kept by the analysis: a local has one assignment, and candidate
 -- functions do not retain their value parameters. Constructions that repeat a
 -- child (internal DAG) disable the pass for the whole file.
--- See `phpurs/audit/2026-09-24/rbtree-alloc/report.md`.
 module Phpurs.PhpPass.ArrayRefs (optimize) where
 
 import Prelude
 
 import Data.Array as A
-import Phpurs.PhpPass.ArrayRefs.Analysis
-  ( callsIn
-  , fixpoint
-  , functionParts
-  , hasSharedConstruction
-  , paramIndex
-  , setFunction
-  , tcoCarrier
-  )
-import Phpurs.PhpPass.ArrayRefs.Rebuild (mutateRebuilds)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -40,6 +29,15 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpPass.ArrayRefs.CallSites (callsIn, paramIndex)
+import Phpurs.PhpPass.ArrayRefs.Decision (tcoCarrier)
+import Phpurs.PhpPass.ArrayRefs.Fixpoint
+  ( fixpoint
+  , functionParts
+  , hasSharedConstruction
+  , setFunction
+  )
+import Phpurs.PhpPass.ArrayRefs.Rebuild (mutateRebuilds)
 
 optimize :: Map String (Set Int) -> Set String -> PhpFile -> PhpFile
 optimize candidates privateClasses file =

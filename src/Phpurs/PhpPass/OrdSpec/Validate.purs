@@ -1,7 +1,6 @@
 -- | Comparator-use validation and peer-call scanning for `OrdSpec`.
 module Phpurs.PhpPass.OrdSpec.Validate
-  ( findSoleVarArg
-  , hasDirectOrdUse
+  ( hasDirectOrdUse
   , isValidComparatorParam
   , isValidComparatorStmts
   , peerCallsOf
@@ -17,7 +16,8 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (stripRef)
+import Phpurs.PhpAst.Traversal (localChildren)
 import Phpurs.PhpPass.OrdSpec.Support
   ( FnInfo
   , SpecTarget
@@ -31,7 +31,6 @@ import Phpurs.PhpPass.OrdSpec.Support
   , matchCall2
   , matchPeerCall
   , mentionsVarInExpr
-  , ordGT
   )
 
 type ValidateCtx =
@@ -54,19 +53,18 @@ isValidComparatorParam
   -> String
   -> Boolean
 isValidComparatorParam ns localToId fnMap cands fn cVar =
-  isValidComparatorStmts ns localToId fnMap cands fn.body cVar fn.body
+  isValidComparatorStmts ns localToId fnMap cands cVar fn.body
 
 isValidComparatorStmts
   :: Array String
   -> Map String String
   -> Map String FnInfo
   -> Map String (Set Int)
-  -> Array PhpExpr
   -> String
   -> Array PhpExpr
   -> Boolean
-isValidComparatorStmts ns localToId fnMap cands fullBody cVar =
-  checkBlock { ns, localToId, fnMap, cands, fullBody, cVar }
+isValidComparatorStmts ns localToId fnMap cands cVar stmts =
+  checkBlock { ns, localToId, fnMap, cands, fullBody: stmts, cVar } stmts
 
 checkBlock :: ValidateCtx -> Array PhpExpr -> Boolean
 checkBlock ctx stmts = go 0
@@ -117,13 +115,15 @@ checkExpr ctx expr = case expr of
   PhpInstanceOf inner cls
     | isOrdClass cls
     , Just { a, b } <- matchCall2 ctx.cVar inner ->
-        (cls /= ordGT || (isPureRepeatable a && isPureRepeatable b))
+        -- Both `OrdPrim` (for GT) and `OrdPair` (for LT/EQ/GT) evaluate `a`
+        -- and `b` multiple times, so both operands must be pure and repeatable.
+        isPureRepeatable a && isPureRepeatable b
           && not (mentionsVarInExpr ctx.cVar a)
           && not (mentionsVarInExpr ctx.cVar b)
-  PhpFunction caps _ _ body ->
-    not (any (\c -> c == ctx.cVar || c == ("&" <> ctx.cVar)) caps) && checkBlock ctx body
-  PhpCompactFunction caps _ _ body ->
-    not (any (\c -> c == ctx.cVar || c == ("&" <> ctx.cVar)) caps) && checkBlock ctx body
+  -- PHP closures have isolated local scopes: `ctx.cVar` is only visible inside
+  -- if explicitly listed in `caps`, so rejecting captures protects shadowed params.
+  PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == ctx.cVar) caps)
+  PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == ctx.cVar) caps)
   PhpCall _ _ -> case matchPeerCall ctx.ns ctx.localToId expr of
     Just { targetId, args }
       | Just targetFn <- Map.lookup targetId ctx.fnMap
@@ -132,8 +132,8 @@ checkExpr ctx expr = case expr of
       , Just argIdx <- findSoleVarArg ctx.cVar args
       , Set.member argIdx validIdxs ->
           all (checkExpr ctx) (dropAt argIdx args)
-    _ -> all (checkExpr ctx) (children expr)
-  other -> all (checkExpr ctx) (children other)
+    _ -> all (checkExpr ctx) (localChildren expr)
+  other -> all (checkExpr ctx) (localChildren other)
 
 -- | Find the unique index where `args[i] == PhpVar cVar`, if `cVar` does not
 -- | appear anywhere in any other argument.
@@ -166,8 +166,8 @@ peerCallsOf ns localToId specMap cVar = foldl (\acc s -> Set.union acc (goExpr s
             , A.index args t.paramIdx == Just (PhpVar cVar) -> Set.singleton targetId
           _ -> Set.empty
       in
-        foldl (\acc c -> Set.union acc (goExpr c)) here (children expr)
-    other -> foldl (\acc c -> Set.union acc (goExpr c)) Set.empty (children other)
+        foldl (\acc c -> Set.union acc (goExpr c)) here (localChildren expr)
+    other -> foldl (\acc c -> Set.union acc (goExpr c)) Set.empty (localChildren other)
 
 hasDirectOrdUse :: String -> Array PhpExpr -> Boolean
 hasDirectOrdUse cVar = any goStmt
@@ -188,4 +188,4 @@ hasDirectOrdUse cVar = any goStmt
     PhpInstanceOf inner cls | isOrdClass cls, Just _ <- matchCall2 cVar inner -> true
     PhpUnaryOp "!" (PhpInstanceOf inner cls) | isOrdClass cls, Just _ <- matchCall2 cVar inner ->
       true
-    other -> any goExpr (children other)
+    other -> any goExpr (localChildren other)

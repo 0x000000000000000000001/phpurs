@@ -8,7 +8,6 @@ module Phpurs.PhpPass.ReturnUnbox.Support
   , UnboxTarget
   , collectTopReturns
   , collectTrackedVars
-  , containsTryCatch
   , isEligibleNew
   , isOutParamName
   , isPureCalleeExpr
@@ -16,13 +15,9 @@ module Phpurs.PhpPass.ReturnUnbox.Support
   , matchLocalCall
   , matchTargetCall
   , mentionsOutParam
-  , mentionsVarInExpr
   , outParamPrefix
   , parseValueFieldIndex
-  , stripRef
   , unboxSuffix
-  , varsInStmt
-  , varsInStmts
   ) where
 
 import Prelude
@@ -31,15 +26,16 @@ import Data.Array as A
 import Data.Foldable (any, foldl)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
-import Phpurs.Printer.Support (flattenCalls)
+import Phpurs.PhpAst.Analysis (flattenCalls)
+import Phpurs.PhpAst.Traversal (localChildren)
 
 unboxSuffix :: String
 unboxSuffix = "__phpurs_unboxed"
@@ -81,17 +77,8 @@ type RewriteResult =
   , used :: Set String
   }
 
-containsTryCatch :: Array PhpExpr -> Boolean
-containsTryCatch = any go
-  where
-  go = case _ of
-    PhpTryCatch _ _ _ -> true
-    PhpFunction _ _ _ _ -> false
-    PhpCompactFunction _ _ _ _ -> false
-    other -> any go (children other)
-
 isOutParamName :: String -> Boolean
-isOutParamName s = String.take (String.length outParamPrefix) s == outParamPrefix
+isOutParamName s = isJust (String.stripPrefix (Pattern outParamPrefix) s)
 
 mentionsOutParam :: Array PhpExpr -> Boolean
 mentionsOutParam = any go
@@ -99,9 +86,7 @@ mentionsOutParam = any go
   go = case _ of
     PhpVar v -> isOutParamName v
     PhpAssign v rhs -> isOutParamName v || go rhs
-    PhpFunction _ _ _ _ -> false
-    PhpCompactFunction _ _ _ _ -> false
-    other -> any go (children other)
+    other -> any go (localChildren other)
 
 isTrivialConst :: PhpExpr -> Boolean
 isTrivialConst = case _ of
@@ -111,18 +96,21 @@ isTrivialConst = case _ of
   PhpBoolean _ -> true
   PhpNull -> true
   PhpNew _ [] -> true
-  PhpRaw s -> case String.stripSuffix (Pattern "::$instance") s of
-    Just _ -> true
-    Nothing -> false
+  PhpRaw s -> isJust (String.stripSuffix (Pattern "::$instance") s)
   _ -> false
 
 isEligibleNew :: String -> Array PhpExpr -> Boolean
-isEligibleNew cls args = cls /= "" && A.length args >= 2 && A.length args <= 4
+isEligibleNew cls args =
+  cls /= ""
+    && A.length args >= Budget.returnUnboxMinFields
+    && A.length args <= Budget.returnUnboxMaxFields
 
 isPureCalleeExpr :: PhpExpr -> Boolean
 isPureCalleeExpr = case _ of
   PhpVar _ -> true
   PhpGlobalVar _ _ -> true
+  -- `Safe.Coerce.coerce(null)` is an erased newtype-identity dictionary lookup
+  -- with zero side effects, safe to evaluate after an unboxed product call.
   PhpCall (PhpGlobalVar (Just [ "Safe", "Coerce" ]) "coerce") [ PhpNull ] -> true
   _ -> false
 
@@ -163,33 +151,6 @@ parseValueFieldIndex prop numFields = case prop of
   "value3" | 3 < numFields -> Just 3
   _ -> Nothing
 
-varsInStmts :: Array PhpExpr -> Set String
-varsInStmts = foldl (\acc s -> Set.union acc (varsInStmt s)) Set.empty
-
-varsInStmt :: PhpExpr -> Set String
-varsInStmt = go
-  where
-  go = case _ of
-    PhpVar v -> Set.singleton v
-    PhpAssign v rhs -> Set.insert v (go rhs)
-    PhpFunction caps _ _ _ -> Set.fromFoldable (map stripRef caps)
-    PhpCompactFunction caps _ _ _ -> Set.fromFoldable (map stripRef caps)
-    other -> foldl (\acc c -> Set.union acc (go c)) Set.empty (children other)
-
-mentionsVarInExpr :: String -> PhpExpr -> Boolean
-mentionsVarInExpr target = go
-  where
-  go = case _ of
-    PhpVar v -> v == target
-    PhpAssign v rhs -> v == target || go rhs
-    PhpRaw s -> String.contains (Pattern ("$" <> target)) s
-    PhpFunction caps _ _ _ -> any (\c -> stripRef c == target) caps
-    PhpCompactFunction caps _ _ _ -> any (\c -> stripRef c == target) caps
-    other -> any go (children other)
-
-stripRef :: String -> String
-stripRef s = if String.take 1 s == "&" then String.drop 1 s else s
-
 collectTopReturns :: Array PhpExpr -> Array PhpExpr
 collectTopReturns = A.concatMap go
   where
@@ -205,13 +166,12 @@ collectTopReturns = A.concatMap go
     _ -> []
 
 -- | Discover the transitive closure of branch-temporary variables flowing into
--- | `return $v`, while checking that every `return` is either a tracked var,
--- | a `PhpNew`, a const CAF var, or a known product-returning peer call.
+-- | `return $v`, splitting direct non-tracked return expressions from tracked slots.
 collectTrackedVars
   :: Set String
   -> FnInfo
   -> Array PhpExpr
-  -> Maybe { tracked :: Set String, retExprs :: Array PhpExpr }
+  -> { tracked :: Set String, retExprs :: Array PhpExpr }
 collectTrackedVars paramSet fn returns =
   let
     initStep acc e = case e of
@@ -227,7 +187,7 @@ collectTrackedVars paramSet fn returns =
       in
         if Set.size next == Set.size tracked then tracked else expand next
   in
-    Just { tracked: expand init.tracked, retExprs: init.retExprs }
+    { tracked: expand init.tracked, retExprs: init.retExprs }
 
 findCopiedSources
   :: Set String -> Map String CafInfo -> Set String -> Array PhpExpr -> Set String

@@ -4,16 +4,7 @@ module Phpurs.PhpPass.StArrayHoist.Analyze
   ( HoistPlan
   , PlainLenPlan
   , StRefPlan
-  , allMentionedVars
   , analyzeLoopArrays
-  , collectLabels
-  , containsGoto
-  , hasGotoTo
-  , hasLocalLabel
-  , isExitOnlyBlock
-  , isHoistSafeLoop
-  , isSafePurePhpBuiltin
-  , isTcoLoopLabel
   ) where
 
 import Prelude
@@ -27,6 +18,7 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (isExitOnlyBlock)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (localChildren)
 
@@ -45,124 +37,6 @@ type HoistPlan =
   { stRefs :: Array StRefPlan
   , plainLens :: Array PlainLenPlan
   }
-
-isTcoLoopLabel :: String -> Boolean
-isTcoLoopLabel lbl =
-  String.contains (Pattern "tco_loop_") lbl
-    || String.contains (Pattern "tco_eff_loop_") lbl
-
-isSafePurePhpBuiltin :: String -> Boolean
-isSafePurePhpBuiltin name = Set.member name safePurePhpBuiltins
-
-safePurePhpBuiltins :: Set String
-safePurePhpBuiltins = Set.fromFoldable
-  [ "\\count"
-  , "count"
-  , "\\intdiv"
-  , "\\abs"
-  , "\\min"
-  , "\\max"
-  , "\\floor"
-  , "\\ceil"
-  , "\\round"
-  , "\\sqrt"
-  , "\\strlen"
-  , "\\ord"
-  , "\\chr"
-  , "\\is_int"
-  , "\\is_float"
-  , "\\is_string"
-  , "\\is_bool"
-  , "\\is_array"
-  , "\\is_nan"
-  , "\\is_infinite"
-  , "\\fmod"
-  , "\\pow"
-  , "\\sin"
-  , "\\cos"
-  , "\\tan"
-  , "\\log"
-  , "\\exp"
-  , "\\atan2"
-  , "\\mb_strlen"
-  , "\\strpos"
-  , "\\substr"
-  ]
-
-collectLabels :: Array PhpExpr -> Set String
-collectLabels = foldl go Set.empty
-  where
-  go acc = case _ of
-    PhpLabel l -> Set.insert l acc
-    other -> foldl go acc (localChildren other)
-
-hasLocalLabel :: PhpExpr -> Boolean
-hasLocalLabel = case _ of
-  PhpLabel _ -> true
-  other -> any hasLocalLabel (localChildren other)
-
-hasGotoTo :: Set String -> Array PhpExpr -> Boolean
-hasGotoTo targets = any go
-  where
-  go = case _ of
-    PhpGoto l -> Set.member l targets
-    other -> any go (localChildren other)
-
-containsGoto :: String -> PhpExpr -> Boolean
-containsGoto lbl = go
-  where
-  go = case _ of
-    PhpGoto l -> l == lbl
-    other -> any go (localChildren other)
-
--- | True when a statement block has no internal labels, never jumps back into
--- | the loop (no back-edge `goto`, internal `goto`, or `continue`), and
--- | unconditionally exits the loop (`return`, `throw`, or outer `goto`).
-isExitOnlyBlock :: String -> Set String -> Array PhpExpr -> Boolean
-isExitOnlyBlock loopLabel internalLabels stmts =
-  not (A.null stmts)
-    && not (any hasLocalLabel stmts)
-    && not (any (stmtStaysInLoop loopLabel internalLabels) stmts)
-    && case A.last stmts of
-      Just lastStmt -> stmtExits loopLabel internalLabels lastStmt
-      Nothing -> false
-
-stmtStaysInLoop :: String -> Set String -> PhpExpr -> Boolean
-stmtStaysInLoop loopLabel internalLabels = go
-  where
-  go = case _ of
-    PhpContinue -> true
-    PhpGoto l -> l == loopLabel || Set.member l internalLabels
-    other -> any go (localChildren other)
-
-stmtExits :: String -> Set String -> PhpExpr -> Boolean
-stmtExits loopLabel internalLabels = case _ of
-  PhpReturn _ -> true
-  PhpThrow _ -> true
-  PhpGoto l -> l /= loopLabel && not (Set.member l internalLabels)
-  PhpIf _ t e ->
-    isExitOnlyBlock loopLabel internalLabels t && isExitOnlyBlock loopLabel internalLabels e
-  _ -> false
-
--- | True when every non-exit statement in the loop contains no closures, no
--- | try/catch blocks, and no calls outside pure read-only PHP builtins.
-isHoistSafeLoop :: String -> Set String -> Array PhpExpr -> Boolean
-isHoistSafeLoop loopLabel internalLabels = allSafe
-  where
-  allSafe xs = not (any (not <<< go) xs)
-  go = case _ of
-    PhpFunction _ _ _ _ -> false
-    PhpCompactFunction _ _ _ _ -> false
-    PhpCompactLoop _ _ _ _ -> false
-    PhpTryCatch _ _ _ -> false
-    PhpCall _ _ -> false
-    PhpDirectCall _ _ -> false
-    PhpNamedCall name args -> isSafePurePhpBuiltin name && allSafe args
-    PhpIf cond t e ->
-      go cond
-        && (isExitOnlyBlock loopLabel internalLabels t || allSafe t)
-        && (isExitOnlyBlock loopLabel internalLabels e || allSafe e)
-    other -> allSafe (localChildren other)
 
 type ScanState =
   { assigned :: Set String
@@ -306,16 +180,3 @@ extractBoundsGuards = case _ of
     in
       { st: ga.st <> gb.st, plain: ga.plain <> gb.plain }
   _ -> { st: [], plain: [] }
-
-allMentionedVars :: Array PhpExpr -> Set String
-allMentionedVars = foldl go Set.empty
-  where
-  go acc = case _ of
-    PhpVar v -> Set.insert v acc
-    PhpAssign v rhs -> go (Set.insert v acc) rhs
-    PhpUnset v -> Set.insert v acc
-    PhpFunction caps args _ body ->
-      foldl go (foldl (\s a -> Set.insert a.name s) (foldl (flip Set.insert) acc caps) args) body
-    PhpCompactFunction caps args _ body ->
-      foldl go (foldl (\s a -> Set.insert a.name s) (foldl (flip Set.insert) acc caps) args) body
-    other -> foldl go acc (localChildren other)

@@ -16,20 +16,34 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
-import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (mapChildren)
-import Phpurs.PhpPass.StArrayHoist.Analyze
-  ( HoistPlan
+import Phpurs.PhpAst.Analysis
+  ( SingleEntryLoop
   , allMentionedVars
-  , analyzeLoopArrays
+  , blockTerminates
   , collectLabels
-  , containsGoto
-  , hasGotoTo
   , isExitOnlyBlock
   , isHoistSafeLoop
-  , isTcoLoopLabel
+  , mentionsVar
+  , sliceSingleEntryTcoLoop
   )
-import Phpurs.PhpPass.StArrayHoist.Fold (foldStmts, isPureScalarExpr, stmtMentionsVar)
+import Phpurs.PhpAst.Names (safeName)
+import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren, mapFunctionBodies)
+import Phpurs.PhpPass.StArrayHoist.Analyze (HoistPlan, analyzeLoopArrays)
+import Phpurs.PhpPass.StArrayHoist.Fold (foldStmts, isPureScalarExpr)
+
+type RewriteMaps =
+  { stRefMap :: Map String String
+  , stLenMap :: Map String String
+  , plainLenMap :: Map String String
+  }
+
+buildRewriteMaps :: HoistPlan -> RewriteMaps
+buildRewriteMaps plan =
+  { stRefMap: Map.fromFoldable (map (\r -> Tuple r.var r.refVar) plan.stRefs)
+  , stLenMap: Map.fromFoldable
+      (A.mapMaybe (\r -> map (\lv -> Tuple r.var lv) r.lenVar) plan.stRefs)
+  , plainLenMap: Map.fromFoldable (map (\p -> Tuple p.var p.lenVar) plan.plainLens)
+  }
 
 optimize :: PhpFile -> PhpFile
 optimize file = file { decls = map (transformDecl true) file.decls }
@@ -38,25 +52,8 @@ foldFile :: PhpFile -> PhpFile
 foldFile file = file { decls = map (transformDecl false) file.decls }
 
 transformDecl :: Boolean -> PhpDecl -> PhpDecl
-transformDecl doHoist decl = decl { expression = transformTopExpr doHoist decl.expression }
-
-transformTopExpr :: Boolean -> PhpExpr -> PhpExpr
-transformTopExpr doHoist = case _ of
-  PhpNativeFunction name args ret body -> PhpNativeFunction name args ret (processBody doHoist body)
-  PhpPrivateFunction name args ret body -> PhpPrivateFunction name args ret
-    (processBody doHoist body)
-  PhpUncurriedFunction name args ret body ->
-    PhpUncurriedFunction name args ret (processBody doHoist body)
-  PhpCompactLoop name args ret body -> PhpCompactLoop name args ret (processBody doHoist body)
-  PhpGlobalAssign name rhs -> PhpGlobalAssign name (transformNested doHoist rhs)
-  other -> transformNested doHoist other
-
-transformNested :: Boolean -> PhpExpr -> PhpExpr
-transformNested doHoist = case _ of
-  PhpFunction caps args ret body -> PhpFunction caps args ret (processBody doHoist body)
-  PhpCompactFunction caps args ret body ->
-    PhpCompactFunction caps args ret (processBody doHoist body)
-  other -> mapChildren (transformNested doHoist) other
+transformDecl doHoist decl =
+  decl { expression = mapFunctionBodies (processBody doHoist) decl.expression }
 
 processBody :: Boolean -> Array PhpExpr -> Array PhpExpr
 processBody doHoist stmts =
@@ -68,77 +65,51 @@ processBody doHoist stmts =
 -- | Hoist loop-invariant `STArray` references and constant array lengths out
 -- | of safe TCO (`goto`) and `while` loops.
 hoistBlock :: Set String -> Array PhpExpr -> Array PhpExpr
-hoistBlock existing0 = go existing0 []
+hoistBlock existing0 stmts0 = go existing0 [] 0 stmts0
   where
-  go existing before remaining = case A.uncons remaining of
-    Nothing -> before
-    Just { head, tail } -> case head of
-      PhpLabel lbl | isTcoLoopLabel lbl ->
-        case tryHoistTcoLoop existing before lbl tail of
-          Just res -> go res.existing (before <> res.emitted) res.afterLoop
-          Nothing -> go existing (A.snoc before head) tail
-      PhpWhile cond body ->
-        let
-          res = tryHoistWhile existing cond body
-        in
-          go res.existing (before <> res.emitted) tail
-      other ->
-        go existing (A.snoc before (hoistSubBlocks existing other)) tail
-
-hoistSubBlocks :: Set String -> PhpExpr -> PhpExpr
-hoistSubBlocks existing = case _ of
-  PhpIf cond t e -> PhpIf cond (hoistBlock existing t) (hoistBlock existing e)
-  PhpTryCatch tryB errVar catchB ->
-    PhpTryCatch (hoistBlock existing tryB) errVar (hoistBlock existing catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = hoistBlock existing c.stmts }) cases)
-      (map (hoistBlock existing) mbDef)
-  PhpFunction caps args ret body ->
-    PhpFunction caps args ret (hoistBlock (allMentionedVars body) body)
-  PhpCompactFunction caps args ret body ->
-    PhpCompactFunction caps args ret (hoistBlock (allMentionedVars body) body)
-  other -> mapChildren (hoistSubBlocks existing) other
+  go existing before i stmts
+    | i >= A.length stmts = before
+    | Just loop <- sliceSingleEntryTcoLoop i stmts
+    , Just res <- tryHoistTcoLoop existing loop =
+        go res.existing (before <> res.emitted) 0 loop.suffix
+    | otherwise = case A.index stmts i of
+        Just (PhpWhile cond body) ->
+          let
+            res = tryHoistWhile existing cond body
+          in
+            go res.existing (before <> res.emitted) (i + 1) stmts
+        Just stmt ->
+          go existing (A.snoc before (mapBlocks (hoistBlock existing) stmt)) (i + 1) stmts
+        Nothing -> before
 
 tryHoistTcoLoop
   :: Set String
-  -> Array PhpExpr
-  -> String
-  -> Array PhpExpr
-  -> Maybe { existing :: Set String, emitted :: Array PhpExpr, afterLoop :: Array PhpExpr }
-tryHoistTcoLoop existing before lbl tail = do
-  lastBackIdx <- A.findLastIndex (containsGoto lbl) tail
-  let
-    loopBody = A.take (lastBackIdx + 1) tail
-    afterLoop = A.drop (lastBackIdx + 1) tail
-    internalLabels = collectLabels loopBody
-    protected = Set.insert lbl internalLabels
-  if
-    hasGotoTo protected before || hasGotoTo protected afterLoop
-      || not (isHoistSafeLoop lbl internalLabels loopBody) then Nothing
+  -> SingleEntryLoop
+  -> Maybe { existing :: Set String, emitted :: Array PhpExpr }
+tryHoistTcoLoop existing loop =
+  if not (isHoistSafeLoop loop.label loop.internalLabels loop.body) then Nothing
   else
     let
-      plan = analyzeLoopArrays existing lbl internalLabels loopBody
+      plan = analyzeLoopArrays existing loop.label loop.internalLabels loop.body
     in
       if A.null plan.stRefs && A.null plan.plainLens then Nothing
-      else Just (emitHoistedTco existing plan lbl internalLabels loopBody afterLoop)
+      else Just (emitHoistedTco existing plan loop)
 
 emitHoistedTco
   :: Set String
   -> HoistPlan
-  -> String
-  -> Set String
-  -> Array PhpExpr
-  -> Array PhpExpr
-  -> { existing :: Set String, emitted :: Array PhpExpr, afterLoop :: Array PhpExpr }
-emitHoistedTco existing plan lbl internalLabels loopBody afterLoop =
+  -> SingleEntryLoop
+  -> { existing :: Set String, emitted :: Array PhpExpr }
+emitHoistedTco existing plan loop =
   let
     { hoistStmts, unsetStmts, newVars } = buildHoistStmts plan
-    peel = extractLeadingExitPeel plan lbl internalLabels loopBody
-    rewrittenBody = rewriteLoopStmts plan unsetStmts lbl internalLabels loopBody
-    fallthroughUnset = if endsUnconditionally loopBody then [] else unsetStmts
-    emitted = peel <> hoistStmts <> [ PhpLabel lbl ] <> rewrittenBody <> fallthroughUnset
+    maps = buildRewriteMaps plan
+    peel = extractLeadingExitPeel plan loop.label loop.internalLabels loop.body
+    rewrittenBody = rewriteLoopStmts maps unsetStmts loop.label loop.internalLabels loop.body
+    fallthroughUnset = if blockTerminates loop.body then [] else unsetStmts
+    emitted = peel <> hoistStmts <> [ PhpLabel loop.label ] <> rewrittenBody <> fallthroughUnset
   in
-    { existing: Set.union existing newVars, emitted, afterLoop }
+    { existing: Set.union existing newVars, emitted }
 
 tryHoistWhile
   :: Set String -> PhpExpr -> Array PhpExpr -> { existing :: Set String, emitted :: Array PhpExpr }
@@ -155,8 +126,9 @@ tryHoistWhile existing cond body =
     else
       let
         { hoistStmts, unsetStmts, newVars } = buildHoistStmts plan
-        cond' = rewriteExpr plan cond
-        body' = rewriteLoopStmts plan unsetStmts "" internalLabels body
+        maps = buildRewriteMaps plan
+        cond' = rewriteExpr maps cond
+        body' = rewriteLoopStmts maps unsetStmts "" internalLabels body
         loopNode = PhpWhile cond' body'
         emitted =
           if cond' == cond && isPureScalarExpr cond then
@@ -202,7 +174,7 @@ extractLeadingExitPeel plan lbl internalLabels loopBody = case A.uncons loopBody
   peelable cond t =
     isExitOnlyBlock lbl internalLabels t
       && isSmallExitBlock t
-      && not (any (\v -> stmtMentionsVar v cond) hoistedVars)
+      && not (any (\v -> mentionsVar v cond) hoistedVars)
 
 isSmallExitBlock :: Array PhpExpr -> Boolean
 isSmallExitBlock = case _ of
@@ -224,17 +196,9 @@ isCheapExitExpr = case _ of
   PhpBinOp "??" (PhpGlobalSlot _) (PhpNamedCall _ []) -> true
   _ -> false
 
-endsUnconditionally :: Array PhpExpr -> Boolean
-endsUnconditionally stmts = case A.last stmts of
-  Just (PhpGoto _) -> true
-  Just (PhpReturn _) -> true
-  Just (PhpThrow _) -> true
-  Just (PhpIf _ t e) -> endsUnconditionally t && endsUnconditionally e
-  _ -> false
-
 rewriteLoopStmts
-  :: HoistPlan -> Array PhpExpr -> String -> Set String -> Array PhpExpr -> Array PhpExpr
-rewriteLoopStmts plan unsetStmts lbl internalLabels = A.concatMap rewriteOne
+  :: RewriteMaps -> Array PhpExpr -> String -> Set String -> Array PhpExpr -> Array PhpExpr
+rewriteLoopStmts maps unsetStmts lbl internalLabels = A.concatMap rewriteOne
   where
   rewriteOne stmt = case stmt of
     PhpReturn _ -> unsetStmts <> [ stmt ]
@@ -243,51 +207,42 @@ rewriteLoopStmts plan unsetStmts lbl internalLabels = A.concatMap rewriteOne
       unsetStmts <> [ stmt ]
     PhpIf cond t e ->
       let
-        cond' = rewriteExpr plan cond
+        cond' = rewriteExpr maps cond
         t' =
           if isExitOnlyBlock lbl internalLabels t then unsetStmts <> t
-          else rewriteLoopStmts plan unsetStmts lbl internalLabels t
+          else rewriteLoopStmts maps unsetStmts lbl internalLabels t
         e' =
           if isExitOnlyBlock lbl internalLabels e then unsetStmts <> e
-          else rewriteLoopStmts plan unsetStmts lbl internalLabels e
+          else rewriteLoopStmts maps unsetStmts lbl internalLabels e
       in
         [ PhpIf cond' t' e' ]
     PhpWhile cond body ->
-      [ PhpWhile (rewriteExpr plan cond) (rewriteLoopStmts plan unsetStmts lbl internalLabels body)
+      [ PhpWhile (rewriteExpr maps cond) (rewriteLoopStmts maps unsetStmts lbl internalLabels body)
       ]
     PhpSwitch subj cases mbDef ->
       let
         rwBlock bs =
           if isExitOnlyBlock lbl internalLabels bs then unsetStmts <> bs
-          else rewriteLoopStmts plan unsetStmts lbl internalLabels bs
+          else rewriteLoopStmts maps unsetStmts lbl internalLabels bs
       in
-        [ PhpSwitch (rewriteExpr plan subj)
+        [ PhpSwitch (rewriteExpr maps subj)
             (map (\c -> c { stmts = rwBlock c.stmts }) cases)
             (map rwBlock mbDef)
         ]
-    other -> [ rewriteExpr plan other ]
+    other -> [ rewriteExpr maps other ]
 
-rewriteExpr :: HoistPlan -> PhpExpr -> PhpExpr
-rewriteExpr plan = go
+rewriteExpr :: RewriteMaps -> PhpExpr -> PhpExpr
+rewriteExpr maps = go
   where
-  stRefMap :: Map String String
-  stRefMap = Map.fromFoldable (map (\r -> Tuple r.var r.refVar) plan.stRefs)
-
-  stLenMap :: Map String String
-  stLenMap = Map.fromFoldable
-    (A.mapMaybe (\r -> map (\lv -> Tuple r.var lv) r.lenVar) plan.stRefs)
-
-  plainLenMap :: Map String String
-  plainLenMap = Map.fromFoldable (map (\p -> Tuple p.var p.lenVar) plan.plainLens)
   go = case _ of
     PhpNamedCall name [ PhpPropertyAccess (PhpVar v) "value" ]
       | (name == "\\count" || name == "count")
-      , Just lv <- Map.lookup v stLenMap -> PhpVar lv
+      , Just lv <- Map.lookup v maps.stLenMap -> PhpVar lv
     PhpNamedCall name [ PhpVar xs ]
       | (name == "\\count" || name == "count")
-      , Just lv <- Map.lookup xs plainLenMap -> PhpVar lv
+      , Just lv <- Map.lookup xs maps.plainLenMap -> PhpVar lv
     PhpPropertyAccess (PhpVar v) "value"
-      | Just rv <- Map.lookup v stRefMap -> PhpVar rv
+      | Just rv <- Map.lookup v maps.stRefMap -> PhpVar rv
     e@(PhpFunction _ _ _ _) -> e
     e@(PhpCompactFunction _ _ _ _) -> e
     other -> mapChildren go other

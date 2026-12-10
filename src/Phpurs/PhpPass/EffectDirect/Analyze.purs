@@ -20,6 +20,8 @@ import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
+import Phpurs.PhpAst.Analysis (astNodeCount, stripRef)
+import Phpurs.PhpAst.Names (safeFuncName)
 import Phpurs.PhpPass.EffectDirect.Support
   ( EffectTarget
   , InlineCandidate
@@ -29,9 +31,7 @@ import Phpurs.PhpPass.EffectDirect.Support
   , mentionsDeclInStmts
   , mentionsEffNameInStmts
   , splitSingleReturn
-  , stmtsNodeCount
   )
-import Phpurs.Printer.Names (safeFuncName)
 
 -- | Extract every `PhpNativeFunction` or `PhpPrivateFunction` in the module
 -- | whose body is `[ PhpReturn (PhpFunction captures [] "" innerBody) ]`, where
@@ -81,7 +81,7 @@ checkThunk isPrivate declId localName nsPath funcName args body =
     Just { captures, innerBody } ->
       let
         paramSet = Set.fromFoldable (map _.name args)
-        validCapture c = not (String.contains (Pattern "&") c) && Set.member c paramSet
+        validCapture c = stripRef c == c && Set.member c paramSet
         effFuncName = funcName <> effSuffix
         effPhpName = nsPath <> safeFuncName effFuncName
       in
@@ -124,7 +124,7 @@ buildInlineCandidate
   -> Maybe (Tuple String InlineCandidate)
 buildInlineCandidate ns allEffNames { target, body } =
   if hasForbiddenInlineForm body || hasLoopLabel body then Nothing
-  else if stmtsNodeCount body > Budget.effectDirectInlineMaxNodes then Nothing
+  else if astNodeCount body > Budget.effectDirectInlineMaxNodes then Nothing
   else if mentionsDeclInStmts ns target.localName body then Nothing
   else if mentionsAnyEff allEffNames body then Nothing
   else case splitSingleReturn body of

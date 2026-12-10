@@ -27,7 +27,8 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpPass.EffectDirect.Analyze (collectEffectTargets, collectInlineCandidates)
 import Phpurs.PhpPass.EffectDirect.Rewrite
-  ( inlineLeafInStmts
+  ( buildEffToId
+  , inlineLeafInStmts
   , inlineLeafInStmtsWithPrefix
   , rewriteExecInExpr
   , rewriteExecInStmts
@@ -35,12 +36,14 @@ import Phpurs.PhpPass.EffectDirect.Rewrite
 import Phpurs.PhpPass.EffectDirect.Support
   ( EffectTarget
   , InlineCandidate
+  , effSuffix
   , mentionsDeclInStmts
   , mentionsEffNameInStmts
   )
 import Phpurs.PhpPass.StArrayHoist.Fold (foldStmts)
 
 type RewrittenTarget = { target :: EffectTarget, body :: Array PhpExpr, used :: Set String }
+type RewrittenDecl = { decl :: PhpDecl, used :: Set String }
 
 optimize :: PhpFile -> PhpFile
 optimize file =
@@ -57,17 +60,18 @@ applyEffectDirect
 applyEffectDirect file localToId targets =
   let
     ns = file.namespace
+    effToId = buildEffToId targets
     rewrittenTargets = Map.fromFoldable
       ( map
           ( \(Tuple declId target) ->
               let
-                r = rewriteExecInStmts ns localToId targets target.body
+                r = rewriteExecInStmts ns localToId targets effToId target.body
               in
                 Tuple declId { target, body: r.stmts, used: r.used }
           )
           (Map.toUnfoldable targets :: Array (Tuple String EffectTarget))
       )
-    rewrittenOther = map (rewriteNonTargetDecl ns localToId targets) file.decls
+    rewrittenOther = map (rewriteNonTargetDecl ns localToId targets effToId) file.decls
     directUsed = foldl (\acc r -> Set.union acc r.used) Set.empty rewrittenOther
     internalUsed = foldl
       (\acc rt -> Set.union acc rt.used)
@@ -87,57 +91,36 @@ rewriteNonTargetDecl
   :: Array String
   -> Map String String
   -> Map String EffectTarget
+  -> Map String String
   -> PhpDecl
-  -> { decl :: PhpDecl, isTarget :: Boolean, used :: Set String }
-rewriteNonTargetDecl ns localToId targets decl =
-  if Map.member decl.identifier targets then
-    { decl, isTarget: true, used: Set.empty }
+  -> RewrittenDecl
+rewriteNonTargetDecl ns localToId targets effToId decl =
+  if Map.member decl.identifier targets then { decl, used: Set.empty }
   else case decl.expression of
     PhpNativeFunction name args ret body ->
-      let
-        r = rewriteExecInStmts ns localToId targets body
-      in
-        { decl: decl { expression = PhpNativeFunction name args ret r.stmts }
-        , isTarget: false
-        , used: r.used
-        }
+      wrapBody (PhpNativeFunction name args ret) body
     PhpPrivateFunction name args ret body ->
-      let
-        r = rewriteExecInStmts ns localToId targets body
-      in
-        { decl: decl { expression = PhpPrivateFunction name args ret r.stmts }
-        , isTarget: false
-        , used: r.used
-        }
+      wrapBody (PhpPrivateFunction name args ret) body
     PhpUncurriedFunction name args ret body ->
-      let
-        r = rewriteExecInStmts ns localToId targets body
-      in
-        { decl: decl { expression = PhpUncurriedFunction name args ret r.stmts }
-        , isTarget: false
-        , used: r.used
-        }
+      wrapBody (PhpUncurriedFunction name args ret) body
     PhpCompactLoop name args ret body ->
-      let
-        r = rewriteExecInStmts ns localToId targets body
-      in
-        { decl: decl { expression = PhpCompactLoop name args ret r.stmts }
-        , isTarget: false
-        , used: r.used
-        }
+      wrapBody (PhpCompactLoop name args ret) body
     PhpGlobalAssign name rhs ->
       let
-        r = rewriteExecInExpr ns localToId targets rhs
+        r = rewriteExecInExpr ns localToId targets effToId rhs
       in
-        { decl: decl { expression = PhpGlobalAssign name r.expr }
-        , isTarget: false
-        , used: r.used
-        }
-    _ -> { decl, isTarget: false, used: Set.empty }
+        { decl: decl { expression = PhpGlobalAssign name r.expr }, used: r.used }
+    _ -> { decl, used: Set.empty }
+  where
+  wrapBody mk body =
+    let
+      r = rewriteExecInStmts ns localToId targets effToId body
+    in
+      { decl: decl { expression = mk r.stmts }, used: r.used }
 
 finalizeDecls
   :: PhpFile
-  -> Array { decl :: PhpDecl, isTarget :: Boolean, used :: Set String }
+  -> Array RewrittenDecl
   -> Map String RewrittenTarget
   -> Array RewrittenTarget
   -> PhpFile
@@ -155,10 +138,12 @@ finalizeDecls file rewrittenOther rewrittenTargets usedTargets =
             }
       )
       usedTargets
-    inlineMap2 = Map.union inlineMap1
+    -- Left-biased union: prefer round-1 `foldStmts`-simplified bodies over round-0.
+    inlineMap2 = Map.union
       (collectInlineCandidates ns (map (\rt -> { target: rt.target, body: rt.body }) round1Targets))
+      inlineMap1
     inlinedEffDecls = map (buildEffDecl inlineMap2) round1Targets
-    otherDecls = A.mapMaybe (rebuildOrigDecl inlineMap2 rewrittenTargets usedMap) rewrittenOther
+    otherDecls = map (rebuildOrigDecl inlineMap2 rewrittenTargets usedMap) rewrittenOther
     allActiveStmts = A.concatMap declBodyStmts inlinedEffDecls <> A.concatMap declBodyStmts
       otherDecls
     keptOrigDecls = A.filter (keepOrigDecl ns usedMap allActiveStmts) otherDecls
@@ -169,7 +154,7 @@ finalizeDecls file rewrittenOther rewrittenTargets usedTargets =
         inlinedEffDecls
     keptEffDecls = A.filter
       ( \d ->
-          case A.find (\rt -> rt.target.declId <> "__phpurs_eff" == d.identifier) usedTargets of
+          case A.find (\rt -> rt.target.declId <> effSuffix == d.identifier) usedTargets of
             Nothing -> true
             Just rt ->
               mentionsEffNameInStmts rt.target.effPhpName finalOrigStmts
@@ -184,7 +169,7 @@ buildEffDecl inlineMap rt =
   let
     body = inlineLeafInStmtsWithPrefix "__ed2_" (Map.delete rt.target.effPhpName inlineMap) rt.body
   in
-    { identifier: rt.target.declId <> "__phpurs_eff"
+    { identifier: rt.target.declId <> effSuffix
     , expression: PhpPrivateFunction rt.target.effFuncName rt.target.args "" body
     }
 
@@ -192,41 +177,31 @@ rebuildOrigDecl
   :: Map String InlineCandidate
   -> Map String RewrittenTarget
   -> Map String RewrittenTarget
-  -> { decl :: PhpDecl, isTarget :: Boolean, used :: Set String }
-  -> Maybe PhpDecl
+  -> RewrittenDecl
+  -> PhpDecl
 rebuildOrigDecl inlineMap rewrittenTargets usedMap entry =
   case Map.lookup entry.decl.identifier usedMap of
-    Just rt -> Just (delegateWrapper entry.decl rt.target)
+    Just rt -> delegateWrapper entry.decl rt.target
     Nothing -> case Map.lookup entry.decl.identifier rewrittenTargets of
-      Just rt -> Just (rewrapThunkBody inlineMap entry.decl rt)
-      Nothing -> Just (inlineDeclBody inlineMap entry.decl)
+      Just rt -> rewrapThunkBody inlineMap entry.decl rt
+      Nothing -> inlineDeclBody inlineMap entry.decl
 
 rewrapThunkBody :: Map String InlineCandidate -> PhpDecl -> RewrittenTarget -> PhpDecl
 rewrapThunkBody inlineMap decl rt =
   let
     body = inlineLeafInStmts inlineMap rt.body
+    replaceThunk = case _ of
+      [ PhpReturn (PhpFunction caps [] "" _) ] ->
+        Just [ PhpReturn (PhpFunction caps [] "" body) ]
+      [ PhpLabel l, PhpReturn (PhpFunction caps [] "" _) ] ->
+        Just [ PhpLabel l, PhpReturn (PhpFunction caps [] "" body) ]
+      _ -> Nothing
   in
     case decl.expression of
-      PhpNativeFunction name args ret [ PhpReturn (PhpFunction caps [] "" _) ] ->
-        decl
-          { expression = PhpNativeFunction name args ret
-              [ PhpReturn (PhpFunction caps [] "" body) ]
-          }
-      PhpNativeFunction name args ret [ PhpLabel l, PhpReturn (PhpFunction caps [] "" _) ] ->
-        decl
-          { expression = PhpNativeFunction name args ret
-              [ PhpLabel l, PhpReturn (PhpFunction caps [] "" body) ]
-          }
-      PhpPrivateFunction name args ret [ PhpReturn (PhpFunction caps [] "" _) ] ->
-        decl
-          { expression = PhpPrivateFunction name args ret
-              [ PhpReturn (PhpFunction caps [] "" body) ]
-          }
-      PhpPrivateFunction name args ret [ PhpLabel l, PhpReturn (PhpFunction caps [] "" _) ] ->
-        decl
-          { expression = PhpPrivateFunction name args ret
-              [ PhpLabel l, PhpReturn (PhpFunction caps [] "" body) ]
-          }
+      PhpNativeFunction name args ret stmts | Just stmts' <- replaceThunk stmts ->
+        decl { expression = PhpNativeFunction name args ret stmts' }
+      PhpPrivateFunction name args ret stmts | Just stmts' <- replaceThunk stmts ->
+        decl { expression = PhpPrivateFunction name args ret stmts' }
       _ -> decl
 
 delegateWrapper :: PhpDecl -> EffectTarget -> PhpDecl

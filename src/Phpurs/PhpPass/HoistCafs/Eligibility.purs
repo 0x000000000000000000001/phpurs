@@ -13,13 +13,16 @@ import Prelude
 import Data.Array as A
 import Data.Foldable (all, any, foldl)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children)
+import Phpurs.PhpAst.Analysis (isTcoLoopLabel)
+import Phpurs.PhpAst.Traversal (children, localChildren)
 
 -- | Locals assigned strictly once by `PhpAssign` in `stmts` (outside nested
 -- | closures) and never mutated via `PhpAssignExpr`, `PhpUnset`, `PhpTryCatch`,
@@ -52,8 +55,6 @@ collectImmutableLocals excluded stmts =
     other -> foldl collectVars acc (children other)
 
   scan acc = case _ of
-    PhpFunction _ _ _ _ -> acc
-    PhpCompactFunction _ _ _ _ -> acc
     PhpAssign v rhs ->
       scan (acc { counts = bump v acc.counts }) rhs
     PhpAssignExpr lhs rhs ->
@@ -64,17 +65,15 @@ collectImmutableLocals excluded stmts =
         acc1 = foldl scan (acc { mutated = Set.insert errVar acc.mutated }) tryBody
       in
         foldl scan acc1 catchBody
-    other -> foldl scan acc (children other)
+    other -> foldl scan acc (localChildren other)
 
 hasLoop :: Array PhpExpr -> Boolean
 hasLoop = any checkExpr
   where
   checkExpr = case _ of
-    PhpGoto lbl -> String.take 9 lbl == "tco_loop_"
+    PhpGoto lbl -> isTcoLoopLabel lbl
     PhpWhile _ _ -> true
-    PhpFunction _ _ _ _ -> false
-    PhpCompactFunction _ _ _ _ -> false
-    other -> any checkExpr (children other)
+    other -> any checkExpr (localChildren other)
 
 isNonNullResult :: PhpExpr -> Boolean
 isNonNullResult = case _ of
@@ -92,7 +91,7 @@ isHoistable isLoop cafLocals expr = case expr of
     all (\c -> Set.member c cafLocals) caps && A.length args > 0
   _ ->
     hasWorthwhileWork expr
-      && exprNodes expr >= 4
+      && exprNodes expr >= Budget.cafHoistMinNodes
       && isPureClosed isLoop cafLocals expr
 
 hasWorthwhileWork :: PhpExpr -> Boolean
@@ -102,6 +101,8 @@ hasWorthwhileWork = case _ of
   PhpAssocArray _ -> true
   other -> any hasWorthwhileWork (children other)
 
+-- | Count AST nodes across all scopes (including closure bodies) so hoisting
+-- | decisions account for work inside constructed closures.
 exprNodes :: PhpExpr -> Int
 exprNodes e = 1 + foldl (\acc c -> acc + exprNodes c) 0 (children e)
 
@@ -117,6 +118,7 @@ isPureClosed isLoop cafLocals = go
     PhpNew _ args -> all go args
     PhpArray xs -> all go xs
     PhpAssocArray [] -> false
+    -- Exclude 1-field `{ value: ... }` mutable `Ref`/`STRef` boxes from CAF hoisting.
     PhpAssocArray [ { key: "value" } ] -> false
     PhpAssocArray xs -> all (\p -> go p.value) xs
     PhpPropertyAccess e _ -> go e
@@ -170,12 +172,12 @@ isPureModuleRef mbMod ident = case mbMod of
     Just "Unsafe" -> false
     Just "Test" -> not (A.elem "QuickCheck" parts)
     Just _ -> not (A.elem "ST" parts) && parts /= [ "Data", "Lazy" ]
-    Nothing -> true
+    Nothing -> false
 
 isPureDictIdent :: String -> Boolean
 isPureDictIdent name =
-  String.take 5 name == "monad"
-    || String.take 7 name == "functor"
-    || String.take 5 name == "apply"
-    || String.take 11 name == "applicative"
-    || String.take 4 name == "bind"
+  isJust (String.stripPrefix (Pattern "monad") name)
+    || isJust (String.stripPrefix (Pattern "functor") name)
+    || isJust (String.stripPrefix (Pattern "apply") name)
+    || isJust (String.stripPrefix (Pattern "applicative") name)
+    || isJust (String.stripPrefix (Pattern "bind") name)

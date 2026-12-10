@@ -1,5 +1,8 @@
--- | Local copy elimination after terminal inlining. The caller supplies the
--- workers and constructors of closed regions proved on the typed AST.
+-- | Early local copy elimination on private enum-region workers and constructors
+-- | proved on the typed AST. Runs right after `NullableConstructors` and before
+-- | `ArrayRefs` so `ArrayRefs` sees direct return/argument shapes without
+-- | redundant local copies (whereas `BranchClean.CopyCompact` runs late across
+-- | all functions after label removal and branch lowering).
 module Phpurs.PhpPass.CopyCleanup (optimize, nodeBudget, depthBudget, widthBudget) where
 
 import Prelude
@@ -11,10 +14,10 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
-import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Analysis (localNodes, stripRef)
 import Phpurs.PhpAst.Traversal (mapBlocks)
 import Phpurs.PhpPass.TailInline (simplifyReturns)
 
@@ -133,7 +136,8 @@ terminalCopies constructors = go
 
 -- Recognize an entry round-trip by its use/definition counts, not its generated
 -- name. Real loop backedges/labels, permutations, later uses and captures keep
--- their original simultaneous parameter updates.
+-- their original simultaneous parameter updates. Only invoked on bodies already
+-- validated by `inspect`.
 entryCopies :: Array String -> Array PhpExpr -> Array PhpExpr
 entryCopies args body =
   let
@@ -161,14 +165,13 @@ entryCopies args body =
       Map.empty
       ns
   in
-    case inspect body of
-      Just ns | n > 0 && unique && A.take n rest == reversed ->
-        let
-          uses = counts ns
-        in
-          if all (\(Tuple tmp _) -> Map.lookup tmp uses == Just 2) pairs then A.drop n rest
-          else body
-      _ -> body
+    if n > 0 && unique && A.take n rest == reversed then
+      let
+        uses = counts (A.concatMap localNodes body)
+      in
+        if all (\(Tuple tmp _) -> Map.lookup tmp uses == Just 2) pairs then A.drop n rest
+        else body
+    else body
 
 optimize :: { workers :: Set String, constructors :: Set String } -> PhpFile -> PhpFile
 optimize proof file = file { decls = map clean file.decls }
@@ -176,7 +179,7 @@ optimize proof file = file { decls = map clean file.decls }
   clean d = case d.expression of
     PhpPrivateFunction name args ret body
       | Set.member name proof.workers && ret == ""
-          && all (\a -> a.type_ == "" && String.take 1 a.name /= "&") args
+          && all (\a -> a.type_ == "" && stripRef a.name == a.name) args
       , Just _ <- inspect body ->
           let
             threaded = simplifyReturns body

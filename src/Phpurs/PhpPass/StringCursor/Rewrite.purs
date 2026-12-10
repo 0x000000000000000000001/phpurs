@@ -19,6 +19,13 @@ import Data.String as String
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Traversal (mapChildren)
+import Phpurs.PhpPass.StringCursor.Analyze
+  ( allocFreshOrDefault
+  , cuCharAtHelper
+  , cuCountPrefixHelper
+  , cuDropHelper
+  , cuLengthHelper
+  )
 
 type RewriteCtx =
   { modKeyPrefix :: String
@@ -29,6 +36,7 @@ type RewriteCtx =
   , tVar :: String
   , dropStages :: Map String PhpExpr
   , copyStages :: Set String
+  , usedVars :: Set String
   }
 
 type RewriteAcc =
@@ -96,11 +104,11 @@ stepAssign ctx acc stmt lhs rhs
         acc { out = A.snoc acc.out (PhpAssign ctx.offVar (tailOffOf ctx)) }
       PhpVar v | lhs == ctx.param && Map.member v ctx.dropStages ->
         acc { out = A.snoc acc.out (PhpAssign ctx.offVar (PhpVar v)) }
-      PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_drop" [ PhpVar s, nExpr ]
-        | lhs == ctx.param && s == ctx.tVar ->
+      PhpNamedCall fn [ PhpVar s, nExpr ]
+        | fn == cuDropHelper && lhs == ctx.param && s == ctx.tVar ->
             acc { out = acc.out <> emitDropStmts ctx ctx.offVar nExpr }
-      PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_count_prefix" [ predE, PhpVar s ]
-        | s == ctx.tVar ->
+      PhpNamedCall fn [ predE, PhpVar s ]
+        | fn == cuCountPrefixHelper && s == ctx.tVar ->
             acc
               { out = acc.out <> emitCountPrefix ctx acc.predAliases lhs predE
               , predAliases = Map.delete lhs acc.predAliases
@@ -116,7 +124,7 @@ emitDropStmts ctx targetVar nExpr =
   let
     tailOff = tailOffOf ctx
     nExpr' = rewriteExpr ctx nExpr
-    dVar = "__sc_d_" <> targetVar
+    dVar = allocFreshOrDefault ctx.usedVars ("__sc_d_" <> targetVar)
     nextExpr = PhpTernary
       (PhpBinOp "<=" (PhpVar dVar) (PhpInt 0))
       tailOff
@@ -131,8 +139,10 @@ emitCountPrefix :: RewriteCtx -> Map String String -> String -> PhpExpr -> Array
 emitCountPrefix ctx predAliases lhs predE =
   let
     tailOff = tailOffOf ctx
-    kVar = "__sc_k_" <> lhs
-    baseVar = "__sc_b_" <> lhs
+    kVar = allocFreshOrDefault ctx.usedVars ("__sc_k_" <> lhs)
+    used1 = Set.insert kVar ctx.usedVars
+    baseVar = allocFreshOrDefault used1 ("__sc_b_" <> lhs)
+    used2 = Set.insert baseVar used1
     charAtK = PhpArrayIndex (PhpVar ctx.param) (PhpVar kVar)
     directCall = case predE of
       PhpVar pv -> Map.lookup pv predAliases
@@ -141,7 +151,7 @@ emitCountPrefix ctx predAliases lhs predE =
       Just directFn -> Tuple [] (PhpNamedCall directFn [ charAtK ])
       Nothing ->
         let
-          pVar = "__sc_p_" <> lhs
+          pVar = allocFreshOrDefault used2 ("__sc_p_" <> lhs)
         in
           Tuple [ PhpAssign pVar (rewriteExpr ctx predE) ]
             (PhpCall (PhpVar pVar) [ charAtK ])
@@ -161,10 +171,10 @@ rewriteExpr ctx = go
   where
   tailOff = tailOffOf ctx
   go = case _ of
-    PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_length" [ PhpVar s ] | s == ctx.tVar ->
+    PhpNamedCall fn [ PhpVar s ] | fn == cuLengthHelper && s == ctx.tVar ->
       PhpBinOp "-" (PhpVar ctx.lenVar) tailOff
-    PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_char_at" [ PhpVar s, iExpr ]
-      | s == ctx.tVar ->
+    PhpNamedCall fn [ PhpVar s, iExpr ]
+      | fn == cuCharAtHelper && s == ctx.tVar ->
           let
             i' = go iExpr
             absIdx = PhpBinOp "+" tailOff i'
@@ -183,6 +193,6 @@ suffixLabels suffix = map go
   go = case _ of
     PhpLabel l -> PhpLabel (l <> suffix)
     PhpGoto l -> PhpGoto (l <> suffix)
-    PhpFunction caps args ret body -> PhpFunction caps args ret body
-    PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret body
+    fn@(PhpFunction _ _ _ _) -> fn
+    fn@(PhpCompactFunction _ _ _ _) -> fn
     other -> mapChildren go other

@@ -1,6 +1,7 @@
 -- | Sub-pass A of `TcoRecordOpt`: nested/flat record literal scalarization for
 -- | non-escaping TCO loop accumulators. Unboxes leaf paths before the loop,
--- | updates scalar locals per iteration, and reconstructs the object on exit.
+-- | updates scalar locals per iteration (using `__srt_*` staging temps later
+-- | cleaned by `BranchClean.TcoTemps`), and reconstructs the object on exit.
 module Phpurs.PhpPass.TcoRecordOpt.Scalarize
   ( tryScalarizeParam
   ) where
@@ -14,16 +15,20 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
+import Data.String as String
+import Data.String.Pattern (Pattern(..))
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children, mapChildren)
+import Phpurs.PhpAst.Analysis (allMentionedVars, containsGoto, mentionsVar, stripRef)
+import Phpurs.PhpAst.Names (safeName)
+import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.TcoRecordOpt.Support
   ( TailJumpSlice
+  , allocFreshOrDefault
   , collectReturnVars
-  , containsGoto
-  , mentionsAnyVar
   , parseTailJumpAt
-  , traverseMaybe
   )
 
 data RecShape
@@ -41,6 +46,7 @@ type ScalarizeCtx =
   , dirtyVar :: String
   , reconstructed :: PhpExpr
   , retVars :: Set String
+  , usedVars :: Set String
   }
 
 extractRecShape :: PhpExpr -> Maybe RecShape
@@ -120,7 +126,7 @@ tryScalarizeParam label param body = do
   -- Require at least one record-literal update and identical shape across all of them.
   shape <- unifyShapes jumps
   let leafPaths = shapeLeafPaths shape
-  if A.null leafPaths || A.length leafPaths > 16 then Nothing
+  if A.null leafPaths || A.length leafPaths > Budget.scalarizeMaxLeafPaths then Nothing
   else do
     let leafPathSet = Set.fromFoldable leafPaths
     let retVars = collectReturnVars loopBody
@@ -128,25 +134,40 @@ tryScalarizeParam label param body = do
     if not (checkScalarizeSafe label param leafPathSet retVars loopBody) then Nothing
     else
       let
-        scalarVars = A.mapWithIndex (\i _ -> "__sr_" <> param <> "_" <> show i) leafPaths
-        dirtyVar = "__sr_" <> param <> "_dirty"
+        used0 = allMentionedVars body
+        alloc = allocScalarVars used0 param leafPaths
+        dirtyVar = allocFreshOrDefault alloc.used ("__sr_" <> param <> "_dirty")
+        usedVars = Set.insert dirtyVar alloc.used
         initStmts =
-          A.zipWith (\v path -> PhpAssign v (buildAccessChain (PhpVar param) path)) scalarVars
+          A.zipWith (\v path -> PhpAssign v (buildAccessChain (PhpVar param) path)) alloc.vars
             leafPaths
             <> [ PhpAssign dirtyVar (PhpBoolean false) ]
         ctx =
           { label
           , param
           , shape
-          , pathToVar: Map.fromFoldable (A.zip leafPaths scalarVars)
-          , scalarVars
+          , pathToVar: Map.fromFoldable (A.zip leafPaths alloc.vars)
+          , scalarVars: alloc.vars
           , dirtyVar
-          , reconstructed: PhpTernary (PhpVar dirtyVar) (rebuildAssocTree shape scalarVars)
+          , reconstructed: PhpTernary (PhpVar dirtyVar) (rebuildAssocTree shape alloc.vars)
               (PhpVar param)
           , retVars
+          , usedVars
           }
       in
         Just (preLabel <> initStmts <> [ PhpLabel label ] <> rewriteScalarizeBlock ctx loopBody)
+
+allocScalarVars
+  :: Set String -> String -> Array (Array String) -> { vars :: Array String, used :: Set String }
+allocScalarVars used0 param paths =
+  foldl step { vars: [], used: used0, idx: 0 } paths
+    # \r -> { vars: r.vars, used: r.used }
+  where
+  step acc _ =
+    let
+      v = allocFreshOrDefault acc.used ("__sr_" <> param <> "_" <> show acc.idx)
+    in
+      { vars: A.snoc acc.vars v, used: Set.insert v acc.used, idx: acc.idx + 1 }
 
 collectTailUpdates :: String -> String -> Array PhpExpr -> Maybe (Array (Maybe RecShape))
 collectTailUpdates label param = goBlock
@@ -154,8 +175,8 @@ collectTailUpdates label param = goBlock
   goBlock stmts = case parseTailJumpAt label stmts of
     Just slice ->
       let
-        prefRes = A.concat <$> traverseMaybe goStmt slice.prefix
-        suffRes = A.concat <$> traverseMaybe goStmt slice.suffix
+        prefRes = A.concat <$> traverse goStmt slice.prefix
+        suffRes = A.concat <$> traverse goStmt slice.suffix
         updateShape = case A.find (\a -> a.param == param) slice.assigns of
           Nothing -> Just Nothing
           Just a -> case A.find (\s -> s.tmp == a.tmp) slice.saves of
@@ -168,7 +189,7 @@ collectTailUpdates label param = goBlock
           Just ps, Just us, Just ss -> Just (ps <> [ us ] <> ss)
           _, _, _ -> Nothing
     Nothing ->
-      if any (containsGoto label) stmts then A.concat <$> traverseMaybe goStmt stmts
+      if any (containsGoto label) stmts then A.concat <$> traverse goStmt stmts
       else Just []
 
   goStmt = case _ of
@@ -178,7 +199,7 @@ collectTailUpdates label param = goBlock
       pure (ts <> es)
     PhpWhile _ b -> goBlock b
     PhpSwitch _ cs md -> do
-      css <- A.concat <$> traverseMaybe (\c -> goBlock c.stmts) cs
+      css <- A.concat <$> traverse (\c -> goBlock c.stmts) cs
       mds <- case md of
         Just d -> goBlock d
         Nothing -> pure []
@@ -195,6 +216,7 @@ checkScalarizeSafe
   :: String -> String -> Set (Array String) -> Set String -> Array PhpExpr -> Boolean
 checkScalarizeSafe label param leafPaths retVars = goBlock
   where
+  rawPat = Pattern ("$" <> safeName param)
   goBlock stmts = case parseTailJumpAt label stmts of
     Just slice ->
       all goStmt slice.prefix && all (\s -> goExpr s.rhs) slice.saves && all goStmt slice.suffix
@@ -205,7 +227,8 @@ checkScalarizeSafe label param leafPaths retVars = goBlock
     PhpAssign dst (PhpVar v) | v == param -> Set.member dst retVars
     PhpAssign v _ | v == param -> false
     PhpAssign _ rhs -> goExpr rhs
-    PhpAssignExpr lhs rhs -> not (mentionsAnyVar param lhs) && goExpr rhs
+    PhpAssignExpr lhs rhs -> not (mentionsVar param lhs) && goExpr rhs
+    PhpUnset v -> v /= param
     PhpIf c t e -> goExpr c && goBlock t && goBlock e
     PhpWhile c b -> goExpr c && goBlock b
     PhpSwitch s cs md ->
@@ -222,11 +245,11 @@ checkScalarizeSafe label param leafPaths retVars = goBlock
     Just path -> Set.member path leafPaths
     Nothing -> case expr of
       PhpVar v -> v /= param
-      PhpFunction caps _ _ body ->
-        not (any (\c -> c == param || c == ("&" <> param)) caps) && all goExpr body
-      PhpCompactFunction caps _ _ body ->
-        not (any (\c -> c == param || c == ("&" <> param)) caps) && all goExpr body
-      other -> all goExpr (children other)
+      PhpUnset v -> v /= param
+      PhpRaw s -> not (String.contains rawPat s)
+      PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == param) caps)
+      PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == param) caps)
+      other -> all goExpr (localChildren other)
 
 rewriteScalarizeBlock :: ScalarizeCtx -> Array PhpExpr -> Array PhpExpr
 rewriteScalarizeBlock ctx stmts = case parseTailJumpAt ctx.label stmts of
@@ -243,7 +266,10 @@ rewriteScalarizeJump ctx slice = case A.find (\a -> a.param == ctx.param) slice.
       let
         otherSaves = A.filter (\s -> s.tmp /= pa.tmp) slice.saves
         otherAssigns = A.filter (\a -> a.param /= ctx.param) slice.assigns
-        leafTmps = A.mapWithIndex (\i _ -> "__srt_" <> pa.tmp <> "_" <> show i) leafExprs
+        -- Emit `__srt_*` staging temps recognized by `BranchClean.TcoTemps`.
+        leafTmps = A.mapWithIndex
+          (\i _ -> allocFreshOrDefault ctx.usedVars ("__srt_" <> pa.tmp <> "_" <> show i))
+          leafExprs
         leafSaveStmts = A.zipWith (\t e -> PhpAssign t (rewriteScalarizeExpr ctx e)) leafTmps
           leafExprs
         otherSaveStmts = map (\s -> PhpAssign s.tmp (rewriteScalarizeExpr ctx s.rhs)) otherSaves
@@ -280,17 +306,12 @@ rewriteScalarizeStmt ctx = case _ of
           cs
       )
       (map (rewriteScalarizeBlock ctx) md)
-  PhpAssign v rhs -> PhpAssign v (rewriteScalarizeExpr ctx rhs)
-  PhpAssignExpr lhs rhs ->
-    PhpAssignExpr (rewriteScalarizeExpr ctx lhs) (rewriteScalarizeExpr ctx rhs)
-  PhpReturn e -> PhpReturn (rewriteScalarizeExpr ctx e)
-  PhpThrow e -> PhpThrow (rewriteScalarizeExpr ctx e)
   other -> rewriteScalarizeExpr ctx other
 
 rewriteScalarizeExpr :: ScalarizeCtx -> PhpExpr -> PhpExpr
 rewriteScalarizeExpr ctx expr = case extractAccessPath ctx.param expr of
   Just path | Just sv <- Map.lookup path ctx.pathToVar -> PhpVar sv
   _ -> case expr of
-    PhpFunction caps args ret body -> PhpFunction caps args ret body
-    PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret body
+    fn@(PhpFunction _ _ _ _) -> fn
+    fn@(PhpCompactFunction _ _ _ _) -> fn
     other -> mapChildren (rewriteScalarizeExpr ctx) other

@@ -1,18 +1,8 @@
 -- | Per-site and per-owner safety decisions.
 module Phpurs.PhpPass.ArrayRefs.Decision
-  ( badUse
-  , parentReadsOk
-  , lastAssignBefore
-  , tcoCarrier
-  , isCarrierAssign
-  , SiteCtx
+  ( hasUnsafeOwnerUse
   , passable
-  , hasUnsafeOwnerUse
-  , tcoSafe
-  , findConsumedTmp
-  , consumesReg
-  , tcoBad
-  , mentionsTco
+  , tcoCarrier
   ) where
 
 import Prelude
@@ -20,16 +10,27 @@ import Prelude
 import Data.Array as A
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
+import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpPass.ArrayRefs.CallSites (paramIndex, statementsIn)
 import Phpurs.PhpPass.ArrayRefs.Ownership as Ownership
-import Phpurs.PhpPass.ArrayRefs.Support (callHead, exprChildren, fieldIndexOf, usesVar, varsIn)
-import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpPass.ArrayRefs.Support
+  ( callHead
+  , exprChildren
+  , fieldIndexOf
+  , mentionsRawVar
+  , usesVar
+  , varsIn
+  )
 
+-- | Other-field reads of the parent stay allowed; re-reading the mutated field
+-- | or aliasing the parent would observe the update and is refused.
 badUse :: String -> Int -> PhpExpr -> Boolean
 badUse p field e = case e of
   PhpPropertyAccess (PhpVar q) f | q == p -> f == ("value" <> show field)
@@ -50,11 +51,10 @@ lastAssignBefore statements k name =
     Nothing
     (A.mapWithIndex Tuple (A.take k statements))
 
--- A TCO loop register is bound at the loop head from a carrier; the carrier
--- is rewritten with the call result right after the call and the register is
--- not read again, so the call consumes the value. Dropping the carrier before
--- the call leaves a single owner and enables the in-place update.
-
+-- | A TCO loop register is bound at the loop head from a carrier; the carrier
+-- | is rewritten with the call result right after the call and the register is
+-- | not read again, so the call consumes the value. Dropping the carrier before
+-- | the call leaves a single owner and enables the in-place update.
 tcoCarrier :: Array PhpExpr -> Int -> String -> Maybe String
 tcoCarrier statements k reg = do
   tmp <- case A.index statements k of
@@ -63,13 +63,13 @@ tcoCarrier statements k reg = do
     _ -> Nothing
   binding <- lastAssignBefore statements k reg
   carrier <- case binding.value of
-    PhpVar c | String.take 10 c == "__tco_var_" -> Just c
+    PhpVar c | isJust (String.stripPrefix (Pattern "__tco_var_") c) -> Just c
     _ -> Nothing
   if A.any (usesVar carrier) (A.slice (binding.index + 1) k statements) then Nothing
   else do
     let after = A.drop (k + 1) statements
     idx <- A.findIndex (isCarrierAssign carrier tmp) after
-    if idx > 3 then Nothing
+    if idx > Budget.arrayRefsMaxCarrierDistance then Nothing
     else if A.any (\st -> usesVar reg st || usesVar carrier st) (A.take idx after) then Nothing
     else Just carrier
 
@@ -80,7 +80,6 @@ isCarrierAssign carrier tmp = case _ of
 
 -- | The function being inspected for ownership, plus the current promotion map
 -- | and the private-layout candidates.
-
 type SiteCtx =
   { byRef :: Map String (Set Int)
   , candidates :: Map String (Set Int)
@@ -92,7 +91,6 @@ type SiteCtx =
 
 -- | The caller hands `arg` over; the owner of the value must not be reachable
 -- | from any other binding of the calling function.
-
 passable :: SiteCtx -> Array PhpExpr -> Int -> PhpExpr -> Boolean
 passable ctx tail tcoIndex arg = case arg of
   PhpVar v ->
@@ -137,13 +135,12 @@ hasUnsafeOwnerUse site owner = Ownership.hasUnsafeUse
 -- | carrier initialization, loop-head binding, the consuming call, the
 -- | carrier writeback and the accumulator return. Anything else (an alias, a
 -- | container, a capture, a foreign call, a raw statement) refuses promotion.
-
 tcoSafe :: SiteCtx -> String -> String -> Boolean
 tcoSafe ctx reg carrier =
   let
     mTmp = findConsumedTmp ctx reg carrier
   in
-    not (A.any (tcoBad ctx reg carrier mTmp) (statementsIn ctx.body))
+    not (A.any (tcoBad ctx reg carrier mTmp) ctx.body)
 
 findConsumedTmp :: SiteCtx -> String -> String -> Maybe String
 findConsumedTmp ctx reg carrier = A.head (A.mapMaybe go (statementsIn ctx.body))
@@ -161,9 +158,14 @@ consumesReg ctx reg carrier v = case callHead v of
         ( A.filter (\(Tuple i a) -> a == PhpVar reg && Set.member i promoted)
             (A.mapWithIndex Tuple head.args)
         )
-      total = A.length (A.filter (_ == reg) (varsIn v))
+      vs = varsIn v
+      total = A.length (A.filter (_ == reg) vs)
     in
-      direct > 0 && total == direct && not (A.elem carrier (varsIn v))
+      direct > 0
+        && total == direct
+        && not (A.elem carrier vs)
+        && not (mentionsRawVar reg v)
+        && not (mentionsRawVar carrier v)
   Nothing -> false
 
 tcoBad :: SiteCtx -> String -> String -> Maybe String -> PhpExpr -> Boolean
@@ -185,16 +187,19 @@ tcoBad ctx reg carrier mTmp e = case e of
       || A.any (\c -> A.any (tcoBad ctx reg carrier mTmp) c.stmts) cases
       || A.any (tcoBad ctx reg carrier mTmp) (fromMaybe [] d)
   PhpWhile c b -> mentionsTco reg carrier c || A.any (tcoBad ctx reg carrier mTmp) b
+  PhpTryCatch tryB errVar catchB ->
+    errVar == reg
+      || errVar == carrier
+      || A.any (tcoBad ctx reg carrier mTmp) tryB
+      || A.any (tcoBad ctx reg carrier mTmp) catchB
   _ -> mentionsTco reg carrier e
 
 mentionsTco :: String -> String -> PhpExpr -> Boolean
 mentionsTco reg carrier e =
-  A.elem reg (varsIn e)
-    || A.elem carrier (varsIn e)
-    || case e of
-      PhpRaw raw ->
-        String.contains (String.Pattern ("$" <> reg)) raw
-          || String.contains (String.Pattern ("$" <> carrier)) raw
-      _ -> false
-
--- | All statements, including nested blocks, in textual order.
+  let
+    vs = varsIn e
+  in
+    A.elem reg vs
+      || A.elem carrier vs
+      || mentionsRawVar reg e
+      || mentionsRawVar carrier e

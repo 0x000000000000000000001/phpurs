@@ -1,4 +1,11 @@
--- | Compact captured functions only in a proven local flow through one TCO loop.
+-- | Compact captured functions in a proven local flow through a single TCO loop.
+-- |
+-- | Preconditions:
+-- |   1. The function takes one trailing curried scalar argument and returns a scalar.
+-- |   2. Exactly one parameter has the matching unary scalar function type (the seed).
+-- |   3. The body fits `Budget.compactBodyNodes` and contains a TCO back-edge to `loopLabel`.
+-- |   4. Every tracked closure value is captured by value, never escapes, and its
+-- |      body contains no raw PHP or nested closures.
 module Phpurs.PhpPass.CompactLoops (optimize) where
 
 import Prelude
@@ -6,9 +13,9 @@ import Prelude
 import Data.Array as Array
 import Data.Foldable (all, any)
 import Data.Maybe (Maybe(..), fromMaybe)
-import Data.String as String
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (localNodes, stripRef)
 import Phpurs.PhpAst.Traversal (localChildren, mapBranches)
 import PureScript.Backend.Optimizer.CoreFn (ExprType(..))
 
@@ -25,17 +32,11 @@ scalar = case _ of
   Unit -> true
   _ -> false
 
--- Closures have a separate lexical scope, inspected explicitly below.
-nodes :: PhpExpr -> Array PhpExpr
-nodes e = [ e ] <> Array.concatMap nodes (localChildren e)
-
-stripRef :: String -> String
-stripRef v = if String.take 1 v == "&" then String.drop 1 v else v
-
 mentionsTracked :: Array String -> PhpExpr -> Boolean
 mentionsTracked tracked = case _ of
   PhpVar v -> Array.elem v tracked
   PhpFunction caps _ _ _ -> any (\v -> Array.elem (stripRef v) tracked) caps
+  PhpCompactFunction caps _ _ _ -> any (\v -> Array.elem (stripRef v) tracked) caps
   e -> any (mentionsTracked tracked) (localChildren e)
 
 closeTracked :: Array PhpExpr -> Int -> Array String -> Maybe (Array String)
@@ -61,16 +62,17 @@ optimize loopLabel (Just signature) original@(PhpNativeFunction name args ret bo
             (\arg ty -> if ty == Func [ input ] signature.fRet then Just arg.name else Nothing)
             args
             signature.fArgs
-        )
-  , Array.length (Array.concatMap nodes body) <= Budget.compactBodyNodes =
+        ) =
       let
-        ns = Array.concatMap nodes body
+        ns = Array.concatMap localNodes body
       in
-        -- Propagate through local copies, phi slots and captures until fixed point.
-        -- The cap is conservative: failure to converge keeps the original code.
-        case closeTracked ns Budget.compactCaptures [ seed ] of
-          Just tracked -> rewriteLoop loopLabel original name args ret body ns tracked
-          Nothing -> original
+        if Array.length ns > Budget.compactBodyNodes then original
+        else
+          -- Propagate through local copies, phi slots and captures until fixed point.
+          -- The cap is conservative: failure to converge keeps the original code.
+          case closeTracked ns Budget.compactCaptures [ seed ] of
+            Just tracked -> rewriteLoop loopLabel original name args ret body ns tracked
+            Nothing -> original
 optimize _ _ original = original
 
 rewriteLoop
@@ -92,9 +94,9 @@ rewriteLoop loopLabel original name args ret body ns tracked =
           _ -> false
       )
       ns
-    count = Array.length $ Array.filter (isCandidate tracked) $ Array.concatMap localChildren ns
+    hasCand = any (isCandidate tracked) ns
   in
-    if hasLoop && count > 0 && all (isSafeOuter tracked) body then
+    if hasLoop && hasCand && all (isSafeOuter tracked) body then
       PhpCompactLoop name args ret (rewriteBody tracked body)
     else original
 
@@ -104,7 +106,7 @@ isCandidate :: Array String -> PhpExpr -> Boolean
 isCandidate tracked = case _ of
   PhpFunction caps params _ stmts ->
     Array.length params == 1 && any isTracked caps
-      && all (\v -> String.take 1 v /= "&") caps
+      && all (\v -> stripRef v == v) caps
       && all (\a -> not (isTracked a.name)) params
       && all (safeInner tracked) stmts
   _ -> false
@@ -146,16 +148,12 @@ rewriteBody tracked = map case _ of
   e -> mapBranches (rewriteBody tracked) e
 
 -- All raw code and nested closures are excluded from a compact capture body.
--- Passing tainted values to a call is forbidden even when the target is known.
--- A direct call of the captured function is allowed; its scalar result follows
--- from the TAST signature checked above.
+-- Passing tracked values to a call is forbidden because `go` rejects tracked
+-- `PhpVar`s and all closures. A direct call of the captured function is allowed;
+-- its scalar result follows from the TAST signature checked above.
 safeInner :: Array String -> PhpExpr -> Boolean
 safeInner tracked = go
   where
-  tainted = case _ of
-    PhpVar v -> Array.elem v tracked
-    PhpFunction caps _ _ _ -> any (flip Array.elem tracked) caps
-    e -> any tainted (localChildren e)
   go = case _ of
     PhpVar v -> not (Array.elem v tracked)
     PhpGlobalVar _ _ -> true
@@ -165,7 +163,7 @@ safeInner tracked = go
     PhpBoolean _ -> true
     PhpNull -> true
     PhpRaw "null" -> true
-    PhpCall (PhpVar v) xs | Array.elem v tracked -> all (\e -> not (tainted e) && go e) xs
+    PhpCall (PhpVar v) xs | Array.elem v tracked -> all go xs
     PhpCall f xs -> go f && all go xs
     PhpDirectCall _ xs -> all go xs
     PhpAssign v e -> not (Array.elem v tracked) && go e

@@ -1,11 +1,8 @@
 -- | Pure predicates and name scans used by tail inlining.
 module Phpurs.PhpPass.TailInline.Proof
-  ( captureName
-  , capturedNames
-  , flattenCall
+  ( capturedNames
   , leafNode
   , localNames
-  , nodes
   , readNames
   , returnLabels
   , terminates
@@ -21,10 +18,8 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Analysis (stripRef)
 import Phpurs.PhpAst.Traversal (localChildren)
-
-nodes :: PhpExpr -> Array PhpExpr
-nodes e = [ e ] <> Array.concatMap nodes (localChildren e)
 
 returnLabels :: Array PhpExpr -> Map.Map String String
 returnLabels xs =
@@ -45,6 +40,9 @@ returnLabels xs =
   in
     Map.union (Map.fromFoldable here) nested
 
+-- | Leaf bodies cannot recurse, invoke FFI/callbacks, loop or construct closures.
+-- | Typed PHP parameters/returns are excluded separately in `TailInline`: bypassing
+-- | their runtime coercions/checks would require additional proof at the call site.
 leafNode :: PhpExpr -> Boolean
 leafNode = case _ of
   PhpVar _ -> true
@@ -75,40 +73,36 @@ leafNode = case _ of
   PhpInstanceOf _ _ -> true
   _ -> false
 
-flattenCall :: PhpExpr -> Tuple PhpExpr (Array PhpExpr)
-flattenCall (PhpCall f args) | not (Array.null args) =
-  let
-    Tuple target previous = flattenCall f
-  in
-    Tuple target (previous <> args)
-flattenCall e = Tuple e []
-
--- Include nested closures when choosing a fresh prefix, even though the pass
--- never rewrites their bodies. A caller may keep one in a local before the call.
+-- | Include nested closures when choosing a fresh prefix, even though the pass
+-- | never rewrites their bodies. A caller may keep one in a local before the call.
 localNames :: PhpExpr -> Array String
 localNames = case _ of
   PhpVar v -> [ v ]
   PhpAssign v e -> [ v ] <> localNames e
-  PhpFunction caps args _ body -> map captureName caps <> map _.name args <> foldMap localNames body
+  PhpFunction caps args _ body -> map stripRef caps <> map _.name args <> foldMap localNames body
+  PhpCompactFunction caps args _ body ->
+    map stripRef caps <> map _.name args <> foldMap localNames body
   e -> foldMap localNames (localChildren e)
-
-captureName :: String -> String
-captureName s = if String.take 1 s == "&" then String.drop 1 s else s
 
 readNames :: PhpExpr -> Array String
 readNames = case _ of
   PhpVar v -> [ v ]
-  PhpFunction caps _ _ body -> map captureName caps <> foldMap readNames body
+  PhpFunction caps _ _ body -> map stripRef caps <> foldMap readNames body
+  PhpCompactFunction caps _ _ body -> map stripRef caps <> foldMap readNames body
   e -> foldMap readNames (localChildren e)
 
--- Eliminating an assignment must not hide it from an escaping closure.
+-- | Eliminating an assignment must not hide it from an escaping closure.
 capturedNames :: PhpExpr -> Array String
 capturedNames = case _ of
-  PhpFunction caps _ _ body -> map captureName caps <> foldMap capturedNames body
+  PhpFunction caps _ _ body -> map stripRef caps <> foldMap capturedNames body
+  PhpCompactFunction caps _ _ body -> map stripRef caps <> foldMap capturedNames body
   e -> foldMap capturedNames (localChildren e)
 
--- An inlined body must leave the caller just as the original call did. Reject
--- fallthrough bodies instead of relying on PHP's implicit null return.
+-- | An inlined leaf body must leave the caller just as the original call did
+-- | (rejecting fallthrough bodies instead of relying on PHP's implicit `null`
+-- | return). Differs from `PhpAst.Analysis.blockTerminates` by using `any`
+-- | (early returns anywhere in the block), requiring exhaustive `PhpSwitch` with
+-- | `Just default`, and rejecting `PhpGoto`/`PhpContinue` (leaf bodies never loop).
 terminates :: Array PhpExpr -> Boolean
 terminates = any case _ of
   PhpReturn _ -> true
@@ -116,4 +110,3 @@ terminates = any case _ of
   PhpIf _ t e -> terminates t && terminates e
   PhpSwitch _ cs (Just d) -> all (terminates <<< _.stmts) cs && terminates d
   _ -> false
-

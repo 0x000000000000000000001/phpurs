@@ -14,15 +14,16 @@ import Data.Foldable (all, any)
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
-import Data.String as String
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (children, mapChildren)
+import Phpurs.PhpAst.Analysis (stripRef)
+import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.OrdSpec.Support
   ( OrdMode(..)
   , isAssignedInStmts
   , isCapturedInStmts
   , isOrdClass
   , isPureRepeatable
+  , matchCompareProp
   , mentionsVarInExpr
   , mentionsVarInStmts
   , nativeCmpCheckExpr
@@ -54,7 +55,7 @@ specializeFnClosure caps args ret body0
         paramNames = Set.fromFoldable (map _.name args)
         specDicts = A.filter
           ( \c ->
-              String.take 1 c /= "&"
+              stripRef c == c
                 && not (Set.member c paramNames)
                 && not (isAssignedInStmts c body0)
                 && not (isCapturedInStmts c body0)
@@ -87,29 +88,22 @@ specializeFnClosure caps args ret body0
 
 matchDictCompareCall :: String -> PhpExpr -> Maybe { a :: PhpExpr, b :: PhpExpr }
 matchDictCompareCall dictVar expr = case expr of
-  PhpCall fn [ a, b ] | isDictCompare fn -> Just { a, b }
-  PhpCall (PhpCall fn [ a ]) [ b ] | isDictCompare fn -> Just { a, b }
+  PhpCall fn [ a, b ] | matchCompareProp fn == Just dictVar -> Just { a, b }
+  PhpCall (PhpCall fn [ a ]) [ b ] | matchCompareProp fn == Just dictVar -> Just { a, b }
   _ -> Nothing
-  where
-  isDictCompare = case _ of
-    PhpRecordAccess (PhpVar v) "compare" -> v == dictVar
-    PhpPropertyAccess (PhpVar v) "compare" -> v == dictVar
-    _ -> false
 
 onlyUsedAsPureDictCompare :: String -> Array PhpExpr -> Boolean
 onlyUsedAsPureDictCompare dictVar = all go
   where
   go expr = case expr of
     PhpVar v -> v /= dictVar
-    PhpFunction caps _ _ body ->
-      not (any (\c -> c == dictVar || c == ("&" <> dictVar)) caps) && all go body
-    PhpCompactFunction caps _ _ body ->
-      not (any (\c -> c == dictVar || c == ("&" <> dictVar)) caps) && all go body
+    PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == dictVar) caps)
+    PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == dictVar) caps)
     PhpCall _ _ | Just { a, b } <- matchDictCompareCall dictVar expr ->
       isPureRepeatable a && isPureRepeatable b
         && not (mentionsVarInExpr dictVar a)
         && not (mentionsVarInExpr dictVar b)
-    other -> all go (children other)
+    other -> all go (localChildren other)
 
 rewriteDictCompareCalls :: Set String -> PhpExpr -> PhpExpr
 rewriteDictCompareCalls specSet = go
@@ -132,6 +126,8 @@ rewriteDictCompareCalls specSet = go
           ( PhpTernary (PhpBinOp "===" a' b') (PhpRaw (ordEQ <> "::$instance"))
               (PhpRaw (ordGT <> "::$instance"))
           )
+    fn@(PhpFunction _ _ _ _) -> fn
+    fn@(PhpCompactFunction _ _ _ _) -> fn
     other -> mapChildren go other
 
   matchAnyDictCompare expr = case expr of
@@ -139,11 +135,13 @@ rewriteDictCompareCalls specSet = go
     PhpCall (PhpCall fn [ a ]) [ b ] | isSpecDictCompare fn -> Just { a, b }
     _ -> Nothing
 
-  isSpecDictCompare = case _ of
-    PhpRecordAccess (PhpVar v) "compare" -> Set.member v specSet
-    PhpPropertyAccess (PhpVar v) "compare" -> Set.member v specSet
-    _ -> false
+  isSpecDictCompare fn = case matchCompareProp fn of
+    Just v -> Set.member v specSet
+    Nothing -> false
 
+-- | Precondition: `OrdSpec` runs BEFORE `BranchClean`, so `ordTuple` still has
+-- | its 6-statement `$__tN = null; if ($cmp0 instanceof EQ) { ... goto lbl; }`
+-- | pre-cleaned branch-slot shape here.
 isLexicographicPairBody :: String -> String -> Array PhpExpr -> Boolean
 isLexicographicPairBody xVar yVar = case _ of
   [ PhpAssign cmp0 rhs0

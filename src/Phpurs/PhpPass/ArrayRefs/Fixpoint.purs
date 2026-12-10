@@ -1,12 +1,9 @@
 -- | Private-parameter promotion fixpoint.
 module Phpurs.PhpPass.ArrayRefs.Fixpoint
-  ( Worker
-  , hasSharedConstruction
-  , declShared
+  ( fixpoint
   , functionParts
+  , hasSharedConstruction
   , setFunction
-  , fixpoint
-  , violations
   ) where
 
 import Prelude
@@ -18,10 +15,10 @@ import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
+import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
 import Phpurs.PhpPass.ArrayRefs.CallSites (sitesIn)
 import Phpurs.PhpPass.ArrayRefs.Decision (hasUnsafeOwnerUse, passable)
 import Phpurs.PhpPass.ArrayRefs.Support (exprChildren)
-import Phpurs.PhpAst (PhpDecl, PhpExpr(..))
 
 type Worker =
   { args :: Array { name :: String, type_ :: String }
@@ -32,7 +29,6 @@ type Worker =
 -- | inside one version: an in-place update reached through one field would
 -- | also change the other. The pass disables itself for the whole file when
 -- | any construction repeats a variable or field read.
-
 hasSharedConstruction :: Set String -> Array PhpDecl -> Boolean
 hasSharedConstruction privateClasses decls = A.any (declShared privateClasses) decls
 
@@ -69,6 +65,10 @@ functionParts = case _ of
 
 setFunction :: PhpExpr -> Array { name :: String, type_ :: String } -> Array PhpExpr -> PhpExpr
 setFunction e args body = case e of
+  PhpGlobalAssign name inner -> PhpGlobalAssign name (setFunction inner args body)
+  PhpCall (PhpFunction c _ ret _) callArgs -> PhpCall (PhpFunction c args ret body) callArgs
+  PhpCall (PhpCompactFunction c _ ret _) callArgs ->
+    PhpCall (PhpCompactFunction c args ret body) callArgs
   PhpFunction c _ ret _ -> PhpFunction c args ret body
   PhpCompactFunction c _ ret _ -> PhpCompactFunction c args ret body
   PhpCompactLoop name _ ret _ -> PhpCompactLoop name args ret body

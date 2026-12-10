@@ -1,4 +1,17 @@
--- | A single, bounded pass over native functions. Public entry points remain intact.
+-- | Bounded single-pass terminal-call inlining over untyped leaf functions.
+-- |
+-- | Two entry points serve distinct pipeline phases:
+-- |   - `optimize`: runs early before `hidePrivateWorker`, collecting candidates
+-- |     from `PhpNativeFunction` / `PhpUncurriedFunction` with untyped first
+-- |     parameter and return, and inlining into native/uncurried callers.
+-- |   - `optimizePostClean`: runs after `BranchClean`, additionally admitting
+-- |     `PhpPrivateFunction` callers when every call-site argument is a pure
+-- |     atom (preventing code bloat while enabling zero-copy parameter substitution).
+-- |
+-- | Invariants: candidates must be leaf (no calls, loops, or closures), must
+-- | unconditionally terminate (`Proof.terminates`), and fit `bodyBudget`; total
+-- | added nodes per caller are bounded by `callerBudget`. Public entry points
+-- | remain intact.
 module Phpurs.PhpPass.TailInline
   ( optimize
   , optimizePostClean
@@ -12,28 +25,27 @@ import Prelude
 import Data.Array as Array
 import Data.Foldable (all, any, foldl, foldMap)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
-import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.Budget as Budget
+import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Analysis (flattenCalls, localNodes)
 import Phpurs.PhpPass.TailInline.Proof
-  ( flattenCall
-  , leafNode
+  ( leafNode
   , localNames
-  , nodes
   , readNames
   , terminates
   )
-import Phpurs.PhpPass.TailInline.Rewrite (compactCopies, rename, renameWithSubst)
 import Phpurs.PhpPass.TailInline.Rewrite as Rewrite
 
--- Count expression nodes, not just statements; cap both each copied body and
--- the total added body/argument nodes per caller. No iterative expansion.
 simplifyReturns :: Array PhpExpr -> Array PhpExpr
 simplifyReturns = Rewrite.simplifyReturns
 
+-- | Count expression nodes, not just statements; cap both each copied body and
+-- | the total added body/argument nodes per caller. No iterative expansion.
 bodyBudget :: Int
 bodyBudget = Budget.inlineBody
 
@@ -59,13 +71,14 @@ type IndexedCandidate =
   , body :: Array PhpExpr
   , assigned :: Set.Set String
   , cost :: Int
-  , prefix :: String
+  , id :: Int
   }
 
 type InlineCtx =
   { namespace :: Array String
   , modulePrefix :: String
   , callerName :: String
+  , basePrefix :: String
   , indexed :: Map.Map String IndexedCandidate
   , simpleArgsOnly :: Boolean
   }
@@ -87,16 +100,16 @@ optimizePostClean = optimizeWith true
 
 optimizeWith :: Boolean -> PhpFile -> PhpFile
 optimizeWith postClean file =
-  if Map.isEmpty candidates then file
+  if Map.isEmpty indexed then file
   else
     let
-      nextDecls = map (optimizeDecl postClean file.namespace modulePrefix candidates) file.decls
+      nextDecls = map (optimizeDecl postClean file.namespace modulePrefix indexed) file.decls
     in
       if Array.any _.changed nextDecls then file { decls = map _.decl nextDecls }
       else file
   where
   modulePrefix = String.joinWith "_" file.namespace <> "_"
-  candidates = collectCandidates file.decls
+  indexed = indexCandidates (collectCandidates file.decls)
 
 noCheck :: String -> Boolean
 noCheck t = t == "" || t == "mixed"
@@ -114,12 +127,12 @@ candidateOf d = case d.expression of
     Just first | noCheck first.type_ && noCheck ret ->
       let
         terminal = simplifyReturns body
-        terminalNodes = Array.concatMap nodes terminal
+        terminalNodes = Array.concatMap localNodes terminal
         locals = Set.fromFoldable $ map _.name args <> Array.mapMaybe assignVar terminalNodes
         isLeaf = all leafNode terminalNodes && terminates terminal
           && all (flip Set.member locals) (foldMap readNames terminal)
-        compact = if isLeaf then compactCopies terminal else terminal
-        ns = Array.concatMap nodes compact
+        compact = if isLeaf then Rewrite.compactCopies terminal else terminal
+        ns = Array.concatMap localNodes compact
       in
         if isLeaf && Array.length ns <= bodyBudget then Just
           ( Tuple name
@@ -143,20 +156,20 @@ freshPrefix names n =
   let
     attempt = "__phpurs_inline_" <> show n <> "_"
   in
-    if any (\v -> String.take (String.length attempt) v == attempt) names then freshPrefix names
-      (n + 1)
+    if any (\v -> isJust (String.stripPrefix (Pattern attempt) v)) names then
+      freshPrefix names (n + 1)
     else attempt
 
 -- Slots are shared between terminal sites of the same callee. No two
 -- such invocations can overlap within this PHP activation.
-indexCandidates :: String -> Map.Map String Candidate -> Map.Map String IndexedCandidate
-indexCandidates prefix candidates = Map.fromFoldable $ Array.mapWithIndex
+indexCandidates :: Map.Map String Candidate -> Map.Map String IndexedCandidate
+indexCandidates candidates = Map.fromFoldable $ Array.mapWithIndex
   ( \i (Tuple key value) -> Tuple key
       { args: value.args
       , body: value.body
       , assigned: value.assigned
       , cost: value.cost
-      , prefix: prefix <> show i <> "_"
+      , id: i
       }
   )
   (Map.toUnfoldable candidates :: Array (Tuple String Candidate))
@@ -165,10 +178,10 @@ optimizeDecl
   :: Boolean
   -> Array String
   -> String
-  -> Map.Map String Candidate
+  -> Map.Map String IndexedCandidate
   -> PhpDecl
   -> { decl :: PhpDecl, changed :: Boolean }
-optimizeDecl postClean namespace modulePrefix candidates decl = case decl.expression of
+optimizeDecl postClean namespace modulePrefix indexed decl = case decl.expression of
   PhpNativeFunction name args ret body ->
     runInline PhpNativeFunction name args ret body
   PhpUncurriedFunction name args ret body ->
@@ -180,12 +193,13 @@ optimizeDecl postClean namespace modulePrefix candidates decl = case decl.expres
   runInline mk name args ret body =
     let
       names = map _.name args <> foldMap localNames body
-      prefix = freshPrefix names 0
+      basePrefix = freshPrefix names 0
       ctx =
         { namespace
         , modulePrefix
         , callerName: name
-        , indexed: indexCandidates prefix candidates
+        , basePrefix
+        , indexed
         , simpleArgsOnly: postClean
         }
       result = visitStmts ctx callerBudget (simplifyReturns body)
@@ -226,13 +240,22 @@ visitStmt ctx available stmt = case stmt of
       r = visitStmts ctx available b
     in
       { stmts: [ PhpWhile c r.stmts ], remaining: r.remaining, changed: r.changed }
+  PhpTryCatch tryB errVar catchB ->
+    let
+      a = visitStmts ctx available tryB
+      b = visitStmts ctx a.remaining catchB
+    in
+      { stmts: [ PhpTryCatch a.stmts errVar b.stmts ]
+      , remaining: b.remaining
+      , changed: a.changed || b.changed
+      }
   PhpSwitch s cs d -> visitSwitch ctx available s cs d
   _ -> unchanged available stmt
 
 inlineReturn :: InlineCtx -> Int -> PhpExpr -> PhpExpr -> VisitResult
 inlineReturn ctx available stmt call =
   let
-    Tuple target actual = flattenCall call
+    Tuple target actual = flattenCalls call
     callee = targetName ctx.namespace ctx.modulePrefix target >>=
       (\key -> if key == ctx.callerName then Nothing else Map.lookup key ctx.indexed)
   in
@@ -242,16 +265,17 @@ inlineReturn ctx available stmt call =
         , fn.cost <= available
         , not ctx.simpleArgsOnly || all isSimpleTailArg actual ->
             let
+              fnPrefix = ctx.basePrefix <> show fn.id <> "_"
               emitDirect = ctx.simpleArgsOnly
               bindStep acc (Tuple arg value) = case value of
                 PhpVar _ | emitDirect && not (Set.member arg.name fn.assigned) ->
                   acc { subst = Map.insert arg.name value acc.subst }
                 _ ->
-                  acc { assigns = Array.snoc acc.assigns (PhpAssign (fn.prefix <> arg.name) value) }
+                  acc { assigns = Array.snoc acc.assigns (PhpAssign (fnPrefix <> arg.name) value) }
               bound = foldl bindStep { assigns: [], subst: Map.empty } (Array.zip fn.args actual)
               inlinedBody =
-                if Map.isEmpty bound.subst then map (rename fn.prefix) fn.body
-                else map (renameWithSubst bound.subst fn.prefix) fn.body
+                if Map.isEmpty bound.subst then map (Rewrite.rename fnPrefix) fn.body
+                else map (Rewrite.renameWithSubst bound.subst fnPrefix) fn.body
             in
               { stmts: bound.assigns <> inlinedBody
               , remaining: available - fn.cost

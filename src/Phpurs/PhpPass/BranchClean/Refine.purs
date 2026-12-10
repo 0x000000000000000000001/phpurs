@@ -17,9 +17,8 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Traversal (localChildren)
+import Phpurs.PhpAst.Analysis (blockTerminates, collectAssigned)
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap)
 
 type KnownEntry = { root :: String, cls :: String }
@@ -145,19 +144,6 @@ invalidateRoots vars st =
     , excluded: Map.filter (\e -> not (Set.member e.root vars)) st.excluded
     }
 
-stmtTerminates :: PhpExpr -> Boolean
-stmtTerminates = case _ of
-  PhpGoto _ -> true
-  PhpReturn _ -> true
-  PhpThrow _ -> true
-  PhpIf _ t e -> blockTerminates t && blockTerminates e
-  _ -> false
-
-blockTerminates :: Array PhpExpr -> Boolean
-blockTerminates stmts = case A.last stmts of
-  Just s -> stmtTerminates s
-  Nothing -> false
-
 refineSwitch
   :: (Array PhpExpr -> Array PhpExpr)
   -> PhpExpr
@@ -206,32 +192,7 @@ evalCond closedAdts st = case _ of
           Refined r' addR -> Refined (PhpBinOp "&&" l' r') (Map.union addR addL)
   other -> Refined other Map.empty
 
-preludeTwoCtorComplement :: Map String String
-preludeTwoCtorComplement = Map.fromFoldable
-  [ Tuple "\\Data\\Maybe\\Data_Maybe_Just" "\\Data\\Maybe\\Data_Maybe_Nothing"
-  , Tuple "\\Data\\Maybe\\Data_Maybe_Nothing" "\\Data\\Maybe\\Data_Maybe_Just"
-  , Tuple "\\Data\\Either\\Data_Either_Left" "\\Data\\Either\\Data_Either_Right"
-  , Tuple "\\Data\\Either\\Data_Either_Right" "\\Data\\Either\\Data_Either_Left"
-  , Tuple "\\Data\\List\\Types\\Data_List_Types_Cons" "\\Data\\List\\Types\\Data_List_Types_Nil"
-  , Tuple "\\Data\\List\\Types\\Data_List_Types_Nil" "\\Data\\List\\Types\\Data_List_Types_Cons"
-  , Tuple "\\Data\\Map\\Internal\\Data_Map_Internal_Node"
-      "\\Data\\Map\\Internal\\Data_Map_Internal_Leaf"
-  , Tuple "\\Data\\Map\\Internal\\Data_Map_Internal_Leaf"
-      "\\Data\\Map\\Internal\\Data_Map_Internal_Node"
-  ]
-
 isDisjointSibling :: ClosedAdtMap -> String -> String -> Boolean
 isDisjointSibling closedAdts clsA clsB = case Map.lookup clsA closedAdts of
   Just family -> clsA /= clsB && Set.member clsB family
-  Nothing -> Map.lookup clsA preludeTwoCtorComplement == Just clsB
-
-collectAssigned :: Array PhpExpr -> Set String
-collectAssigned = foldl go Set.empty
-  where
-  go acc = case _ of
-    PhpAssign v rhs -> go (Set.insert v acc) rhs
-    PhpAssignExpr (PhpVar v) rhs -> go (Set.insert v acc) rhs
-    PhpUnset v -> Set.insert v acc
-    PhpFunction _ _ _ _ -> acc
-    PhpCompactFunction _ _ _ _ -> acc
-    other -> foldl go acc (localChildren other)
+  Nothing -> false

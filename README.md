@@ -30,7 +30,13 @@ Run a zero-dependency PureScript-to-PHP project in a temporary folder without to
 ```bash
 mkdir -p /tmp/phpurs-try && cd /tmp/phpurs-try
 curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | PHPURS_INSTALL_DIR="$PWD" sh
-./phpurs init hello && cd hello && ../phpurs --main Main && php output/Main/main.mod.php
+./phpurs init hello && cd hello
+```
+
+Compile and run:
+
+```bash
+../phpurs --main Main && php output/Main/main.mod.php
 ```
 
 Clean up everything afterwards:

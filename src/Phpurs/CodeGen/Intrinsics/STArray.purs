@@ -13,6 +13,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
 import Phpurs.CodeGen.Effects (executeIfOpaque)
+import Phpurs.CodeGen.Types (isNonNullSTPeekElem)
 import Phpurs.CodeGen.Intrinsics.STArrayEscape
   ( isMaybeJust
   , isMaybeNothing
@@ -110,7 +111,7 @@ tryTranslateSTArrayEffectBind translate ctx nextId ident level val body
         Nothing ->
           case matchSTMaybeOp val of
             Just op | onlyUsesMaybeTagAndVal ident level body ->
-              Just (lowerSTMaybeBind translate ctx nextId ident level op body)
+              Just (lowerSTMaybeBind translate ctx nextId ident level val op body)
             _ -> Nothing
 
 tryLowerDiscardedSTOp
@@ -252,20 +253,22 @@ lowerSTMaybeBind
   -> Int
   -> Maybe Ident
   -> Level
+  -> TcoExpr
   -> STMaybeOp
   -> TcoExpr
   -> TranslationResult
-lowerSTMaybeBind translate ctx nextId ident level op body =
+lowerSTMaybeBind translate ctx nextId ident level val op body =
   let
+    oldKey = localId ident level
     prep = case op of
       OpPop xs -> prepPopShift translate ctx nextId "\\array_pop" xs
       OpShift xs -> prepPopShift translate ctx nextId "\\array_shift" xs
-      OpPeek iArg xs -> prepPeek translate ctx nextId iArg xs
-    oldKey = localId ident level
+      OpPeek iArg xs ->
+        if isNonNullSTPeekElem ctx.knownDataAdts val xs then
+          prepPeekNullable translate ctx nextId iArg xs
+        else prepPeek translate ctx nextId iArg xs
     nextCtx = ctx
-      { nullableMaybeVars = Map.insert oldKey
-          (FlaggedMaybe { flagVar: prep.okVar, valVar: prep.valVar })
-          ctx.nullableMaybeVars
+      { nullableMaybeVars = Map.insert oldKey prep.unboxed ctx.nullableMaybeVars
       , scalarRecordVars =
           Map.insert oldKey (Map.insert "value0" prep.valVar Map.empty) ctx.scalarRecordVars
       , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
@@ -278,13 +281,35 @@ lowerSTMaybeBind translate ctx nextId ident level op body =
   in
     { stmts: prep.stmts <> resBody.stmts, expr: bodyExpr, nextId: resBody.nextId }
 
+type STMaybePrep =
+  { stmts :: Array PhpExpr
+  , unboxed :: UnboxedMaybe
+  , valVar :: String
+  , nextId :: Int
+  }
+
+prepPeekNullable :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> STMaybePrep
+prepPeekNullable translate ctx nextId iArg xs =
+  let
+    resI = translateValue translate ctx nextId iArg
+    arr = resolveSTArray translate ctx resI.nextId xs
+    uid = arr.nextId
+    valVar = "__st_v_" <> show uid
+  in
+    { stmts: resI.stmts <> arr.stmts
+        <> [ PhpAssign valVar (PhpBinOp "??" (PhpArrayIndex arr.arrExpr resI.expr) PhpNull) ]
+    , unboxed: NullableMaybe valVar
+    , valVar
+    , nextId: uid + 1
+    }
+
 prepPopShift
   :: Translate
   -> TranslationContext
   -> Int
   -> String
   -> TcoExpr
-  -> { stmts :: Array PhpExpr, okVar :: String, valVar :: String, nextId :: Int }
+  -> STMaybePrep
 prepPopShift translate ctx nextId phpFn xs =
   let
     arr = resolveSTArray translate ctx nextId xs
@@ -296,7 +321,7 @@ prepPopShift translate ctx nextId phpFn xs =
         [ PhpAssign okVar (PhpBinOp ">" (PhpNamedCall "\\count" [ arr.arrExpr ]) (PhpInt 0))
         , PhpAssign valVar (PhpTernary (PhpVar okVar) (PhpNamedCall phpFn [ arr.arrExpr ]) PhpNull)
         ]
-    , okVar
+    , unboxed: FlaggedMaybe { flagVar: okVar, valVar }
     , valVar
     , nextId: uid + 1
     }
@@ -307,7 +332,7 @@ prepPeek
   -> Int
   -> TcoExpr
   -> TcoExpr
-  -> { stmts :: Array PhpExpr, okVar :: String, valVar :: String, nextId :: Int }
+  -> STMaybePrep
 prepPeek translate ctx nextId iArg xs =
   let
     resI = translateValue translate ctx nextId iArg
@@ -326,7 +351,7 @@ prepPeek translate ctx nextId iArg xs =
         , PhpAssign valVar
             (PhpTernary (PhpVar okVar) (PhpArrayIndex arr.arrExpr (PhpVar iVar)) PhpNull)
         ]
-    , okVar
+    , unboxed: FlaggedMaybe { flagVar: okVar, valVar }
     , valVar
     , nextId: uid + 1
     }

@@ -28,6 +28,7 @@ import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpPass.EffectDirect.Analyze (collectEffectTargets, collectInlineCandidates)
 import Phpurs.PhpPass.EffectDirect.Rewrite
   ( inlineLeafInStmts
+  , inlineLeafInStmtsWithPrefix
   , rewriteExecInExpr
   , rewriteExecInStmts
   )
@@ -37,6 +38,7 @@ import Phpurs.PhpPass.EffectDirect.Support
   , mentionsDeclInStmts
   , mentionsEffNameInStmts
   )
+import Phpurs.PhpPass.StArrayHoist.Fold (foldStmts)
 
 type RewrittenTarget = { target :: EffectTarget, body :: Array PhpExpr, used :: Set String }
 
@@ -143,10 +145,20 @@ finalizeDecls file rewrittenOther rewrittenTargets usedTargets =
   let
     ns = file.namespace
     usedMap = Map.fromFoldable (map (\rt -> Tuple rt.target.declId rt) usedTargets)
-    inlineMap = collectInlineCandidates ns
+    inlineMap1 = collectInlineCandidates ns
       (map (\rt -> { target: rt.target, body: rt.body }) usedTargets)
-    inlinedEffDecls = map (buildEffDecl inlineMap) usedTargets
-    otherDecls = A.mapMaybe (rebuildOrigDecl inlineMap rewrittenTargets usedMap) rewrittenOther
+    round1Targets = map
+      ( \rt ->
+          rt
+            { body = foldStmts
+                (inlineLeafInStmts (Map.delete rt.target.effPhpName inlineMap1) rt.body)
+            }
+      )
+      usedTargets
+    inlineMap2 = Map.union inlineMap1
+      (collectInlineCandidates ns (map (\rt -> { target: rt.target, body: rt.body }) round1Targets))
+    inlinedEffDecls = map (buildEffDecl inlineMap2) round1Targets
+    otherDecls = A.mapMaybe (rebuildOrigDecl inlineMap2 rewrittenTargets usedMap) rewrittenOther
     allActiveStmts = A.concatMap declBodyStmts inlinedEffDecls <> A.concatMap declBodyStmts
       otherDecls
     keptOrigDecls = A.filter (keepOrigDecl ns usedMap allActiveStmts) otherDecls
@@ -170,7 +182,7 @@ finalizeDecls file rewrittenOther rewrittenTargets usedTargets =
 buildEffDecl :: Map String InlineCandidate -> RewrittenTarget -> PhpDecl
 buildEffDecl inlineMap rt =
   let
-    body = inlineLeafInStmts (Map.delete rt.target.effPhpName inlineMap) rt.body
+    body = inlineLeafInStmtsWithPrefix "__ed2_" (Map.delete rt.target.effPhpName inlineMap) rt.body
   in
     { identifier: rt.target.declId <> "__phpurs_eff"
     , expression: PhpPrivateFunction rt.target.effFuncName rt.target.args "" body

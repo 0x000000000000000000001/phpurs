@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (198 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (201 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -13,7 +13,7 @@ Generated from module headers by `npm run docs:source-map` (198 modules across 1
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 9 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 42 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 53 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 47 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 50 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 11 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 16 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -231,6 +231,9 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.ReturnUnbox.RewriteCalls`](../../src/Phpurs/PhpPass/ReturnUnbox/RewriteCalls.purs) | Non-escaping call-site rewriting (statement patterns and expression recursion) for `Phpurs.PhpPass.ReturnUnbox`. |
 | [`Phpurs.PhpPass.ReturnUnbox.Support`](../../src/Phpurs/PhpPass/ReturnUnbox/Support.purs) | Shared types, constants, AST predicates, call matchers, and tracked-return variable discovery for `Phpurs.PhpPass.ReturnUnbox`. |
 | [`Phpurs.PhpPass.ReturnUnbox.UnboxBody`](../../src/Phpurs/PhpPass/ReturnUnbox/UnboxBody.purs) | Unboxed worker clone construction: rewrites product return paths into field-0 return + `&` out-parameter writes, strips now-dead CAF inits, and rewrites internal non-escaping call sites. |
+| [`Phpurs.PhpPass.StArrayHoist`](../../src/Phpurs/PhpPass/StArrayHoist.purs) | General PHP-AST temporary-copy folding, null-coalesce simplification, and loop-invariant `STArray` reference and array-length hoisting. |
+| [`Phpurs.PhpPass.StArrayHoist.Analyze`](../../src/Phpurs/PhpPass/StArrayHoist/Analyze.purs) | Loop-safety and array-handle aliasing analyses for `Phpurs.PhpPass.StArrayHoist`. |
+| [`Phpurs.PhpPass.StArrayHoist.Fold`](../../src/Phpurs/PhpPass/StArrayHoist/Fold.purs) | Null-coalesce normalization and temporary-variable forwarding for `Phpurs.PhpPass.StArrayHoist`. |
 | [`Phpurs.PhpPass.StringCursor`](../../src/Phpurs/PhpPass/StringCursor.purs) | General PHP-AST string-slice cursor optimization for TCO loops consuming a `String` parameter exclusively via `Data.String.CodeUnits.{uncons, drop, countPrefix, length}`. |
 | [`Phpurs.PhpPass.StringCursor.Analyze`](../../src/Phpurs/PhpPass/StringCursor/Analyze.purs) | Loop-shape matching, staging analysis, and safety validation for `Phpurs.PhpPass.StringCursor`. |
 | [`Phpurs.PhpPass.StringCursor.AsciiIndex`](../../src/Phpurs/PhpPass/StringCursor/AsciiIndex.purs) | General ASCII fast-path hoisting for TCO loops indexing an invariant `String` parameter via `Data.String.CodeUnits.charAt` / `slice`. |

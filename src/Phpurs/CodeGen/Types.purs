@@ -5,6 +5,9 @@ module Phpurs.CodeGen.Types
   , extractFuncType
   , getRetType
   , getRetTypeWith
+  , isKnownDataAdt
+  , isNonNullArrayElem
+  , isNonNullSTPeekElem
   , nonCallableMarker
   , remainingArity
   , zipArgsWithTypes
@@ -89,6 +92,44 @@ isKnownDataAdt = case _ of
   "Data.CatList.CatList" -> true
   "Data.CatQueue.CatQueue" -> true
   _ -> false
+
+-- | True when `ExprType` proves a PHP runtime value is never `null`.
+isNonNullElemType :: Set String -> ExprType -> Boolean
+isNonNullElemType knownDataAdts = case _ of
+  Int -> true
+  Number -> true
+  String -> true
+  Char -> true
+  Boolean -> true
+  Array _ -> true
+  Record _ -> true
+  Func _ _ -> true
+  ADT name _ _ -> isKnownDataAdt name || Set.member name knownDataAdts
+  _ -> false
+
+isNonNullArrayElem :: Set String -> TcoExpr -> TcoExpr -> Boolean
+isNonNullArrayElem knownDataAdts val xs = hasNonNull val || hasNonNull xs
+  where
+  hasNonNull (TcoExpr _ (Syn.Typed ty inner)) = matchTy ty || hasNonNull inner
+  hasNonNull _ = false
+  matchTy = case _ of
+    ADT "Data.Maybe.Maybe" _ [ elem ] -> isNonNullElemType knownDataAdts elem
+    Array elem -> isNonNullElemType knownDataAdts elem
+    _ -> false
+
+isNonNullSTPeekElem :: Set String -> TcoExpr -> TcoExpr -> Boolean
+isNonNullSTPeekElem knownDataAdts val xs = hasNonNull val || hasNonNull xs
+  where
+  hasNonNull (TcoExpr _ (Syn.Typed ty inner)) = matchTy ty || hasNonNull inner
+  hasNonNull _ = false
+  matchTy = case _ of
+    ADT "Data.Maybe.Maybe" _ [ elem ] -> isNonNullElemType knownDataAdts elem
+    ADT _ _ [ _, ADT "Data.Maybe.Maybe" _ [ elem ] ] -> isNonNullElemType knownDataAdts elem
+    ADT _ _ [ ADT "Data.Maybe.Maybe" _ [ elem ] ] -> isNonNullElemType knownDataAdts elem
+    ADT "Data.Array.ST.Internal.STArray" _ [ _, elem ] -> isNonNullElemType knownDataAdts elem
+    ADT "Data.Array.ST.STArray" _ [ _, elem ] -> isNonNullElemType knownDataAdts elem
+    Array elem -> isNonNullElemType knownDataAdts elem
+    _ -> false
 
 -- | Only scalar types currently become PHP signature checks. An empty string
 -- | omits the PHP type declaration at this boundary.

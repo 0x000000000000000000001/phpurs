@@ -55,6 +55,7 @@ import Phpurs.PhpAst.Traversal (containsClosure)
 import Phpurs.PhpPass.ReturnUnbox as ReturnUnbox
 import Phpurs.TastPass.Simplify as Simplify
 import Phpurs.TastPass.StateFusion as StateFusion
+import Phpurs.PhpPass.StArrayHoist as StArrayHoist
 import Phpurs.PhpPass.StringCursor as StringCursor
 import Phpurs.PhpPass.TailInline as TailInline
 import Phpurs.PhpPass.TcoRecordOpt as TcoRecordOpt
@@ -331,8 +332,8 @@ runPhpPasses meta phpFile =
     nonNullPrivateClasses = Set.filter (\c -> Map.lookup c meta.nullableClasses /= Just true)
       meta.privateClasses
     owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
-    directEff = EffectDirect.optimize owned
+    directEff = EffectDirect.optimize (StArrayHoist.foldFile owned)
     tcoRec = TcoRecordOpt.optimize directEff
   in
-    ReturnUnbox.optimize
-      (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
+    StArrayHoist.optimize
+      (ReturnUnbox.optimize (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec))))

@@ -24,6 +24,7 @@ import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Intrinsics.STArrayEscape (peelT)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.PhpAst.Names (safeName)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
@@ -44,21 +45,36 @@ resolveSTArray translate ctx nextId xs = case peelT xs of
         { stmts: []
         , arrExpr: PhpVar uVar
         , pushLhs: PhpRaw ("$" <> uVar <> "[]")
-        , indexLhs: \iVar -> PhpRaw ("$" <> uVar <> "[$" <> iVar <> "]")
+        , indexLhs: \iVar -> PhpArrayIndex (PhpVar uVar) (PhpVar iVar)
         , nextId
         }
   _ ->
     let
       resXs = translateValue translate ctx nextId xs
-      uid = resXs.nextId
-      xsVar = "__st_a_" <> show uid
     in
-      { stmts: resXs.stmts <> [ PhpAssign xsVar resXs.expr ]
-      , arrExpr: PhpPropertyAccess (PhpVar xsVar) "value"
-      , pushLhs: PhpRaw ("($" <> xsVar <> ")->{'value'}[]")
-      , indexLhs: \iVar -> PhpRaw ("($" <> xsVar <> ")->{'value'}[$" <> iVar <> "]")
-      , nextId: uid + 1
-      }
+      case resXs.expr of
+        PhpVar v ->
+          let
+            arrExpr = PhpPropertyAccess (PhpVar v) "value"
+          in
+            { stmts: resXs.stmts
+            , arrExpr
+            , pushLhs: PhpRaw ("($" <> safeName v <> ")->{'value'}[]")
+            , indexLhs: \iVar -> PhpArrayIndex arrExpr (PhpVar iVar)
+            , nextId: resXs.nextId
+            }
+        _ ->
+          let
+            uid = resXs.nextId
+            xsVar = "__st_a_" <> show uid
+            arrExpr = PhpPropertyAccess (PhpVar xsVar) "value"
+          in
+            { stmts: resXs.stmts <> [ PhpAssign xsVar resXs.expr ]
+            , arrExpr
+            , pushLhs: PhpRaw ("($" <> xsVar <> ")->{'value'}[]")
+            , indexLhs: \iVar -> PhpArrayIndex arrExpr (PhpVar iVar)
+            , nextId: uid + 1
+            }
 
 lowerPeekBoxed :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerPeekBoxed translate ctx nextId iArg xs =
@@ -106,7 +122,15 @@ lowerPoke translate ctx nextId needRes iArg valArg xs =
     resV = translateValue translate ctx resI.nextId valArg
     arr = resolveSTArray translate ctx resV.nextId xs
     uid = arr.nextId
-    iVar = "__st_i_" <> show uid
+    reuseIdx = case resI.expr of
+      PhpVar v | Array.null resV.stmts && Array.null arr.stmts -> Just v
+      _ -> Nothing
+    iVar = case reuseIdx of
+      Just v -> v
+      Nothing -> "__st_i_" <> show uid
+    iAssign = case reuseIdx of
+      Just _ -> []
+      Nothing -> [ PhpAssign iVar resI.expr ]
     okVar = "__st_ok_" <> show uid
     inBounds = PhpBinOp "&&"
       (PhpBinOp ">=" (PhpVar iVar) (PhpInt 0))
@@ -114,17 +138,16 @@ lowerPoke translate ctx nextId needRes iArg valArg xs =
     writeStmt = PhpAssignExpr (arr.indexLhs iVar) resV.expr
   in
     if needRes then
-      { stmts: resI.stmts <> resV.stmts <> arr.stmts <>
-          [ PhpAssign iVar resI.expr
-          , PhpAssign okVar (PhpBoolean false)
+      { stmts: resI.stmts <> resV.stmts <> arr.stmts <> iAssign <>
+          [ PhpAssign okVar (PhpBoolean false)
           , PhpIf inBounds [ writeStmt, PhpAssign okVar (PhpBoolean true) ] []
           ]
       , expr: PhpVar okVar
       , nextId: uid + 1
       }
     else
-      { stmts: resI.stmts <> resV.stmts <> arr.stmts <>
-          [ PhpAssign iVar resI.expr, PhpIf inBounds [ writeStmt ] [] ]
+      { stmts: resI.stmts <> resV.stmts <> arr.stmts <> iAssign <>
+          [ PhpIf inBounds [ writeStmt ] [] ]
       , expr: PhpNull
       , nextId: uid + 1
       }

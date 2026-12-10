@@ -2,6 +2,7 @@
 -- | `Phpurs.PhpPass.EffectDirect`.
 module Phpurs.PhpPass.EffectDirect.Rewrite
   ( inlineLeafInStmts
+  , inlineLeafInStmtsWithPrefix
   , rewriteExecInExpr
   , rewriteExecInStmts
   ) where
@@ -96,15 +97,20 @@ collectUsedInExpr effToId expr =
 type InlineState = { stmts :: Array PhpExpr, nextId :: Int, remaining :: Int }
 
 inlineLeafInStmts :: Map String InlineCandidate -> Array PhpExpr -> Array PhpExpr
-inlineLeafInStmts inlineMap stmts =
-  if Map.isEmpty inlineMap then stmts
-  else (inlineBlock inlineMap 0 Budget.effectDirectInlineMaxCalls stmts).stmts
+inlineLeafInStmts = inlineLeafInStmtsWithPrefix "__ed_"
 
-inlineBlock :: Map String InlineCandidate -> Int -> Int -> Array PhpExpr -> InlineState
-inlineBlock inlineMap startId startRem = foldl
+inlineLeafInStmtsWithPrefix
+  :: String -> Map String InlineCandidate -> Array PhpExpr -> Array PhpExpr
+inlineLeafInStmtsWithPrefix pfxTag inlineMap stmts =
+  if Map.isEmpty inlineMap then stmts
+  else (inlineBlock pfxTag inlineMap 0 Budget.effectDirectInlineMaxCalls stmts).stmts
+
+inlineBlock
+  :: String -> Map String InlineCandidate -> Int -> Int -> Array PhpExpr -> InlineState
+inlineBlock pfxTag inlineMap startId startRem = foldl
   ( \acc stmt ->
       let
-        step = inlineStmt inlineMap acc.nextId acc.remaining stmt
+        step = inlineStmt pfxTag inlineMap acc.nextId acc.remaining stmt
       in
         { stmts: acc.stmts <> step.stmts
         , nextId: step.nextId
@@ -113,66 +119,73 @@ inlineBlock inlineMap startId startRem = foldl
   )
   { stmts: [], nextId: startId, remaining: startRem }
 
-inlineStmt :: Map String InlineCandidate -> Int -> Int -> PhpExpr -> InlineState
-inlineStmt inlineMap nid rem stmt = case stmt of
+inlineStmt :: String -> Map String InlineCandidate -> Int -> Int -> PhpExpr -> InlineState
+inlineStmt pfxTag inlineMap nid rem stmt = case stmt of
   PhpAssign dest (PhpNamedCall effName args)
     | rem > 0
     , Just cand <- Map.lookup effName inlineMap
     , A.length args == A.length cand.params ->
-        expandInline nid rem cand args (\retExpr -> [ PhpAssign dest retExpr ])
+        expandInline pfxTag nid rem cand args (\retExpr -> [ PhpAssign dest retExpr ])
   PhpReturn (PhpNamedCall effName args)
     | rem > 0
     , Just cand <- Map.lookup effName inlineMap
     , A.length args == A.length cand.params ->
-        expandInline nid rem cand args (\retExpr -> [ PhpReturn retExpr ])
+        expandInline pfxTag nid rem cand args (\retExpr -> [ PhpReturn retExpr ])
   PhpNamedCall effName args
     | rem > 0
     , Just cand <- Map.lookup effName inlineMap
     , A.length args == A.length cand.params ->
-        expandInline nid rem cand args
+        expandInline pfxTag nid rem cand args
           (\retExpr -> if isPureDiscardable retExpr then [] else [ retExpr ])
   PhpIf cond t e ->
     let
-      rT = inlineBlock inlineMap nid rem t
-      rE = inlineBlock inlineMap rT.nextId rT.remaining e
+      rT = inlineBlock pfxTag inlineMap nid rem t
+      rE = inlineBlock pfxTag inlineMap rT.nextId rT.remaining e
     in
       { stmts: [ PhpIf cond rT.stmts rE.stmts ], nextId: rE.nextId, remaining: rE.remaining }
   PhpWhile cond body ->
     let
-      rB = inlineBlock inlineMap nid rem body
+      rB = inlineBlock pfxTag inlineMap nid rem body
     in
       { stmts: [ PhpWhile cond rB.stmts ], nextId: rB.nextId, remaining: rB.remaining }
   PhpTryCatch tb cv cb ->
     let
-      rT = inlineBlock inlineMap nid rem tb
-      rC = inlineBlock inlineMap rT.nextId rT.remaining cb
+      rT = inlineBlock pfxTag inlineMap nid rem tb
+      rC = inlineBlock pfxTag inlineMap rT.nextId rT.remaining cb
     in
       { stmts: [ PhpTryCatch rT.stmts cv rC.stmts ], nextId: rC.nextId, remaining: rC.remaining }
   PhpAssign v rhs ->
-    { stmts: [ PhpAssign v (inlineExprClosures inlineMap rhs) ], nextId: nid, remaining: rem }
+    { stmts: [ PhpAssign v (inlineExprClosures pfxTag inlineMap rhs) ]
+    , nextId: nid
+    , remaining: rem
+    }
   PhpReturn rhs ->
-    { stmts: [ PhpReturn (inlineExprClosures inlineMap rhs) ], nextId: nid, remaining: rem }
+    { stmts: [ PhpReturn (inlineExprClosures pfxTag inlineMap rhs) ]
+    , nextId: nid
+    , remaining: rem
+    }
   other ->
-    { stmts: [ inlineExprClosures inlineMap other ], nextId: nid, remaining: rem }
+    { stmts: [ inlineExprClosures pfxTag inlineMap other ], nextId: nid, remaining: rem }
 
-inlineExprClosures :: Map String InlineCandidate -> PhpExpr -> PhpExpr
-inlineExprClosures inlineMap = case _ of
+inlineExprClosures :: String -> Map String InlineCandidate -> PhpExpr -> PhpExpr
+inlineExprClosures pfxTag inlineMap = case _ of
   PhpFunction caps ps ret body ->
-    PhpFunction caps ps ret (inlineLeafInStmts inlineMap body)
+    PhpFunction caps ps ret (inlineLeafInStmtsWithPrefix pfxTag inlineMap body)
   PhpCompactFunction caps ps ret body ->
-    PhpCompactFunction caps ps ret (inlineLeafInStmts inlineMap body)
-  other -> mapChildren (inlineExprClosures inlineMap) other
+    PhpCompactFunction caps ps ret (inlineLeafInStmtsWithPrefix pfxTag inlineMap body)
+  other -> mapChildren (inlineExprClosures pfxTag inlineMap) other
 
 expandInline
-  :: Int
+  :: String
+  -> Int
   -> Int
   -> InlineCandidate
   -> Array PhpExpr
   -> (PhpExpr -> Array PhpExpr)
   -> InlineState
-expandInline nid rem cand args finish =
+expandInline pfxTag nid rem cand args finish =
   let
-    pfx = "__ed_" <> show nid <> "_"
+    pfx = pfxTag <> show nid <> "_"
     bindArgs = A.zipWith (\p a -> PhpAssign (pfx <> p) a) cand.params args
     renamedPrefix = map (renameExpr pfx) cand.prefixStmts
     renamedRet = renameExpr pfx cand.returnExpr

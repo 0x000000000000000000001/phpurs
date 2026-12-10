@@ -13,6 +13,7 @@ import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, UnboxedMaybe(..))
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
 import Phpurs.CodeGen.Intrinsics.STArrayEscape (isMaybeJust, isMaybeNothing, onlyUsesMaybeTagAndVal)
+import Phpurs.CodeGen.Types (isNonNullArrayElem)
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..))
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
@@ -45,7 +46,7 @@ tryTranslateNullableMaybeLet translate ctx nextId ident level val body =
   if not (onlyUsesMaybeTagAndVal ident level body) then Nothing
   else case matchArrayIndex val of
     Just { xs, idx } | ctx.moduleName /= "Data_Array" ->
-      Just (emitArrayIndexLet translate ctx nextId ident level xs idx body)
+      Just (emitArrayIndexLet translate ctx nextId ident level val xs idx body)
     _ -> case matchCharToEnum val of
       Just cArg | ctx.moduleName /= "Data_Enum" ->
         Just (emitCharToEnumLet translate ctx nextId ident level cArg body)
@@ -61,17 +62,50 @@ emitArrayIndexLet
   -> TcoExpr
   -> TcoExpr
   -> TcoExpr
+  -> TcoExpr
   -> TranslationResult
-emitArrayIndexLet translate ctx nextId ident level xs idx body =
+emitArrayIndexLet translate ctx nextId ident level val xs idx body =
   let
     resXs = translateValue translate ctx nextId xs
     resI = translateValue translate ctx resXs.nextId idx
     uid = resI.nextId
+    oldKey = localId ident level
+  in
+    if isNonNullArrayElem ctx.knownDataAdts val xs then
+      let
+        valVar = "__ai_v_" <> show uid
+        nextCtx = ctx
+          { nullableMaybeVars = Map.insert oldKey (NullableMaybe valVar) ctx.nullableMaybeVars
+          , scalarRecordVars =
+              Map.insert oldKey (Map.insert "value0" valVar Map.empty) ctx.scalarRecordVars
+          , unboxedSTArrays = Map.delete oldKey ctx.unboxedSTArrays
+          }
+        resBody = translate nextCtx (uid + 1) body
+      in
+        { stmts: resXs.stmts <> resI.stmts
+            <> [ PhpAssign valVar (PhpBinOp "??" (PhpArrayIndex resXs.expr resI.expr) PhpNull) ]
+            <> resBody.stmts
+        , expr: resBody.expr
+        , nextId: resBody.nextId
+        }
+    else
+      emitFlaggedArrayIndexLet translate ctx oldKey uid resXs resI body
+
+emitFlaggedArrayIndexLet
+  :: Translate
+  -> TranslationContext
+  -> String
+  -> Int
+  -> TranslationResult
+  -> TranslationResult
+  -> TcoExpr
+  -> TranslationResult
+emitFlaggedArrayIndexLet translate ctx oldKey uid resXs resI body =
+  let
     xsVar = "__ai_xs_" <> show uid
     iVar = "__ai_i_" <> show uid
     okVar = "__ai_ok_" <> show uid
     valVar = "__ai_v_" <> show uid
-    oldKey = localId ident level
     nextCtx = ctx
       { nullableMaybeVars = Map.insert oldKey (FlaggedMaybe { flagVar: okVar, valVar })
           ctx.nullableMaybeVars

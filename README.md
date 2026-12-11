@@ -158,12 +158,12 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 PHP powers a huge share of web backends and existing production infrastructure, and teams running on PHP shouldn't have to give up PureScript's type system or pay a runtime penalty. `phpurs` brings PureScript to fast, readable PHP 8.4+ without giving up iteration speed:
 
-- **Fast on PHP 8.5 JIT**: faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`) and `1.48×` faster than hand-written imperative PHP across all 146 benchmarks.
-- **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber micro-scheduler (zero Composer required) and automatically delegates to `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
-- **Faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` and ~4× faster than `purs → JS` in release**: persistent native v2 module cache with early-cutoff reuse (`0.33 s` 1-file incremental rebuilds on 2,711-module `b8x`), `--watch` for local iteration, modular output or `--bundle-only` single-file deploys, and zero-ceremony Composer integration.
+- **Fast on PHP JIT**: faster than `purs` JS and hand-written imperative PHP across the full benchmark suite.
+- **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber scheduler (no Composer required) and automatically shares `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
+- **Fast incremental compilation and flexible deploys**: faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` and faster than `purs → JS` in release, with persistent early-cutoff caching, `--watch` mode, modular or single-file `--bundle-only` output, and zero-ceremony Composer integration.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
-- **Production-ready (`v1.2.1`)**: validated across the upstream PureScript fixture suite, PHP 8.4/8.5 codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
+- **Production-ready (`v1.2.1`)**: validated across the upstream PureScript fixture suite, codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
 
 ## Idiomatic PHP FFI
 

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-11
+
+### Added
+
+- **Composer + FFI runnable example (`examples/composer-ffi`):** zero-Spago-dependency PureScript project calling `league/commonmark` (pure Markdown-to-HTML FFI) and `amphp/amp` (`Amp\async`, `Amp\delay`, `Amp\Future\await` on Revolt Fibers) via a standard root `composer.json` with automatic `vendor/autoload.php` resolution.
+
+### Fixed
+
+- **Bundle startup ordering before top-level CAF initializers:** `main.bundle.php` (`Phpurs.Printer.EntryPoint.printBundleFile`) now runs Composer autoloading and `set_exception_handler` *before* module namespaces execute, matching `main.mod.php` so top-level pure constants calling Composer classes work identically in modular and `--bundle`/`--bundle-only` modes.
+- **PHP `use`-alias resolution in compile-time Composer diagnostics:** `Phpurs.Foreign.PhpScanNamespaces` now resolves relative qualified references starting with imported `use` aliases (such as `use Amp\Future; Future\await(...)` or `use Foo\Bar as Baz; Baz\qux()`), eliminating false-positive `MissingComposerDependency` warnings.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

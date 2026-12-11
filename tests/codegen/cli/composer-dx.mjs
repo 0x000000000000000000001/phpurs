@@ -81,18 +81,22 @@ test('PhpScan: extractExternalNamespaces detects unguarded externals and skips g
   assert.deepEqual(extractExternalNamespaces(guarded), []);
 
   const unguarded = `<?php
+    use Amp\\Future;
     use Amp\\Http\\Client\\HttpClientBuilder;
     use PhpAmqpLib\\Connection\\AMQPStreamConnection as Conn;
     use DateTimeImmutable;
     function fetch(string $url, Amp\\Cancellation $cancel): string {
       $c = new Conn();
+      Future\\await([]);
       return \\Symfony\\Component\\Uid\\Uuid::v4()->toRfc4122();
     }
   `;
   assert.deepEqual(extractExternalNamespaces(unguarded), [
+    'Amp\\Future',
     'Amp\\Http\\Client\\HttpClientBuilder',
     'PhpAmqpLib\\Connection\\AMQPStreamConnection',
     'Amp\\Cancellation',
+    'Amp\\Future\\await',
     'Symfony\\Component\\Uid\\Uuid',
   ]);
 });
@@ -119,6 +123,49 @@ test('CLI Composer DX: nested --output resolves root vendor/autoload.php and omi
   const run = runPhp(root, path.join(root, 'build/php/Main/main.mod.php'));
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.stdout, 'loaded\n');
+});
+
+test('CLI Composer DX: bundle mode loads vendor/autoload.php before top-level CAF initializers', (t) => {
+  const root = temporaryRoot(t, 'phpurs-composer-bundle-caf-');
+  write(
+    root,
+    'vendor/autoload.php',
+    `<?php
+namespace FakeVendor;
+class Greeter { public static function hi(): string { return 'caf-ok'; } }
+`,
+  );
+  write(
+    root,
+    'src/Main.purs',
+    `module Main where
+foreign import data Effect :: Type -> Type
+data Unit = Unit
+foreign import greet :: String -> String
+foreign import emit :: String -> Effect Unit
+banner :: String
+banner = greet ""
+main :: Effect Unit
+main = emit banner
+`,
+  );
+  write(
+    root,
+    'src/Main.php',
+    `<?php
+declare(strict_types=1);
+function greet(string $_): string { return \\FakeVendor\\Greeter::hi(); }
+function emit(string $s): void { echo $s . "\\n"; }
+`,
+  );
+  write(root, 'spago.yaml', 'package:\n  name: bundle-caf\n  dependencies: []\nworkspace: {}\n');
+  const build = spawnCli(['--main', 'Main', '--bundle', '--no-cache'], { cli, cwd: root });
+  assert.equal(build.status, 0, build.stdout + build.stderr);
+  for (const entry of ['output/Main/main.mod.php', 'output/Main/main.bundle.php']) {
+    const run = runPhp(root, path.join(root, entry));
+    assert.equal(run.status, 0, `${entry}: ${run.stdout}${run.stderr}`);
+    assert.equal(run.stdout, 'caf-ok\n');
+  }
 });
 
 test('CLI Composer DX: explicit missing --autoload-path fails immediately with clear error', (t) => {

@@ -1,0 +1,10 @@
+{
+  "name": "phpurs-example/composer-ffi",
+  "description": "Calling Composer packages (league/commonmark and amphp/amp) from PureScript via idiomatic PHP 8 FFI",
+  "type": "project",
+  "require": {
+    "php": ">=8.4",
+    "league/commonmark": "^2.7",
+    "amphp/amp": "^3.0"
+  }
+}

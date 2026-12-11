@@ -9,7 +9,7 @@ Demonstrates idiomatic PHP 8 FFI in `phpurs` with zero `$exports` boilerplate:
 - Lazy `Effect Unit` from ordinary `: void` PHP functions
 - Private PHP helper functions alongside exported ones
 
-See [Writing Idiomatic PHP FFI](../../docs/ffi-idiomatic.md) for `EffectFnAff`, Revolt Fibers, and `Amp\Cancellation` injection.
+See [composer-ffi](../composer-ffi/README.md) for calling external Composer packages (`league/commonmark`, `amphp/amp`) and [Writing Idiomatic PHP FFI](../../docs/ffi-idiomatic.md) for `EffectFnAff`, Revolt Fibers, and `Amp\Cancellation` injection.
 
 ## Run
 

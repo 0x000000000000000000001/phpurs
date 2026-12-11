@@ -9,10 +9,11 @@ import Data.Foldable (for_)
 import Data.List (List)
 import Data.List as List
 import Data.Map (Map)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
@@ -22,7 +23,7 @@ import Phpurs.Build.ModuleState (BuildRefs, Emission)
 import Phpurs.Build.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
 import Phpurs.Build.Profile as Profile
 import Phpurs.Frontend.MuHost as MuHost
-import Phpurs.Printer.EntryPoint (printBundleEntryPoint, printModularEntryPoint)
+import Phpurs.Printer.EntryPoint (printBundleFile, printModularEntryPoint)
 import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.CoreFn (Module(..), ModuleName(..))
 
@@ -94,15 +95,16 @@ emitMainTarget config arities closure finalModulesArray mainMod = do
     $ liftEffect
     $ MuHost.mkdirAll (outputDir <> "/" <> mainMod)
   when emission.emitBundle do
-    bundleContent <- case config.mainModule of
+    bundleBody <- case config.mainModule of
       Just _ -> do
         parts <- liftEffect $ Ref.read refs.bundleModulesRef
         let bundleSelected = Array.filter (\item -> Set.member item.name reachableSet) parts
-        pure $ Runtime.bundleHeader <> String.joinWith "\n"
-          (map (\item -> item.code <> "\n") bundleSelected)
-      Nothing -> liftEffect $ Ref.read refs.bundleContentRef
+        pure $ String.joinWith "\n" (map (\item -> item.code <> "\n") bundleSelected)
+      Nothing -> do
+        raw <- liftEffect $ Ref.read refs.bundleContentRef
+        pure $ fromMaybe raw (String.stripPrefix (Pattern Runtime.bundleHeader) raw)
     code <- liftEffect $ Profile.measurePure config.profile "print" mainMod \_ ->
-      bundleContent <> "\n" <> printBundleEntryPoint entryPoint
+      printBundleFile entryPoint Runtime.bundleHeader bundleBody
     Profile.measureAff config.profile "php.write" mainMod \_ ->
       writeOutput refs.outputs outputDir BundleOutput (mainMod <> "/main.bundle.php") code
   when emission.emitModules do

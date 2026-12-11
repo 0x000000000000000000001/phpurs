@@ -73,6 +73,15 @@ extractQuotedFqn raw =
         if String.contains (Pattern "\\") clean then Just clean else Nothing
     else Nothing
 
+resolveRelativeSegs :: Map String String -> Array String -> String
+resolveRelativeSegs aliases segs = case Array.uncons segs of
+  Just { head, tail } -> case Map.lookup (String.toLower head) aliases of
+    Just target ->
+      if Array.null tail then target
+      else target <> "\\" <> String.joinWith "\\" tail
+    Nothing -> String.joinWith "\\" segs
+  Nothing -> ""
+
 -- | Parse a guarded `class_exists(...)` / `function_exists(...)` call argument.
 scanGuardArg
   :: (Int -> Int -> String)
@@ -95,9 +104,9 @@ scanGuardArg slice toks openParenIdx aliases =
         Tuple nextIdx segs = readQualified toks (openParenIdx + 1)
       in
         if Array.length segs >= 2 then
-          Tuple nextIdx (Just (String.joinWith "\\" segs))
+          Tuple nextIdx (Just (resolveRelativeSegs aliases segs))
         else
-          Tuple nextIdx (Map.lookup first aliases)
+          Tuple nextIdx (Map.lookup (String.toLower first) aliases)
     _ -> Tuple (openParenIdx + 1) Nothing
 
 -- | Scan a top-level `use` statement (excluding closure `use ($x)`).
@@ -159,7 +168,9 @@ recordUse segs mbAlias st =
     let
       fqn = String.joinWith "\\" segs
       alias = fromMaybe (fromMaybe "" (Array.last segs)) mbAlias
-      aliases' = if alias == "" then st.useAliases else Map.insert alias fqn st.useAliases
+      aliases' =
+        if alias == "" then st.useAliases
+        else Map.insert (String.toLower alias) fqn st.useAliases
     in
       st { useAliases = aliases', refs = Cons fqn st.refs }
 
@@ -247,11 +258,11 @@ scanLoop slice toks i depth st = case Array.index toks i of
                   Nothing -> st.guarded
               in
                 scanLoop slice toks nextIdx depth (st { guarded = guarded' })
-        _, _ -> scanQualifiedRef slice toks i depth st
+        _, _ -> scanQualifiedRef slice toks i depth true st
     TokIdent _ ->
       case Array.index toks (i + 1) of
         Just symTok@{ kind: TokSym "\\" } | tok.end == symTok.start ->
-          scanQualifiedRef slice toks i depth st
+          scanQualifiedRef slice toks i depth false st
         _ -> scanLoop slice toks (i + 1) depth st
     _ -> scanLoop slice toks (i + 1) depth st
 
@@ -270,12 +281,16 @@ scanNamespaceDecl slice toks startIdx depth st =
         (st { declared = declared' })
       _ -> scanLoop slice toks nextIdx depth (st { declared = declared' })
 
-scanQualifiedRef :: (Int -> Int -> String) -> Array Tok -> Int -> Int -> ScanState -> ScanState
-scanQualifiedRef slice toks startIdx depth st =
+scanQualifiedRef
+  :: (Int -> Int -> String) -> Array Tok -> Int -> Int -> Boolean -> ScanState -> ScanState
+scanQualifiedRef slice toks startIdx depth isAbsolute st =
   let
     Tuple nextIdx segs = readQualified toks startIdx
+    fqn =
+      if isAbsolute then String.joinWith "\\" segs
+      else resolveRelativeSegs st.useAliases segs
     st' =
-      if Array.length segs >= 2 then st { refs = Cons (String.joinWith "\\" segs) st.refs }
+      if Array.length segs >= 2 then st { refs = Cons fqn st.refs }
       else st
   in
     scanLoop slice toks (max (startIdx + 1) nextIdx) depth st'

@@ -268,7 +268,7 @@ Your `.php` and `.js` files can live side by side next to the exact same `.purs`
 | Build my first app (zero-dep, libraries, Composer) | [Quickstart](docs/quickstart.md) · [phpurs-starter](https://github.com/0x000000000000000000001/phpurs-starter) |
 | Migrate an existing JS PureScript project | [Migration guide](docs/migration.md#from-a-purescript-javascript-project) |
 | Call PHP libraries from PureScript | [PHP FFI guide](docs/ffi-idiomatic.md) · [Runtime ABI](docs/ffi-contract.md) · [Libraries](docs/libraries.md) |
-| Browse runnable examples | [Hello World](examples/hello-world/README.md) · [Hello FFI](examples/hello-ffi/README.md) · [Task list API](examples/task-list-api/README.md) ([all](examples/README.md)) |
+| Browse runnable examples | [Hello World](examples/hello-world/README.md) · [Hello FFI](examples/hello-ffi/README.md) · [Composer FFI](examples/composer-ffi/README.md) · [Task list API](examples/task-list-api/README.md) ([all](examples/README.md)) |
 | Deploy to production PHP | [Deployment models](docs/deployment.md) (Amp/Revolt, PHP-FPM, FrankenPHP, OPcache JIT) |
 | Look up CLI flags, `--watch`, `--bundle`, or Nix | [CLI reference](docs/cli.md) · [Nix guide](docs/nix.md) |
 | Check limitations or diagnose an error | [Limitations](docs/limitations.md) · [Troubleshooting](docs/troubleshooting.md) |

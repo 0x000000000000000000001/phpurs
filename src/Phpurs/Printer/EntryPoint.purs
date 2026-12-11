@@ -4,6 +4,7 @@ module Phpurs.Printer.EntryPoint
   ( EntryPointOptions
   , printModularEntryPoint
   , printBundleEntryPoint
+  , printBundleFile
   , relativeAutoloadPath
   ) where
 
@@ -42,6 +43,19 @@ printModularEntryPoint options dependencies =
 printBundleEntryPoint :: EntryPointOptions -> String
 printBundleEntryPoint options =
   "namespace {\n" <> printStartup options <> printMainCall options <> "}\n"
+
+-- | Assemble an executable bundle so Composer autoloading and the exception
+-- | handler run before any module's top-level CAF initializers.
+printBundleFile :: EntryPointOptions -> String -> String -> String
+printBundleFile options header modulesBody =
+  header
+    <> "namespace {\n"
+    <> printStartup options
+    <> "}\n\n"
+    <> modulesBody
+    <> "\nnamespace {\n"
+    <> printMainCall options
+    <> "}\n"
 
 escapeSingleQuoted :: String -> String
 escapeSingleQuoted =

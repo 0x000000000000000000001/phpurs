@@ -94,6 +94,18 @@ Notice what disappeared compared to a legacy `$exports[...]` fragment:
 - No manual `(object) [...]` cast: returning a plain PHP associative array for a PureScript `Record` (even inside `EffectFnAff`!) is adapted automatically.
 - `extractTitle` is an ordinary private PHP helper function, with no `$extractTitle = static function (...) use (...)`.
 
+## Calling Composer packages
+
+Pure PureScript projects (including `Aff` and `UUID`) need no `composer.json`. When your `.php` FFI uses external PHP packages (`amphp/http-client`, `amphp/postgres`, `league/commonmark`, `aws/aws-sdk-php`, etc.), install them in a standard root `composer.json`:
+
+```bash
+composer require amphp/http-client
+phpurs --main Main
+php output/Main/main.mod.php
+```
+
+Generated entrypoints automatically resolve and require `vendor/autoload.php` relative to `--output` (pass `--autoload-path <path>` to override and fail fast if missing), and `phpurs` checks your `composer.json`, `vendor/composer/installed.json`, and `.php` FFI namespace references at compile time (`MissingComposerAutoload`, `MissingComposerPackage`, `MissingComposerDependency`). See [examples/composer-ffi](../examples/composer-ffi/README.md) for a complete runnable project.
+
 ## Async operations and cancellation
 
 For `EffectFnAff` imports:

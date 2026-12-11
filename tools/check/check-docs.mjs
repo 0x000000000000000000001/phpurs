@@ -130,7 +130,8 @@ for (const file of files) {
   for (const { target, index } of linksOf(source)) {
     const line = source.slice(0, index).split('\n').length;
     if (/^(https?:|mailto:|tel:)/.test(target)) continue;
-    const [rawPath, anchor] = target.split('#');
+    const [beforeHash, anchor] = target.split('#');
+    const rawPath = beforeHash.split('?')[0];
     const targetPath = rawPath ? path.resolve(directory, decodeURIComponent(rawPath)) : file;
     if (!fsExists(targetPath)) {
       report(errors, rel, line, 'link', `missing target ${target}`);
@@ -173,7 +174,8 @@ if (!fsExists(indexDoc)) {
     const currentDir = path.dirname(current);
     for (const { target } of linksOf(currentSource)) {
       if (/^(https?:|mailto:|tel:)/.test(target)) continue;
-      const [rawPath] = target.split('#');
+      const [beforeHash] = target.split('#');
+      const rawPath = beforeHash.split('?')[0];
       if (!rawPath) continue;
       const resolved = path.resolve(currentDir, decodeURIComponent(rawPath));
       if (

@@ -120,7 +120,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Runtime
 
-**Faster than `purs` JS (`0.67x /JS`, `G/JS = 0.46x`). `1.48×` faster than hand-written imperative PHP and `10.2×` faster than hand-written FP PHP across all 146 benchmarks.**
+**Faster** than `purs` JS and hand-written imperative PHP.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg">
@@ -144,7 +144,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Compilation
 
-**Faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` (`0.11x /JS`) and nearly 4× faster than `purs → JS` in release (`0.26x /JS`) on a 2,711-module production app (`b8x`, cold + incremental).**
+**Faster** than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev`, and nearly 4× faster than `purs → JS` in release.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg">
@@ -159,22 +159,6 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 </picture>
 
 <sub>Source table: [`b8x` JS vs Go vs PHP](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)</sub>
-
-**Over 5× faster cold builds in release (and 8× in `--dev`) than the JS host across 21 projects, with identical PHP output.**
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-compile-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-compile-light.svg">
-  <img alt="Cold end-to-end compilation: phpurs Go native (--dev and release) vs JS host (lower is better)" src="docs/assets/bench-compile-light.svg">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-compile-ratio-js-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-compile-ratio-js-light.svg">
-  <img alt="Cold end-to-end compilation ratio vs JS host: phpurs Go native (--dev and release) vs JS host (lower is better)" src="docs/assets/bench-compile-ratio-js-light.svg">
-</picture>
-
-<sub>Source table: [21 projects cold (vs JS host)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
 
 ## Why phpurs?
 

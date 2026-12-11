@@ -54,42 +54,20 @@ const THEMES = {
 const CHARTS = [
   {
     id: 'bench-runtime',
-    ariaLabel: 'Runtime comparison: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
+    ariaLabel: 'Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)',
     unit: 'ms',
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
     rows: [
-      { label: 'C -O3', value: 24.69, color: 'green', bold: false },
-      { label: 'JS FFI (106/146)', value: 62.86, color: 'lime', bold: false },
-      { label: 'backend-es (106/146)', value: 166.18, color: 'lime', bold: false },
-      { label: 'phpurs', value: 215.6, color: 'yellow', bold: true },
+      { label: 'phpurs', value: 215.6, color: 'green', bold: true },
       { label: 'PHP FFI (imp.)', value: 318.57, color: 'orange', bold: false },
       { label: 'purs JS', value: 320.8, color: 'red', bold: false },
     ],
   },
   {
-    id: 'bench-runtime-ratio-c',
-    ariaLabel:
-      'Runtime comparison ratio vs C (-O3): phpurs vs C, JavaScript, and PHP FFI (lower is better)',
-    unit: 'x',
-    title: 'Ratio /C',
-    refValue: 1,
-    refLabel: '1× C',
-    maxVal: 16,
-    ticks: [0, 2, 4, 6, 8, 10, 12, 14, 16],
-    rows: [
-      { label: 'C -O3', value: 1.0, display: '1.00x', color: 'green', bold: false },
-      { label: 'JS FFI (106/146)', value: 2.69, display: '2.69x', color: 'lime', bold: false },
-      { label: 'backend-es (106/146)', value: 7.12, display: '7.12x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 8.73, display: '8.73x', color: 'yellow', bold: true },
-      { label: 'PHP FFI (imp.)', value: 12.9, display: '12.90x', color: 'orange', bold: false },
-      { label: 'purs JS', value: 12.99, display: '12.99x', color: 'red', bold: false },
-    ],
-  },
-  {
     id: 'bench-runtime-ratio-js',
     ariaLabel:
-      'Runtime comparison ratio vs purs JS: phpurs vs C, JavaScript, and PHP FFI (lower is better)',
+      'Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)',
     unit: 'x',
     title: 'Ratio /JS',
     refValue: 1,
@@ -97,10 +75,7 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'C -O3', value: 0.077, display: '0.077x', color: 'green', bold: false },
-      { label: 'JS FFI (106/146)', value: 0.25, display: '0.25x', color: 'lime', bold: false },
-      { label: 'backend-es (106/146)', value: 0.66, display: '0.66x', color: 'lime', bold: false },
-      { label: 'phpurs', value: 0.67, display: '0.67x', color: 'yellow', bold: true },
+      { label: 'phpurs', value: 0.67, display: '0.67x', color: 'green', bold: true },
       { label: 'PHP FFI (imp.)', value: 0.99, display: '0.99x', color: 'orange', bold: false },
       { label: 'purs JS', value: 1.0, display: '1.00x', color: 'red', bold: false },
     ],

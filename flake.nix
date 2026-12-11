@@ -69,10 +69,11 @@
         let
           pkgs = nixpkgsFor.${system};
           purs = pursFor pkgs;
+          version = "1.2.1";
 
           phpurs = pkgs.mkSpagoDerivation {
             pname = "phpurs";
-            version = "1.2.1";
+            inherit version;
             src = ./.;
             spagoYaml = ./spago.yaml;
             spagoLock = ./spago.lock;
@@ -83,8 +84,11 @@
                 --replace-fail '../../mu' '${mu}'
             '';
 
+            # Building the compiler host itself only requires stock purs 0.15.16
+            # (prebuilt binary via purescript-overlay), avoiding a GHC build of
+            # purs-tast on `nix run` / `nix build`.
             nativeBuildInputs = [
-              purs
+              pkgs.purs-bin.purs-0_15_16
               pkgs.spago-unstable
               pkgs.esbuild
               pkgs.makeWrapper
@@ -102,7 +106,23 @@
               cp phpurs-backend.cjs $out/libexec/phpurs/phpurs-backend.cjs
               cat > $out/libexec/phpurs/phpurs.js <<'EOF'
               #!/usr/bin/env node
-              require('./phpurs-backend.cjs').main();
+              const crypto = require('node:crypto');
+              const fs = require('node:fs');
+              const path = require('node:path');
+              const bundlePath = path.join(__dirname, 'phpurs-backend.cjs');
+              const backend = crypto
+                .createHash('sha256')
+                .update(fs.readFileSync(bundlePath))
+                .digest('hex');
+              require(bundlePath).mainWithToolchain({
+                phpursVersion: '${version}',
+                pboVersion: 'nix-' + backend,
+                backend,
+                nodeVersion: process.versions.node,
+                v8Version: process.versions.v8,
+                platform: process.platform,
+                arch: process.arch,
+              })();
               EOF
               makeWrapper ${pkgs.nodejs-slim}/bin/node $out/bin/phpurs \
                 --add-flags "--stack-size=4096 --expose-gc" \

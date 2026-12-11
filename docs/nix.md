@@ -27,8 +27,11 @@ nix build .#default
 ```
 
 The Nix package builds the JavaScript compiler host (`phpurs-backend.cjs`) from
-the locked PureScript sources (`spago.lock`, `pbo`, `mu`, and `purs-tast`) and
-wraps it with Nix's `nodejs-slim`.
+the locked PureScript sources (`spago.lock`, `pbo`, and `mu`) using the prebuilt
+`purs 0.15.16` binary from `purescript-overlay` (so `nix run` and `nix build` do
+not compile the Haskell `purs-tast` fork), wraps it with Nix's `nodejs-slim`,
+and passes a SHA-256 toolchain fingerprint to `mainWithToolchain` so the
+persistent module cache works out of the box.
 
 ## Development shell
 

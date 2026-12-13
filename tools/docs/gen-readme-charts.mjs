@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generate dark and light SVG bar charts for phpurs README.md.
-// All numbers come from the official altbak.pub benchmark baselines (146/146 Stable tests).
+// All numbers come from the official altbak.pub benchmark baselines (151/151 Stable tests).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -61,9 +61,9 @@ const CHARTS = [
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
     rows: [
-      { label: 'phpurs', value: 215.6, color: 'green', bold: true },
-      { label: 'PHP FFI (imp.)', value: 318.57, color: 'orange', bold: false },
-      { label: 'purs JS', value: 320.8, color: 'red', bold: false },
+      { label: 'phpurs', value: 234.32, color: 'green', bold: true },
+      { label: 'PHP FFI (imp.)', value: 330.08, color: 'orange', bold: false },
+      { label: 'purs JS', value: 340.71, color: 'red', bold: false },
     ],
   },
   {
@@ -77,8 +77,8 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs', value: 0.67, display: '0.67x', color: 'green', bold: true },
-      { label: 'PHP FFI (imp.)', value: 0.99, display: '0.99x', color: 'orange', bold: false },
+      { label: 'phpurs', value: 0.69, display: '0.69x', color: 'green', bold: true },
+      { label: 'PHP FFI (imp.)', value: 0.97, display: '0.97x', color: 'orange', bold: false },
       { label: 'purs JS', value: 1.0, display: '1.00x', color: 'red', bold: false },
     ],
   },
@@ -93,7 +93,7 @@ const CHARTS = [
       { label: 'PS → IR, mu', value: 4.16, color: 'green', bold: false },
       { label: 'PS → PHP, phpurs --dev', value: 5.42, color: 'green', bold: true },
       { label: 'PS → JS, iris', value: 9.8, color: 'green', bold: false },
-      { label: 'PS → PHP, phpurs', value: 12.5, color: 'lime', bold: true },
+      { label: 'PS → PHP, phpurs', value: 12.22, color: 'lime', bold: true },
       { label: 'PS → JS, purs', value: 48.21, color: 'yellow', bold: false },
     ],
   },
@@ -117,7 +117,7 @@ const CHARTS = [
         bold: true,
       },
       { label: 'PS → JS, iris', value: 0.2, display: '0.20x', color: 'green', bold: false },
-      { label: 'PS → PHP, phpurs', value: 0.26, display: '0.26x', color: 'lime', bold: true },
+      { label: 'PS → PHP, phpurs', value: 0.25, display: '0.25x', color: 'lime', bold: true },
       { label: 'PS → JS, purs', value: 1.0, display: '1.00x', color: 'yellow', bold: false },
     ],
   },

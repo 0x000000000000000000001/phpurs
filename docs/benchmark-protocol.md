@@ -12,7 +12,7 @@ narrow pattern match tailored to a single benchmark.
 
 ## Two distinct measurements
 
-- **Application runtime (`altbak.pub` PHP suite, 146 benchmarks):** execution
+- **Application runtime (`altbak.pub` PHP suite, 151 benchmarks):** execution
   time of generated PHP 8.5 code under Zend OPcache JIT (`opcache.jit=1254`,
   `opcache.jit_buffer_size=128M`), measured by the benchmark harness's own
   calibrated batch loop (`best of 10` per process, median across 3 independent
@@ -35,17 +35,17 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1254`) and Node.js 24 (V8).
 1. Freeze the isolated benchmark build (`bin/php/driver.py --wip-included --build-only --clean`)
    and verify generated contracts (`test/native/php/generated.py`).
 2. Run **3 independent sequential processes** on an idle machine via
-   `bin/benchmark/measure.py` (14 core + 129 library/macro benchmarks = 143
-   in-process benchmarks) and `bin/php/diagnostics.py --mode pure` (3 standalone
-   diagnostics: `ArrayIndexing`, `JsonDecoding`, `JsonTypedAst`).
+   `bin/benchmark/measure.py` (148 in-process benchmarks) and
+   `bin/php/diagnostics.py --mode pure` (3 standalone diagnostics:
+   `ArrayIndexing`, `JsonDecoding`, `JsonTypedAst`).
 3. Validate **100% of exact oracles** on every process run; reject any run with
    non-finite timings, uncalibrated batch sizes, or oracle mismatch.
 4. Compute the **per-benchmark median** across the 3 processes. Totals are the
    exact sum of per-benchmark medians; ratios (`/C`, `/JS`) and summary
    statistics (`μ`, `Q₂`, `Q₄`, `G`) are computed over matched benchmark sets.
 5. Archive raw per-process samples and toolchain metadata in
-   `altbak.pub/docs/benchmark-results/*.json` (for `v1.1.0`:
-   [`2026-12-10-phpurs-wave25-full146.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-10-phpurs-wave25-full146.json)).
+   `altbak.pub/docs/benchmark-results/*.json` (latest full 151-benchmark baseline:
+   [`2026-12-13-phpurs-full151.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-13-phpurs-full151.json)).
 
 ### Compilation campaign protocol
 
@@ -70,7 +70,7 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
 
 - **Layer 1 (Deterministic invariants, 0% timing noise, blocking):**
   - Clean zero-`purs` compilation of `AppWip` (with `AppAll` legacy fallback;
-    143 benchmarks) in Release (`--profile-build`) and `--dev`.
+    148 benchmarks) in Release (`--profile-build`) and `--dev`.
   - `--profile-build` status `completed`, zero failed/cancelled spans, zero
     rewrite-limit warnings, `>= 200` emitted modules.
   - Structural codegen sentinels on hot emitted files (`tco_loop_` in
@@ -78,14 +78,14 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
     in `Test.StateMonad` and `Test.LazyEvaluation`, `tco_eff_loop_` with zero
     `Control_Monad_Rec_Class_Loop` allocations in `Test.STRefWrite10000`, and
     `php -l` syntax checks).
-  - Exact oracle validation for all **143 / 143** benchmarks via
+  - Exact oracle validation for all **148 / 148** benchmarks via
     `altbak.pub/bin/benchmark/validate.py`.
 - **Layer 2 (Runner-calibrated anti-explosion caps, blocking):**
   - Calibrates the runner with a deterministic pure PHP JIT loop (`M4 Pro`
     reference `26.1 ms`, clamped `scale ∈ [1.0, 4.0]`).
   - **Compile ceilings:** Release `<= 90 s`, `--dev <= 60 s`, single-module
     compile `<= 15 s`, and `--dev <= 1.35×` Release.
-  - **Runtime ceilings:** 103 Stable total and 143 total `<= 3.5×` calibrated
+  - **Runtime ceilings:** 103 Stable total and 148 total `<= 3.5×` calibrated
     M4 Pro baseline; per-benchmark cap `<= 5.0×` calibrated baseline (with a
     minimum baseline `>= 200 μs` and absolute delta `> 3,000 μs`) to catch
     targeted regressions (e.g. accidental closure wrapping or broken fast paths)

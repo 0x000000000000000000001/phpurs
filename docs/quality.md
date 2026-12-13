@@ -21,27 +21,25 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | Documentation | `npm run check:docs` | All Markdown links, heading anchors, and language consistency |
 | Shell scripts | `npm run check:shell` | `bash -n` and `shellcheck -x` across `install.sh`, `bin/*`, `tools/*/*.sh` |
 | Golden corpus | `npm run test:golden` | 13 byte-for-byte PHP snapshots across 12 cases (ADT, TCO, records, arrays, branches, nullable, FFI, runtime, entrypoints, bundle) |
-| Codegen & FFI tests | `npm run test:codegen` | 334 tests across 83 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, Composer DX and FFI namespace diagnostics, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
+| Codegen & FFI tests | `npm run test:codegen` | 335 tests across 83 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, Composer DX and FFI namespace diagnostics, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
 | JS == Native parity | `node tools/check/check-output-identity.mjs hosts` | Byte-for-byte identical PHP & JSON output between `bin/phpurs.js` and `bin/phpurs-native` across `hello-world`, `hello-ffi`, and `task-list-api` (Release, `--dev`, `--bundle`) |
 | HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
 | Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
 | Sibling library suites | `npm run test:libraries` | **11 / 11** `phpurs-*` test suites (`console`, `enums`, `partial`, `record`, `refs`, `st`, `strings-extra`, `unfoldable`, `unsafe-coerce`, `nullable`, `simple-json`) in modular + bundle + JIT |
-| Benchmark & compile guardrails | `npm run test:bench-guard` | 2-layer CI guardrail on pinned `altbak.pub` `AppWip` (with `AppAll` fallback: **143 / 143** exact oracles, `--profile-build` invariants, structural codegen sentinels, calibrated compile & runtime anti-explosion caps) |
+| Benchmark & compile guardrails | `npm run test:bench-guard` | 2-layer CI guardrail on pinned `altbak.pub` `AppWip` (with `AppAll` fallback: **148 / 148** exact oracles, `--profile-build` invariants, structural codegen sentinels, calibrated compile & runtime anti-explosion caps) |
 | Nix reproducibility | `nix flake check` / `nix build` | Blocking flake check, package build, and devShell on Linux CI |
 | Multi-OS release smoke | `npm run test:smoke` | Native binaries on `linux-amd64`, `linux-arm64`, `darwin-arm64` + `install.sh --from-file` + SHA-256 + GitHub build provenance attestations |
 
-## Runtime benchmark baseline (`altbak.pub`, 146/146 Stable)
+## Runtime benchmark baseline (`altbak.pub`, 151/151 Stable)
 
-Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-10-phpurs-wave25-full146.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
+Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-13-phpurs-full151.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
 
 | Group | Coverage | `phpurs` | `PHP FFI (FP)` | `PHP FFI (imp.)` | `phpurs` vs `purs` JS | `phpurs` vs C (`-O3`) |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| Core + Library + Diagnostics | 106 / 106 | 153.36 ms | 2062.46 ms | 305.01 ms | 0.61× | 6.57× |
-| Macro suite (40 benchmarks) | 40 / 40 | 62.24 ms | 144.32 ms | 13.56 ms | 0.89× | 45.88× |
-| **Full suite (all Stable)** | **146 / 146** | **215.60 ms** | **2206.78 ms** | **318.57 ms** | **0.67×** (`Q₂/JS = 0.77×`, `G/JS = 0.46×`) | **8.73×** (`μ/C = 81.01×`, `Q₄/C = 615.08×`, `G/C = 32.58×`) |
+| **Full suite (all Stable)** | **151 / 151** | **234.32 ms** | **2184.01 ms** | **330.08 ms** | **0.69×** (`Q₂/JS = 0.71×`, `G/JS = 0.37×`) | **9.36×** (`μ/C = 69.47×`, `Q₄/C = 525.29×`, `G/C = 26.45×`) |
 
-Every single one of the **146 / 146** benchmarks validates its exact oracle and is promoted to `Stable`.
-Across the full 146-benchmark suite, `phpurs` is `1.49×` faster than `purs` JS (`215.60 ms` vs `320.80 ms`), `1.48×` faster than hand-written imperative PHP (`318.57 ms`), and `10.24×` faster than hand-written functional PHP (`2206.78 ms`).
+Every single one of the **151 / 151** benchmarks validates its exact oracle and is promoted to `Stable`.
+Across the full 151-benchmark suite, `phpurs` is `1.45×` faster than `purs` JS (`234.32 ms` vs `340.71 ms`), `1.41×` faster than hand-written imperative PHP (`330.08 ms`), and `9.32×` faster than hand-written functional PHP (`2184.01 ms`).
 All optimizations are general, semantics-preserving compiler passes or library
 improvements (unboxed loops, `tailRec`/`tailRecM` lowering including PBO-inlined
 step bodies, `EffectDirect` companion calls and leaf inlining, `TcoRecordOpt` and
@@ -59,15 +57,16 @@ covered by generalized regression tests.
 ## End-to-end compilation baseline (`b8x`, 2,711 modules)
 
 Measured end-to-end on the real production application `b8x` (2,711 modules,
-`Test.Main`, Apple M4 Pro, median of 3 rounds, [Focus on `b8x`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)):
+`Test.Main`, Apple M4 Pro, median of 5 measured rounds after 1 warmup, archived in
+`2026-12-13-phpurs-b8x-compilation-opt.json`, [Focus on `b8x`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)):
 
 | Scenario | `purs → JS` | `iris → JS` | `phpurs` (Release) | `phpurs` (`--dev`) |
 | --- | ---: | ---: | ---: | ---: |
-| Cold (fresh `output/`) | `25.92 s` | `2.72 s` | `9.79 s` (`0.38×`) | **`4.41 s`** (`0.17×`) |
-| Inc 1-file (entry literal) | `1.13 s` | `2.39 s` | `0.34 s` (`0.30×`) | **`0.33 s`** (`0.29×`) |
-| Inc 1-file (entry export) | `1.14 s` | `2.33 s` | `0.34 s` (`0.30×`) | **`0.33 s`** (`0.29×`) |
-| Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `2.03 s` (`0.10×`) | **`0.36 s`** (`0.02×`) |
-| **Total** | **`48.21 s`** | **`9.80 s`** | **`12.50 s` (`0.26×`)** | **`5.42 s` (`0.11×`)** |
+| Cold (fresh `output/`) | `25.92 s` | `2.72 s` | `9.62 s` (`0.37×`) | **`4.59 s`** (`0.18×`) |
+| Inc 1-file (entry literal) | `1.13 s` | `2.39 s` | `0.30 s` (`0.26×`) | **`0.27 s`** (`0.24×`) |
+| Inc 1-file (entry export) | `1.14 s` | `2.33 s` | `0.29 s` (`0.26×`) | **`0.26 s`** (`0.23×`) |
+| Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `2.00 s` (`0.10×`) | **`0.30 s`** (`0.02×`) |
+| **Total** | **`48.21 s`** | **`9.80 s`** | **`12.22 s` (`0.25×`)** | **`5.42 s` (`0.11×`)** |
 
 ## Cold compilation baseline (`altbak.pub`, 21 projects)
 

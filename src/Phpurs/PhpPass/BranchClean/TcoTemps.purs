@@ -22,7 +22,7 @@ import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (isTcoLoopLabel, stripRef)
-import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
+import Phpurs.PhpAst.Traversal (anyLocalChild, mapBlocks)
 import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.CoreFn (DataDecl)
 
@@ -214,13 +214,13 @@ exprReadsVar target = go
   where
   go = case _ of
     PhpVar v -> v == target
-    PhpFunction caps _ _ body -> any (\c -> stripRef c == target) caps || any go body
-    PhpCompactFunction caps _ _ body -> any (\c -> stripRef c == target) caps || any go body
+    PhpFunction caps _ _ _ -> any (\c -> stripRef c == target) caps
+    PhpCompactFunction caps _ _ _ -> any (\c -> stripRef c == target) caps
     PhpRaw s
       | String.contains (Pattern "::$instance") s -> false
       | s == "\"Failed pattern match at \" . __FILE__ . \":\" . __LINE__" -> false
       | otherwise -> String.contains (Pattern "$") s
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 isPureOrderFree :: PhpExpr -> Boolean
 isPureOrderFree = go

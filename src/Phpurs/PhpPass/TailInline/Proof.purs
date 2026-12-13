@@ -1,9 +1,10 @@
 -- | Pure predicates and name scans used by tail inlining.
 module Phpurs.PhpPass.TailInline.Proof
-  ( capturedNames
+  ( capturedNameSet
+  , countVarReads
   , leafNode
   , localNames
-  , readNames
+  , readNameSet
   , returnLabels
   , terminates
   ) where
@@ -14,12 +15,14 @@ import Data.Array as Array
 import Data.Foldable (all, any, foldl, foldMap)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Set (Set)
+import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (stripRef)
-import Phpurs.PhpAst.Traversal (localChildren)
+import Phpurs.PhpAst.Traversal (foldlLocalChildren, localChildren)
 
 returnLabels :: Array PhpExpr -> Map.Map String String
 returnLabels xs =
@@ -84,19 +87,36 @@ localNames = case _ of
     map stripRef caps <> map _.name args <> foldMap localNames body
   e -> foldMap localNames (localChildren e)
 
-readNames :: PhpExpr -> Array String
-readNames = case _ of
-  PhpVar v -> [ v ]
-  PhpFunction caps _ _ body -> map stripRef caps <> foldMap readNames body
-  PhpCompactFunction caps _ _ body -> map stripRef caps <> foldMap readNames body
-  e -> foldMap readNames (localChildren e)
+readNameSet :: Array PhpExpr -> Set String
+readNameSet = foldl go Set.empty
+  where
+  go acc = case _ of
+    PhpVar v -> Set.insert v acc
+    PhpFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    PhpCompactFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    e -> foldlLocalChildren go acc e
+
+countVarReads :: String -> PhpExpr -> Int
+countVarReads target = go
+  where
+  go = case _ of
+    PhpVar v -> if v == target then 1 else 0
+    PhpFunction caps _ _ _ ->
+      foldl (\n c -> if stripRef c == target then n + 1 else n) 0 caps
+    PhpCompactFunction caps _ _ _ ->
+      foldl (\n c -> if stripRef c == target then n + 1 else n) 0 caps
+    e -> foldlLocalChildren (\n c -> n + go c) 0 e
 
 -- | Eliminating an assignment must not hide it from an escaping closure.
-capturedNames :: PhpExpr -> Array String
-capturedNames = case _ of
-  PhpFunction caps _ _ body -> map stripRef caps <> foldMap capturedNames body
-  PhpCompactFunction caps _ _ body -> map stripRef caps <> foldMap capturedNames body
-  e -> foldMap capturedNames (localChildren e)
+-- | Direct closure `use (...)` lists already contain every enclosing variable
+-- | needed by that closure or any closure nested inside it.
+capturedNameSet :: Array PhpExpr -> Set String
+capturedNameSet = foldl go Set.empty
+  where
+  go acc = case _ of
+    PhpFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    PhpCompactFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    e -> foldlLocalChildren go acc e
 
 -- | An inlined leaf body must leave the caller just as the original call did
 -- | (rejecting fallthrough bodies instead of relying on PHP's implicit `null`

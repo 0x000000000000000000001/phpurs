@@ -12,7 +12,7 @@ module Phpurs.PhpPass.TailInline.Rewrite
 import Prelude
 
 import Data.Array as Array
-import Data.Foldable (foldMap, foldr)
+import Data.Foldable (foldr)
 import Data.List (List(..))
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -21,7 +21,7 @@ import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (localNodes)
 import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren)
-import Phpurs.PhpPass.TailInline.Proof (capturedNames, readNames, returnLabels)
+import Phpurs.PhpPass.TailInline.Proof (capturedNameSet, countVarReads, readNameSet, returnLabels)
 
 collapsePairs :: Set.Set String -> Array PhpExpr -> Array PhpExpr
 collapsePairs captured xs' = Array.reverse (Array.fromFoldable (go 0 Nil))
@@ -62,7 +62,7 @@ simplifyReturns :: Array PhpExpr -> Array PhpExpr
 simplifyReturns original =
   clean Budget.tailInlineCleanRounds (settle Budget.tailInlineSettleRounds original)
   where
-  captured = Set.fromFoldable (foldMap capturedNames original)
+  captured = capturedNameSet original
   settle 0 xs = xs
   settle n xs =
     let
@@ -80,7 +80,7 @@ simplifyReturns original =
   clean n xs =
     let
       ns = Array.concatMap localNodes xs
-      reads = Set.fromFoldable (foldMap readNames xs)
+      reads = readNameSet xs
       jumps = Set.fromFoldable $ Array.mapMaybe
         ( case _ of
             PhpGoto l -> Just l
@@ -143,6 +143,6 @@ compactCopies block = foldr step [] (map (mapBlocks compactCopies) block)
     _ -> false
   step stmt rest = case stmt, Array.uncons rest of
     PhpAssign name value, Just { head: PhpReturn e, tail }
-      | copy value && Array.length (Array.filter (eq name) (readNames e)) == 1 ->
+      | copy value && countVarReads name e == 1 ->
           [ PhpReturn (mapLocals (\v -> if v == name then value else PhpVar v) identity e) ] <> tail
     _, _ -> [ stmt ] <> rest

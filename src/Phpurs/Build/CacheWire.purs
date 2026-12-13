@@ -2,6 +2,7 @@
 -- | payloads, PBO implementations, and per-binding content hashes.
 module Phpurs.Build.CacheWire
   ( ImplHash
+  , EncodedImpls
   , ReadImpl
   , ReadDirective
   , ReadArity
@@ -12,6 +13,7 @@ module Phpurs.Build.CacheWire
   , encodePhp
   , decodePhp
   , encodeImpls
+  , encodeAndHashImpls
   , decodeImpls
   , hashImplementations
   , emptyHeaderModule
@@ -31,8 +33,11 @@ import Phpurs.Build.CacheBin
   ( BinBytes
   , BinReader
   , BinWriter
+  , beginBindingHash
+  , endBindingHash
   , failReader
   , finishWriter
+  , newDualWriter
   , newHashWriter
   , newTypeHashCache
   , newWriter
@@ -74,6 +79,7 @@ import PureScript.Backend.Optimizer.Semantics
 import PureScript.Backend.Optimizer.Syntax (Level(..))
 
 type ImplHash = { ident :: String, hash :: String }
+type EncodedImpls = { bytes :: BinBytes, hashes :: Array ImplHash }
 type ReadImpl = { owner :: String, ident :: String, expectedHash :: String }
 
 type ReadDirective =
@@ -198,6 +204,27 @@ encodeImpls impls = do
     )
     impls
   finishWriter w
+
+-- | Encode a module's implementations and compute each binding's independent
+-- | canonical SHA-256 hash in a single AST traversal.
+encodeAndHashImpls :: BackendImplementations -> Effect EncodedImpls
+encodeAndHashImpls impls = do
+  w <- newDualWriter
+  let entries = Map.toUnfoldable impls :: Array _
+  writeVarInt w (Array.length entries)
+  hashes <- go w entries 0 Nil
+  bytes <- finishWriter w
+  pure { bytes, hashes }
+  where
+  go w entries i acc = case Array.index entries i of
+    Nothing -> pure (Array.reverse (Array.fromFoldable acc))
+    Just (Tuple qi@(Qualified _ (Ident ident)) (Tuple an ex)) -> do
+      writeQualIdent w qi
+      beginBindingHash w
+      writeAnalysis w an
+      writeExternImpl w ex
+      hash <- endBindingHash w
+      go w entries (i + 1) (Cons { ident, hash } acc)
 
 decodeImpls :: BinBytes -> Effect (Maybe BackendImplementations)
 decodeImpls bytes = runDecode bytes \wr ->

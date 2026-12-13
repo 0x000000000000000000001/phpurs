@@ -31,16 +31,24 @@ import PureScript.Backend.Optimizer.Syntax
   )
 
 anyBindsLevel :: Level -> Array Binder -> Boolean
-anyBindsLevel target = A.any (\(Tuple _ l) -> l == target)
+anyBindsLevel target bs = loop 0
+  where
+  loop i = case A.index bs i of
+    Nothing -> false
+    Just (Tuple _ l) -> l == target || loop (i + 1)
 
 anyBindsLevelNea :: Level -> NEA.NonEmptyArray Binder -> Boolean
-anyBindsLevelNea target = NEA.any (\(Tuple _ l) -> l == target)
+anyBindsLevelNea target = anyBindsLevel target <<< NEA.toArray
 
 anyInLevelSet :: Set Level -> Array Binder -> Boolean
-anyInLevelSet levels = A.any (\(Tuple _ l) -> Set.member l levels)
+anyInLevelSet levels bs = loop 0
+  where
+  loop i = case A.index bs i of
+    Nothing -> false
+    Just (Tuple _ l) -> Set.member l levels || loop (i + 1)
 
 anyInLevelSetNea :: Set Level -> NEA.NonEmptyArray Binder -> Boolean
-anyInLevelSetNea levels = NEA.any (\(Tuple _ l) -> Set.member l levels)
+anyInLevelSetNea levels = anyInLevelSet levels <<< NEA.toArray
 
 -- | Count free occurrences of `target` in an expression, stopping early as soon
 -- | as `cap` occurrences have been found.

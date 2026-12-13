@@ -102,6 +102,7 @@ function makeRichImpls(variant = 'shared') {
   const ty = makeRichExprType(variant);
   const expr = makeRichNeutralExpr(ty);
   const qi = CoreFn.Qualified.create(DataMaybe.Just.create('Test.Wire'))('fn');
+  const qi2 = CoreFn.Qualified.create(DataMaybe.Just.create('Test.Wire'))('recFn');
   const analysis = {
     usages: DataMap.empty,
     size: 19,
@@ -122,8 +123,14 @@ function makeRichImpls(variant = 'shared') {
     result: Analysis.KnownNeutral.value,
     externs: false,
   };
+  const analysis2 = { ...analysis, size: 7 };
   const externImpl = Semantics.ExternExpr.create([qi])(expr);
-  return DataMap.singleton(qi)(DataTuple.Tuple.create(analysis)(externImpl));
+  const externImpl2 = Semantics.ExternExpr.create([qi2])(
+    Syntax.Typed.create(ty)(Syntax.PrimUndefined.value),
+  );
+  return DataMap.insert(CoreFn.ordQualified(CoreFn.ordIdent))(qi2)(
+    DataTuple.Tuple.create(analysis2)(externImpl2),
+  )(DataMap.singleton(qi)(DataTuple.Tuple.create(analysis)(externImpl)));
 }
 
 test('CacheWire: round-trip NeutralExpr, ExprType DAG, -0.0/NaN, CachedMeta and CachedPhp', () => {
@@ -142,12 +149,30 @@ test('CacheWire: round-trip NeutralExpr, ExprType DAG, -0.0/NaN, CachedMeta and 
   const trailing = { ok: true, data: Buffer.concat([bytes.data, Buffer.from([0x00])]) };
   assert.ok(CacheWire.decodeImpls(trailing)() instanceof DataMaybe.Nothing);
 
-  // Verify pointer-independent canonical hashing for shared vs unshared equal ExprTypes.
+  // Verify pointer-independent canonical hashing for shared vs unshared equal ExprTypes,
+  // and exact parity between single-pass encodeAndHashImpls and separate encodeImpls/hashImplementations.
   const hShared = CacheWire.hashImplementations(makeRichImpls('shared'))();
   const hUnshared = CacheWire.hashImplementations(makeRichImpls('unshared'))();
   assert.deepEqual(hShared, hUnshared);
-  assert.equal(hShared.length, 1);
+  assert.equal(hShared.length, 2);
   assert.match(hShared[0].hash, /^[0-9a-f]{64}$/);
+  assert.match(hShared[1].hash, /^[0-9a-f]{64}$/);
+  const dualShared = CacheWire.encodeAndHashImpls(impls)();
+  const dualUnshared = CacheWire.encodeAndHashImpls(makeRichImpls('unshared'))();
+  assert.ok(
+    dualShared.bytes.data.equals(bytes.data),
+    'encodeAndHashImpls bytes must match encodeImpls',
+  );
+  assert.deepEqual(
+    dualShared.hashes,
+    hShared,
+    'encodeAndHashImpls hashes must match hashImplementations',
+  );
+  assert.deepEqual(
+    dualUnshared.hashes,
+    hShared,
+    'encodeAndHashImpls hashes must be pointer-independent',
+  );
 
   // Verify CachedPhp and CachedMeta round-trips.
   const php = {
@@ -315,7 +340,18 @@ test(
     assert.deepEqual(cold.counts, [0, 3, 3]);
     const expected = output(root);
 
-    // 1. Corrupt meta section of Consumer -> Consumer misses cleanly & rebuilds.
+    // 0. Corrupt consolidated meta-index-v4.bin -> falls back transparently to v2/*.bin!
+    const metaIdxPath = path.join(root, 'output/.phpurs-cache/meta-index-v4.bin');
+    assert.equal(fs.existsSync(metaIdxPath), true);
+    const idxBytes = fs.readFileSync(metaIdxPath);
+    idxBytes[idxBytes.length - 1] ^= 0xff;
+    fs.writeFileSync(metaIdxPath, idxBytes);
+    const r0 = buildNative(root, []);
+    assert.deepEqual(r0.counts, [3, 0, 0]);
+    assert.deepEqual(output(root), expected);
+
+    // 1. Remove meta-index-v4.bin and corrupt meta section of Consumer -> Consumer misses cleanly & rebuilds.
+    fs.rmSync(metaIdxPath, { force: true });
     const e1 = v2Entries(root).find((e) => e.name === 'Consumer');
     const b1 = fs.readFileSync(e1.file);
     b1[e1.headerLen] ^= 0xff;

@@ -26,6 +26,8 @@ import Data.Set as Set
 import Data.String (Pattern(..), Replacement(..), replaceAll)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr)
+import Phpurs.PhpAst.FreeVars (newFreeVars)
+import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 
 -- | Representation of a deforested `Data.Maybe.Maybe` local variable.
 data UnboxedMaybe
@@ -66,6 +68,7 @@ type TranslationContext =
   , inEffectTail :: Boolean -- Inside an `EffectBind` continuation where opaque effects execute.
   , allowDirect :: Boolean -- Parameters may replace buffered TCO registers.
   , knownDataAdts :: Set String -- Real `data` ADTs (never erased newtypes) in scope.
+  , freeVars :: TcoExpr -> Set String -- Per-binding-group memoized free-variable lookup.
   }
 
 -- | Accepts a dotted PureScript module name (e.g. `Data.Maybe`) and derives
@@ -85,6 +88,7 @@ initialContext rawModuleName =
   , inEffectTail: false
   , allowDirect: true
   , knownDataAdts: Set.empty
+  , freeVars: newFreeVars unit
   }
 
 valueContext :: TranslationContext -> TranslationContext

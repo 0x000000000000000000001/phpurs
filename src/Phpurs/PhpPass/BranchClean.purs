@@ -9,6 +9,7 @@
 -- |   8. Unused label removal and entry/terminal copy compaction (`CopyCompact`)
 module Phpurs.PhpPass.BranchClean
   ( optimize
+  , optimizeChanged
   ) where
 
 import Prelude
@@ -49,6 +50,23 @@ optimize closedAdts file =
     mergedAdts = Map.union closedAdts knownStdlibClosedAdts
   in
     file { decls = map (cleanDecl mergedAdts allowSnocCow) file.decls }
+
+-- | Re-clean only declarations whose reference identity changed since `prevFile`
+-- | (e.g. the subset of callers rewritten by post-clean `TailInline`).
+optimizeChanged :: (PhpDecl -> PhpDecl -> Boolean) -> ClosedAdtMap -> PhpFile -> PhpFile -> PhpFile
+optimizeChanged sameDecl closedAdts prevFile file =
+  let
+    allowSnocCow = file.namespace /= [ "Data", "Array" ]
+    mergedAdts = Map.union closedAdts knownStdlibClosedAdts
+    decls =
+      if A.length prevFile.decls == A.length file.decls then
+        A.zipWith
+          (\prev cur -> if sameDecl cur prev then cur else cleanDecl mergedAdts allowSnocCow cur)
+          prevFile.decls
+          file.decls
+      else map (cleanDecl mergedAdts allowSnocCow) file.decls
+  in
+    file { decls = decls }
 
 cleanDecl :: ClosedAdtMap -> Boolean -> PhpDecl -> PhpDecl
 cleanDecl closedAdts allowSnocCow decl =
@@ -106,8 +124,9 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
                 )
             )
         )
-    pass1 = step (map (cleanNested closedAdts allowSnocCow) stmts0)
-    pass2 = step pass1
+    nested = map (cleanNested closedAdts allowSnocCow) stmts0
+    pass1 = step nested
+    pass2 = if pass1 == nested then pass1 else step pass1
     noTemps = elimTcoTemps pass2
     matchLowered = lowerSingleArmMatchStmt noTemps
     snocDone = if allowSnocCow then lowerSnocCow refParams matchLowered else matchLowered

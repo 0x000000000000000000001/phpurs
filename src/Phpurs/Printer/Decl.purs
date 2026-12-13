@@ -90,7 +90,7 @@ printNativeFunction
   -> Array PhpExpr
   -> String
 printNativeFunction ctx identifier name args retType stmts =
-  if Set.member (safeName identifier) ctx.exacts then
+  if Set.member (safeName identifier) ctx.localExacts then
     let
       noOverApp = isNonCallablePhpType retType || allReturnsNonCallable (map _.name args) stmts
       globalTarget =

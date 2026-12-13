@@ -1,8 +1,11 @@
 -- | Structural PHP AST traversal. Optimization eligibility and resource budgets
 -- | belong to the passes; choose explicitly whether to enter nested functions.
 module Phpurs.PhpAst.Traversal
-  ( children
+  ( allLocalChild
+  , anyLocalChild
+  , children
   , containsClosure
+  , foldlLocalChildren
   , localChildren
   , mapBlocks
   , mapBranches
@@ -13,7 +16,8 @@ module Phpurs.PhpAst.Traversal
 import Prelude
 
 import Data.Array as Array
-import Data.Maybe (fromMaybe)
+import Data.Foldable (foldl)
+import Data.Maybe (Maybe(..), fromMaybe)
 import Phpurs.PhpAst (PhpExpr(..))
 
 data ChildScope = AllScopes | LocalScope
@@ -90,6 +94,119 @@ childrenWithScope scope = case _ of
     AllScopes -> body
     LocalScope -> []
 
+-- | Zero-allocation existential check over direct local children (does not
+-- | allocate intermediate arrays and does not enter nested functions).
+anyLocalChild :: (PhpExpr -> Boolean) -> PhpExpr -> Boolean
+anyLocalChild p = case _ of
+  PhpFunction _ _ _ _ -> false
+  PhpCompactFunction _ _ _ _ -> false
+  PhpCompactLoop _ _ _ _ -> false
+  PhpNativeFunction _ _ _ _ -> false
+  PhpUncurriedFunction _ _ _ _ -> false
+  PhpPrivateFunction _ _ _ _ -> false
+  PhpGlobalAssign _ _ -> false
+  PhpVar _ -> false
+  PhpGlobalVar _ _ -> false
+  PhpGlobalSlot _ -> false
+  PhpInt _ -> false
+  PhpNumber _ -> false
+  PhpString _ -> false
+  PhpBoolean _ -> false
+  PhpNull -> false
+  PhpContinue -> false
+  PhpRaw _ -> false
+  PhpUnset _ -> false
+  PhpGoto _ -> false
+  PhpLabel _ -> false
+  PhpDirectCall _ args -> Array.any p args
+  PhpCall fn args -> p fn || Array.any p args
+  PhpNamedCall _ args -> Array.any p args
+  PhpArray xs -> Array.any p xs
+  PhpAssocArray xs -> Array.any (\x -> p x.value) xs
+  PhpPropertyAccess e _ -> p e
+  PhpRecordAccess e _ -> p e
+  PhpArrayIndex e index -> p e || p index
+  PhpAssign _ e -> p e
+  PhpAssignExpr a b -> p a || p b
+  PhpIf condition yes no -> p condition || Array.any p yes || Array.any p no
+  PhpMatch e cases fallback ->
+    p e || p fallback || Array.any (\c -> p c.val || p c.body) cases
+  PhpThrow e -> p e
+  PhpTernary condition yes no -> p condition || p yes || p no
+  PhpReturn e -> p e
+  PhpBinOp _ a b -> p a || p b
+  PhpUnaryOp _ e -> p e
+  PhpWhile condition body -> p condition || Array.any p body
+  PhpTryCatch tryBody _ catchBody -> Array.any p tryBody || Array.any p catchBody
+  PhpNew _ args -> Array.any p args
+  PhpClone e -> p e
+  PhpSwitch e cases fallback ->
+    p e
+      || Array.any (\c -> Array.any p c.matchCases || Array.any p c.stmts) cases
+      || case fallback of
+        Just stmts -> Array.any p stmts
+        Nothing -> false
+  PhpInstanceOf e _ -> p e
+
+-- | Zero-allocation universal check over direct local children.
+allLocalChild :: (PhpExpr -> Boolean) -> PhpExpr -> Boolean
+allLocalChild p expr = not (anyLocalChild (not <<< p) expr)
+
+-- | Zero-allocation left fold over direct local children (does not allocate
+-- | intermediate arrays and does not enter nested functions).
+foldlLocalChildren :: forall a. (a -> PhpExpr -> a) -> a -> PhpExpr -> a
+foldlLocalChildren f acc = case _ of
+  PhpFunction _ _ _ _ -> acc
+  PhpCompactFunction _ _ _ _ -> acc
+  PhpCompactLoop _ _ _ _ -> acc
+  PhpNativeFunction _ _ _ _ -> acc
+  PhpUncurriedFunction _ _ _ _ -> acc
+  PhpPrivateFunction _ _ _ _ -> acc
+  PhpGlobalAssign _ _ -> acc
+  PhpVar _ -> acc
+  PhpGlobalVar _ _ -> acc
+  PhpGlobalSlot _ -> acc
+  PhpInt _ -> acc
+  PhpNumber _ -> acc
+  PhpString _ -> acc
+  PhpBoolean _ -> acc
+  PhpNull -> acc
+  PhpContinue -> acc
+  PhpRaw _ -> acc
+  PhpUnset _ -> acc
+  PhpGoto _ -> acc
+  PhpLabel _ -> acc
+  PhpDirectCall _ args -> foldl f acc args
+  PhpCall fn args -> foldl f (f acc fn) args
+  PhpNamedCall _ args -> foldl f acc args
+  PhpArray xs -> foldl f acc xs
+  PhpAssocArray xs -> foldl (\a x -> f a x.value) acc xs
+  PhpPropertyAccess e _ -> f acc e
+  PhpRecordAccess e _ -> f acc e
+  PhpArrayIndex e index -> f (f acc e) index
+  PhpAssign _ e -> f acc e
+  PhpAssignExpr a b -> f (f acc a) b
+  PhpIf condition yes no -> foldl f (foldl f (f acc condition) yes) no
+  PhpMatch e cases fallback ->
+    foldl (\a c -> f (f a c.val) c.body) (f (f acc e) fallback) cases
+  PhpThrow e -> f acc e
+  PhpTernary condition yes no -> f (f (f acc condition) yes) no
+  PhpReturn e -> f acc e
+  PhpBinOp _ a b -> f (f acc a) b
+  PhpUnaryOp _ e -> f acc e
+  PhpWhile condition body -> foldl f (f acc condition) body
+  PhpTryCatch tryBody _ catchBody -> foldl f (foldl f acc tryBody) catchBody
+  PhpNew _ args -> foldl f acc args
+  PhpClone e -> f acc e
+  PhpSwitch e cases fallback ->
+    let
+      acc1 = foldl (\a c -> foldl f (foldl f a c.matchCases) c.stmts) (f acc e) cases
+    in
+      case fallback of
+        Just stmts -> foldl f acc1 stmts
+        Nothing -> acc1
+  PhpInstanceOf e _ -> f acc e
+
 -- | Map every direct child, including function bodies. The caller controls
 -- | recursion; binding names, captures and signatures are retained verbatim.
 mapChildren :: (PhpExpr -> PhpExpr) -> PhpExpr -> PhpExpr
@@ -101,17 +218,17 @@ mapChildren f = case _ of
   PhpUncurriedFunction name args ret body -> PhpUncurriedFunction name args ret (map f body)
   PhpPrivateFunction name args ret body -> PhpPrivateFunction name args ret (map f body)
   PhpGlobalAssign name e -> PhpGlobalAssign name (f e)
-  PhpVar name -> PhpVar name
-  PhpGlobalVar ns name -> PhpGlobalVar ns name
-  PhpGlobalSlot key -> PhpGlobalSlot key
+  leaf@(PhpVar _) -> leaf
+  leaf@(PhpGlobalVar _ _) -> leaf
+  leaf@(PhpGlobalSlot _) -> leaf
   PhpDirectCall name args -> PhpDirectCall name (map f args)
   PhpCall e args -> PhpCall (f e) (map f args)
   PhpNamedCall name args -> PhpNamedCall name (map f args)
-  PhpInt n -> PhpInt n
-  PhpNumber n -> PhpNumber n
-  PhpString s -> PhpString s
-  PhpBoolean b -> PhpBoolean b
-  PhpNull -> PhpNull
+  leaf@(PhpInt _) -> leaf
+  leaf@(PhpNumber _) -> leaf
+  leaf@(PhpString _) -> leaf
+  leaf@(PhpBoolean _) -> leaf
+  leaf@PhpNull -> leaf
   PhpArray xs -> PhpArray (map f xs)
   PhpAssocArray xs -> PhpAssocArray (map (\x -> x { value = f x.value }) xs)
   PhpPropertyAccess e key -> PhpPropertyAccess (f e) key
@@ -129,16 +246,16 @@ mapChildren f = case _ of
   PhpUnaryOp op e -> PhpUnaryOp op (f e)
   PhpWhile condition body -> PhpWhile (f condition) (map f body)
   PhpTryCatch tryBody errVar catchBody -> PhpTryCatch (map f tryBody) errVar (map f catchBody)
-  PhpContinue -> PhpContinue
-  PhpRaw s -> PhpRaw s
-  PhpUnset name -> PhpUnset name
+  leaf@PhpContinue -> leaf
+  leaf@(PhpRaw _) -> leaf
+  leaf@(PhpUnset _) -> leaf
   PhpNew name args -> PhpNew name (map f args)
   PhpClone e -> PhpClone (f e)
   PhpSwitch e cases fallback -> PhpSwitch (f e)
     (map (\c -> { matchCases: map f c.matchCases, stmts: map f c.stmts }) cases)
     (map (map f) fallback)
-  PhpGoto name -> PhpGoto name
-  PhpLabel name -> PhpLabel name
+  leaf@(PhpGoto _) -> leaf
+  leaf@(PhpLabel _) -> leaf
   PhpInstanceOf e name -> PhpInstanceOf (f e) name
 
 -- | Rewrite branch statement lists in the current scope, retaining conditions

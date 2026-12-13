@@ -36,7 +36,6 @@ import Phpurs.CodeGen.Tco (containsNestedLoop, wrapLoopBody)
 import Phpurs.CodeGen.TcoHelpers (flattenApp, peelType)
 import Phpurs.CodeGen.Types (extractFuncType, getRetTypeWith, zipArgsWithTypes)
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.FreeVars (freeVars)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (children)
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr(..), TcoRef(..), tcoAnalysisOf)
@@ -207,7 +206,7 @@ loopClosureCaptures
   :: TranslationContext -> TranslationContext -> LoopBinding -> Array PhpExpr -> Array String
 loopClosureCaptures ctx recCtx lb loopBodyStmts =
   let
-    fvs = Array.fromFoldable (freeVars lb.value)
+    fvs = Array.fromFoldable (ctx.freeVars lb.value)
     mappedFvs = Array.filter
       (\v -> not (Array.elem v lb.fn.args) && (v /= lb.name || mentionsVar lb.name loopBodyStmts))
       (map (renameLocal recCtx) fvs)

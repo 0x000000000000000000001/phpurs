@@ -108,7 +108,7 @@ runPhpPasses meta phpFile =
     postTail = TailInline.optimizePostClean cleanedBranches
     afterPostTail =
       if refEq postTail cleanedBranches then cleanedBranches
-      else BranchClean.optimize meta.closedAdts postTail
+      else BranchClean.optimizeChanged refEq meta.closedAdts cleanedBranches postTail
     promoted = ScalarInduction.optimize
       (PropPromote.optimize (RegexCursor.optimize afterPostTail))
   in

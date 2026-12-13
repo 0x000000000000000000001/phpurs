@@ -37,7 +37,7 @@ emitLoopHoist
   -> State HoistState (Tuple PhpExpr (Array PhpExpr))
 emitLoopHoist st idx varName flagName expr' gidAfterNested = do
   let
-    useGlobalBacking = st.inClosure && isPureClosed false Set.empty expr'
+    useGlobalBacking = st.inClosure && isPureClosed Set.empty expr'
     gKey = "__phpurs_caf_" <> st.nsPrefix <> "_" <> show gidAfterNested
     nextGid = if useGlobalBacking then gidAfterNested + 1 else gidAfterNested
     nonNull = isNonNullResult expr'

@@ -14,7 +14,7 @@ import Data.String (Pattern(..), indexOf, joinWith)
 import Data.String.CodeUnits as CU
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.Printer.Decl (printDecl, stripObjectOnlyByRef)
-import Phpurs.Printer.DeclExact (exactBodies)
+import Phpurs.Printer.DeclExact (localExactInfo)
 import Phpurs.Printer.Names (safeName)
 import Phpurs.Printer.Runtime as Runtime
 import Phpurs.RuntimeNames as RuntimeNames
@@ -132,7 +132,13 @@ printPhpFile isBundle ffiString allArities file =
         "interface " <> RuntimeNames.internalCallableInterface <> " {}\n"
       else ""
     rawDeclsStr = compactRuntime <> joinWith "\n" file.rawDecls
-    ctx = { arities: allArities, exacts: exactBodies allArities file }
+    exactInfo = localExactInfo allArities file
+    ctx =
+      { arities: allArities
+      , localExacts: exactInfo.localExacts
+      , nonExactLocals: exactInfo.nonExactLocals
+      , allowExternalExacts: true
+      }
     decls = joinWith "\n" $ map (printDecl ctx) (stripObjectOnlyByRef file.decls)
     split = splitForeignPreamble ffiString
     body = split.body <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls

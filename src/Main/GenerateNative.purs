@@ -24,11 +24,12 @@ import Effect.Exception (error, message, throwException)
 import Effect.Ref as Ref
 import Main.Options (Options)
 import Main.Prepare (Prepared)
-import Phpurs.Build.CacheWire (hashImplementations)
+import Phpurs.Build.CacheBin as Bin
+import Phpurs.Build.CacheWire (EncodedImpls, encodeAndHashImpls)
 import Phpurs.Build.FileEmission as FileEmission
 import Phpurs.Build.ModuleState (ModuleState, TranslatedModule, printModuleState, supportsEmission)
 import Phpurs.Build.NativeCache as NativeCache
-import Phpurs.Build.OutputManifest (rememberOutput, rememberOutputHash)
+import Phpurs.Build.OutputManifest (rememberOutputHash)
 import Phpurs.Build.Parallel as Parallel
 import Phpurs.Build.Profile as Profile
 import PureScript.Backend.Optimizer.Builder
@@ -55,18 +56,29 @@ type NativeCallbacks =
       -> BuildOptions Aff
   }
 
+type FreshTranslation =
+  { tr :: TranslatedModule
+  , encodedImpls :: Maybe EncodedImpls
+  }
+
 data PendingNative
   = PendingRestored NativeCache.LoadedEntry
-  | PendingFresh (Parallel.Future TranslatedModule)
+  | PendingFresh (Parallel.Future FreshTranslation)
 
 data ReadyNative
   = ReadyRestored NativeCache.LoadedEntry
-  | ReadyFresh TranslatedModule
+  | ReadyFresh FreshTranslation
 
 type EmittedNative =
   { name :: String
   , bundlePhp :: Maybe String
-  , fresh :: Maybe { tr :: TranslatedModule, state :: ModuleState }
+  , fresh ::
+      Maybe
+        { tr :: TranslatedModule
+        , state :: ModuleState
+        , modularSha :: String
+        , encodedImpls :: Maybe EncodedImpls
+        }
   }
 
 generateNative
@@ -113,8 +125,9 @@ runNativeAttempt jobs session cb modules = do
         Nothing -> throwException (error ("Missing native cache entry for " <> name))
     onCodegen buildEnv coreFnMod backendMod _ = liftEffect do
       cb.logVerboseCodegen backendMod
-      fut <- Parallel.takeOrSpawnFuture trPool trMap buildEnv.moduleIndex \_ ->
-        cb.translateBackend coreFnMod Map.empty backendMod
+      fut <- Parallel.takeOrSpawnFuture trPool trMap buildEnv.moduleIndex \_ -> do
+        tr <- cb.translateBackend coreFnMod Map.empty backendMod
+        pure { tr, encodedImpls: Nothing }
       Ref.modify_ (Cons (PendingFresh fut)) pendingRef
   buildModulesParallelWithBindingLookupAndProfile
     optProfile
@@ -134,7 +147,7 @@ runNativeAttempt jobs session cb modules = do
     if not (Array.null resolved.errors) then
       pure (Just (String.joinWith "\n" resolved.errors))
     else do
-      emitted <- Parallel.parMapEffect jobs (emitOneNative session cb) resolved.entries
+      emitted <- Parallel.parMapEffect jobs (emitOneNative session preloaded cb) resolved.entries
       readsMap <- Ref.read readsRef
       finalizeNative jobs session preloaded hasCandidates cb readsMap resolved.arities emitted
       pure Nothing
@@ -148,7 +161,7 @@ makeNativeScheduler
   -> Boolean
   -> Parallel.JobPool
   -> Parallel.JobPool
-  -> Parallel.FutureMap TranslatedModule
+  -> Parallel.FutureMap FreshTranslation
   -> JobScheduler Aff
 makeNativeScheduler cb preloaded hasCandidates pboPool trPool trMap =
   { fork: \task -> liftEffect $ Parallel.forkRaw pboPool $ runAff_
@@ -160,15 +173,16 @@ makeNativeScheduler cb preloaded hasCandidates pboPool trPool trMap =
             when (not job.cached && Set.isEmpty job.pendingDeps) do
               if hasCandidates then do
                 let name = unwrap job.backendMod.name
-                hashes <- hashImplementations job.backendMod.implementations
-                NativeCache.publishOwnerImplHashes preloaded.live name hashes
+                enc <- encodeAndHashImpls job.backendMod.implementations
+                NativeCache.publishOwnerImplHashes preloaded.live name enc.hashes
                 tr <- cb.translateBackend job.coreFnModule Map.empty job.backendMod
                 NativeCache.publishOwnerArities preloaded.live name tr.arities
-                fut <- Parallel.resolvedFuture tr
+                fut <- Parallel.resolvedFuture { tr, encodedImpls: Just enc }
                 Parallel.putFuture trMap job.index fut
               else do
-                fut <- Parallel.spawnFuture trPool \_ ->
-                  cb.translateBackend job.coreFnModule Map.empty job.backendMod
+                fut <- Parallel.spawnFuture trPool \_ -> do
+                  tr <- cb.translateBackend job.coreFnModule Map.empty job.backendMod
+                  pure { tr, encodedImpls: Nothing }
                 Parallel.putFuture trMap job.index fut
             Parallel.completeJob pboPool job
       )
@@ -196,7 +210,8 @@ resolveNativeCanonical pending = do
           , errors: []
           }
         PendingFresh fut -> do
-          tr <- Parallel.awaitFuture fut
+          fresh <- Parallel.awaitFuture fut
+          let tr = fresh.tr
           if not (Array.null tr.foreignErrors) then
             pure (acc { errors = tr.foreignErrors })
           else
@@ -204,13 +219,18 @@ resolveNativeCanonical pending = do
               allArities = Map.union tr.arities acc.arities
             in
               pure
-                { rev: Cons (ReadyFresh (tr { allArities = allArities })) acc.rev
+                { rev: Cons (ReadyFresh (fresh { tr = tr { allArities = allArities } })) acc.rev
                 , arities: allArities
                 , errors: []
                 }
 
-emitOneNative :: NativeCache.NativeSession -> NativeCallbacks -> ReadyNative -> Effect EmittedNative
-emitOneNative session cb = case _ of
+emitOneNative
+  :: NativeCache.NativeSession
+  -> NativeCache.PreloadedBuild
+  -> NativeCallbacks
+  -> ReadyNative
+  -> Effect EmittedNative
+emitOneNative session preloaded cb = case _ of
   ReadyRestored entry ->
     if cb.options.emission.emitModules && not cb.options.emission.emitBundle && entry.diskOk then do
       rememberOutputHash cb.prepared.refs.outputs false (entry.name <> "/index.php")
@@ -219,30 +239,43 @@ emitOneNative session cb = case _ of
     else do
       php <- NativeCache.loadCachedPhpOrFail session entry
       when cb.options.emission.emitModules case php.modularPhp of
-        Just code -> writeModular cb entry.name code
+        Just code -> writeModular session preloaded cb entry.name code entry.meta.modularSha
         Nothing -> throwException (error "Incomplete PHP module state")
       when (cb.options.emission.emitBundle && php.bundlePhp == Nothing) $
         throwException (error "Incomplete PHP module state")
       pure { name: entry.name, bundlePhp: php.bundlePhp, fresh: Nothing }
-  ReadyFresh tr -> do
+  ReadyFresh { tr, encodedImpls } -> do
     let name = unwrap tr.backend.name
     st <- Profile.measurePure cb.profile "print" name \_ ->
       printModuleState cb.options.emission tr
     unless (supportsEmission cb.options.emission st) $
       throwException (error "Incomplete PHP module state")
+    let
+      modularSha = case st.modularPhp of
+        Just code -> Bin.sha256Utf8 code
+        Nothing -> ""
     when cb.options.emission.emitModules case st.modularPhp of
-      Just code -> writeModular cb name code
+      Just code -> writeModular session preloaded cb name code modularSha
       Nothing -> pure unit
-    pure { name, bundlePhp: st.bundlePhp, fresh: Just { tr, state: st } }
+    pure { name, bundlePhp: st.bundlePhp, fresh: Just { tr, state: st, modularSha, encodedImpls } }
 
-writeModular :: NativeCallbacks -> String -> String -> Effect Unit
-writeModular cb name code = do
+writeModular
+  :: NativeCache.NativeSession
+  -> NativeCache.PreloadedBuild
+  -> NativeCallbacks
+  -> String
+  -> String
+  -> String
+  -> Effect Unit
+writeModular session preloaded cb name code modularSha = do
   let
     dir = cb.options.outputDir <> "/" <> name
     rel = name <> "/index.php"
+    sha = if modularSha /= "" then modularSha else Bin.sha256Utf8 code
   Profile.measureEffect cb.profile "php.write" name do
     FileEmission.mkdirAndWriteIfChanged dir (dir <> "/index.php") code
-    rememberOutput cb.prepared.refs.outputs false rel code
+    rememberOutputHash cb.prepared.refs.outputs false rel sha
+    NativeCache.recordDiskStat session preloaded rel sha
 
 finalizeNative
   :: Int
@@ -269,15 +302,23 @@ finalizeNative jobs session preloaded hasCandidates cb readsMap finalArities emi
     freshInputs = Array.mapMaybe
       ( \item -> map
           ( \f ->
-              { name: item.name, tr: f.tr, state: f.state, reads: Map.lookup item.name readsMap }
+              { name: item.name
+              , tr: f.tr
+              , state: f.state
+              , modularSha: f.modularSha
+              , encodedImpls: f.encodedImpls
+              , reads: Map.lookup item.name readsMap
+              }
           )
           item.fresh
       )
       emitted
     misses = Array.length freshInputs
     hits = Array.length emitted - misses
-  stores <-
-    if Array.null freshInputs then pure 0
-    else Profile.measureEffect cb.profile "cache.store" "" $
-      NativeCache.storeFreshModules jobs session preloaded hasCandidates freshInputs
+  stores <- Profile.measureEffect cb.profile "cache.store" "" do
+    n <-
+      if Array.null freshInputs then pure 0
+      else NativeCache.storeFreshModules jobs session preloaded hasCandidates freshInputs
+    NativeCache.flushCacheIndex session preloaded
+    pure n
   session.recordSummary { hits, misses, stores }

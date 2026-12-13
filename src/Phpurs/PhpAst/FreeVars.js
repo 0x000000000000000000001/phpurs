@@ -13,3 +13,5 @@ export const memoizeFreeVars = (step) => {
   const compute = step(recur);
   return recur;
 };
+
+export const newFreeVarsImpl = (step) => () => memoizeFreeVars(step);

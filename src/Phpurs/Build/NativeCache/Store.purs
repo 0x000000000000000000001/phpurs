@@ -25,11 +25,11 @@ import Phpurs.Build.CacheBin as Bin
 import Phpurs.Build.CacheKey (ForeignInput(..), ModuleInput, Toolchain, fingerprintString)
 import Phpurs.Build.CacheWire
   ( CachedMeta
+  , EncodedImpls
   , ImplHash
-  , encodeImpls
+  , encodeAndHashImpls
   , encodeMeta
   , encodePhp
-  , hashImplementations
   )
 import Phpurs.Build.ModuleState (Emission, ModuleState, TranslatedModule)
 import Phpurs.Build.Parallel as Parallel
@@ -63,27 +63,31 @@ planSelfKeys
        }
 planSelfKeys ctx modules = do
   names <- foldl addUnique (Right Map.empty) (Array.mapWithIndex Tuple modules)
-  depsSorted <- Array.foldM (checkDeps names) [] (Array.mapWithIndex Tuple modules)
+  let contextKey = hashContext ctx
+  selfKeys <- checkAndHash names contextKey 0 Map.empty
   let
-    contextKey = hashContext ctx
     orderedNames = map _.name modules
-    indexByName = Map.fromFoldable (Array.mapWithIndex (\i n -> Tuple n i) orderedNames)
-    selfKeys = Map.fromFoldable $
-      Array.zipWith (\m deps -> Tuple m.name (hashSelfKey contextKey m deps)) modules depsSorted
-  pure { orderedNames, indexByName, selfKeys }
+  pure { orderedNames, indexByName: names, selfKeys }
   where
+  n = Array.length modules
   addUnique acc (Tuple i m) = do
     seen <- acc
     if m.name == "" || Map.member m.name seen then
       Left ("Empty or duplicate cache module: " <> m.name)
     else Right (Map.insert m.name i seen)
-  checkDeps names acc (Tuple i m) =
-    let
-      ds = Array.sort <<< Array.nub <<< Array.filter (_ /= m.name) $ m.dependencies
-    in
-      case Array.find (\d -> maybe false (_ >= i) (Map.lookup d names)) ds of
-        Just bad -> Left ("Cache dependency " <> bad <> " must precede " <> m.name)
-        Nothing -> Right (Array.snoc acc ds)
+  checkAndHash names contextKey i acc
+    | i >= n = Right acc
+    | otherwise = case Array.index modules i of
+        Nothing -> Right acc
+        Just m ->
+          let
+            ds = Set.toUnfoldable $ Set.delete m.name (Set.fromFoldable m.dependencies)
+          in
+            case Array.find (\d -> maybe false (_ >= i) (Map.lookup d names)) ds of
+              Just bad -> Left ("Cache dependency " <> bad <> " must precede " <> m.name)
+              Nothing ->
+                checkAndHash names contextKey (i + 1)
+                  (Map.insert m.name (hashSelfKey contextKey m ds) acc)
 
 hashContext :: NativeContext -> String
 hashContext ctx =
@@ -130,45 +134,50 @@ type FreshSaveInput =
   { name :: String
   , tr :: TranslatedModule
   , state :: ModuleState
+  , modularSha :: String
+  , encodedImpls :: Maybe EncodedImpls
   , reads :: Maybe Observation.Reads
   }
 
 storeFreshModules
   :: Int
+  -> Bin.CacheIndex
   -> String
   -> Map String String
   -> Bin.LiveState
   -> Boolean
   -> Array FreshSaveInput
   -> Effect Int
-storeFreshModules jobs directory selfKeys live alreadyHashed fresh = do
-  implHashMap <-
-    if alreadyHashed then pure Map.empty
+storeFreshModules jobs index directory selfKeys live _alreadyHashed fresh = do
+  let missingEncoded = Array.filter (\item -> not (isJust item.encodedImpls)) fresh
+  encodedMap <-
+    if Array.null missingEncoded then pure Map.empty
     else do
-      pairs <- Parallel.parMapEffect jobs hashOne fresh
-      foreachE pairs \(Tuple name hashes) ->
-        Bin.setOwnerImplHashes live name (map _.ident hashes) (map _.hash hashes)
+      pairs <- Parallel.parMapEffect jobs encodeOne missingEncoded
+      foreachE pairs \(Tuple name enc) ->
+        Bin.setOwnerImplHashes live name (map _.ident enc.hashes) (map _.hash enc.hashes)
       pure (Map.fromFoldable pairs)
   Bin.freezeLiveState live
-  results <- Parallel.parMapEffect jobs (saveOne implHashMap) fresh
+  results <- Parallel.parMapEffect jobs (saveOne encodedMap) fresh
   pure (Array.length (Array.filter identity results))
   where
-  hashOne item = Tuple item.name <$> hashImplementations item.state.backend.implementations
-  saveOne implHashMap item = case Map.lookup item.name selfKeys of
+  encodeOne item = Tuple item.name <$> encodeAndHashImpls item.state.backend.implementations
+  saveOne encodedMap item = case Map.lookup item.name selfKeys of
     Nothing -> pure false
     Just selfKey -> do
-      hashes <- case Map.lookup item.name implHashMap of
-        Just hs -> pure hs
-        Nothing -> hashImplementations item.state.backend.implementations
-      mbMeta <- buildCachedMeta live item hashes
+      enc <- case item.encodedImpls of
+        Just pre -> pure pre
+        Nothing -> case Map.lookup item.name encodedMap of
+          Just pre -> pure pre
+          Nothing -> encodeAndHashImpls item.state.backend.implementations
+      mbMeta <- buildCachedMeta live item enc.hashes
       case mbMeta of
         Nothing -> pure false
         Just meta -> do
           metaBytes <- encodeMeta meta
           phpBytes <- encodePhp
             { modularPhp: item.state.modularPhp, bundlePhp: item.state.bundlePhp }
-          implBytes <- encodeImpls item.state.backend.implementations
-          Bin.saveCacheFile directory selfKey item.name metaBytes phpBytes implBytes
+          Bin.saveCacheFileIndexed index directory selfKey item.name metaBytes phpBytes enc.bytes
 
 buildCachedMeta :: Bin.LiveState -> FreshSaveInput -> Array ImplHash -> Effect (Maybe CachedMeta)
 buildCachedMeta live item implHashes = do
@@ -177,10 +186,13 @@ buildCachedMeta live item implHashes = do
     Just reads -> collectReadImpls live reads.implementations
   pure $ map (mkMeta implHashes) mbReadImpls
   where
+  modularSha =
+    if item.modularSha /= "" then item.modularSha
+    else maybe "" Bin.sha256Utf8 item.state.modularPhp
   mkMeta hashes readImpls =
     { moduleName: item.name
     , hasModular: isJust item.state.modularPhp
-    , modularSha: maybe "" Bin.sha256Utf8 item.state.modularPhp
+    , modularSha
     , hasBundle: isJust item.state.bundlePhp
     , directives: item.state.backend.directives
     , arities: item.state.arities

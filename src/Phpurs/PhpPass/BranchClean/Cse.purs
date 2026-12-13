@@ -20,7 +20,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (allMentionedVars, blockTerminates, freshLocalName, hasLocalLabel)
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren, mapBlocks, mapChildren)
+import Phpurs.PhpAst.Traversal (anyLocalChild, foldlLocalChildren, mapBlocks, mapChildren)
 
 type PropKey = Tuple String String
 
@@ -63,7 +63,7 @@ cseSegments existing0 stmts = A.fromFoldable (List.reverse (go existing0 Nil 0))
             uncondKeys = collectUncondProps head
           in
             if A.null uncondKeys then
-              go existing (Cons (mapBlocks (cseBlock existing) head) acc) (i + 1)
+              go existing (Cons (mapBlocks (cseSegments existing) head) acc) (i + 1)
             else
               let
                 segEnd = nextLabelFrom i
@@ -83,7 +83,7 @@ cseSegments existing0 stmts = A.fromFoldable (List.reverse (go existing0 Nil 0))
                       go (Just segOut.existing) (foldl (flip Cons) (Cons hoistStmt acc) segOut.out)
                         segEnd
                   Nothing ->
-                    go existing (Cons (mapBlocks (cseBlock existing) head) acc) (i + 1)
+                    go existing (Cons (mapBlocks (cseSegments existing) head) acc) (i + 1)
 
 cseSegmentLoop :: Set String -> Array PhpExpr -> { existing :: Set String, out :: Array PhpExpr }
 cseSegmentLoop existing0 seg0 =
@@ -99,7 +99,7 @@ cseSegmentLoop existing0 seg0 =
         uncondKeys = collectUncondProps head
       in
         if A.null uncondKeys then
-          go existing (Cons (mapBlocks (cseBlock (Just existing)) head) acc) tail
+          go existing (Cons (mapBlocks (cseSegments (Just existing)) head) acc) tail
         else case findCandidateWith uncondKeys remaining of
           Just key@(Tuple base prop) ->
             let
@@ -110,13 +110,13 @@ cseSegmentLoop existing0 seg0 =
             in
               go existing' (Cons hoistStmt acc) rem'
           Nothing ->
-            go existing (Cons (mapBlocks (cseBlock (Just existing)) head) acc) tail
+            go existing (Cons (mapBlocks (cseSegments (Just existing)) head) acc) tail
 
 hasPropWrite :: PhpExpr -> Boolean
 hasPropWrite = case _ of
   PhpAssignExpr (PhpPropertyAccess _ _) _ -> true
   PhpAssignExpr (PhpRecordAccess _ _) _ -> true
-  other -> any hasPropWrite (localChildren other)
+  other -> anyLocalChild hasPropWrite other
 
 findCandidateWith :: Array PropKey -> Array PhpExpr -> Maybe PropKey
 findCandidateWith uncondKeys seg =
@@ -166,46 +166,49 @@ baseMutatedIn base = go
     PhpUnset v -> v == base || v == safeName base
     PhpRaw s -> String.contains rawPat s
     PhpAssignExpr (PhpVar v) rhs -> v == base || go rhs
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 countUsesUntilMutated :: PropKey -> Array PhpExpr -> Int
 countUsesUntilMutated key@(Tuple base _) = go 0
   where
-  go acc stmts = case A.uncons stmts of
-    Nothing -> acc
-    Just { head, tail } -> case head of
-      PhpAssign v rhs ->
-        let
-          n = acc + countInExpr key rhs
-        in
-          if v == base || baseMutatedIn base rhs then n else go n tail
-      PhpIf cond t e ->
-        let
-          n1 = acc + countInExpr key cond
-        in
-          if baseMutatedIn base cond || any hasLocalLabel t || any hasLocalLabel e then n1
-          else
+  go acc stmts
+    | acc >= 2 = acc
+    | otherwise = case A.uncons stmts of
+        Nothing -> acc
+        Just { head, tail } -> case head of
+          PhpAssign v rhs ->
             let
-              n2 = n1 + countUsesUntilMutated key t + countUsesUntilMutated key e
-              tMut = any (baseMutatedIn base) t && not (blockTerminates t)
-              eMut = any (baseMutatedIn base) e && not (blockTerminates e)
+              n = acc + countInExpr key rhs
             in
-              if tMut || eMut then n2 else go n2 tail
-      PhpWhile _ _ -> acc
-      PhpTryCatch _ _ _ -> acc
-      PhpSwitch _ _ _ -> acc
-      other ->
-        let
-          n = acc + countInExpr key other
-        in
-          if baseMutatedIn base other then n else go n tail
+              if n >= 2 || v == base || baseMutatedIn base rhs then n else go n tail
+          PhpIf cond t e ->
+            let
+              n1 = acc + countInExpr key cond
+            in
+              if n1 >= 2 || baseMutatedIn base cond || any hasLocalLabel t || any hasLocalLabel e then
+                n1
+              else
+                let
+                  n2 = n1 + countUsesUntilMutated key t + countUsesUntilMutated key e
+                  tMut = any (baseMutatedIn base) t && not (blockTerminates t)
+                  eMut = any (baseMutatedIn base) e && not (blockTerminates e)
+                in
+                  if n2 >= 2 || tMut || eMut then n2 else go n2 tail
+          PhpWhile _ _ -> acc
+          PhpTryCatch _ _ _ -> acc
+          PhpSwitch _ _ _ -> acc
+          other ->
+            let
+              n = acc + countInExpr key other
+            in
+              if n >= 2 || baseMutatedIn base other then n else go n tail
 
 countInExpr :: PropKey -> PhpExpr -> Int
 countInExpr (Tuple base prop) = go
   where
   go = case _ of
     PhpPropertyAccess (PhpVar v) p | v == base && p == prop -> 1
-    other -> foldl (\acc c -> acc + go c) 0 (localChildren other)
+    other -> foldlLocalChildren (\acc c -> acc + go c) 0 other
 
 substUntilMutated :: PropKey -> PhpExpr -> Array PhpExpr -> Array PhpExpr
 substUntilMutated key@(Tuple base _) rep = go []

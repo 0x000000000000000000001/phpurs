@@ -1,7 +1,7 @@
 -- | Generate exact-arity private PHP bodies and their currying wrappers.
 module Phpurs.Printer.DeclExact
   ( exactArgStr
-  , exactBodies
+  , localExactInfo
   , exactReturnType
   , genExactFunction
   , genExactWrapper
@@ -16,7 +16,6 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
-import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..), PhpFile, PhpParam, nonCallableMarker)
 import Phpurs.PhpAst.Traversal (containsClosure)
 import Phpurs.Printer.Context (PrinterContext, exactSuffix)
@@ -112,11 +111,11 @@ declaredFunctionNames file = Set.fromFoldable $ Array.mapMaybe
   file.decls
 
 -- | Every non-colliding `PhpNativeFunction` with positive exact arity and no
--- | by-reference parameters gets a `__phpurs_exact` body; external positive
--- | arities in `allArities` also provide exact bodies emitted by their
--- | defining module or FFI wrapper.
-exactBodies :: Map String Int -> PhpFile -> Set String
-exactBodies allArities file =
+-- | by-reference parameters gets a `__phpurs_exact` body. Returning local sets
+-- | avoids scanning all module-wide arities for every printed file.
+localExactInfo
+  :: Map String Int -> PhpFile -> { localExacts :: Set String, nonExactLocals :: Set String }
+localExactInfo allArities file =
   let
     declared = declaredFunctionNames file
     localIds = Set.fromFoldable (map (safeName <<< _.identifier) file.decls)
@@ -130,13 +129,7 @@ exactBodies allArities file =
       | Set.member (safeFuncName name <> exactSuffix) declared = Nothing
       | otherwise = Just (safeName identifier)
     localExacts = Set.fromFoldable (Array.mapMaybe candidate file.decls)
-    externalExacts = Set.fromFoldable
-      ( Array.mapMaybe
-          ( \(Tuple key arity) ->
-              if arity > 0 && not (Set.member key localIds) then Just key
-              else Nothing
-          )
-          (Map.toUnfoldable allArities :: Array (Tuple String Int))
-      )
   in
-    Set.union localExacts externalExacts
+    { localExacts
+    , nonExactLocals: Set.difference localIds localExacts
+    }

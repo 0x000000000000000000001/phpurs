@@ -26,7 +26,7 @@ import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (blockTerminates, isTcoLoopLabel)
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
+import Phpurs.PhpAst.Traversal (anyLocalChild, mapBlocks)
 import Phpurs.PhpPass.BranchClean.Cse (isPureScrutinee)
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap)
 
@@ -57,7 +57,7 @@ hasCallOrFieldRead scrut = go
   go = case _ of
     PhpDirectCall _ _ -> true
     PhpPropertyAccess e _ | e == scrut -> true
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 -- | Reorder mutually-exclusive closed-ADT `instanceof` chains so TCO back-edge
 -- | arms execute before loop-exiting base cases, preserving exact failure

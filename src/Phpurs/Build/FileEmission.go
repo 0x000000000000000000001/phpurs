@@ -16,17 +16,20 @@ func IsMissingFile(err error) bool {
 }
 
 func MkdirAndWriteIfChanged(dir string, filePath string, contents string) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		panic(err)
-	}
 	next := []byte(contents)
-	prev, err := os.ReadFile(filePath)
-	if err == nil {
-		if bytes.Equal(prev, next) {
-			return
+	if info, err := os.Stat(filePath); err == nil {
+		if info.Mode().IsRegular() && info.Size() == int64(len(next)) {
+			prev, rErr := os.ReadFile(filePath)
+			if rErr == nil && bytes.Equal(prev, next) {
+				return
+			}
 		}
 	} else if !IsMissingFile(err) {
 		panic(err)
+	} else {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			panic(err)
+		}
 	}
 	if err := os.WriteFile(filePath, next, 0o644); err != nil {
 		panic(err)

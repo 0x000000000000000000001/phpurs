@@ -1,10 +1,15 @@
 package Phpurs_PhpAst_FreeVars
 
-// Concurrency invariant: allocate `cache` per invocation (never at package
-// scope) because `Phpurs.Build.Parallel` evaluates `freeVars` concurrently
-// across worker goroutines.
-func MemoizeFreeVars[K comparable, V any](step func(func(K) V) func(K) V, root K) V {
-	cache := make(map[K]V, 16)
+// Concurrency invariant: never share a package-level map because
+// `Phpurs.Build.Parallel` translates modules concurrently across goroutines.
+func MemoizeFreeVars[K comparable, V any](step func(func(K) V) func(K) V) func(K) V {
+	return func(root K) V {
+		return NewFreeVarsImpl(step, nil)(root)
+	}
+}
+
+func NewFreeVarsImpl[K comparable, V any](step func(func(K) V) func(K) V, _ any) func(K) V {
+	cache := make(map[K]V, 32)
 	var recur func(K) V
 	var compute func(K) V
 	recur = func(expr K) V {
@@ -16,5 +21,5 @@ func MemoizeFreeVars[K comparable, V any](step func(func(K) V) func(K) V, root K
 		return res
 	}
 	compute = step(recur)
-	return recur(root)
+	return recur
 }

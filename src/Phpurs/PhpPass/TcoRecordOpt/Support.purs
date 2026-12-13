@@ -28,7 +28,7 @@ import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (freshLocalName, mentionsVar, stripRef)
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (children, localChildren)
+import Phpurs.PhpAst.Traversal (children, foldlLocalChildren)
 
 type CloneStep =
   { objVar :: String
@@ -57,79 +57,97 @@ hasLabel target = case _ of
   PhpLabel l -> l == target
   other -> any (hasLabel target) (children other)
 
+type ReturnScan =
+  { directRets :: Set String
+  , impure :: Set String
+  , rawSnippets :: Array String
+  , copyTargets :: Map String (Set String)
+  , copySources :: Map String (Set String)
+  }
+
 -- | Identify local variables (like `$__t2`) whose sole purpose is holding a
 -- | branch result that is immediately returned (possibly chained `$__t1 = $__t2`).
 collectReturnVars :: Array PhpExpr -> Set String
 collectReturnVars stmts =
   let
-    -- Collect variables directly returned by `PhpReturn (PhpVar v)`.
-    directRets = Set.fromFoldable (A.concatMap findDirectRet stmts)
-    -- Only trust a var as a pure return-slot if it is NEVER read anywhere
-    -- outside `PhpReturn (PhpVar v)` or `PhpAssign otherRet (PhpVar v)`.
-    go cur =
-      let
-        next = foldl
-          (\acc v -> if isPureReturnVar cur v stmts then Set.insert v acc else acc)
-          cur
-          (collectCopySources cur stmts)
-      in
-        if next == cur then cur else go next
-    allValid = Set.filter (\v -> isPureReturnVar directRets v stmts) directRets
+    emptyScan =
+      { directRets: Set.empty
+      , impure: Set.empty
+      , rawSnippets: []
+      , copyTargets: Map.empty
+      , copySources: Map.empty
+      }
+    scan = foldl scanReturnStmt emptyScan stmts
+    allValid = Set.filter (isPureReturnCandidate scan scan.directRets) scan.directRets
   in
-    go allValid
+    if Set.isEmpty allValid then Set.empty
+    else propagateReturnVars scan allValid allValid
 
-findDirectRet :: PhpExpr -> Array String
-findDirectRet = case _ of
-  PhpReturn (PhpVar v) -> [ v ]
-  PhpIf _ t e -> A.concatMap findDirectRet t <> A.concatMap findDirectRet e
-  PhpWhile _ b -> A.concatMap findDirectRet b
-  PhpSwitch _ cs md ->
-    A.concatMap (\c -> A.concatMap findDirectRet c.stmts) cs
-      <> case md of
-        Just d -> A.concatMap findDirectRet d
-        Nothing -> []
-  _ -> []
+isPureReturnCandidate :: ReturnScan -> Set String -> String -> Boolean
+isPureReturnCandidate scan retSet v =
+  not (Set.member v scan.impure)
+    && not
+      ( not (A.null scan.rawSnippets)
+          && any (String.contains (Pattern ("$" <> safeName v))) scan.rawSnippets
+      )
+    && all (flip Set.member retSet) (fromMaybe Set.empty (Map.lookup v scan.copyTargets))
 
-collectCopySources :: Set String -> Array PhpExpr -> Array String
-collectCopySources retSet = A.concatMap goExpr
+propagateReturnVars :: ReturnScan -> Set String -> Set String -> Set String
+propagateReturnVars scan cur frontier =
+  let
+    res = foldl stepDst { cur, nextFrontier: Set.empty } frontier
+  in
+    if Set.isEmpty res.nextFrontier then res.cur
+    else propagateReturnVars scan res.cur res.nextFrontier
   where
-  goExpr = case _ of
-    PhpAssign dst (PhpVar src) | Set.member dst retSet -> [ src ]
-    PhpIf _ t e -> A.concatMap goExpr t <> A.concatMap goExpr e
-    PhpWhile _ b -> A.concatMap goExpr b
-    PhpSwitch _ cs md ->
-      A.concatMap (\c -> A.concatMap goExpr c.stmts) cs
-        <> case md of
-          Just d -> A.concatMap goExpr d
-          Nothing -> []
-    _ -> []
+  stepDst state dst =
+    foldl
+      ( \st src ->
+          if Set.member src st.cur || not (isPureReturnCandidate scan cur src) then st
+          else
+            { cur: Set.insert src st.cur
+            , nextFrontier: Set.insert src st.nextFrontier
+            }
+      )
+      state
+      (fromMaybe Set.empty (Map.lookup dst scan.copySources))
 
-isPureReturnVar :: Set String -> String -> Array PhpExpr -> Boolean
-isPureReturnVar retSet target = all checkStmt
+scanReturnStmt :: ReturnScan -> PhpExpr -> ReturnScan
+scanReturnStmt st = case _ of
+  PhpReturn (PhpVar v) -> st { directRets = Set.insert v st.directRets }
+  PhpAssign dst (PhpVar src) ->
+    st
+      { copyTargets = insertMulti src dst st.copyTargets
+      , copySources = insertMulti dst src st.copySources
+      }
+  PhpAssign _ rhs -> scanReturnExpr st rhs
+  PhpUnset v -> st { impure = Set.insert v st.impure }
+  PhpIf c t e -> foldl scanReturnStmt (foldl scanReturnStmt (scanReturnExpr st c) t) e
+  PhpWhile c b -> foldl scanReturnStmt (scanReturnExpr st c) b
+  PhpSwitch s cs md ->
+    let
+      st1 = foldl
+        (\acc c -> foldl scanReturnStmt (foldl scanReturnExpr acc c.matchCases) c.stmts)
+        (scanReturnExpr st s)
+        cs
+    in
+      case md of
+        Just d -> foldl scanReturnStmt st1 d
+        Nothing -> st1
+  other -> scanReturnExpr st other
   where
-  rawPat = Pattern ("$" <> safeName target)
-  checkStmt = case _ of
-    PhpReturn (PhpVar v) | v == target -> true
-    PhpAssign dst (PhpVar v) | v == target -> Set.member dst retSet
-    PhpAssign v rhs | v == target -> checkExpr rhs
-    PhpUnset v | v == target -> false
-    PhpIf c t e -> checkExpr c && all checkStmt t && all checkStmt e
-    PhpWhile c b -> checkExpr c && all checkStmt b
-    PhpSwitch s cs md ->
-      checkExpr s
-        && all (\c -> all checkExpr c.matchCases && all checkStmt c.stmts) cs
-        && case md of
-          Just d -> all checkStmt d
-          Nothing -> true
-    other -> checkExpr other
+  insertMulti k v m = Map.alter (\mb -> Just (Set.insert v (fromMaybe Set.empty mb))) k m
 
-  checkExpr = case _ of
-    PhpVar v -> v /= target
-    PhpUnset v -> v /= target
-    PhpRaw s -> not (String.contains rawPat s)
-    PhpFunction caps _ _ _ -> not (any (\c -> stripRef c == target) caps)
-    PhpCompactFunction caps _ _ _ -> not (any (\c -> stripRef c == target) caps)
-    other -> all checkExpr (localChildren other)
+scanReturnExpr :: ReturnScan -> PhpExpr -> ReturnScan
+scanReturnExpr st = case _ of
+  PhpVar v -> st { impure = Set.insert v st.impure }
+  PhpUnset v -> st { impure = Set.insert v st.impure }
+  PhpRaw s -> st { rawSnippets = A.snoc st.rawSnippets s }
+  PhpFunction caps _ _ _ ->
+    st { impure = foldl (\s c -> Set.insert (stripRef c) s) st.impure caps }
+  PhpCompactFunction caps _ _ _ ->
+    st { impure = foldl (\s c -> Set.insert (stripRef c) s) st.impure caps }
+  other -> foldlLocalChildren scanReturnExpr st other
 
 parseTailJumpAt :: String -> Array PhpExpr -> Maybe TailJumpSlice
 parseTailJumpAt label stmts =
@@ -215,7 +233,7 @@ countVarRefsBlock = foldl countExpr Map.empty
           Nothing -> m1
     PhpFunction caps _ _ _ -> foldl (\a c -> inc (stripRef c) a) m caps
     PhpCompactFunction caps _ _ _ -> foldl (\a c -> inc (stripRef c) a) m caps
-    other -> foldl countExpr m (localChildren other)
+    other -> foldlLocalChildren countExpr m other
 
 countVarAssignsBlock :: Array PhpExpr -> Map String Int
 countVarAssignsBlock = foldl countStmt Map.empty

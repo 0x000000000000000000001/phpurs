@@ -10,12 +10,12 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldr)
-import Data.List (List(..))
+import Data.Foldable (foldl)
+import Data.List (List)
 import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..))
 import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
@@ -28,16 +28,17 @@ moduleClosure modules = Map.fromFoldable $ map
   (Array.fromFoldable modules)
 
 reachableFrom :: Map ModuleName (Set ModuleName) -> Array ModuleName -> Set ModuleName
-reachableFrom graph roots = go Set.empty (List.fromFoldable roots)
+reachableFrom graph = foldl visit Set.empty
   where
-  go seen Nil = seen
-  go seen (Cons root tail)
-    | Set.member root seen = go seen tail
+  visit seen node
+    | Set.member node seen = seen
     | otherwise =
         let
-          next = foldr Cons tail (fromMaybe Set.empty (Map.lookup root graph))
+          seen' = Set.insert node seen
         in
-          go (Set.insert root seen) next
+          case Map.lookup node graph of
+            Nothing -> seen'
+            Just deps -> foldl visit seen' deps
 
 exportsMain :: forall a. Module a -> Boolean
 exportsMain (Module m) = Array.elem (Ident "main") m.exports

@@ -40,7 +40,6 @@ import Phpurs.CodeGen.Context
 import Phpurs.CodeGen.Effects (executeIfOpaque, isBranchOrFail, isEffectNode)
 import Phpurs.CodeGen.TcoHelpers (peelType)
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.FreeVars (freeVars)
 import PureScript.Backend.Optimizer.Codegen.Tco
   ( TcoAnalysis(..)
   , TcoExpr(..)
@@ -93,7 +92,7 @@ captureVariable ctx name = if Array.elem name ctx.recursiveVars then "&" <> name
 
 closureCaptures :: TranslationContext -> TcoExpr -> Array String
 closureCaptures ctx expr = map (captureVariable ctx <<< renameLocal ctx)
-  (Array.fromFoldable (freeVars expr))
+  (Array.fromFoldable (ctx.freeVars expr))
 
 -- | Bind a deforested `Data.Maybe` local (and its `.value0` projection),
 -- | shadowing any outer deforested representation for that key.

@@ -41,7 +41,7 @@ import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpAst.Traversal (anyLocalChild, foldlLocalChildren, localChildren, mapChildren)
 
 -- | Strip a leading `&` from a PHP by-reference capture or parameter name.
 stripRef :: String -> String
@@ -266,7 +266,7 @@ mentionsVar v = go
     PhpFunction caps _ _ _ -> A.any (\c -> stripRef c == v) caps
     PhpCompactFunction caps _ _ _ -> A.any (\c -> stripRef c == v) caps
     PhpTryCatch tryB errVar catchB -> errVar == v || any go tryB || any go catchB
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 -- | True when `v` is assigned, unset, caught, or captured by reference in the
 -- | current local scope.
@@ -280,7 +280,7 @@ isAssignedIn v = go
     PhpFunction caps _ _ _ -> A.elem ("&" <> v) caps
     PhpCompactFunction caps _ _ _ -> A.elem ("&" <> v) caps
     PhpTryCatch tryB errVar catchB -> errVar == v || any go tryB || any go catchB
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 -- | Collect every local variable assigned, unset, caught, or captured by
 -- | reference in the current local scope.
@@ -294,7 +294,7 @@ collectAssigned = foldl go Set.empty
     PhpFunction caps _ _ _ -> foldl addByRef acc caps
     PhpCompactFunction caps _ _ _ -> foldl addByRef acc caps
     PhpTryCatch tryB errVar catchB -> foldl go (foldl go (Set.insert errVar acc) tryB) catchB
-    other -> foldl go acc (localChildren other)
+    other -> foldlLocalChildren go acc other
   addByRef acc cap = case String.stripPrefix (Pattern "&") cap of
     Just name -> Set.insert name acc
     Nothing -> acc
@@ -311,21 +311,21 @@ allMentionedVars = foldl go Set.empty
     PhpFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
     PhpCompactFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
     PhpTryCatch tryB errVar catchB -> foldl go (foldl go (Set.insert errVar acc) tryB) catchB
-    other -> foldl go acc (localChildren other)
+    other -> foldlLocalChildren go acc other
 
 hasTryCatch :: Array PhpExpr -> Boolean
 hasTryCatch = any go
   where
   go = case _ of
     PhpTryCatch _ _ _ -> true
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other
 
 -- | Total number of AST nodes in the current local scope (nested closures count
 -- | as 1 leaf node).
 astNodeCount :: Array PhpExpr -> Int
 astNodeCount = foldl (\acc e -> acc + countOne e) 0
   where
-  countOne e = 1 + foldl (\a c -> a + countOne c) 0 (localChildren e)
+  countOne e = 1 + foldlLocalChildren (\a c -> a + countOne c) 0 e
 
 -- | Flatten all AST nodes in the current local scope (pre-order).
 localNodes :: PhpExpr -> Array PhpExpr

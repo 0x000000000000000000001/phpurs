@@ -21,7 +21,7 @@ import Prelude
 import Control.Monad.State (State, evalState, get, modify_)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (all, any, foldl, foldr)
+import Data.Foldable (any, foldl, foldr)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -99,17 +99,17 @@ collectStaticDicts mod = foldl addGroup Map.empty mod.bindings
     | otherwise = foldl addBinding acc g.bindings
 
   addBinding acc (Tuple ident expr) =
-    if not (bounded Budget.scanNodes expr) || hasEffects expr || hasLetRec expr then acc
-    else
-      let
-        Tuple frames inner = extractLetFrames expr
-      in
-        case peel inner of
-          Lit (LitRecord props)
-            | not (A.null props)
-            , all (\f -> not (hasEffects f.value)) frames ->
-                Map.insert ident { frames, props } acc
-          _ -> acc
+    let
+      Tuple frames inner = extractLetFrames expr
+    in
+      case peel inner of
+        Lit (LitRecord props)
+          | not (A.null props)
+          , bounded Budget.scanNodes expr
+          , not (hasEffects expr)
+          , not (hasLetRec expr) ->
+              Map.insert ident { frames, props } acc
+        _ -> acc
 
 isStaticDictRef :: ModuleName -> StaticDicts -> NeutralExpr -> Boolean
 isStaticDictRef modName dicts expr = case peel expr of

@@ -86,13 +86,13 @@ isNonNullResult = case _ of
 -- | Requires at least one allocating/computing form (`PhpCall`, non-nullary `PhpNew`,
 -- | or `PhpAssocArray`) and a minimum size so trivial reads are untouched.
 isHoistable :: Boolean -> Set String -> PhpExpr -> Boolean
-isHoistable isLoop cafLocals expr = case expr of
+isHoistable _ cafLocals expr = case expr of
   PhpFunction caps args _ _ ->
     all (\c -> Set.member c cafLocals) caps && A.length args > 0
   _ ->
     hasWorthwhileWork expr
       && exprNodes expr >= Budget.cafHoistMinNodes
-      && isPureClosed isLoop cafLocals expr
+      && isPureClosed cafLocals expr
 
 hasWorthwhileWork :: PhpExpr -> Boolean
 hasWorthwhileWork = case _ of
@@ -106,15 +106,15 @@ hasWorthwhileWork = case _ of
 exprNodes :: PhpExpr -> Int
 exprNodes e = 1 + foldl (\acc c -> acc + exprNodes c) 0 (children e)
 
-isPureClosed :: Boolean -> Set String -> PhpExpr -> Boolean
-isPureClosed isLoop cafLocals = go
+isPureClosed :: Set String -> PhpExpr -> Boolean
+isPureClosed cafLocals = go
   where
   go = case _ of
     PhpVar v -> Set.member v cafLocals
     PhpFunction caps args _ _ ->
       all (\c -> Set.member c cafLocals) caps && A.length args > 0
     PhpGlobalVar mbMod ident -> isPureModuleRef mbMod ident
-    PhpCall fn args -> calleeAllowed isLoop fn && go fn && all go args
+    PhpCall fn args -> not (A.null args) && calleeAllowed fn && go fn && all go args
     PhpNew _ args -> all go args
     PhpArray xs -> all go xs
     PhpAssocArray [] -> false
@@ -137,18 +137,17 @@ isPureClosed isLoop cafLocals = go
     PhpNull -> true
     _ -> false
 
--- | For cross-call static CAF hoisting (non-loop), restrict calls to pure stdlib
--- | dictionary/combinator modules (`Data.*`, `Control.*`, `Foreign.Object`, `Record.*`).
--- | Inside a TCO loop (per-call LICM, zero cross-call state), any pure module is allowed.
-calleeAllowed :: Boolean -> PhpExpr -> Boolean
-calleeAllowed isLoop fn =
-  if isLoop then true
-  else case fn of
-    PhpGlobalVar (Just parts) _ -> isStdPureLib parts
-    PhpCall inner _ -> calleeAllowed isLoop inner
-    PhpRecordAccess _ _ -> true
-    PhpPropertyAccess _ _ -> true
-    _ -> false
+-- | Restrict hoisted calls to pure stdlib dictionary/combinator modules
+-- | (`Data.*`, `Control.*`, `Foreign.Object`, `Record.*`) and dictionary
+-- | projections (`$dict->method(...)`), never invoking arbitrary user modules
+-- | or 0-arg effect thunks.
+calleeAllowed :: PhpExpr -> Boolean
+calleeAllowed = case _ of
+  PhpGlobalVar (Just parts) _ -> isStdPureLib parts
+  PhpCall inner _ -> calleeAllowed inner
+  PhpRecordAccess _ _ -> true
+  PhpPropertyAccess _ _ -> true
+  _ -> false
 
 isStdPureLib :: Array String -> Boolean
 isStdPureLib parts = case A.head parts of
@@ -164,13 +163,11 @@ isPureModuleRef mbMod ident = case mbMod of
   Just parts -> case A.head parts of
     Just "Effect" ->
       (parts == [ "Effect" ] || parts == [ "Effect", "Class" ]) && isPureDictIdent ident
-    Just "Bench" -> false
     Just "Debug" -> false
     Just "Partial" -> false
     Just "Node" -> false
     Just "Random" -> false
     Just "Unsafe" -> false
-    Just "Test" -> not (A.elem "QuickCheck" parts)
     Just _ -> not (A.elem "ST" parts) && parts /= [ "Data", "Lazy" ]
     Nothing -> false
 

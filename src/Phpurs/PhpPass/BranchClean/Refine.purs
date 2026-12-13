@@ -31,6 +31,9 @@ type RefineState =
 emptyState :: RefineState
 emptyState = { known: Map.empty, excluded: Map.empty }
 
+isEmptyState :: RefineState -> Boolean
+isEmptyState st = Map.isEmpty st.known && Map.isEmpty st.excluded
+
 refineKnownTags :: ClosedAdtMap -> Array PhpExpr -> Array PhpExpr
 refineKnownTags closedAdts = go emptyState
   where
@@ -44,7 +47,7 @@ refineKnownTags closedAdts = go emptyState
       PhpIf cond t e -> refineIf closedAdts go st cond t e tail
       PhpSwitch subj cases mbDef ->
         let
-          res = refineSwitch (go st) subj cases mbDef
+          res = refineSwitch (not (isEmptyState st)) (go st) subj cases mbDef
         in
           res.stmt A.: go (invalidateRoots res.assigned st) tail
       PhpTryCatch tryB errVar catchB ->
@@ -56,7 +59,11 @@ refineKnownTags closedAdts = go emptyState
       PhpUnset v ->
         PhpUnset v A.: go (invalidateRoot v st) tail
       other ->
-        other A.: go (invalidateRoots (collectAssigned [ other ]) st) tail
+        let
+          nextSt =
+            if isEmptyState st then st else invalidateRoots (collectAssigned [ other ]) st
+        in
+          other A.: go nextSt tail
 
 refineIf
   :: ClosedAdtMap
@@ -77,9 +84,14 @@ refineIf closedAdts go st cond t e tail = case evalCond closedAdts st cond of
       e' = go st e
       tTerm = blockTerminates t'
       eTerm = not (A.null e') && blockTerminates e'
-      assignedT = if tTerm then Set.empty else collectAssigned t'
-      assignedE = if eTerm then Set.empty else collectAssigned e'
-      baseNext = invalidateRoots (Set.union assignedT assignedE) st
+      baseNext =
+        if isEmptyState st then st
+        else
+          let
+            assignedT = if tTerm then Set.empty else collectAssigned t'
+            assignedE = if eTerm then Set.empty else collectAssigned e'
+          in
+            invalidateRoots (Set.union assignedT assignedE) st
       nextSt = case cond' of
         PhpInstanceOf scrut cls
           | tTerm && A.null e'
@@ -131,36 +143,44 @@ updateAssignState v rhs st =
         Nothing -> cleared
 
 invalidateRoot :: String -> RefineState -> RefineState
-invalidateRoot v st =
-  { known: Map.filter (\e -> e.root /= v) st.known
-  , excluded: Map.filter (\e -> e.root /= v) st.excluded
-  }
+invalidateRoot v st
+  | isEmptyState st = st
+  | otherwise =
+      { known: Map.filter (\e -> e.root /= v) st.known
+      , excluded: Map.filter (\e -> e.root /= v) st.excluded
+      }
 
 invalidateRoots :: Set String -> RefineState -> RefineState
-invalidateRoots vars st =
-  if Set.isEmpty vars then st
-  else
-    { known: Map.filter (\e -> not (Set.member e.root vars)) st.known
-    , excluded: Map.filter (\e -> not (Set.member e.root vars)) st.excluded
-    }
+invalidateRoots vars st
+  | Set.isEmpty vars || isEmptyState st = st
+  | otherwise =
+      { known: Map.filter (\e -> not (Set.member e.root vars)) st.known
+      , excluded: Map.filter (\e -> not (Set.member e.root vars)) st.excluded
+      }
 
 refineSwitch
-  :: (Array PhpExpr -> Array PhpExpr)
+  :: Boolean
+  -> (Array PhpExpr -> Array PhpExpr)
   -> PhpExpr
   -> Array { matchCases :: Array PhpExpr, stmts :: Array PhpExpr }
   -> Maybe (Array PhpExpr)
   -> { stmt :: PhpExpr, assigned :: Set String }
-refineSwitch goBlock subj cases mbDef =
+refineSwitch needAssigned goBlock subj cases mbDef =
   let
     cases' = map (\c -> c { stmts = goBlock c.stmts }) cases
     mbDef' = map goBlock mbDef
-    defAssigned = case mbDef' of
-      Just d | not (blockTerminates d) -> collectAssigned d
-      _ -> Set.empty
-    assigned = foldl
-      (\s c -> if blockTerminates c.stmts then s else Set.union s (collectAssigned c.stmts))
-      defAssigned
-      cases'
+    assigned =
+      if not needAssigned then Set.empty
+      else
+        let
+          defAssigned = case mbDef' of
+            Just d | not (blockTerminates d) -> collectAssigned d
+            _ -> Set.empty
+        in
+          foldl
+            (\s c -> if blockTerminates c.stmts then s else Set.union s (collectAssigned c.stmts))
+            defAssigned
+            cases'
   in
     { stmt: PhpSwitch subj cases' mbDef', assigned }
 

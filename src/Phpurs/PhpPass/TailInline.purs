@@ -33,10 +33,11 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Analysis (flattenCalls, localNodes)
+import Phpurs.PhpAst.Traversal (anyLocalChild)
 import Phpurs.PhpPass.TailInline.Proof
   ( leafNode
   , localNames
-  , readNames
+  , readNameSet
   , terminates
   )
 import Phpurs.PhpPass.TailInline.Rewrite as Rewrite
@@ -130,7 +131,7 @@ candidateOf d = case d.expression of
         terminalNodes = Array.concatMap localNodes terminal
         locals = Set.fromFoldable $ map _.name args <> Array.mapMaybe assignVar terminalNodes
         isLeaf = all leafNode terminalNodes && terminates terminal
-          && all (flip Set.member locals) (foldMap readNames terminal)
+          && Set.subset (readNameSet terminal) locals
         compact = if isLeaf then Rewrite.compactCopies terminal else terminal
         ns = Array.concatMap localNodes compact
       in
@@ -191,22 +192,44 @@ optimizeDecl postClean namespace modulePrefix indexed decl = case decl.expressio
   _ -> { decl, changed: false }
   where
   runInline mk name args ret body =
-    let
-      names = map _.name args <> foldMap localNames body
-      basePrefix = freshPrefix names 0
-      ctx =
-        { namespace
-        , modulePrefix
-        , callerName: name
-        , basePrefix
-        , indexed
-        , simpleArgsOnly: postClean
-        }
-      result = visitStmts ctx callerBudget (simplifyReturns body)
-    in
-      if result.changed then
-        { decl: decl { expression = mk name args ret result.stmts }, changed: true }
-      else { decl, changed: false }
+    if not (bodyMentionsCandidate namespace modulePrefix name indexed body) then
+      { decl, changed: false }
+    else
+      let
+        names = map _.name args <> foldMap localNames body
+        basePrefix = freshPrefix names 0
+        ctx =
+          { namespace
+          , modulePrefix
+          , callerName: name
+          , basePrefix
+          , indexed
+          , simpleArgsOnly: postClean
+          }
+        result = visitStmts ctx callerBudget (simplifyReturns body)
+      in
+        if result.changed then
+          { decl: decl { expression = mk name args ret result.stmts }, changed: true }
+        else { decl, changed: false }
+
+bodyMentionsCandidate
+  :: Array String
+  -> String
+  -> String
+  -> Map.Map String IndexedCandidate
+  -> Array PhpExpr
+  -> Boolean
+bodyMentionsCandidate namespace modulePrefix callerName indexed = any go
+  where
+  go = case _ of
+    PhpGlobalVar (Just mod) ident | mod == namespace ->
+      let
+        key = modulePrefix <> ident
+      in
+        key /= callerName && Map.member key indexed
+    PhpGlobalVar Nothing ident ->
+      ident /= callerName && Map.member ident indexed
+    other -> anyLocalChild go other
 
 unchanged :: Int -> PhpExpr -> VisitResult
 unchanged available stmt = { stmts: [ stmt ], remaining: available, changed: false }

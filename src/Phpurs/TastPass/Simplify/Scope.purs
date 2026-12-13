@@ -43,6 +43,7 @@ import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator(..)
+  , BackendOperator2
   , BackendSyntax(..)
   , Level
   , Pair(..)
@@ -123,140 +124,151 @@ type UniqueConfig =
 -- | `countLevel cfg.target root == 1`). Visits every AST node at most once instead
 -- | of re-counting subtrees at each ancestor.
 replaceUniqueOccurrence :: UniqueConfig -> NeutralExpr -> Maybe NeutralExpr
-replaceUniqueOccurrence cfg root = case descendUnique cfg root of
+replaceUniqueOccurrence cfg root = case go root of
   Replaced e -> Just e
   _ -> Nothing
-
-descendUnique :: UniqueConfig -> NeutralExpr -> UniqueResult
-descendUnique cfg expr@(NeutralExpr syntax) = case syntax of
-  Local _ l -> if l == cfg.target then Blocked else NotFound
-  App fn args -> case cfg.onApp go expr fn args of
-    Just res -> res
-    Nothing -> goBinary go (\f a -> rebuilt (NeutralExpr (App f a))) fn args (goNea go)
-  UncurriedApp fn args -> case cfg.onUncurriedApp fn args of
-    Just res -> res
-    Nothing -> goBinary go (\f a -> rebuilt (NeutralExpr (UncurriedApp f a))) fn args (goArr go)
-  Let ident bLvl v b ->
-    descendBind cfg (\v' b' -> rebuilt (NeutralExpr (Let ident bLvl v' b'))) bLvl v b
-  EffectBind ident bLvl v b | cfg.crossEffectBind ->
-    descendBind cfg (\v' b' -> rebuilt (NeutralExpr (EffectBind ident bLvl v' b'))) bLvl v b
-  EffectPure e | cfg.crossEffectBind ->
-    mapUnique (rebuilt <<< NeutralExpr <<< EffectPure) (go e)
-  Typed ty e -> mapUnique (rebuilt <<< NeutralExpr <<< Typed ty) (go e)
-  Syn.TypeApp e ty -> mapUnique (\e' -> rebuilt (NeutralExpr (Syn.TypeApp e' ty))) (go e)
-  Accessor e acc | cfg.crossPureOps ->
-    mapUnique (\e' -> rebuilt (NeutralExpr (Accessor e' acc))) (go e)
-  PrimOp (Op1 op1 e) | cfg.crossPureOps ->
-    mapUnique (rebuilt <<< NeutralExpr <<< PrimOp <<< Op1 op1) (go e)
-  PrimOp (Op2 op2 e1 e2) | cfg.crossPureOps ->
-    goBinary go (\a b -> rebuilt (NeutralExpr (PrimOp (Op2 op2 a b)))) e1 e2 go
-  CtorSaturated qual ct tyName tag fields ->
-    goCtorFields go fields (\fs -> rebuilt (NeutralExpr (CtorSaturated qual ct tyName tag fs)))
-  Branch pairs def -> case go def of
-    Replaced d' -> Replaced (rebuilt (NeutralExpr (Branch pairs d')))
-    Blocked -> Blocked
-    NotFound -> goPairs go pairs (\ps -> rebuilt (NeutralExpr (Branch ps def)))
-  Abs params b | cfg.crossAbs ->
-    descendAbs cfg (anyBindsLevelNea cfg.target params) (anyInLevelSetNea cfg.repFvs params)
-      (\b' -> rebuilt (NeutralExpr (Abs params b')))
-      b
-  UncurriedAbs params b | cfg.crossAbs ->
-    descendAbs cfg (anyBindsLevel cfg.target params) (anyInLevelSet cfg.repFvs params)
-      (\b' -> rebuilt (NeutralExpr (UncurriedAbs params b')))
-      b
-  LetRec l binds b | cfg.crossAbs ->
-    descendLetRec cfg l binds b (\bs' b' -> rebuilt (NeutralExpr (LetRec l bs' b')))
-  other ->
-    if anyNonShadowed cfg.target (hasFreeLevel cfg.target) other then Blocked else NotFound
   where
-  go = descendUnique cfg
+  target = cfg.target
+  repFvs = cfg.repFvs
+  crossEffectBind = cfg.crossEffectBind
+  crossPureOps = cfg.crossPureOps
+  crossAbs = cfg.crossAbs
+  onApp = cfg.onApp
+  onUncurriedApp = cfg.onUncurriedApp
   rebuilt = cfg.onRebuilt
+  hasFreeTarget = hasFreeLevel target
 
-mapUnique :: forall a b. (a -> b) -> UniqueStep a -> UniqueStep b
-mapUnique f = case _ of
-  Replaced x -> Replaced (f x)
+  go expr@(NeutralExpr syntax) = case syntax of
+    Local _ l -> if l == target then Blocked else NotFound
+    App fn args -> case onApp go expr fn args of
+      Just res -> res
+      Nothing -> descendApp go rebuilt fn args
+    UncurriedApp fn args -> case onUncurriedApp fn args of
+      Just res -> res
+      Nothing -> descendUncurriedApp go rebuilt fn args
+    Let ident bLvl v b ->
+      descendUniqueBind go target repFvs rebuilt (Let ident bLvl) bLvl v b
+    EffectBind ident bLvl v b | crossEffectBind ->
+      descendUniqueBind go target repFvs rebuilt (EffectBind ident bLvl) bLvl v b
+    EffectPure e | crossEffectBind -> wrapUnique rebuilt EffectPure (go e)
+    Typed ty e -> wrapUnique rebuilt (Typed ty) (go e)
+    Syn.TypeApp e ty -> wrapUnique rebuilt (\e' -> Syn.TypeApp e' ty) (go e)
+    Accessor e acc | crossPureOps -> wrapUnique rebuilt (\e' -> Accessor e' acc) (go e)
+    PrimOp (Op1 op1 e) | crossPureOps -> wrapUnique rebuilt (PrimOp <<< Op1 op1) (go e)
+    PrimOp (Op2 op2 e1 e2) | crossPureOps -> descendOp2 go rebuilt op2 e1 e2
+    CtorSaturated qual ct tyName tag fields ->
+      wrapUnique rebuilt (CtorSaturated qual ct tyName tag) (goCtorFields go fields)
+    Branch pairs def -> descendBranch go rebuilt pairs def
+    Abs params b | crossAbs ->
+      descendAbsSingle go target repFvs rebuilt (anyBindsLevelNea target params)
+        (anyInLevelSetNea repFvs params)
+        (Abs params)
+        b
+    UncurriedAbs params b | crossAbs ->
+      descendAbsSingle go target repFvs rebuilt (anyBindsLevel target params)
+        (anyInLevelSet repFvs params)
+        (UncurriedAbs params)
+        b
+    LetRec l binds b | crossAbs -> descendLetRecSingle go target repFvs rebuilt l binds b
+    other -> if anyNonShadowed target hasFreeTarget other then Blocked else NotFound
+
+type GoUnique = NeutralExpr -> UniqueResult
+type Rebuilt = NeutralExpr -> NeutralExpr
+
+wrapUnique
+  :: forall a. Rebuilt -> (a -> BackendSyntax NeutralExpr) -> UniqueStep a -> UniqueResult
+wrapUnique rebuilt ctor = case _ of
+  Replaced e' -> Replaced (rebuilt (NeutralExpr (ctor e')))
   Blocked -> Blocked
   NotFound -> NotFound
 
-descendAbs
-  :: UniqueConfig
-  -> Boolean
-  -> Boolean
-  -> (NeutralExpr -> NeutralExpr)
+descendApp :: GoUnique -> Rebuilt -> NeutralExpr -> NEA.NonEmptyArray NeutralExpr -> UniqueResult
+descendApp go rebuilt fn args = case go fn of
+  Replaced fn' -> Replaced (rebuilt (NeutralExpr (App fn' args)))
+  Blocked -> Blocked
+  NotFound -> case goArr go (NEA.toArray args) of
+    Replaced arr' -> maybe Blocked (Replaced <<< rebuilt <<< NeutralExpr <<< App fn)
+      (NEA.fromArray arr')
+    Blocked -> Blocked
+    NotFound -> NotFound
+
+descendUncurriedApp :: GoUnique -> Rebuilt -> NeutralExpr -> Array NeutralExpr -> UniqueResult
+descendUncurriedApp go rebuilt fn args = case go fn of
+  Replaced fn' -> Replaced (rebuilt (NeutralExpr (UncurriedApp fn' args)))
+  Blocked -> Blocked
+  NotFound -> wrapUnique rebuilt (UncurriedApp fn) (goArr go args)
+
+descendUniqueBind
+  :: GoUnique
+  -> Level
+  -> Set Level
+  -> Rebuilt
+  -> (NeutralExpr -> NeutralExpr -> BackendSyntax NeutralExpr)
+  -> Level
+  -> NeutralExpr
   -> NeutralExpr
   -> UniqueResult
-descendAbs cfg bindsTarget shadowsFv rebuild b
-  | bindsTarget = NotFound
-  | shadowsFv = if hasFreeLevel cfg.target b then Blocked else NotFound
-  | otherwise = mapUnique rebuild (descendUnique cfg b)
+descendUniqueBind go target repFvs rebuilt ctor bLvl v b = case go v of
+  Replaced v' -> Replaced (rebuilt (NeutralExpr (ctor v' b)))
+  Blocked -> Blocked
+  NotFound ->
+    if bLvl == target then NotFound
+    else if Set.member bLvl repFvs then
+      if hasFreeLevel target b then Blocked else NotFound
+    else wrapUnique rebuilt (ctor v) (go b)
 
-descendLetRec
-  :: UniqueConfig
+descendOp2 :: GoUnique -> Rebuilt -> BackendOperator2 -> NeutralExpr -> NeutralExpr -> UniqueResult
+descendOp2 go rebuilt op2 e1 e2 = case go e1 of
+  Replaced e1' -> Replaced (rebuilt (NeutralExpr (PrimOp (Op2 op2 e1' e2))))
+  Blocked -> Blocked
+  NotFound -> wrapUnique rebuilt (\e2' -> PrimOp (Op2 op2 e1 e2')) (go e2)
+
+descendBranch
+  :: GoUnique -> Rebuilt -> NEA.NonEmptyArray (Pair NeutralExpr) -> NeutralExpr -> UniqueResult
+descendBranch go rebuilt pairs def = case go def of
+  Replaced d' -> Replaced (rebuilt (NeutralExpr (Branch pairs d')))
+  Blocked -> Blocked
+  NotFound -> wrapUnique rebuilt (\ps -> Branch ps def) (goPairs go pairs)
+
+descendAbsSingle
+  :: GoUnique
+  -> Level
+  -> Set Level
+  -> Rebuilt
+  -> Boolean
+  -> Boolean
+  -> (NeutralExpr -> BackendSyntax NeutralExpr)
+  -> NeutralExpr
+  -> UniqueResult
+descendAbsSingle go target _ rebuilt bindsTarget shadowsFv ctor b
+  | bindsTarget = NotFound
+  | shadowsFv = if hasFreeLevel target b then Blocked else NotFound
+  | otherwise = wrapUnique rebuilt ctor (go b)
+
+descendLetRecSingle
+  :: GoUnique
+  -> Level
+  -> Set Level
+  -> Rebuilt
   -> Level
   -> NEA.NonEmptyArray (Tuple Ident NeutralExpr)
   -> NeutralExpr
-  -> (NEA.NonEmptyArray (Tuple Ident NeutralExpr) -> NeutralExpr -> NeutralExpr)
   -> UniqueResult
-descendLetRec cfg l binds b rebuild
-  | l == cfg.target = NotFound
-  | Set.member l cfg.repFvs =
-      if NEA.any (\(Tuple _ v) -> hasFreeLevel cfg.target v) binds || hasFreeLevel cfg.target b then
-        Blocked
-      else NotFound
-  | otherwise = case descendUnique cfg b of
-      Replaced b' -> Replaced (rebuild binds b')
+descendLetRecSingle go target repFvs rebuilt l binds b
+  | l == target = NotFound
+  | Set.member l repFvs =
+      if anyLetRecFree target binds || hasFreeLevel target b then Blocked else NotFound
+  | otherwise = case go b of
+      Replaced b' -> Replaced (rebuilt (NeutralExpr (LetRec l binds b')))
       Blocked -> Blocked
-      NotFound -> case goTupleArr (descendUnique cfg) (NEA.toArray binds) of
-        Replaced bs' -> case NEA.fromArray bs' of
-          Just ne -> Replaced (rebuild ne b)
-          Nothing -> Blocked
+      NotFound -> case goLetRecBinds go (NEA.toArray binds) of
+        Replaced bs' -> maybe Blocked
+          (Replaced <<< rebuilt <<< NeutralExpr <<< \ne -> LetRec l ne b)
+          (NEA.fromArray bs')
         Blocked -> Blocked
         NotFound -> NotFound
 
-goTupleArr
-  :: forall k
-   . (NeutralExpr -> UniqueResult)
-  -> Array (Tuple k NeutralExpr)
-  -> UniqueStep (Array (Tuple k NeutralExpr))
-goTupleArr go fields = loop 0
-  where
-  loop i = case A.index fields i of
-    Nothing -> NotFound
-    Just (Tuple k el) -> case go el of
-      Replaced el' -> maybe Blocked Replaced (A.updateAt i (Tuple k el') fields)
-      Blocked -> Blocked
-      NotFound -> loop (i + 1)
-
-descendBind
-  :: UniqueConfig
-  -> (NeutralExpr -> NeutralExpr -> NeutralExpr)
-  -> Level
-  -> NeutralExpr
-  -> NeutralExpr
-  -> UniqueResult
-descendBind cfg rebuild bLvl v b = case descendUnique cfg v of
-  Replaced v' -> Replaced (rebuild v' b)
-  Blocked -> Blocked
-  NotFound ->
-    if bLvl == cfg.target then NotFound
-    else if Set.member bLvl cfg.repFvs then
-      if hasFreeLevel cfg.target b then Blocked else NotFound
-    else mapUnique (rebuild v) (descendUnique cfg b)
-
-goBinary
-  :: forall b
-   . (NeutralExpr -> UniqueResult)
-  -> (NeutralExpr -> b -> NeutralExpr)
-  -> NeutralExpr
-  -> b
-  -> (b -> UniqueStep b)
-  -> UniqueResult
-goBinary goLeft rebuild left right goRight = case goLeft left of
-  Replaced l' -> Replaced (rebuild l' right)
-  Blocked -> Blocked
-  NotFound -> mapUnique (rebuild left) (goRight right)
-
-goArr :: (NeutralExpr -> UniqueResult) -> Array NeutralExpr -> UniqueStep (Array NeutralExpr)
+goArr :: GoUnique -> Array NeutralExpr -> UniqueStep (Array NeutralExpr)
 goArr go arr = loop 0
   where
   loop i = case A.index arr i of
@@ -266,31 +278,43 @@ goArr go arr = loop 0
       Blocked -> Blocked
       NotFound -> loop (i + 1)
 
-goNea
-  :: (NeutralExpr -> UniqueResult)
-  -> NEA.NonEmptyArray NeutralExpr
-  -> UniqueStep (NEA.NonEmptyArray NeutralExpr)
-goNea go nea = case goArr go (NEA.toArray nea) of
-  Replaced arr' -> maybe Blocked Replaced (NEA.fromArray arr')
-  Blocked -> Blocked
-  NotFound -> NotFound
-
 goCtorFields
-  :: (NeutralExpr -> UniqueResult)
-  -> Array (Tuple String NeutralExpr)
-  -> (Array (Tuple String NeutralExpr) -> NeutralExpr)
-  -> UniqueResult
-goCtorFields go fields rebuild = mapUnique rebuild (goTupleArr go fields)
+  :: GoUnique -> Array (Tuple String NeutralExpr) -> UniqueStep (Array (Tuple String NeutralExpr))
+goCtorFields go fields = loop 0
+  where
+  loop i = case A.index fields i of
+    Nothing -> NotFound
+    Just (Tuple k el) -> case go el of
+      Replaced el' -> maybe Blocked Replaced (A.updateAt i (Tuple k el') fields)
+      Blocked -> Blocked
+      NotFound -> loop (i + 1)
+
+goLetRecBinds
+  :: GoUnique -> Array (Tuple Ident NeutralExpr) -> UniqueStep (Array (Tuple Ident NeutralExpr))
+goLetRecBinds go binds = loop 0
+  where
+  loop i = case A.index binds i of
+    Nothing -> NotFound
+    Just (Tuple k el) -> case go el of
+      Replaced el' -> maybe Blocked Replaced (A.updateAt i (Tuple k el') binds)
+      Blocked -> Blocked
+      NotFound -> loop (i + 1)
+
+anyLetRecFree :: Level -> NEA.NonEmptyArray (Tuple Ident NeutralExpr) -> Boolean
+anyLetRecFree target binds = loop 0 (NEA.toArray binds)
+  where
+  loop i arr = case A.index arr i of
+    Nothing -> false
+    Just (Tuple _ v) -> hasFreeLevel target v || loop (i + 1) arr
 
 goPairs
-  :: (NeutralExpr -> UniqueResult)
+  :: GoUnique
   -> NEA.NonEmptyArray (Pair NeutralExpr)
-  -> (NEA.NonEmptyArray (Pair NeutralExpr) -> NeutralExpr)
-  -> UniqueResult
-goPairs go pairs rebuild = loop 0 (NEA.toArray pairs)
+  -> UniqueStep (NEA.NonEmptyArray (Pair NeutralExpr))
+goPairs go pairs = loop 0 (NEA.toArray pairs)
   where
   updatePair i p arr = case A.updateAt i p arr >>= NEA.fromArray of
-    Just nePs -> Replaced (rebuild nePs)
+    Just nePs -> Replaced nePs
     Nothing -> Blocked
   loop i arr = case A.index arr i of
     Nothing -> NotFound

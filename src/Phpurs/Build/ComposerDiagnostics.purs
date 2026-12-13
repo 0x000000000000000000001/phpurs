@@ -26,6 +26,7 @@ import Foreign.Object as Object
 import Phpurs.Build.CacheKey (ForeignInput(..))
 import Phpurs.Build.FfiDiagnostics (FfiWarning)
 import Phpurs.Build.Inputs (ForeignCapture)
+import Phpurs.Build.Parallel as Parallel
 import Phpurs.Foreign.PhpScan (extractExternalNamespaces)
 import Phpurs.Frontend.MuHost.Fs as MuFs
 import Phpurs.Frontend.Path as Path
@@ -280,53 +281,83 @@ isAmpOrRevolt fqn =
   isJust Nothing = false
 
 checkFfiNamespaces
-  :: Set String
+  :: Array (Module Ann)
   -> InstalledComposer
   -> Array { core :: Module Ann, ffi :: ForeignCapture }
-  -> Array FfiWarning
-checkFfiNamespaces modNamespaces state captures =
-  if state.hasAutoload && not state.installedJsonLoaded then []
-  else Array.concatMap inspectOne captures
+  -> Effect (Array FfiWarning)
+checkFfiNamespaces allModules state captures =
+  if state.hasAutoload && not state.installedJsonLoaded then pure []
+  else do
+    let
+      candidates = Array.mapMaybe extractCandidate captures
+    if Array.null candidates then pure []
+    else do
+      jobs <- Parallel.defaultJobs
+      scanned <- Parallel.parMapEffect jobs
+        ( \c -> pure
+            { modName: c.modName, file: c.file, rawRefs: extractExternalNamespaces c.source }
+        )
+        candidates
+      let nonEmpty = Array.filter (\s -> not (Array.null s.rawRefs)) scanned
+      if Array.null nonEmpty then pure []
+      else do
+        let modNamespaces = collectModuleNamespaces allModules
+        pure $ Array.concatMap (buildNamespaceWarning state modNamespaces) nonEmpty
   where
-  inspectOne { core: Module m, ffi } = case ffi.input of
-    ForeignSource file _ | String.trim ffi.source /= "" ->
+  extractCandidate { core: Module m, ffi } = case ffi.input of
+    ForeignSource file _ | String.contains (Pattern "\\") ffi.source ->
+      Just { modName: unwrap m.name, file, source: ffi.source }
+    _ -> Nothing
+
+collectModuleNamespaces :: Array (Module Ann) -> Set String
+collectModuleNamespaces = foldl
+  ( \acc (Module m) ->
+      Set.insert
+        (String.toLower (String.replaceAll (Pattern ".") (Replacement "\\") (unwrap m.name)))
+        acc
+  )
+  Set.empty
+
+buildNamespaceWarning
+  :: InstalledComposer
+  -> Set String
+  -> { modName :: String, file :: String, rawRefs :: Array String }
+  -> Array FfiWarning
+buildNamespaceWarning state modNamespaces { modName, file, rawRefs } =
+  let
+    externalRefs = Array.filter (not <<< isCompiledModuleNamespace modNamespaces) rawRefs
+    missing =
+      if not state.hasAutoload then externalRefs
+      else Array.filter (not <<< isCoveredByPrefix state.prefixes) externalRefs
+  in
+    if Array.null missing then []
+    else
       let
-        rawRefs = extractExternalNamespaces ffi.source
-        externalRefs = Array.filter (not <<< isCompiledModuleNamespace modNamespaces) rawRefs
-        missing =
-          if not state.hasAutoload then externalRefs
-          else Array.filter (not <<< isCoveredByPrefix state.prefixes) externalRefs
+        ampHint =
+          if Array.any isAmpOrRevolt missing then
+            " (for Amp/Revolt, install e.g. `composer require amphp/amp revolt/event-loop`)"
+          else ""
+        hint =
+          if not state.hasAutoload then
+            "\n  Hint: run `composer install` (or `composer require ...` if not yet listed in composer.json)"
+              <> ampHint
+              <> "."
+          else
+            "\n  Hint: install the missing package with `composer require`" <> ampHint <> "."
+        whereDesc =
+          if not state.hasAutoload then
+            "but " <> state.autoloadDisplay <> " was not found."
+          else
+            "not found in " <> state.vendorDir <> "/composer/installed.json."
       in
-        if Array.null missing then []
-        else
-          let
-            modName = unwrap m.name
-            ampHint =
-              if Array.any isAmpOrRevolt missing then
-                " (for Amp/Revolt, install e.g. `composer require amphp/amp revolt/event-loop`)"
-              else ""
-            hint =
-              if not state.hasAutoload then
-                "\n  Hint: run `composer install` (or `composer require ...` if not yet listed in composer.json)"
-                  <> ampHint
-                  <> "."
-              else
-                "\n  Hint: install the missing package with `composer require`" <> ampHint <> "."
-            whereDesc =
-              if not state.hasAutoload then
-                "but " <> state.autoloadDisplay <> " was not found."
-              else
-                "not found in " <> state.vendorDir <> "/composer/installed.json."
-          in
-            [ { code: "MissingComposerDependency"
-              , message: modName <> " (" <> file <> ") references external PHP symbol(s) ("
-                  <> formatList missing
-                  <> "), "
-                  <> whereDesc
-                  <> hint
-              }
-            ]
-    _ -> []
+        [ { code: "MissingComposerDependency"
+          , message: modName <> " (" <> file <> ") references external PHP symbol(s) ("
+              <> formatList missing
+              <> "), "
+              <> whereDesc
+              <> hint
+          }
+        ]
 
 -- | Run compile-time Composer checks against the root manifest, third-party
 -- | package manifests, and unguarded external PHP namespaces in FFI files.
@@ -334,15 +365,6 @@ checkComposerDiagnostics :: ComposerCheckInput -> Effect (Array FfiWarning)
 checkComposerDiagnostics input = do
   Tuple rootJson state <- loadComposerState input.cwd input.autoloadPath
   pkgWarnings <- checkExternalPackageManifests input.cwd input.packageRoots state
-  let
-    modNamespaces = foldl
-      ( \acc (Module m) ->
-          Set.insert
-            (String.toLower (String.replaceAll (Pattern ".") (Replacement "\\") (unwrap m.name)))
-            acc
-      )
-      Set.empty
-      input.allModules
-    rootWarnings = checkRootComposer rootJson state
-    ffiWarnings = checkFfiNamespaces modNamespaces state input.captures
+  ffiWarnings <- checkFfiNamespaces input.allModules state input.captures
+  let rootWarnings = checkRootComposer rootJson state
   pure (rootWarnings <> pkgWarnings <> ffiWarnings)

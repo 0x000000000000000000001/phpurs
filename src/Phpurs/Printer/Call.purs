@@ -36,7 +36,9 @@ resolveNativeTarget ctx flatFn argCount = case flatFn of
         Just rawArity
           | rawArity > 0 && argCount >= rawArity ->
               let
-                isExact = Set.member idStr ctx.exacts
+                isExact =
+                  if ctx.allowExternalExacts then not (Set.member idStr ctx.nonExactLocals)
+                  else Set.member idStr ctx.localExacts
               in
                 Just { funcName, arity: rawArity, hasExact: isExact, splitExcess: isExact }
           | rawArity <= -directExactArityOffset

@@ -9,6 +9,7 @@ import Data.Foldable (for_)
 import Data.List (List)
 import Data.List as List
 import Data.Map (Map)
+import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Set (Set)
 import Data.Set as Set
@@ -48,15 +49,17 @@ finalize config = do
     outputDir = config.outputDir
     emission = config.emission
     finalModules = config.finalModules
-    closure = Selection.moduleClosure finalModules
     finalModulesArray = Array.fromFoldable finalModules
+    singleTarget = Array.length config.targetMainModules == 1
+    closure = if singleTarget then Map.empty else Selection.moduleClosure finalModules
   arities <- liftEffect $ Ref.read refs.globalAritiesRef
   when (emission.emitModules && not (List.null finalModules)) do
     void $ liftEffect $ MuHost.mkdirAll outputDir
     Profile.measureAff config.profile "php.write" "" \_ ->
       writeOutput refs.outputs outputDir ModularOutput "runtime.php" Runtime.sharedRuntimeFile
 
-  for_ config.targetMainModules (emitMainTarget config arities closure finalModulesArray)
+  for_ config.targetMainModules
+    (emitMainTarget config arities singleTarget closure finalModulesArray)
 
   when (emission.emitBundle && config.mainModule == Nothing) do
     void $ liftEffect $ MuHost.mkdirAll outputDir
@@ -71,11 +74,12 @@ emitMainTarget
   :: forall a
    . Config a
   -> Map String Int
+  -> Boolean
   -> Map ModuleName (Set ModuleName)
   -> Array (Module a)
   -> String
   -> Aff Unit
-emitMainTarget config arities closure finalModulesArray mainMod = do
+emitMainTarget config arities singleTarget closure finalModulesArray mainMod = do
   let
     refs = config.refs
     outputDir = config.outputDir
@@ -87,9 +91,12 @@ emitMainTarget config arities closure finalModulesArray mainMod = do
       , autoloadPath: config.autoloadPath
       , arities
       }
-    reachableSet = Selection.reachableFrom closure [ ModuleName mainMod ]
-    reachableModules = Array.filter (\(Module m) -> Set.member m.name reachableSet)
-      finalModulesArray
+    reachableSet =
+      if singleTarget then Set.empty
+      else Selection.reachableFrom closure [ ModuleName mainMod ]
+    reachableModules =
+      if singleTarget then finalModulesArray
+      else Array.filter (\(Module m) -> Set.member m.name reachableSet) finalModulesArray
   when (emission.emitBundle || emission.emitModules)
     $ void
     $ liftEffect
@@ -98,7 +105,10 @@ emitMainTarget config arities closure finalModulesArray mainMod = do
     bundleBody <- case config.mainModule of
       Just _ -> do
         parts <- liftEffect $ Ref.read refs.bundleModulesRef
-        let bundleSelected = Array.filter (\item -> Set.member item.name reachableSet) parts
+        let
+          bundleSelected =
+            if singleTarget then parts
+            else Array.filter (\item -> Set.member item.name reachableSet) parts
         pure $ String.joinWith "\n" (map (\item -> item.code <> "\n") bundleSelected)
       Nothing -> do
         raw <- liftEffect $ Ref.read refs.bundleContentRef

@@ -155,3 +155,36 @@ if ($baseCalls !== 1 || $wrapCalls !== 1) throw new \\Exception("base=$baseCalls
 `,
   );
 });
+
+test('HoistCafs: never hoists calls to arbitrary user modules inside loops (no module-name blacklist)', () => {
+  // User module `App.Clock` (not in Data/Control/Record/Foreign.Object) must never
+  // have its calls hoisted out of a TCO loop, even if its arguments are closed.
+  const loopMod = new Tuple(
+    'tickLoop',
+    abs(
+      [0, 1],
+      new S.Branch(
+        [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+        app(v('tickLoop', 'Demo'), [
+          add(loc(0), lit(-1)),
+          add(loc(1), app(v('sample', 'App.Clock'), [lit(1), lit(2), lit(3)])),
+        ]),
+      ),
+    ),
+  );
+  const php = render([{ recursive: true, bindings: [loopMod] }]);
+  runPhp(
+    php,
+    `
+$ticks = 0;
+$GLOBALS['App_Clock_sample'] = function($a, $b, $c) use (&$ticks) {
+  ++$ticks;
+  return $ticks;
+};
+$res = \\Demo\\majDemo_tickmajLoop(3, 0);
+if ($ticks !== 3 || $res !== 6) {
+  throw new \\Exception("expected ticks=3 res=6, got ticks=$ticks res=$res");
+}
+`,
+  );
+});

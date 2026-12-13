@@ -5,9 +5,13 @@ module Phpurs.Build.CacheBin
   , BinReader
   , BinBytes
   , TypeHashCache
+  , CacheIndex
   , LiveState
   , ImplMemo
   , newWriter
+  , newDualWriter
+  , beginBindingHash
+  , endBindingHash
   , newTypeHashCache
   , newHashWriter
   , writeU8
@@ -32,13 +36,19 @@ module Phpurs.Build.CacheBin
   , failReader
   , binBytesOk
   , saveCacheFile
+  , saveCacheFileIndexed
   , loadCacheMeta
+  , loadCacheMetaIndexed
   , loadCachePhp
   , loadCacheImpl
   , removeCacheFile
   , readBinFile
   , writeBinFileAtomic
   , fileMatchesSha256
+  , fileMatchesSha256Indexed
+  , openCacheIndex
+  , recordDiskStat
+  , flushCacheIndex
   , sha256Utf8
   , sha256BinBytes
   , newLiveState
@@ -62,10 +72,14 @@ foreign import data BinWriter :: Type
 foreign import data BinReader :: Type
 foreign import data BinBytes :: Type
 foreign import data TypeHashCache :: Type
+foreign import data CacheIndex :: Type
 foreign import data LiveState :: Type
 foreign import data ImplMemo :: Type
 
 foreign import newWriter :: Effect BinWriter
+foreign import newDualWriter :: Effect BinWriter
+foreign import beginBindingHash :: BinWriter -> Effect Unit
+foreign import endBindingHash :: BinWriter -> Effect String
 foreign import newTypeHashCache :: Effect TypeHashCache
 foreign import newHashWriter :: TypeHashCache -> Effect BinWriter
 foreign import writeU8 :: BinWriter -> Int -> Effect Unit
@@ -95,13 +109,25 @@ foreign import binBytesOk :: BinBytes -> Boolean
 foreign import saveCacheFile
   :: String -> String -> String -> BinBytes -> BinBytes -> BinBytes -> Effect Boolean
 
+foreign import saveCacheFileIndexed
+  :: CacheIndex -> String -> String -> String -> BinBytes -> BinBytes -> BinBytes -> Effect Boolean
+
 foreign import loadCacheMeta :: String -> String -> String -> Effect BinBytes
+foreign import loadCacheMetaIndexed :: CacheIndex -> String -> String -> String -> Effect BinBytes
 foreign import loadCachePhp :: String -> String -> String -> Effect BinBytes
 foreign import loadCacheImpl :: String -> String -> String -> Effect BinBytes
 foreign import removeCacheFile :: String -> String -> Effect Unit
 foreign import readBinFile :: String -> Effect BinBytes
 foreign import writeBinFileAtomic :: String -> BinBytes -> Effect Boolean
 foreign import fileMatchesSha256 :: String -> String -> Effect Boolean
+foreign import fileMatchesSha256Indexed
+  :: CacheIndex -> String -> String -> String -> Effect Boolean
+
+foreign import openCacheIndex :: String -> String -> Effect CacheIndex
+foreign import recordDiskStat :: CacheIndex -> String -> String -> String -> Effect Unit
+foreign import flushCacheIndex
+  :: CacheIndex -> String -> Array String -> Array String -> Effect Unit
+
 foreign import sha256Utf8 :: String -> String
 foreign import sha256BinBytes :: BinBytes -> String
 

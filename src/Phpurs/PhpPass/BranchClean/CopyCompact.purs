@@ -24,7 +24,7 @@ import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (stripRef, substLocalVar)
-import Phpurs.PhpAst.Traversal (localChildren, mapBlocks)
+import Phpurs.PhpAst.Traversal (allLocalChild, foldlLocalChildren, mapBlocks)
 import Phpurs.PhpPass.BranchClean.TcoTemps (exprReadsVar, isPureOrderFree)
 
 -- | Drop dead leading `$__tco_var_* = $p; ...; $p = $__tco_var_*;` round-trips
@@ -140,7 +140,7 @@ countLocalReads target = go
   where
   go = case _ of
     PhpVar v -> if v == target then 1 else 0
-    other -> foldl (\acc c -> acc + go c) 0 (localChildren other)
+    other -> foldlLocalChildren (\acc c -> acc + go c) 0 other
 
 -- | True when `target` only appears in unconditionally evaluated positions of `e`.
 unconditionalRead :: String -> PhpExpr -> Boolean
@@ -158,17 +158,15 @@ unconditionalRead target = go
       not (exprReadsVar target b) && go a
     PhpFunction _ _ _ _ -> false
     PhpCompactFunction _ _ _ _ -> false
-    other -> all go (localChildren other)
+    other -> allLocalChild go other
 
 collectCapturedVars :: Array PhpExpr -> Set String
-collectCapturedVars = foldl (\acc e -> Set.union acc (go e)) Set.empty
+collectCapturedVars = foldl go Set.empty
   where
-  go = case _ of
-    PhpFunction caps _ _ body ->
-      Set.union (Set.fromFoldable (map stripRef caps)) (collectCapturedVars body)
-    PhpCompactFunction caps _ _ body ->
-      Set.union (Set.fromFoldable (map stripRef caps)) (collectCapturedVars body)
-    other -> foldl (\acc c -> Set.union acc (go c)) Set.empty (localChildren other)
+  go acc = case _ of
+    PhpFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    PhpCompactFunction caps _ _ _ -> foldl (\s c -> Set.insert (stripRef c) s) acc caps
+    other -> foldlLocalChildren go acc other
 
 -- | Lower 1-arm statement-level `match` assignments in two common loop shapes:
 -- |   a) `$v = match (subj) { k => a, default => subj }` -> `$v = subj; if ($v === k) { $v = a; }`

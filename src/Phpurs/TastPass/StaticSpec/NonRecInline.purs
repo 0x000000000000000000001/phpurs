@@ -80,14 +80,16 @@ collectBranchProducers mod = foldl addGroup Map.empty mod.bindings
     | g.recursive = acc
     | otherwise = foldl addBinding acc g.bindings
   addBinding acc (Tuple ident expr) =
-    if not (bounded Budget.moduleBindings expr) || hasEffects expr || hasLetRec expr then acc
-    else
-      let
-        fn = peelStagedFn expr
-      in
-        if A.length fn.params >= 1 && isBranchOfCallbacks fn.body then
-          Map.insert ident fn acc
-        else acc
+    let
+      fn = peelStagedFn expr
+    in
+      if
+        A.length fn.params >= 1 && isBranchOfCallbacks fn.body
+          && bounded Budget.moduleBindings expr
+          && not (hasEffects expr)
+          && not (hasLetRec expr) then
+        Map.insert ident fn acc
+      else acc
   isBranchOfCallbacks e = case peel e of
     Branch ps d -> NEA.all (\(Pair _ b) -> isInlineCallback Set.empty b) ps
       && isInlineCallback Set.empty d
@@ -102,13 +104,14 @@ collectCandidates _ mod = foldl addGroup Map.empty mod.bindings
     | otherwise = foldl addBinding acc g.bindings
 
   addBinding acc (Tuple ident expr) =
-    if not (bounded Budget.proofNodes expr) || hasEffects expr || hasLetRec expr then acc
+    if not (bounded Budget.proofNodes expr) then acc
     else
       let
         fn = peelStagedFn expr
         nParams = A.length fn.params
       in
-        if nParams < 1 || nParams > Budget.letRecLiftMaxParams then acc
+        if nParams < 1 || nParams > Budget.letRecLiftMaxParams || hasEffects expr || hasLetRec expr then
+          acc
         else
           let
             calledLvls = Set.unions

@@ -65,6 +65,12 @@ export const newWriter = () => ({
   isTypeNode: false,
   parent: null,
   hashCache: null,
+  dualHash: false,
+  hashing: false,
+  hbuf: null,
+  hpos: 0,
+  hstrIdx: null,
+  typeHashes: null,
   typePtrs: null,
   typeBytes: null,
   typeStrs: null,
@@ -73,6 +79,40 @@ export const newWriter = () => ({
   typeCount: 0,
   nodeW: null,
 });
+
+export const newDualWriter = () => ({
+  buf: Buffer.allocUnsafe(1024),
+  pos: 0,
+  strIdx: new Map(),
+  isTypeNode: false,
+  parent: null,
+  hashCache: null,
+  dualHash: true,
+  hashing: false,
+  hbuf: { buf: Buffer.allocUnsafe(256), pos: 0 },
+  hstrIdx: new Map(),
+  typeHashes: [],
+  typePtrs: null,
+  typeBytes: null,
+  typeStrs: null,
+  typeStrIdx: null,
+  typeDefs: null,
+  typeCount: 0,
+  nodeW: null,
+});
+
+export const beginBindingHash = (w) => () => {
+  w.hbuf.pos = 0;
+  grow(w.hbuf, 1);
+  w.hbuf.buf[w.hbuf.pos++] = 0;
+  w.hstrIdx.clear();
+  w.hashing = true;
+};
+
+export const endBindingHash = (w) => () => {
+  w.hashing = false;
+  return sha256HexBuf(w.hbuf.buf.subarray(0, w.hbuf.pos));
+};
 
 export const newTypeHashCache = () => ({
   ptrs: new Map(),
@@ -98,18 +138,30 @@ export const newHashWriter = (cache) => () => ({
 export const writeU8 = (w) => (v) => () => {
   grow(w, 1);
   w.buf[w.pos++] = v & 0xff;
+  if (w.hashing) {
+    grow(w.hbuf, 1);
+    w.hbuf.buf[w.hbuf.pos++] = v & 0xff;
+  }
 };
 
 export const writeVarInt = (w) => (v) => () => {
   const b = BigInt.asIntN(64, BigInt(v));
   const u = BigInt.asUintN(64, (b << 1n) ^ (b >> 63n));
   writeUvarint(w, u);
+  if (w.hashing) {
+    writeUvarint(w.hbuf, u);
+  }
 };
 
 export const writeF64 = (w) => (v) => () => {
   grow(w, 8);
   w.buf.writeDoubleLE(v, w.pos);
   w.pos += 8;
+  if (w.hashing) {
+    grow(w.hbuf, 8);
+    w.hbuf.buf.writeDoubleLE(v, w.hbuf.pos);
+    w.hbuf.pos += 8;
+  }
 };
 
 export const writeStr = (w) => (s) => () => {
@@ -130,20 +182,41 @@ export const writeStr = (w) => (s) => () => {
       p.typeStrIdx.set(s, idx);
     }
     writeUvarint(w, BigInt(idx));
+    if (w.hashing) {
+      const bytes = Buffer.from(s, 'utf8');
+      writeUvarint(w.hbuf, BigInt(bytes.length));
+      grow(w.hbuf, bytes.length);
+      bytes.copy(w.hbuf.buf, w.hbuf.pos);
+      w.hbuf.pos += bytes.length;
+    }
     return;
   }
   const existing = w.strIdx.get(s);
   if (existing !== undefined) {
     writeUvarint(w, BigInt(existing) << 1n);
-    return;
+  } else {
+    const idx = w.strIdx.size;
+    w.strIdx.set(s, idx);
+    const bytes = Buffer.from(s, 'utf8');
+    writeUvarint(w, (BigInt(bytes.length) << 1n) | 1n);
+    grow(w, bytes.length);
+    bytes.copy(w.buf, w.pos);
+    w.pos += bytes.length;
   }
-  const idx = w.strIdx.size;
-  w.strIdx.set(s, idx);
-  const bytes = Buffer.from(s, 'utf8');
-  writeUvarint(w, (BigInt(bytes.length) << 1n) | 1n);
-  grow(w, bytes.length);
-  bytes.copy(w.buf, w.pos);
-  w.pos += bytes.length;
+  if (w.hashing) {
+    const hexisting = w.hstrIdx.get(s);
+    if (hexisting !== undefined) {
+      writeUvarint(w.hbuf, BigInt(hexisting) << 1n);
+    } else {
+      const hidx = w.hstrIdx.size;
+      w.hstrIdx.set(s, hidx);
+      const bytes = Buffer.from(s, 'utf8');
+      writeUvarint(w.hbuf, (BigInt(bytes.length) << 1n) | 1n);
+      grow(w.hbuf, bytes.length);
+      bytes.copy(w.hbuf.buf, w.hbuf.pos);
+      w.hbuf.pos += bytes.length;
+    }
+  }
 };
 
 export const writeTypeRef = (w) => (idx) => () => {
@@ -157,7 +230,18 @@ export const writeTypeRef = (w) => (idx) => () => {
     }
     return;
   }
-  writeVarInt(w)(idx)();
+  const b = BigInt.asIntN(64, BigInt(idx));
+  const u = BigInt.asUintN(64, (b << 1n) ^ (b >> 63n));
+  writeUvarint(w, u);
+  if (w.hashing) {
+    const hashes = w.isTypeNode && w.parent ? w.parent.typeHashes : w.typeHashes;
+    const h = hashes && hashes[idx];
+    if (h) {
+      grow(w.hbuf, 32);
+      h.copy(w.hbuf.buf, w.hbuf.pos);
+      w.hbuf.pos += 32;
+    }
+  }
 };
 
 export const lookupTypePtr = (w) => (ty) => () => {
@@ -184,9 +268,14 @@ export const beginTypeNode = (w) => () => {
       pos: 0,
       isTypeNode: true,
       parent: w,
+      hashing: Boolean(w.dualHash),
+      hbuf: w.dualHash ? { buf: Buffer.allocUnsafe(64), pos: 0 } : null,
     };
   }
   w.nodeW.pos = 0;
+  if (w.dualHash) {
+    w.nodeW.hbuf.pos = 0;
+  }
   return w.nodeW;
 };
 
@@ -211,6 +300,9 @@ export const commitTypeNode = (w) => (ty) => () => {
   grow(w.typeDefs, raw.length);
   raw.copy(w.typeDefs.buf, w.typeDefs.pos);
   w.typeDefs.pos += raw.length;
+  if (w.dualHash) {
+    w.typeHashes.push(sha256Buf(w.nodeW.hbuf.buf.subarray(0, w.nodeW.hbuf.pos)));
+  }
   return idx;
 };
 
@@ -495,8 +587,20 @@ function loadSection(dir, key, modName, which) {
 }
 
 export const loadCacheMeta = (dir) => (key) => (modName) => () => loadSection(dir, key, modName, 0);
+export const loadCacheMetaIndexed = (_idx) => (dir) => (key) => (modName) => () =>
+  loadSection(dir, key, modName, 0);
+export const saveCacheFileIndexed =
+  (_idx) => (dir) => (key) => (modName) => (meta) => (php) => (impl) => () =>
+    saveCacheFile(dir)(key)(modName)(meta)(php)(impl)();
 export const loadCachePhp = (dir) => (key) => (modName) => () => loadSection(dir, key, modName, 1);
 export const loadCacheImpl = (dir) => (key) => (modName) => () => loadSection(dir, key, modName, 2);
+
+export const openCacheIndex = (_cacheDir) => (_outputDir) => () => ({});
+export const fileMatchesSha256Indexed = (_idx) => (outputDir) => (relPath) => (expectedHex) => () =>
+  fileMatchesSha256(path.join(outputDir, relPath))(expectedHex)();
+export const recordDiskStat = (_idx) => (_outputDir) => (_relPath) => (_sha256Hex) => () => {};
+export const flushCacheIndex =
+  (_idx) => (_cacheDir) => (_activeKeys) => (_activeRelPaths) => () => {};
 
 export const removeCacheFile = (dir) => (key) => () => {
   const file = cacheFilePath(dir, key);

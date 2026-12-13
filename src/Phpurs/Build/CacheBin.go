@@ -12,9 +12,14 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
-const cacheV2Magic = "PHPURS-CACHE-V4\n"
+const (
+	cacheV2Magic      = "PHPURS-CACHE-V4\n"
+	metaIndexFileName = "meta-index-v4.bin"
+	diskStatFileName  = "disk-stat-v1.bin"
+)
 
 type TypeHashCache struct {
 	ptrs   any
@@ -27,6 +32,12 @@ type BinWriter struct {
 	isTypeNode bool
 	parent     *BinWriter
 	hashCache  *TypeHashCache
+
+	dualHash   bool
+	hashing    bool
+	hbuf       []byte
+	hstrIdx    map[string]int32
+	typeHashes [][32]byte
 
 	typePtrs   any
 	typeBytes  map[string]int32
@@ -78,6 +89,29 @@ func NewWriter() *BinWriter {
 	}
 }
 
+func NewDualWriter() *BinWriter {
+	return &BinWriter{
+		buf:        make([]byte, 0, 1024),
+		strIdx:     make(map[string]int32, 64),
+		dualHash:   true,
+		hbuf:       make([]byte, 0, 256),
+		hstrIdx:    make(map[string]int32, 32),
+		typeHashes: make([][32]byte, 0, 64),
+	}
+}
+
+func BeginBindingHash(w *BinWriter) {
+	w.hbuf = append(w.hbuf[:0], 0)
+	clear(w.hstrIdx)
+	w.hashing = true
+}
+
+func EndBindingHash(w *BinWriter) string {
+	w.hashing = false
+	sum := sha256.Sum256(w.hbuf)
+	return hex.EncodeToString(sum[:])
+}
+
 func NewTypeHashCache() *TypeHashCache {
 	return &TypeHashCache{
 		hashes: make([][32]byte, 0, 64),
@@ -99,18 +133,30 @@ func appendUvarint(buf []byte, u uint64) []byte {
 }
 
 func WriteU8(w *BinWriter, v int64) {
-	w.buf = append(w.buf, byte(v))
+	b := byte(v)
+	w.buf = append(w.buf, b)
+	if w.hashing {
+		w.hbuf = append(w.hbuf, b)
+	}
 }
 
 func WriteVarInt(w *BinWriter, v int64) {
 	u := uint64((v << 1) ^ (v >> 63))
-	w.buf = appendUvarint(w.buf, u)
+	var tmp [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(tmp[:], u)
+	w.buf = append(w.buf, tmp[:n]...)
+	if w.hashing {
+		w.hbuf = append(w.hbuf, tmp[:n]...)
+	}
 }
 
 func WriteF64(w *BinWriter, v float64) {
 	var tmp [8]byte
 	binary.LittleEndian.PutUint64(tmp[:], math.Float64bits(v))
 	w.buf = append(w.buf, tmp[:]...)
+	if w.hashing {
+		w.hbuf = append(w.hbuf, tmp[:]...)
+	}
 }
 
 func WriteStr(w *BinWriter, s string) {
@@ -128,16 +174,30 @@ func WriteStr(w *BinWriter, s string) {
 			p.typeStrIdx[s] = idx
 		}
 		w.buf = appendUvarint(w.buf, uint64(idx))
+		if w.hashing {
+			w.hbuf = appendUvarint(w.hbuf, uint64(len(s)))
+			w.hbuf = append(w.hbuf, s...)
+		}
 		return
 	}
 	if idx, ok := w.strIdx[s]; ok {
 		w.buf = appendUvarint(w.buf, uint64(idx)<<1)
-		return
+	} else {
+		idx = int32(len(w.strIdx))
+		w.strIdx[s] = idx
+		w.buf = appendUvarint(w.buf, (uint64(len(s))<<1)|1)
+		w.buf = append(w.buf, s...)
 	}
-	idx := int32(len(w.strIdx))
-	w.strIdx[s] = idx
-	w.buf = appendUvarint(w.buf, (uint64(len(s))<<1)|1)
-	w.buf = append(w.buf, s...)
+	if w.hashing {
+		if hidx, ok := w.hstrIdx[s]; ok {
+			w.hbuf = appendUvarint(w.hbuf, uint64(hidx)<<1)
+		} else {
+			hidx = int32(len(w.hstrIdx))
+			w.hstrIdx[s] = hidx
+			w.hbuf = appendUvarint(w.hbuf, (uint64(len(s))<<1)|1)
+			w.hbuf = append(w.hbuf, s...)
+		}
+	}
 }
 
 func WriteTypeRef(w *BinWriter, idx int64) {
@@ -151,7 +211,17 @@ func WriteTypeRef(w *BinWriter, idx int64) {
 		}
 		return
 	}
-	WriteVarInt(w, idx)
+	u := uint64((idx << 1) ^ (idx >> 63))
+	w.buf = appendUvarint(w.buf, u)
+	if w.hashing {
+		hashes := w.typeHashes
+		if w.isTypeNode && w.parent != nil {
+			hashes = w.parent.typeHashes
+		}
+		if idx >= 0 && int(idx) < len(hashes) {
+			w.hbuf = append(w.hbuf, hashes[int(idx)][:]...)
+		}
+	}
 }
 
 func LookupTypePtr[T comparable](w *BinWriter, ty T) int64 {
@@ -180,13 +250,21 @@ func BeginTypeNode(w *BinWriter) *BinWriter {
 			w.typeStrIdx = make(map[string]int32, 32)
 			w.typeDefs = make([]byte, 0, 256)
 		}
-		w.nodeW = &BinWriter{
+		nw := &BinWriter{
 			buf:        make([]byte, 0, 64),
 			isTypeNode: true,
 			parent:     w,
 		}
+		if w.dualHash {
+			nw.hashing = true
+			nw.hbuf = make([]byte, 0, 64)
+		}
+		w.nodeW = nw
 	}
 	w.nodeW.buf = w.nodeW.buf[:0]
+	if w.dualHash {
+		w.nodeW.hbuf = w.nodeW.hbuf[:0]
+	}
 	return w.nodeW
 }
 
@@ -215,6 +293,9 @@ func CommitTypeNode[T comparable](w *BinWriter, ty T) int64 {
 	w.typeBytes[string(raw)] = idx
 	ptrs[ty] = idx
 	w.typeDefs = append(w.typeDefs, raw...)
+	if w.dualHash {
+		w.typeHashes = append(w.typeHashes, sha256.Sum256(w.nodeW.hbuf))
+	}
 	return int64(idx)
 }
 
@@ -610,6 +691,339 @@ func LoadCacheImpl(dir string, key string, modName string) *BinBytes {
 func RemoveCacheFile(dir string, key string) {
 	if file, ok := cacheFilePath(dir, key); ok {
 		_ = os.Remove(file)
+	}
+	_ = os.Remove(filepath.Join(dir, metaIndexFileName))
+}
+
+type metaIndexEntry struct {
+	modName string
+	data    []byte
+}
+
+type diskStatEntry struct {
+	size      int64
+	mtimeSec  int64
+	mtimeNsec int32
+	mode      uint32
+	sha256    [32]byte
+}
+
+type CacheIndex struct {
+	loadedMetas   map[string]metaIndexEntry
+	loadedStats   map[string]diskStatEntry
+	savedUnixNano int64
+
+	mu         sync.Mutex
+	addedMetas map[string]metaIndexEntry
+	addedStats map[string]diskStatEntry
+	metaDirty  bool
+	statDirty  bool
+}
+
+func OpenCacheIndex(cacheDir string, _outputDir string) *CacheIndex {
+	idx := &CacheIndex{
+		loadedMetas: make(map[string]metaIndexEntry),
+		loadedStats: make(map[string]diskStatEntry),
+		addedMetas:  make(map[string]metaIndexEntry),
+		addedStats:  make(map[string]diskStatEntry),
+	}
+	loadMetaIndexFile(filepath.Join(cacheDir, metaIndexFileName), idx)
+	loadDiskStatFile(filepath.Join(cacheDir, diskStatFileName), idx)
+	return idx
+}
+
+func loadMetaIndexFile(path string, idx *CacheIndex) {
+	b := ReadBinFile(path)
+	if !BinBytesOk(b) {
+		return
+	}
+	data := b.data
+	pos := 0
+	count, n := binary.Uvarint(data[pos:])
+	if n <= 0 || count > 1<<20 {
+		return
+	}
+	pos += n
+	metas := make(map[string]metaIndexEntry, int(count))
+	for i := uint64(0); i < count; i++ {
+		if pos+64 > len(data) {
+			return
+		}
+		key := string(data[pos : pos+64])
+		pos += 64
+		nlen, n1 := binary.Uvarint(data[pos:])
+		if n1 <= 0 || nlen > uint64(len(data)-pos-n1) {
+			return
+		}
+		pos += n1
+		modName := string(data[pos : pos+int(nlen)])
+		pos += int(nlen)
+		dlen, n2 := binary.Uvarint(data[pos:])
+		if n2 <= 0 || dlen > uint64(len(data)-pos-n2) {
+			return
+		}
+		pos += n2
+		metaSlice := data[pos : pos+int(dlen)]
+		pos += int(dlen)
+		metas[key] = metaIndexEntry{modName: modName, data: metaSlice}
+	}
+	if pos != len(data) {
+		return
+	}
+	idx.loadedMetas = metas
+}
+
+func loadDiskStatFile(path string, idx *CacheIndex) {
+	b := ReadBinFile(path)
+	if !BinBytesOk(b) {
+		return
+	}
+	data := b.data
+	if len(data) < 8 {
+		return
+	}
+	savedNano := int64(binary.LittleEndian.Uint64(data[0:8]))
+	pos := 8
+	count, n := binary.Uvarint(data[pos:])
+	if n <= 0 || count > 1<<20 {
+		return
+	}
+	pos += n
+	stats := make(map[string]diskStatEntry, int(count))
+	for i := uint64(0); i < count; i++ {
+		plen, n1 := binary.Uvarint(data[pos:])
+		if n1 <= 0 || plen > uint64(len(data)-pos-n1) {
+			return
+		}
+		pos += n1
+		relPath := string(data[pos : pos+int(plen)])
+		pos += int(plen)
+		if pos+56 > len(data) {
+			return
+		}
+		var e diskStatEntry
+		e.size = int64(binary.LittleEndian.Uint64(data[pos : pos+8]))
+		e.mtimeSec = int64(binary.LittleEndian.Uint64(data[pos+8 : pos+16]))
+		e.mtimeNsec = int32(binary.LittleEndian.Uint32(data[pos+16 : pos+20]))
+		e.mode = binary.LittleEndian.Uint32(data[pos+20 : pos+24])
+		copy(e.sha256[:], data[pos+24:pos+56])
+		pos += 56
+		stats[relPath] = e
+	}
+	if pos != len(data) {
+		return
+	}
+	idx.savedUnixNano = savedNano
+	idx.loadedStats = stats
+}
+
+func LoadCacheMetaIndexed(idx *CacheIndex, dir string, key string, modName string) *BinBytes {
+	if idx != nil {
+		if entry, ok := idx.loadedMetas[key]; ok && entry.modName == modName {
+			return &BinBytes{ok: true, data: entry.data}
+		}
+	}
+	b := loadSection(dir, key, modName, 0)
+	if idx != nil && BinBytesOk(b) {
+		idx.mu.Lock()
+		idx.addedMetas[key] = metaIndexEntry{modName: modName, data: b.data}
+		idx.metaDirty = true
+		idx.mu.Unlock()
+	}
+	return b
+}
+
+func SaveCacheFileIndexed(idx *CacheIndex, dir string, key string, modName string, meta *BinBytes, php *BinBytes, impl *BinBytes) bool {
+	if !SaveCacheFile(dir, key, modName, meta, php, impl) {
+		return false
+	}
+	if idx != nil && BinBytesOk(meta) {
+		idx.mu.Lock()
+		idx.addedMetas[key] = metaIndexEntry{modName: modName, data: meta.data}
+		idx.metaDirty = true
+		idx.mu.Unlock()
+	}
+	return true
+}
+
+func decodeHex32(s string) ([32]byte, bool) {
+	var out [32]byte
+	if !validHex64(s) {
+		return out, false
+	}
+	_, err := hex.Decode(out[:], []byte(s))
+	return out, err == nil
+}
+
+func statNotRacy(mtimeSec int64, mtimeNsec int32, savedUnixNano int64) bool {
+	if savedUnixNano <= 0 {
+		return false
+	}
+	if mtimeNsec == 0 {
+		return mtimeSec < savedUnixNano/1_000_000_000
+	}
+	mtimeNano := mtimeSec*1_000_000_000 + int64(mtimeNsec)
+	return mtimeNano < savedUnixNano-10_000_000
+}
+
+func FileMatchesSha256Indexed(idx *CacheIndex, outputDir string, relPath string, expectedHex string) bool {
+	expected, ok := decodeHex32(expectedHex)
+	if !ok {
+		return false
+	}
+	fullPath := filepath.Join(outputDir, relPath)
+	info, err := os.Lstat(fullPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	mt := info.ModTime()
+	curSize := info.Size()
+	curSec := mt.Unix()
+	curNsec := int32(mt.Nanosecond())
+	curMode := uint32(info.Mode())
+
+	if idx != nil {
+		if entry, hit := idx.loadedStats[relPath]; hit &&
+			entry.size == curSize &&
+			entry.mtimeSec == curSec &&
+			entry.mtimeNsec == curNsec &&
+			entry.mode == curMode &&
+			entry.sha256 == expected &&
+			statNotRacy(curSec, curNsec, idx.savedUnixNano) {
+			return true
+		}
+	}
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(data)
+	if sum != expected {
+		return false
+	}
+	if idx != nil {
+		idx.mu.Lock()
+		idx.addedStats[relPath] = diskStatEntry{
+			size:      curSize,
+			mtimeSec:  curSec,
+			mtimeNsec: curNsec,
+			mode:      curMode,
+			sha256:    sum,
+		}
+		idx.statDirty = true
+		idx.mu.Unlock()
+	}
+	return true
+}
+
+func RecordDiskStat(idx *CacheIndex, outputDir string, relPath string, sha256Hex string) {
+	if idx == nil {
+		return
+	}
+	sum, ok := decodeHex32(sha256Hex)
+	if !ok {
+		return
+	}
+	fullPath := filepath.Join(outputDir, relPath)
+	info, err := os.Lstat(fullPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	mt := info.ModTime()
+	idx.mu.Lock()
+	idx.addedStats[relPath] = diskStatEntry{
+		size:      info.Size(),
+		mtimeSec:  mt.Unix(),
+		mtimeNsec: int32(mt.Nanosecond()),
+		mode:      uint32(info.Mode()),
+		sha256:    sum,
+	}
+	idx.statDirty = true
+	idx.mu.Unlock()
+}
+
+func FlushCacheIndex(idx *CacheIndex, cacheDir string, activeKeys []string, activeRelPaths []string) {
+	if idx == nil {
+		return
+	}
+	idx.mu.Lock()
+	metaDirty := idx.metaDirty
+	statDirty := idx.statDirty
+	addedMetas := idx.addedMetas
+	addedStats := idx.addedStats
+	idx.mu.Unlock()
+
+	if metaDirty && (len(idx.loadedMetas) == 0 || len(addedMetas) >= 32 || len(idx.loadedMetas) > len(activeKeys)+64) {
+		type kv struct {
+			key   string
+			entry metaIndexEntry
+		}
+		merged := make([]kv, 0, len(activeKeys))
+		est := 16
+		seen := make(map[string]struct{}, len(activeKeys))
+		for _, key := range activeKeys {
+			if _, dup := seen[key]; dup || len(key) != 64 {
+				continue
+			}
+			seen[key] = struct{}{}
+			if e, ok := addedMetas[key]; ok {
+				merged = append(merged, kv{key: key, entry: e})
+				est += 64 + 10 + len(e.modName) + 10 + len(e.data)
+			} else if e, ok := idx.loadedMetas[key]; ok {
+				merged = append(merged, kv{key: key, entry: e})
+				est += 64 + 10 + len(e.modName) + 10 + len(e.data)
+			}
+		}
+		buf := make([]byte, 0, est)
+		buf = appendUvarint(buf, uint64(len(merged)))
+		for _, item := range merged {
+			buf = append(buf, item.key...)
+			buf = appendUvarint(buf, uint64(len(item.entry.modName)))
+			buf = append(buf, item.entry.modName...)
+			buf = appendUvarint(buf, uint64(len(item.entry.data)))
+			buf = append(buf, item.entry.data...)
+		}
+		_ = WriteBinFileAtomic(filepath.Join(cacheDir, metaIndexFileName), &BinBytes{ok: true, data: buf})
+	}
+
+	if statDirty {
+		type sv struct {
+			rel   string
+			entry diskStatEntry
+		}
+		merged := make([]sv, 0, len(activeRelPaths))
+		est := 24
+		seen := make(map[string]struct{}, len(activeRelPaths))
+		for _, rel := range activeRelPaths {
+			if _, dup := seen[rel]; dup {
+				continue
+			}
+			seen[rel] = struct{}{}
+			if e, ok := addedStats[rel]; ok {
+				merged = append(merged, sv{rel: rel, entry: e})
+				est += 10 + len(rel) + 56
+			} else if e, ok := idx.loadedStats[rel]; ok {
+				merged = append(merged, sv{rel: rel, entry: e})
+				est += 10 + len(rel) + 56
+			}
+		}
+		savedNano := time.Now().UnixNano()
+		buf := make([]byte, 8, est)
+		binary.LittleEndian.PutUint64(buf[0:8], uint64(savedNano))
+		buf = appendUvarint(buf, uint64(len(merged)))
+		var rec [56]byte
+		for _, item := range merged {
+			buf = appendUvarint(buf, uint64(len(item.rel)))
+			buf = append(buf, item.rel...)
+			binary.LittleEndian.PutUint64(rec[0:8], uint64(item.entry.size))
+			binary.LittleEndian.PutUint64(rec[8:16], uint64(item.entry.mtimeSec))
+			binary.LittleEndian.PutUint32(rec[16:20], uint32(item.entry.mtimeNsec))
+			binary.LittleEndian.PutUint32(rec[20:24], item.entry.mode)
+			copy(rec[24:56], item.entry.sha256[:])
+			buf = append(buf, rec[:]...)
+		}
+		_ = WriteBinFileAtomic(filepath.Join(cacheDir, diskStatFileName), &BinBytes{ok: true, data: buf})
 	}
 }
 

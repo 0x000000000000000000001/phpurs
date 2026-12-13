@@ -15,6 +15,7 @@ import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
+import Data.String.CodeUnits as CU
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
@@ -27,7 +28,7 @@ import Phpurs.PhpAst.Analysis
   , substLocalVar
   )
 import Phpurs.PhpAst.Names (safeName)
-import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
+import Phpurs.PhpAst.Traversal (anyLocalChild, foldlLocalChildren, mapChildren)
 
 type UseInfo =
   { count :: Int
@@ -39,17 +40,19 @@ type UseInfo =
 -- | forwarding: `EffectDirect` (`__ed_`, `__ed2_`), `STArrayOps` (`__st_*`),
 -- | and `ArrayCallbacks` (`__ai_*`).
 isTempCopyVar :: String -> Boolean
-isTempCopyVar name = case String.stripPrefix (Pattern "__") name of
-  Nothing -> false
-  Just rest ->
-    isJust (String.stripPrefix (Pattern "ed_") rest)
-      || isJust (String.stripPrefix (Pattern "ed2_") rest)
-      || isJust (String.stripPrefix (Pattern "st_a_") rest)
-      || isJust (String.stripPrefix (Pattern "st_i_") rest)
-      || isJust (String.stripPrefix (Pattern "st_v_") rest)
-      || isJust (String.stripPrefix (Pattern "ai_xs_") rest)
-      || isJust (String.stripPrefix (Pattern "ai_i_") rest)
-      || isJust (String.stripPrefix (Pattern "ai_v_") rest)
+isTempCopyVar name = case CU.take 4 name of
+  "__ed" ->
+    isJust (String.stripPrefix (Pattern "__ed_") name)
+      || isJust (String.stripPrefix (Pattern "__ed2_") name)
+  "__st" ->
+    isJust (String.stripPrefix (Pattern "__st_a_") name)
+      || isJust (String.stripPrefix (Pattern "__st_i_") name)
+      || isJust (String.stripPrefix (Pattern "__st_v_") name)
+  "__ai" ->
+    isJust (String.stripPrefix (Pattern "__ai_xs_") name)
+      || isJust (String.stripPrefix (Pattern "__ai_i_") name)
+      || isJust (String.stripPrefix (Pattern "__ai_v_") name)
+  _ -> false
 
 pureScalarOps :: Set String
 pureScalarOps = Set.fromFoldable
@@ -214,7 +217,7 @@ scanVarUsesInStmts target = foldl (scanExprUse false) { count: 0, inLoop: false,
     PhpCompactFunction caps _ _ _ ->
       if any (\c -> stripRef c == target) caps then acc { unsafe = true } else acc
     PhpWhile cond body -> foldl (scanExprUse true) (scanExprUse true acc cond) body
-    other -> foldl (scanExprUse inLoop) acc (localChildren other)
+    other -> foldlLocalChildren (scanExprUse inLoop) acc other
 
 varMutatedInExpr :: String -> PhpExpr -> Boolean
 varMutatedInExpr target = go
@@ -233,4 +236,4 @@ varMutatedInExpr target = go
       (not (isSafePurePhpBuiltin fn) && any isTargetVar args) || any go args
     PhpDirectCall _ args -> any isTargetVar args || any go args
     PhpCall fn args -> any isTargetVar args || go fn || any go args
-    other -> any go (localChildren other)
+    other -> anyLocalChild go other

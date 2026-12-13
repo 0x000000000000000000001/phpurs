@@ -13,6 +13,8 @@ module Phpurs.Build.NativeCache
   , validateCandidate
   , loadCachedImpls
   , loadCachedPhpOrFail
+  , recordDiskStat
+  , flushCacheIndex
   , storeFreshModules
   , module StoreExports
   ) where
@@ -21,7 +23,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (all, foldM, foldl)
+import Data.Foldable (all, foldM)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
@@ -78,7 +80,8 @@ type LoadedEntry =
   }
 
 type PreloadedBuild =
-  { live :: Bin.LiveState
+  { index :: Bin.CacheIndex
+  , live :: Bin.LiveState
   , implMemo :: Bin.ImplMemo
   , loaded :: Map String LoadedEntry
   , restoredHeaders :: Map String BackendModule
@@ -120,22 +123,23 @@ metaSupportsEmission em meta =
 
 preloadBuild :: Int -> NativeSession -> Effect PreloadedBuild
 preloadBuild jobs session = do
+  index <- Bin.openCacheIndex session.directory session.outputDir
   live <- Bin.newLiveState
   implMemo <- Bin.newImplMemo
-  entries <- Parallel.parMapEffect jobs loadOne session.orderedNames
+  entries <- Parallel.parMapEffect jobs (loadOne index) session.orderedNames
   let loaded = Map.fromFoldable (Array.mapMaybe (\mb -> map (\e -> Tuple e.name e) mb) entries)
-  promotePrefix session live implMemo loaded
+  promotePrefix session index live implMemo loaded
   where
-  loadOne name = case Map.lookup name session.selfKeys of
+  loadOne index name = case Map.lookup name session.selfKeys of
     Nothing -> pure Nothing
     Just selfKey -> do
-      bytes <- Bin.loadCacheMeta session.directory selfKey name
+      bytes <- Bin.loadCacheMetaIndexed index session.directory selfKey name
       mbMeta <- decodeMeta bytes
       case mbMeta of
         Just meta | meta.moduleName == name && metaSupportsEmission session.emission meta -> do
           diskOk <-
             if session.emission.emitModules && not session.emission.emitBundle then
-              Bin.fileMatchesSha256 (session.outputDir <> "/" <> name <> "/index.php")
+              Bin.fileMatchesSha256Indexed index session.outputDir (name <> "/index.php")
                 meta.modularSha
             else pure false
           pure (Just { name, selfKey, meta, diskOk })
@@ -143,73 +147,72 @@ preloadBuild jobs session = do
 
 promotePrefix
   :: NativeSession
+  -> Bin.CacheIndex
   -> Bin.LiveState
   -> Bin.ImplMemo
   -> Map String LoadedEntry
   -> Effect PreloadedBuild
-promotePrefix session live implMemo loaded = do
-  let
-    step acc (Tuple idx name) = case Map.lookup name loaded of
-      Nothing -> acc
-      Just entry ->
-        if canProvePrefix session acc.proven acc.implMaps loaded idx entry.meta then
-          acc
-            { proven = Set.insert name acc.proven
-            , implMaps = Map.insert name (implHashMap entry.meta.implHashes) acc.implMaps
-            , headers = Map.insert name (emptyHeaderModule (ModuleName name) entry.meta.directives)
-                acc.headers
-            }
-        else
-          acc
-            { candidates = Map.insert name entry acc.candidates
-            , hints = Map.insert name (candidateOwners entry.meta) acc.hints
-            }
-    res = foldl step
-      { proven: Set.empty
-      , implMaps: Map.empty
-      , headers: Map.empty
-      , candidates: Map.empty
-      , hints: Map.empty
-      }
-      (Array.mapWithIndex Tuple session.orderedNames)
-  for_ (Set.toUnfoldable res.proven :: Array String) \name ->
-    case Map.lookup name loaded of
-      Just entry -> do
-        publishOwnerImplHashes live name entry.meta.implHashes
-        publishOwnerArities live name entry.meta.arities
-        Bin.recordHit live name
-      Nothing -> pure unit
-  pure
-    { live
-    , implMemo
-    , loaded
-    , restoredHeaders: res.headers
-    , candidates: res.candidates
-    , schedulingHints: res.hints
-    , provenHits: res.proven
+promotePrefix session index live implMemo loaded =
+  go 0
+    { proven: Set.empty
+    , headers: Map.empty
+    , candidates: Map.empty
+    , hints: Map.empty
     }
   where
-  implHashMap hs = Map.fromFoldable (map (\h -> Tuple h.ident h.hash) hs)
+  n = Array.length session.orderedNames
+  go idx acc
+    | idx >= n = pure
+        { index
+        , live
+        , implMemo
+        , loaded
+        , restoredHeaders: acc.headers
+        , candidates: acc.candidates
+        , schedulingHints: acc.hints
+        , provenHits: acc.proven
+        }
+    | otherwise = case Array.index session.orderedNames idx of
+        Nothing -> go (idx + 1) acc
+        Just name -> case Map.lookup name loaded of
+          Nothing -> go (idx + 1) acc
+          Just entry -> do
+            ok <- canProvePrefix session live acc.proven idx entry.meta
+            if ok then do
+              publishOwnerImplHashes live name entry.meta.implHashes
+              publishOwnerArities live name entry.meta.arities
+              Bin.recordHit live name
+              go (idx + 1)
+                ( acc
+                    { proven = Set.insert name acc.proven
+                    , headers =
+                        Map.insert name (emptyHeaderModule (ModuleName name) entry.meta.directives)
+                          acc.headers
+                    }
+                )
+            else
+              go (idx + 1)
+                ( acc
+                    { candidates = Map.insert name entry acc.candidates
+                    , hints = Map.insert name (candidateOwners entry.meta) acc.hints
+                    }
+                )
 
 canProvePrefix
   :: NativeSession
+  -> Bin.LiveState
   -> Set String
-  -> Map String (Map String String)
-  -> Map String LoadedEntry
   -> Int
   -> CachedMeta
-  -> Boolean
-canProvePrefix session proven implMaps loaded idx meta =
-  all checkImpl meta.readImpls && all checkDir meta.readDirectives && all checkArity
-    meta.readArities
+  -> Effect Boolean
+canProvePrefix session live proven idx meta =
+  if not (all checkDir meta.readDirectives) then pure false
+  else do
+    implsOk <- checkImpls 0
+    if not implsOk then pure false
+    else checkArities 0
   where
   isEarlier owner = maybe false (_ < idx) (Map.lookup owner session.indexByName)
-  checkImpl ri
-    | isEarlier ri.owner =
-        Set.member ri.owner proven
-          &&
-            (fromMaybe "" (Map.lookup ri.owner implMaps >>= Map.lookup ri.ident) == ri.expectedHash)
-    | otherwise = ri.expectedHash == ""
   checkDir rd
     | isEarlier rd.owner = Set.member rd.owner proven
     | otherwise =
@@ -217,12 +220,27 @@ canProvePrefix session proven implMaps loaded idx meta =
           ref = EvalExtern (Qualified (Just (ModuleName rd.owner)) (Ident rd.ident))
         in
           Semantics.lookupDirective ref session.baseDirectives == rd.expected
-  checkArity ra
-    | isEarlier ra.owner =
-        Set.member ra.owner proven
-          &&
-            ((Map.lookup ra.owner loaded >>= \e -> Map.lookup ra.key e.meta.arities) == ra.expected)
-    | otherwise = isNothing ra.expected
+  checkImpls i = case Array.index meta.readImpls i of
+    Nothing -> pure true
+    Just ri ->
+      if isEarlier ri.owner then
+        if Set.member ri.owner proven then do
+          h <- Bin.lookupImplHash live ri.owner ri.ident
+          if h == ri.expectedHash then checkImpls (i + 1) else pure false
+        else pure false
+      else if ri.expectedHash == "" then checkImpls (i + 1)
+      else pure false
+  checkArities i = case Array.index meta.readArities i of
+    Nothing -> pure true
+    Just ra ->
+      if isEarlier ra.owner then
+        if Set.member ra.owner proven then do
+          ok <- Bin.checkOwnerArity live ra.owner ra.key (isJust ra.expected)
+            (fromMaybe 0 ra.expected)
+          if ok then checkArities (i + 1) else pure false
+        else pure false
+      else if isNothing ra.expected then checkArities (i + 1)
+      else pure false
 
 candidateOwners :: CachedMeta -> Array String
 candidateOwners meta =
@@ -318,7 +336,19 @@ loadCachedPhpOrFail session entry = do
       Bin.removeCacheFile session.directory entry.selfKey
       throwException (error cacheCorruptMarker)
 
+recordDiskStat :: NativeSession -> PreloadedBuild -> String -> String -> Effect Unit
+recordDiskStat session preloaded relPath sha =
+  Bin.recordDiskStat preloaded.index session.outputDir relPath sha
+
+flushCacheIndex :: NativeSession -> PreloadedBuild -> Effect Unit
+flushCacheIndex session preloaded =
+  let
+    activeKeys = Array.mapMaybe (\n -> Map.lookup n session.selfKeys) session.orderedNames
+    activeRelPaths = map (\n -> n <> "/index.php") session.orderedNames
+  in
+    Bin.flushCacheIndex preloaded.index session.directory activeKeys activeRelPaths
+
 storeFreshModules
   :: Int -> NativeSession -> PreloadedBuild -> Boolean -> Array Store.FreshSaveInput -> Effect Int
 storeFreshModules jobs session preloaded =
-  Store.storeFreshModules jobs session.directory session.selfKeys preloaded.live
+  Store.storeFreshModules jobs preloaded.index session.directory session.selfKeys preloaded.live

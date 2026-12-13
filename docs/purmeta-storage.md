@@ -54,8 +54,11 @@ The low-level implementation contract is documented in
 4. RAM clear/eviction preserves membership, allowing current-build disk fallback.
    A new build invalidates membership again, even when inputs or filenames match.
 
-PHPurs uses the sequential builder: fresh implementations are published after
-`onCodegenModule`. A state-cache hit restores the complete validated module state
+On the Node.js host, PHPurs uses the sequential PBO builder (while the native
+Go host runs PBO in parallel goroutines via `Phpurs.Build.Parallel` and stores
+cross-build module states in `.phpurs-cache/v2`). On the sequential JS path,
+fresh implementations are published after `onCodegenModule`. A state-cache hit
+restores the complete validated module state
 through `onSkipModule`; PBO then **rewrites** that module's `.purmeta` and publishes
 it in the current build. The cached directives and the current CoreFn-derived
 private globals also enter the builder context. This is why restored dependencies
@@ -82,11 +85,11 @@ for compiler/PBO/Node/V8 compatibility, exact captured inputs, effective optimiz
 options and directives/foreign semantics, dependencies, and preceding build
 state that affects private/specialization names.
 
-The [B1 key contract](cache.md#versioned-encoding) and complete module-state restoration
+The [module-cache key contract](cache.md#versioned-encoding) and complete module-state restoration
 already address this context for PHPurs. A map of implementations alone cannot
 replace the complete state required to skip a module. Any accepted persistent
 entry must still be republished through the current builder path; the presence
 of an old file must never itself add membership.
 
-See the [B2 contract validation](../audit/2026-10-02/purmeta-contract/report.md)
+See the [purmeta contract validation](../audit/2026-10-02/purmeta-contract/report.md)
 for the startup regression and the checks covering fresh/restored builds.

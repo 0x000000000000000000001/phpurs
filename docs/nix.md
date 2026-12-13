@@ -40,7 +40,7 @@ nix develop
 ```
 
 The development shell provides the pinned TAST `purs` frontend, Spago,
-`purs-backend-es`, `purs-tidy`, `purescript-language-server`, `esbuild`,
+`purs-tidy`, `purescript-language-server`, `esbuild`,
 Node.js, PHP, Composer, and `nixpkgs-fmt`.
 
 ## Typed frontend and Foundation test patch

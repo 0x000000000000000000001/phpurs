@@ -218,7 +218,8 @@ run ordered mod = foldl step { module_: mod, results: [] } ordered
       }
 
 -- | Run the eight tracked protocol passes followed by generic deforestation,
--- | simplification, and local `LetRec` lifting (with a second simplify pass
+-- | simplification, static specialization (up to two rounds with interleaved
+-- | simplification), and local `LetRec` lifting (with a final simplify pass
 -- | whenever lifting creates new private workers).
 runTastPipeline :: Callbacks -> Traversals -> BackendModule -> TastPipelineResult
 runTastPipeline callbacks traversals input =

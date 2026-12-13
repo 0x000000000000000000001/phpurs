@@ -1,17 +1,12 @@
 node_modules/
 output/
-output.bak/
-output-es/
 .spago/
-output.php
 .psc-ide-port
 .purs-repl
-purs_files.txt
 .DS_Store
 .tmp-home/
 .tmp-cache/
 .tmp-nix-cache/
-.phpurs-cache.json
 .phpurs-cache/
 .purmeta/
 __pycache__/

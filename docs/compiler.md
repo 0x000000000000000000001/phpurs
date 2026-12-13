@@ -10,7 +10,7 @@ in `docs/compiler/`:
 | Guide | Contents |
 | --- | --- |
 | [pipeline.md](compiler/pipeline.md) | Hosts, input selection, Release vs `--dev` modes, and exact pass order |
-| [passes.md](compiler/passes.md) | Contract cards for all 11 TAST passes and 16 PHP AST passes |
+| [passes.md](compiler/passes.md) | Contract cards for all 12 TAST passes and 16 PHP AST passes |
 | [lowering.md](compiler/lowering.md) | Expression translation, intrinsics, loops, deforestations, and AST analysis/traversal |
 | [printing.md](compiler/printing.md) | Exact-arity bodies, currying, `!noncallable`, first-class callables, and runtime |
 | [emission.md](compiler/emission.md) | Foreign module assembly, modular/bundle entrypoints, and arity precedence |

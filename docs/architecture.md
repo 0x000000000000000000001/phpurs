@@ -29,7 +29,7 @@ Main.Selection + Main.Prepare (import closure, FFI capture, diagnostics, contrac
 PBO optimizer (Release or --dev profile; parallel on Go host, sequential on JS)
         │
         ▼
-Phpurs.TastPass.*    (11 pure TAST passes via CodeGen.Pipeline; skipped in --dev)
+Phpurs.TastPass.*    (12 pure TAST passes via CodeGen.Pipeline; skipped in --dev)
         │
         ▼
 Phpurs.CodeGen.*     (TCO analysis, intrinsics, loop lowering, CompactLoops)
@@ -53,16 +53,16 @@ by `npm run check:conventions`:
 
 | Layer | Namespace | Responsibility |
 | --- | --- | --- |
-| **CLI & Orchestration** | `Main`, `Main.*` | CLI option parsing, project scaffolding (`Init`), frontend selection, reachability filtering, build/watch driver, and output finalization (`Outputs`). |
+| **CLI & Orchestration** | `Main`, `Main.*` | CLI option parsing, project scaffolding (`Init`), frontend selection, reachability filtering, build/watch driver (`Generate`, `GenerateNative`, `Watch`), and output finalization (`Outputs`). |
 | **Core Leaves** | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | Shared numeric safety valves, SHA-256 content fingerprints, and canonical `\phpurs_*` runtime identifiers available to every layer. |
 | **PHP AST** | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | PHP AST nodes (`PhpParam`, `nonCallableMarker`), shared CFG/liveness/loop analysis (`Analysis`), structural traversals, memoized free variables, AST node metrics, and mangled PHP names. |
 | **Frontend** | `Phpurs.Frontend.*` | Embedded `mu` coordination (`Compile`, `MuBridge`, `MuHost`, `MuHost.{Dag,Fs,Pack,Perf}`), pure path helpers (`Path`), and Spago workspace resolution (`SpagoSources`, `SpagoLock`, `SpagoYaml`). |
 | **Foreign Function Interface** | `Phpurs.Foreign`, `Phpurs.Foreign.*` | Idiomatic and legacy `$exports` PHP FFI scanning (`PhpScan*`), shared conversions and wrapper scaffolding (`Conversion`, `Wrapper`, `Idiomatic`, `IdiomaticTypes`, `Legacy`), and reviewed SHA-256 contracts (`NativeCallbacks`, `Traversals`). |
-| **TAST Passes** | `Phpurs.TastPass.*` | Pure `BackendModule` optimization passes, shared pass protocol (`Protocol`), common helpers (`Common.{Names,NeutralExpr,ScalarWorker,Scope}`), `GenericDeforest`, `Simplify`, and `LetRecLift`. |
+| **TAST Passes** | `Phpurs.TastPass.*` | 12 pure `BackendModule` optimization passes, shared pass protocol (`Protocol`), common helpers (`Common.{Names,NeutralExpr,ScalarWorker,Scope,ScopeWalk}`), `GenericDeforest`, `Simplify`, `StaticSpec`, and `LetRecLift`. |
 | **Code Generation** | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | Pass orchestration (`CodeGen`, `Pipeline`), binding/TCO analysis (`Bindings`, `Tco`, `TcoHelpers`, `Effects`), expression lowering (`Expr.*`), direct intrinsics (`Intrinsics.*`), and loop lowering (`Loops.*`, `ScalarRecord`). |
 | **PHP AST Passes** | `Phpurs.PhpPass.*` | Ordered 16-stage PHP AST pipeline (`Pipeline`) and 16 passes (`CompactLoops`, `TailInline`, `NullableConstructors`, `CopyCleanup`, `ArrayRefs`, `StArrayHoist`, `EffectDirect`, `TcoRecordOpt`, `HoistCafs`, `StringCursor`, `OrdSpec`, `ReturnUnbox`, `BranchClean`, `RegexCursor`, `PropPromote`, `ScalarInduction`). |
 | **Printer & Runtime** | `Phpurs.Printer`, `Phpurs.Printer.*` | Call resolution (`Call`), declarations (`Decl`, `DeclExact`), currying (`Curry`, `Partial`), non-callable proofs (`NonCallable`), file assembly (`File`), entrypoints (`EntryPoint`), and shared global runtime (`Runtime`, `RuntimeBoundary`, `RuntimeFfi`). |
-| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed module cache (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`), input capture, FFI and Composer diagnostics (`FfiDiagnostics`, `ComposerDiagnostics`), conditional emission (`FileEmission`), output ownership manifest, profiling (`Profile`, `PurmetaProfile`, `PurmetaBudget`, `RewriteLimit`), parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
+| **Build, Cache & Parallel** | `Phpurs.Build.*` | Content-addressed v1/v2 module caches (`Cache`, `CacheKey`, `ModuleCache`, `ModuleState`, `NativeCache*`, `CacheBin`, `CacheWire*`, `StubCache`), input capture, FFI and Composer diagnostics (`FfiDiagnostics`, `ComposerDiagnostics`), conditional emission (`FileEmission`), output ownership manifest, profiling (`Profile`, `PurmetaProfile`, `PurmetaBudget`, `RewriteLimit`), parallel workers (`Parallel`), and `--watch` polling (`Watch`). |
 
 ## Orchestration and parallel execution
 
@@ -78,7 +78,8 @@ by `npm run check:conventions`:
   `Phpurs.Build.ComposerDiagnostics`, honoring `spago.yaml`
   `censorProjectWarnings`), derives callback and traversal evidence, and plans
   the module cache session.
-- `Main.Generate` connects PBO's module builder to cache restoration, translation,
+- `Main.Generate` (and `Main.GenerateNative` for the v2 observation-driven native
+  cache on Go) connects PBO's module builder to cache restoration, translation,
   printing, and publication. On the native Go host (`Phpurs.Build.Parallel.defaultJobs > 1`),
   PBO optimization, module translation, and PHP printing run across bounded worker
   pools while canonical arity merging and bundle assembly stay deterministic in
@@ -98,7 +99,7 @@ for host selection and frontend rules.
 - Eight guarded TAST passes share the [`Phpurs.TastPass.Protocol`](../src/Phpurs/TastPass/Protocol.purs)
   interface (`BackendModule -> { module_, privateNames }`) with shared module-size
   guards, binding traversal, scan limits, and private-name helpers.
-  `Phpurs.TastPass.Common.{Names,NeutralExpr,ScalarWorker,Scope}` provide shared
+  `Phpurs.TastPass.Common.{Names,NeutralExpr,ScalarWorker,Scope,ScopeWalk}` provide shared
   helpers.
 - All numeric safety valves (module/group sizes, scanned nodes, fuel, worker and
   copy limits, recursion depth, and width) live in

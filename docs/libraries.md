@@ -18,13 +18,10 @@ phpurs/
 ```
 
 Build the compiler with `npm run build:native` (autonomous native binary) or
-`npm run build` (Node.js host) in its checkout. Standalone applications can
-compile directly through embedded `mu` without `purs` or Node.js (see the
-[README](../README.md)); the sibling library `bin/test` and `bin/modtest`
-runners currently use `spago build --pure` with the TAST-capable `purs` fork on
-`PATH`, Spago, and PHP 8.4 or newer. The compiler's npm dependencies select its
-separate host compiler. See the
-[compiler development guide](development.md).
+`npm run build` (Node.js host) in its checkout. Libraries and standalone
+applications compile directly through embedded `mu` without `purs` or Node.js
+(see the [README](../README.md)) using Spago and PHP 8.4 or newer. See the
+[compiler development guide](development.md) for compiler host setup.
 
 Core `phpurs-*` libraries (including `phpurs-aff` and `phpurs-uuid`) require no
 Composer dependencies. `phpurs-aff` uses its built-in pure-PHP Fiber scheduler
@@ -36,41 +33,41 @@ implementation-specific capabilities and limits, especially the Node API ports.
 
 ## Running tests
 
-From a library with an executable `bin/test`:
+From inside any `phpurs-*` library repository (each repo also runs these steps
+in `.github/workflows/ci.yml` on PHP 8.4 and 8.5):
 
 ```sh
-./bin/test         # fresh package output, existing compiler bundle
-./bin/test --clean # also rebuild the compiler
+spago fetch
+phpurs --spago-test --main Test.Main --output output --bundle
+php -d memory_limit=512M output/Test.Main/main.mod.php
+php -d memory_limit=512M output/Test.Main/main.bundle.php
 ```
 
-Each wrapper calls the compiler's `bin/test-package`. It selects
-`spago.php.yaml` for the build and restores the original `spago.yaml` file or
-symlink on exit, including on failure. It uses `spago build --pure` to preserve
-the package lock and clears only that package's generated `output` directory.
-Keep application sources outside generated output directories.
+From the compiler checkout, use the autonomous sibling library runner (which
+rewrites `phpurs-*` `git:` entries in `spago.yaml` to local sibling checkouts,
+runs optional `test/ffi.php` suites, and executes both modular and bundled PHP):
 
-The runner checks that `Test.Main` contains TAST declarations before invoking
-PHPurs. If this check fails, select the fork on `PATH` and rerun; the fresh
-output removes inputs produced by a different compiler. When dependencies
-change deliberately, update `spago.lock` separately with a normal Spago build.
+```sh
+npm run test:libraries                # default core subset
+npm run test:libraries -- --all       # all 52 sibling phpurs-* library suites
+npm run test:libraries -- arrays aff  # specific package(s)
+```
 
-PHP runs with CLI OPcache disabled and a 512 MiB memory limit. An existing
-`vendor/autoload.php` is loaded. A package's optional `test/ffi.php` runs before
-the generated `Test.Main` entrypoint. Aff additionally requires its completion
-marker, so a prematurely stopped event loop cannot appear successful. Errors
-from compilation, generation, direct FFI tests and execution fail the runner.
-
-From the compiler checkout, `./bin/modtest` runs every executable sibling
-suite. Libraries without a standalone runner are exercised by their consumers;
-add a focused test to a consuming suite when changing an uncovered boundary.
-The shared runner itself is tested by `npm run test:codegen`.
+PHP runs with a 512 MiB memory limit (and `--jit` enables OPcache JIT when
+requested). A package's optional `test/ffi.php` runs before the generated
+`Test.Main` entrypoint, and `phpurs-aff` verifies its `ALL TESTS FINISHED`
+completion marker so a prematurely stopped event loop cannot appear successful.
+Errors from dependency fetching, direct FFI tests, compilation, or execution
+fail the runner.
 
 ## Source organization and formatting
 
 - Keep PureScript module paths and adjacent PHP FFI paths aligned.
-- Keep the `$exports` keys and calling convention aligned with the module's
-  `foreign import` declarations. An `Effect` remains a delayed zero-argument
-  callable, and callbacks retain their declared currying convention.
+- Prefer idiomatic PHP 8 functions (see [Writing idiomatic PHP FFI](ffi-idiomatic.md))
+  when writing new FFI modules, and avoid leaking compiler-internal `phpurs*`
+  identifiers unless required by a documented runtime contract. Legacy `$exports`
+  modules remain supported and must keep their keys and calling conventions
+  aligned with `foreign import` declarations.
 - Use named local helpers or class methods for distinct responsibilities.
   Keep scheduling, cancellation and callback ordering explicit in async code.
 - PHPurs embeds a foreign file inside a module-local closure. A relative

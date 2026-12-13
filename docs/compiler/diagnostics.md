@@ -100,8 +100,9 @@ See the [output lifecycle contract](../cache.md#output-lifecycle-and-main-select
   via `Main.main` disable cache hooks unless explicit hooks are passed to
   `Main.mainWithCache` or a toolchain identity to `Main.mainWithToolchain`.
 - **Native Go host (`bin/phpurs-native`)**: `Phpurs.Build.ModuleCache` reports
-  `PersistentCacheSupported() = true` and `NativeCacheSupported() = true`
-  (`src/Phpurs/Build/ModuleCache.go`). Incremental frontend caching uses
+  `NativeCacheSupported() = true` and `PersistentCacheSupported() = false`
+  (`src/Phpurs/Build/ModuleCache.go`, selecting the v2 native cache instead of
+  the v1 JS store). Incremental frontend caching uses
   `.mu-cache` (with `spago-fast-v1.json` fast-scope discovery and
   `phpurs-stubs-v1.bin` lazy CoreFn stubs), and backend module states live under
   `<outputDir>/.phpurs-cache/v2` with per-section SHA-256 verification and PBO

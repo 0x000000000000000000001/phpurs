@@ -147,7 +147,7 @@ jobs:
         if: matrix.target != 'linux-arm64'
         run: |
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
-          npm rebuild purescript esbuild purs-backend-es
+          npm rebuild purescript esbuild
           npm run build
           node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-world --bundle
           node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/hello-ffi --bundle

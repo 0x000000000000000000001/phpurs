@@ -9,7 +9,7 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 - [README](../README.md): overview, installation, performance summary, and idiomatic PHP 8 FFI.
 - [Quickstart](quickstart.md): install `phpurs`, run `phpurs init`, add PureScript libraries and Composer.
 - [CLI reference](cli.md): commands, flags, environment variables, and exit codes.
-- [Examples](../examples/README.md): runnable `hello-world`, `hello-ffi`, and `task-list-api` projects.
+- [Examples](../examples/README.md): runnable `hello-world`, `hello-ffi`, `composer-ffi`, and `task-list-api` projects.
 - [Migration guide](migration.md): port a JavaScript PureScript app or legacy `$exports` FFI.
 - [Deployment models](deployment.md): Amp/Revolt async workers, PHP-FPM, FrankenPHP worker mode, and OPcache JIT.
 - [Nix guide](nix.md): reproducible flake build, development shell, and `purs-tast` notes.
@@ -28,7 +28,7 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 - [Backend architecture](architecture.md): end-to-end pipeline, 10 architectural layers, parallel execution, and invariants.
 - [Compiler guide](compiler.md): navigation hub for compiler contracts and verification workflows.
 - [Pipeline, modes, and pass order](compiler/pipeline.md): hosts, input selection, Release vs `--dev`, and exact pass order.
-- [Pass contract cards](compiler/passes.md): proofs, rewrites, budgets, fallbacks, and tests for all 11 TAST and 16 PHP AST passes.
+- [Pass contract cards](compiler/passes.md): proofs, rewrites, budgets, fallbacks, and tests for all 12 TAST and 16 PHP AST passes.
 - [Lowering and AST traversal](compiler/lowering.md): expression translation, intrinsics, loop lowering, deforestations, and `PhpAst.{Analysis,Traversal}`.
 - [Printing and shared runtime](compiler/printing.md): exact-arity bodies, first-class callables, `!noncallable`, currying, and selective runtime emission.
 - [File emission contracts](compiler/emission.md): foreign module assembly, entrypoints, and arity precedence.
@@ -37,7 +37,7 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 
 ## Caching, profiling & diagnostics
 
-- [Module cache](cache.md): content-addressed v1 keys, persisted module state, and output ownership manifest.
+- [Module cache](cache.md): content-addressed v1/v2 caches, persisted module state, and output ownership manifest.
 - [Build profile](build-profile.md): `--profile-build` phase spans and JSON report schema.
 - [Purmeta profile](purmeta-profile.md): `--profile-purmeta` PBO cache diagnostics and memory budgets.
 - [Purmeta storage](purmeta-storage.md): `.purmeta` scratch format and invalidation rules.

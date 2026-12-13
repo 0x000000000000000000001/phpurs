@@ -113,7 +113,7 @@ prepare_runner() {
     printf 'Building phpurs compiler...\n'
     (cd "$ROOT_DIR" && npm run build --silent) || fail "phpurs build failed."
     printf '=> Cleaning Spago and output cache...\n'
-    rm -rf "$RUNNER_DIR/.spago" "$RUNNER_DIR/output-es" "$RUNNER_DIR/output" "$RUNNER_DIR/output-test"
+    rm -rf "$RUNNER_DIR/.spago" "$RUNNER_DIR/output" "$RUNNER_DIR/output-test"
   fi
 }
 

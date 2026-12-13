@@ -35,7 +35,7 @@ export function build(root, args = ['--bundle'], options = {}) {
       maxBuffer: 2000000,
       env: {
         ...process.env,
-        GOPURS_JOBS: options.jobs || '1',
+        PHPURS_JOBS: options.jobs || '1',
         PHPURS_CLI_PROBE: path.join(root, 'probe-config.json'),
       },
     },

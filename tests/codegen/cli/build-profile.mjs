@@ -35,7 +35,7 @@ function build(root, args, status = 0, jobs = '1') {
   const result = spawnCli(['--main', 'Main', ...args], {
     cli,
     cwd: root,
-    env: { GOPURS_JOBS: jobs },
+    env: { PHPURS_JOBS: jobs },
   });
   assert.equal(result.status, status, result.stdout + result.stderr);
   const reports = [...result.stderr.matchAll(/^\[phpurs\] build-profile: (.+)$/gm)].map((m) =>

@@ -27,11 +27,12 @@ Passes are listed below in their exact execution order (see
 | 7 | [`ArrayCallbacks`](#arraycallbacks) | Specialize contracted FFI `Array` folds and filters | `tast/array-callbacks.mjs` |
 | 8 | [`EnumRegions`](#enumregions) | Prove closed local ADT regions and private scalar/nullable/array layouts | `tast/enum-regions.mjs`, golden `adt` |
 | 9 | [`GenericDeforest`](#genericdeforest) | Deforest `Data.Generic.Rep` `genericEq`, `genericCompare`, and `genericShow` | `tast/generic-deforest.mjs` |
-| 10 | [`Simplify`](#simplify) | General `NeutralExpr` algebraic, branch, data, lazy, HOF, `Ord`, and effect simplifications | `tast/simplify.mjs`, `tast/simplify-ord.mjs` |
-| 11 | [`LetRecLift`](#letreclift) | Unwrap, eta-expand, float effects, lift dict methods, hoist properties, and lift local `LetRec` workers | `tast/let-rec-lift.mjs` |
+| 10 | [`Simplify`](#simplify) | General `NeutralExpr` algebraic, branch, Church-branch, `Record.Builder`, data, lazy, HOF, `Ord`, and effect simplifications | `tast/simplify.mjs`, `tast/simplify-ord.mjs`, `tast/static-spec-and-church.mjs` |
+| 11 | [`StaticSpec`](#staticspec) | Specialize recursive workers invoked with statically known dictionary/record or closure arguments | `tast/static-spec-and-church.mjs` |
+| 12 | [`LetRecLift`](#letreclift) | Unwrap, eta-expand, float effects, lift dict methods, hoist properties, and lift local `LetRec` workers | `tast/let-rec-lift.mjs` |
 
-*(If `LetRecLift` introduces lifted private workers, `Simplify` runs once more
-before lowering.)*
+*(If `StaticSpec` or `LetRecLift` introduces private workers, `Simplify` runs again
+before the next stage.)*
 
 ### PHP AST optimization passes (`Phpurs.PhpPass.*`)
 
@@ -193,8 +194,10 @@ before lowering.)*
     flattening (`Algebra`, `Compose`);
   - `Branch`-`App` commutation, constant-condition folding, identity constructor
     re-wrap elimination, identity 2-constructor branch collapse, bounded
-    zero-duplication case-of-case commutation, and total-order trichotomy folding
-    excluding `Number` (`Branches`, `CaseOfCase`, `Trichotomy`);
+    zero-duplication case-of-case commutation, multi-consumer Church-branch
+    fusion (`ChurchBranch`), compile-time `Record.Builder` folding
+    (`RecordBuilder`), and total-order trichotomy folding excluding `Number`
+    (`Branches`, `CaseOfCase`, `Trichotomy`);
   - single-call `Let`-bound lambda inlining, small local binding/join-point
     beta-reduction, `$pgfail` inlining, and saturated `LetRec` uncurrying
     (`Inline`, `SingleCall`, `JoinPoint`, `Hoist`);
@@ -212,6 +215,20 @@ before lowering.)*
   `caseOfCaseMaxAlts`, `smallInlineMaxUses`, `smallInlineMaxNodes`.
 - **Fallback**: impure bindings, escaping values, shadowing conflicts, `NaN`-prone
   `Number` trichotomy, or budget exhaustion leave the subexpression untouched.
+
+### StaticSpec
+
+- **Proves**: call sites passing statically known record/dictionary or closed
+  closure arguments to an intra-module recursive binding (preserving distinct
+  `(Maybe Ident, Level)` binders via `Simplify.Freshen` and `StaticSpec.Support`).
+- **Rewrites**: emits private specialized worker copies (`__phpurs_spec_*`) with
+  the static arguments substituted and rewrites matching calls (up to two rounds
+  interleaved with `Simplify` so dictionary projections fold directly into native
+  operations).
+- **Budgets**: bounded specialization count, arity, and body size via
+  `Phpurs.Budget`.
+- **Fallback**: dynamic arguments, escaping workers, or budget limits keep the
+  original polymorphic worker call unchanged.
 
 ### LetRecLift
 
@@ -348,7 +365,7 @@ before lowering.)*
   a by-value parameter or state variable is:
   1. a non-escaping flat/nested record literal accumulator (`Scalarize`),
   2. updated strictly via `clone $p; $obj->k = ...; $p = $obj; goto tco_loop`
-     without escaping (`InPlace`), or
+     without escaping (`InPlace` and `CloneScalarize`), or
   3. a flat record state reconstructed per iteration in `tco_eff_loop_*`
      (`EffectLoop`).
 - **Rewrites**: unboxes leaf paths into scalar PHP locals and reconstructs the

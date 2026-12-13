@@ -135,7 +135,7 @@ pathlib.Path(${JSON.stringify(path.join(srcOut, 'AppWip.purs'))}).write_text(
   fs.writeFileSync(path.join(work, 'spago.yaml'), yaml);
 
   // Reuse cached .spago + spago.lock from altbak if present locally; otherwise run `spago fetch`.
-  const cachedDir = ['pure-wip-included', 'pure-stable']
+  const cachedDir = ['pure-wip-included', 'stable', 'pure-stable']
     .map((name) => path.join(altbakDir, 'run/bak/php/modes', name))
     .find(
       (dir) =>

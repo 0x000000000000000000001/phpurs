@@ -104,4 +104,4 @@ No `output/composer.json` or path repository is needed:
 
 - [Writing Idiomatic PHP FFI](ffi-idiomatic.md): call PHP libraries and write async `EffectFnAff` functions with `Amp\Cancellation`
 - [CLI reference](cli.md): all compiler flags and output modes
-- [Examples](../examples/README.md): runnable `hello-world` and `hello-ffi` apps
+- [Examples](../examples/README.md): runnable `hello-world`, `hello-ffi`, `composer-ffi`, and `task-list-api` apps

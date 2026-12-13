@@ -112,8 +112,9 @@ constructor.
 | `CountedEndoFusion` | `maxSafeInput` bounds, add/mul/alias/non-linear idempotence, soundness refusals | `tast/counted-endo-fusion.mjs` |
 | `ListFusion` | `List` map/filter/fold fusion, `ArrayRange` fusion, escaping fallbacks | `tast/list-fusion.mjs` |
 | `EnumRegions` | region proof, refusals, scalar/nullable layouts, budgets | `tast/enum-regions.mjs`, golden `adt` |
-| `Simplify` | Branch-App commutation, record/ctor scalarization, `composeImpl` eta, `Effects`/`Hoist`, `Data.Lazy` guards, `idEither`, `PartialHof`, saturated `LetRec` uncurrying | `tast/simplify.mjs` |
+| `Simplify` | Branch-App commutation, record/ctor scalarization, `composeImpl` eta, `Effects`/`Hoist`, `Data.Lazy` guards, `idEither`, `PartialHof`, `ChurchBranch`, `RecordBuilder`, saturated `LetRec` uncurrying | `tast/simplify.mjs`, `tast/static-spec-and-church.mjs` |
 | `Simplify.Ord` | `OrdDeforest` (curried, uncurried, negated, chained) and `Trichotomy` `compare` rewriting | `tast/simplify-ord.mjs` |
+| `StaticSpec` | Recursive worker specialization on static records/closures, binder freshness, and beta-capture avoidance | `tast/static-spec-and-church.mjs` |
 | `LetRecLift` | mutual local `LetRec`, `UncurriedAbs` `LetRec`, and `EtaExpand` lifting | `tast/let-rec-lift.mjs` |
 | `GenericDeforest` | `Data.Generic.Rep` elimination for `genericEq`, `genericCompare` (numeric-string parity), and `genericShow` | `tast/generic-deforest.mjs` |
 

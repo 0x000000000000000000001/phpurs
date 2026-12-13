@@ -13,7 +13,7 @@ narrow pattern match tailored to a single benchmark.
 ## Two distinct measurements
 
 - **Application runtime (`altbak.pub` PHP suite, 146 benchmarks):** execution
-  time of generated PHP 8.5 code under Zend OPcache JIT (`opcache.jit=1255`,
+  time of generated PHP 8.5 code under Zend OPcache JIT (`opcache.jit=1254`,
   `opcache.jit_buffer_size=128M`), measured by the benchmark harness's own
   calibrated batch loop (`best of 10` per process, median across 3 independent
   processes).
@@ -28,7 +28,7 @@ Do not conflate compilation speed with application runtime speed.
 
 Published tables in `altbak.pub` and [`README.md`](../README.md) are measured on
 an idle **Apple M4 Pro** (10 performance cores + 4 efficiency cores, macOS
-arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1255`) and Node.js 24 (V8).
+arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1254`) and Node.js 24 (V8).
 
 ### Runtime campaign protocol
 

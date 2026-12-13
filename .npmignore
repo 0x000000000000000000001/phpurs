@@ -3,11 +3,8 @@
 /.psc-ide-port
 /.purs-repl
 /output
-/output-es
-/output.php
 /.purmeta
 /.phpurs-cache
-/.phpurs-cache.json
 /audit
 /tests
 /.tmp-cache

@@ -21,5 +21,5 @@ Known boundaries and PHP runtime considerations when targeting PHP 8.4+ with `ph
 
 ## Supported prebuilt platforms
 
-- Prebuilt native compiler binaries target **macOS arm64**, **Linux amd64**, and **Linux arm64**.
-- Other platforms (including Windows or Intel macOS) can run the optional Node.js host (`PHPURS_JS=1`) or build `phpurs-native` from source with Go.
+- Prebuilt native compiler binaries target **macOS arm64**, **Linux amd64**, and **Linux arm64** (Tier-1 CI-tested targets; see [Publication scope](publication-scope.md)).
+- Other POSIX platforms (such as Intel macOS) can run the optional Node.js host (`PHPURS_JS=1`) or build `phpurs-native` from source with Go. Windows is currently unsupported (use WSL2 on Windows).

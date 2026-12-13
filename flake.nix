@@ -11,7 +11,7 @@
     };
 
     # Canonical PureScript toolchain overlay (purs, spago, purs-tidy,
-    # purs-backend-es, purescript-language-server).
+    # purescript-language-server).
     purescript-overlay = {
       url = "github:thomashoneyman/purescript-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -37,7 +37,7 @@
       flake = false;
     };
 
-    # TAST compiler fork (same revision as gopurs): phpurs emits typed CoreFn.
+    # TAST compiler fork (same revision as gopurs): emits typed CoreFn for phpurs.
     purs-tast = {
       url = "github:0x000000000000000000001/purescript/105f5752b39cc0f6c99a40064295338bf57ad223";
       flake = false;
@@ -189,7 +189,6 @@
               # PureScript toolchain
               purs
               pkgs.spago-unstable
-              pkgs.purs-backend-es
               pkgs.purs-tidy
               pkgs.purescript-language-server
 
@@ -199,8 +198,8 @@
               pkgs.esbuild
               pkgs.nodejs
 
-              # Running compiled output and the test suite (needs PHP >= 8.1
-              # for Fibers; revolt/event-loop comes in per-project via composer)
+              # Running compiled output and the test suite (requires PHP >= 8.4;
+              # Composer is optional for third-party PHP packages).
               pkgs.php
               pkgs.phpPackages.composer
 

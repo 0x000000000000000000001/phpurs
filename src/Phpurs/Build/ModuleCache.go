@@ -1,9 +1,10 @@
 package Phpurs_Build_ModuleCache
 
 // Native Go host uses the sectioned v2 observation-driven disk cache
-// (`Phpurs.Build.NativeCache` / `Phpurs.Build.CacheBin`).
+// (`Phpurs.Build.NativeCache` / `Phpurs.Build.CacheBin`) instead of the v1
+// JS module-state store.
 func PersistentCacheSupported() bool {
-	return true
+	return false
 }
 
 func NativeCacheSupported() bool {

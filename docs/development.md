@@ -35,7 +35,7 @@ independent of the compiler host; see
 ```text
 src/
   Main.purs, Main.{js,go}      # CLI entry point and host bindings (Go GC defaults in Main.go)
-  Main/                        # Options, Inputs, Selection, Prepare, Generate, Outputs, Init, Watch
+  Main/                        # Options, Inputs, Selection, Prepare, Generate, GenerateNative, Outputs, Init, Watch
   Phpurs/
     Budget.purs                # Shared numeric safety valves (leaf)
     Hash.purs, Hash.{js,go}    # Shared SHA-256 content fingerprints (leaf)
@@ -43,11 +43,11 @@ src/
     PhpAst/                    # PHP AST, Analysis, Traversal, FreeVars, Metrics, Names
     Frontend/                  # Embedded mu bridge, MuHost/{Dag,Fs,Pack,Perf}, Path, Spago{Lock,Sources,Yaml}
     Foreign/                   # Idiomatic & legacy FFI, Conversion, Wrapper, PhpScan*, SHA-256 contracts
-    TastPass/                  # 11 TAST passes + Protocol + Common/{Names,NeutralExpr,ScalarWorker,Scope}
+    TastPass/                  # 12 TAST passes + Protocol + Common/{Names,NeutralExpr,ScalarWorker,Scope,ScopeWalk}
     CodeGen/                   # Pipeline, Bindings, Declarations, Expr, Intrinsics, Loops, Tco, TcoHelpers, Types
     PhpPass/                   # Pipeline (16 stages) + 16 PHP AST optimization passes
     Printer/                   # Call, Context, Curry, Decl, DeclExact, EntryPoint, Expr, File, Names, NonCallable, Partial, Runtime*
-    Build/                     # Cache, CacheKey, ComposerDiagnostics, FfiDiagnostics, FileEmission, Inputs, Metrics, ModuleCache, ModuleState, OutputManifest, PackagePaths, Parallel, Profile, Purmeta*, RewriteLimit, Watch
+    Build/                     # Cache*, CacheBin, CacheWire*, NativeCache*, StubCache, ComposerDiagnostics, FfiDiagnostics, FileEmission, Inputs, Metrics, ModuleCache, ModuleState, OutputManifest, PackagePaths, Parallel, Profile, Purmeta*, RewriteLimit, Watch
 tools/
   build/                       # bundle.mjs, build-native.sh, fetch-native-deps.mjs, clean.mjs
   check/                       # check-conventions, check-docs, check-shell, check-toolchain, check-output-identity, check-commit-msg
@@ -180,7 +180,7 @@ Tagged release builds across Linux amd64/arm64 and macOS arm64 live in
 Benchmark harnesses and published baselines live in `altbak.pub`:
 
 ```sh
-cd ../../altbak.pub-phpurs
+cd ../../altbak.pub
 bin/php/run -c          # rebuild + benchmark suite
 bin/php/run --run-only  # rerun on existing output
 ```

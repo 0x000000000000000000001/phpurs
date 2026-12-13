@@ -8,7 +8,7 @@ labels: bug, passes
 
 <!-- TAST passes: PartialBindings, CountedEndoFusion, ThunkFusion, StateFusion,
      ListFusion, CallbackSpecialization, ArrayCallbacks, EnumRegions,
-     GenericDeforest, Simplify, LetRecLift.
+     GenericDeforest, Simplify, StaticSpec, LetRecLift.
      PHP AST passes: CompactLoops, TailInline, NullableConstructors,
      CopyCleanup, ArrayRefs, StArrayHoist, EffectDirect, TcoRecordOpt,
      HoistCafs, StringCursor, OrdSpec, ReturnUnbox, BranchClean, RegexCursor,

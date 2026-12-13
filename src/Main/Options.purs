@@ -139,7 +139,7 @@ usageText =
     , "  phpurs --main Main --autoload-path vendor/autoload.php"
     , ""
     , "Options:"
-    , "  --main <Module>           Entry module name (default: Main)"
+    , "  --main <Module>           Entry module name (default: auto-discover)"
     , "  --output <dir>            Output / cache directory (default: output)"
     , "  --ffi <dir>               Additional PHP FFI search directory"
     , "  --dev                     Fast development profile (skips expensive optimizations)"
@@ -149,9 +149,9 @@ usageText =
     , "  --bundle-only             Emit only main.bundle.php without modular PHP files"
     , "  --autoload-path <path>    Composer autoload.php path for generated entrypoints"
     , "  --rewrite-limit <int>     Optimizer rewrite limit (default: 10000)"
-    , "  --purmeta-cache-mib <int> PBO purmeta cache budget in MiB"
-    , "  --no-cache                Disable optional PHP module cache"
-    , "  --profile-build           Write structured build profile JSON"
+    , "  --purmeta-cache-mib <int> PBO purmeta cache budget in MiB (default: 64)"
+    , "  --no-cache                Disable the PHP module cache"
+    , "  --profile-build           Write structured build profile JSON to stderr"
     , "  --profile-purmeta         Report PBO purmeta cache statistics"
     , "  --spago                   Compile Spago project directly via embedded mu (auto-enabled)"
     , "  --spago-test              Include test/**/*.purs when compiling a Spago project"
@@ -289,7 +289,7 @@ parseOptions rawArgs = do
     , rewriteLimit
     , profilePurmeta: scan.profilePurmeta
     , noCache: scan.noCache
-    , spagoMode: scan.spago || scan.spagoTest
+    , spagoMode: scan.spago || scan.spagoTest || isJust scan.spagoPackage
     , spagoTest: scan.spagoTest
     , spagoPackage: scan.spagoPackage
     , sources: Array.fromFoldable (List.reverse scan.sourcesRev)

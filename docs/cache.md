@@ -1,4 +1,4 @@
-# Module-cache keys and state (B1)
+# Module-cache keys and state
 
 [`Phpurs.Build.CacheKey`](../src/Phpurs/Build/CacheKey.purs) defines content-based eligibility.
 [`Phpurs.Build.ModuleCache`](../src/Phpurs/Build/ModuleCache.purs) persists versioned module
@@ -10,7 +10,8 @@ both cache reads and writes, while retaining the same compilation/emission path.
 
 On the Node.js host (`bin/phpurs.js`), entries live in
 `<outputDir>/.phpurs-cache/v1`. On the native Go host (`bin/phpurs-native`),
-`PersistentCacheSupported()` and `NativeCacheSupported()` are both `true`:
+`NativeCacheSupported()` is `true` (and `PersistentCacheSupported()` is `false`,
+bypassing the v1 JS store):
 entries live in `<outputDir>/.phpurs-cache/v2` as sectioned, independently
 SHA-256-verified binary files (`meta`, `php`, and lazy `impl` sections) paired
 with PBO `BuildObservation` early-cutoff validation (`Phpurs.Build.NativeCache`,

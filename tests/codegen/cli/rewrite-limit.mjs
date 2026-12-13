@@ -27,7 +27,7 @@ function build(root, flags = [], status = 0) {
       timeout: 30000,
       env: {
         ...process.env,
-        GOPURS_JOBS: '1',
+        PHPURS_JOBS: '1',
         PHPURS_CLI_PROBE: path.join(root, 'probe-config.json'),
       },
     },

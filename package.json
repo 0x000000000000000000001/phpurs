@@ -79,7 +79,6 @@
     "fast-check": "^3.23.2",
     "prettier": "3.9.4",
     "purescript": "0.15.16",
-    "purs-backend-es": "^1.4.3",
     "purs-tidy": "0.11.1",
     "spago": "1.0.4"
   }

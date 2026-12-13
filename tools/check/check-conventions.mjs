@@ -35,7 +35,7 @@ function reportWarning(file, line, rule, message) {
   warnings.push({ file, line, rule, message });
 }
 
-const ignoredDirs = new Set(['node_modules', '.spago', 'output', 'output-es', 'output-test']);
+const ignoredDirs = new Set(['node_modules', '.spago', 'output', 'output-test']);
 
 async function walk(directory, extensions = ['.purs'], skipPaths = new Set()) {
   let entries;

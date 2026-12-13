@@ -1,4 +1,4 @@
-# Profiling and configuring the PBO module cache (B2)
+# Profiling and configuring the PBO module cache
 
 Use `--profile-purmeta` to collect diagnostics for the JavaScript PBO cache during
 PHP optimization/emission:
@@ -198,12 +198,12 @@ LRU tests additionally cover oversized entries and replacement accounting.
 
 The [b8x assay](../audit/2026-10-02/purmeta-profile/report.md) retains repeatable
 commands, independent I/O counts, logical counter consistency, timing/RSS samples
-and output comparisons against the previous B1 reference.
+and output comparisons against the previous module-cache reference.
 It also checks fresh/restored `.purmeta` payloads as decoded graphs: V8 can encode
 equal values with different bytes, so equal byte totals across those two paths
 are not an invariant. Each path's I/O counters must still match its actual files.
 
 The [budget configuration assay](../audit/2026-10-02/purmeta-budget/report.md)
-checks default, zero and explicit 64 MiB full compilations against the B1 b8x
+checks default, zero and explicit 64 MiB full compilations against the module-cache b8x
 reference: 5,372 identical output files, 2,686 preserved PHP mtimes, independent
 I/O counts and identical logical counters for default versus explicit 64 MiB.

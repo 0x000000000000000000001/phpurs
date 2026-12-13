@@ -33,70 +33,70 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/purescript-backend-optimizer
-          ref: e844c481738e0acc1bfb48ab75af94ca4cc89cef
+          ref: 03010b711cc3aefce8262f84579d5bb25e18b1ac
           path: purescript-backend-optimizer
 
       - name: Checkout pinned mu compiler
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/mu
-          ref: b30ef7114fafd6c39be1f984e203472560ad8952
+          ref: f9312076d97e5647ab7a94bd20b11c9860612929
           path: mu
 
       - name: Checkout phpurs-prelude
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-prelude
-          ref: 6e035c05134ed83232c85fc558f75abbe0517991
+          ref: 243f64e9e7dad0b76dad1d3231d451f2d534eeb3
           path: phpurs/phpurs-prelude
 
       - name: Checkout phpurs-foldable-traversable
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-foldable-traversable
-          ref: def45f5fae9f906e4acafefb19fd81229d474881
+          ref: 6f1ff2f0dcd37437f2bfc08d834f415907bcb669
           path: phpurs/phpurs-foldable-traversable
 
       - name: Checkout phpurs-arrays
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-arrays
-          ref: 2ab830a3edfc67cf51ca978af66de93fd538288f
+          ref: b1bf02a762acbcd675a64277fd428e8733b82187
           path: phpurs/phpurs-arrays
 
       - name: Checkout phpurs-strings
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-strings
-          ref: 1a5ce9ad80e11e2f756a8bbc3408a8b6f503918b
+          ref: ced481aeade78fec359ee5c10f67d0593d7091b6
           path: phpurs/phpurs-strings
 
       - name: Checkout phpurs-integers
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-integers
-          ref: 29cf631b89e8827ca9efd44a44ebf7309c81487c
+          ref: 3f2b899a199292a875bf288c7f73d55f00c2e3f3
           path: phpurs/phpurs-integers
 
       - name: Checkout phpurs-numbers
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-numbers
-          ref: b87d17885f98698baafcdbe163ee0630c3fe0175
+          ref: 3aa82dc93072fec8315b31edc727b8fcc97205e0
           path: phpurs/phpurs-numbers
 
       - name: Checkout phpurs-record
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-record
-          ref: afcc465941d24489fe6a17061c1044e02c271f57
+          ref: a132b558bff5746aebb7c98876ebfcbdb19ebafe
           path: phpurs/phpurs-record
 
       - name: Checkout phpurs-lazy
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/phpurs-lazy
-          ref: cf0a979eb30e945f97e96fdbd9288f02d26794d2
+          ref: 18f99c27d55302448908c435acf2c5932c264a56
           path: phpurs/phpurs-lazy
 
       - name: Set up Node.js

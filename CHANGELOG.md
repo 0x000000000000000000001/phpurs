@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-14
+
+### Added
+
+- **New general TAST and PHP-AST optimization passes (`151/151 Stable` on `altbak.pub`):**
+  - Added `Phpurs.TastPass.StaticSpec` (static specialization and non-recursive/recursive HOF specialization), `Phpurs.TastPass.Simplify.ChurchBranch` (multi-consumer Church-encoded branch fusion with escaping fallback), `Phpurs.TastPass.Simplify.RecordBuilder` (zero-copy record builder fusion), and `Phpurs.PhpPass.TcoRecordOpt.CloneScalarize` (cloned record scalarization in TCO loops), along with general loop/effect improvements across `CountedEndoFusion`, `StateFusion`, `BranchClean`, and `EffectLoops`.
+  - Promoted all 5 `2000`-scale benchmarks (`optics/profunctor-lens-2000`, `mtl/tagless-appm-2000`, `rowtolist/record-codec-2000`, `variant/open-dispatch-2000`, `fold/existential-stream-2000`) to `Stable`: **`234.32 ms`** total across all **151/151** benchmarks (**`0.69×` vs `purs` JS**, `G/JS = 0.37×`, `9.36×` vs C `-O3`, `μ/C = 69.47×`, `Q₄/C = 525.29×`, `1.45×` faster than `purs` JS and `1.41×` faster than hand-written imperative PHP).
+
+### Changed
+
+- **End-to-end compile-time optimization (`b8x`, 2,711 modules):**
+  - Eliminated quadratic complexity in PHP printing (`localExactInfo`, 20.6× faster `print`), output reachability (`Selection.reachableFrom`, 28× faster `finalize`), `PhpPass` AST traversals (`anyLocalChild`/`allLocalChild`/`foldlLocalChildren`, leaf-preserving `mapChildren`, conditional `BranchClean` second pass), `TastPass` scope unwrapping, PBO (`hasLocalRecFast`, shrink-or-chunk threshold, monomorphic `TypeSubstitution`), and native v2 cache serialization (single-pass `encodeAndHashImpls`, consolidated `meta-index-v4.bin` with compaction threshold, `disk-stat-v1.bin` stat cache, parallel FFI reads and lazy namespace scanning).
+  - End-to-end `b8x` compilation (cold + 3 incremental scenarios): **`12.22 s`** in Release (`0.25×` vs `purs → JS`, `0.29-0.30 s` 1-file entry edits, `2.00 s` shared-utility edit) and **`5.42 s`** in `--dev` (`0.11×` vs `purs → JS`, `0.26-0.27 s` 1-file entry edits, `0.30 s` shared-utility edit).
+- **Pinned toolchain and ecosystem refresh:**
+  - Updated pinned `purescript-backend-optimizer`, `mu` (arbitrary-precision type-level `Int`, `Reflectable` instances, WTF-8 surrogates), `gopurs 1.4.0`, `altbak.pub`, `flake.lock`, and all 33 public `phpurs-*` libraries (each with clean FFI and GitHub Actions CI).
+  - Dropped legacy `purs-backend-es` leftovers and synchronized all README charts and compiler documentation.
+
+### Fixed
+
+- **JS vs Native cross-host parity in `PhpPass.Pipeline` & `BranchClean`:**
+  - Removed host-dependent `Phpurs.PhpPass.Pipeline.refEq` FFI in favor of the explicit boolean change mask `TailInline.optimizePostCleanChanged`, and moved `cseBlock` ahead of `lowerAdtSwitches` so multi-constructor ADT switches on property accesses lower deterministically to `switch ($__cse_0::class)` on pass 1 across both JS and Native Go hosts.
+- **Compiler & Nix correctness fixes:**
+  - Fixed binder identity preservation across `StaticSpec`/`Simplify` beta-reduction, empty-separator `String.split`, WTF-8 surrogate handling, Spago lock version ranges, and removed the legacy `Bench` module blacklist from `HoistCafs` in favor of a general non-nullary stdlib purity rule.
+  - Fixed default Nix package builds (`flake.nix`) to compile the JS host with prebuilt `purs-0.15.16` and wire `mainWithToolchain`.
+
 ## [1.2.1] - 2026-12-11
 
 ### Added

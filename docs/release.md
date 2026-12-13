@@ -26,7 +26,7 @@ following checks on the exact tagged commit:
    - `npm run check:shell` (`bash -n` + `shellcheck -x`)
    - `npm run build` (`spago build` + `bin/phpurs.js` bundle)
    - `npm run test:golden` (13 byte-for-byte PHP snapshots)
-   - `npm run test:codegen` (334 tests across 83 suites under PHP 8.4 and PHP 8.5)
+   - `npm run test:codegen` (335 tests across 83 suites under PHP 8.4 and PHP 8.5)
 3. **Native host & cross-host parity**
    - Build `bin/phpurs-native` using the pinned `gopurs` release from
      `bootstrap-sources.json`.
@@ -41,7 +41,7 @@ following checks on the exact tagged commit:
    - Pass all 11 sibling `phpurs-*` library test suites
      (`tools/test/run-library-tests.mjs --jit`).
    - Pass the 2-layer `altbak.pub` benchmark & compile-time guardrails
-     (`tools/test/ci-benchmark-guard.mjs`, 143/143 exact oracles).
+     (`tools/test/ci-benchmark-guard.mjs`, 148/148 exact oracles).
    - Pass blocking `nix flake check`, `nix build`, and `nix develop`.
 
 ## Cutting a GitHub Release

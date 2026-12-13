@@ -7,158 +7,158 @@
     },
     "pbo": {
       "url": "https://github.com/0x000000000000000000001/purescript-backend-optimizer.git",
-      "rev": "e844c481738e0acc1bfb48ab75af94ca4cc89cef"
+      "rev": "03010b711cc3aefce8262f84579d5bb25e18b1ac"
     },
     "mu": {
       "url": "https://github.com/0x000000000000000000001/mu.git",
-      "rev": "b30ef7114fafd6c39be1f984e203472560ad8952"
+      "rev": "f9312076d97e5647ab7a94bd20b11c9860612929"
     }
   },
   "nativeHost": {
     "gopurs": {
-      "version": "1.3.0",
+      "version": "1.4.0",
       "url": "https://github.com/0x000000000000000000001/gopurs.git",
-      "rev": "8ea228e629ba50814ddfe95a8b44fc5c3121ecc3"
+      "rev": "52f7e964e8e291c4c3c4d68c940c474791a8864e"
     }
   },
   "benchmark": {
     "altbak": {
       "url": "https://github.com/0x000000000000000000001/altbak.pub.git",
-      "rev": "43d6075bcbfc82d67421f65d73489786dbe54a20"
+      "rev": "afb7ed04411c23b5486d7466b853008ed0161e84"
     }
   },
   "libraries": {
     "aff": {
       "url": "https://github.com/0x000000000000000000001/phpurs-aff.git",
-      "rev": "b074dbf50ca0cff0d5fb637bcca2d965b737f3d9"
+      "rev": "35270f465239944a67782a1165acb6d26b85fcda"
     },
     "argonaut-core": {
       "url": "https://github.com/0x000000000000000000001/phpurs-argonaut-core.git",
-      "rev": "e95795c3788637e58bd8453025fc0e9806effd81"
+      "rev": "586886f1aa6af88cbb1cef86c144d0c842674342"
     },
     "arrays": {
       "url": "https://github.com/0x000000000000000000001/phpurs-arrays.git",
-      "rev": "2ab830a3edfc67cf51ca978af66de93fd538288f"
+      "rev": "b1bf02a762acbcd675a64277fd428e8733b82187"
     },
     "assert": {
       "url": "https://github.com/0x000000000000000000001/phpurs-assert.git",
-      "rev": "b799d707a42e7e04873d336564d8a3da8b8034c3"
+      "rev": "8e732d9ced3f40894e4df1e018c39c5c25f43199"
     },
     "avar": {
       "url": "https://github.com/0x000000000000000000001/phpurs-avar.git",
-      "rev": "ef62b0cb193b861ad5bea47f1c6d8087b167482c"
+      "rev": "c4fda192e1f64106a256d27ae75d84fb2db492c4"
     },
     "console": {
       "url": "https://github.com/0x000000000000000000001/phpurs-console.git",
-      "rev": "8b057cbff17361efe18d40a128dd83d068effe1c"
+      "rev": "f8ee220f4666653c19f1ac12ad59b62ea4fedb5b"
     },
     "datetime": {
       "url": "https://github.com/0x000000000000000000001/phpurs-datetime.git",
-      "rev": "421a0e5a9ddf62d5a73ad6ae9b88cba1179bf4ed"
+      "rev": "cbbba58f35046d7b785647b2f715f2faddaf3b39"
     },
     "effect": {
       "url": "https://github.com/0x000000000000000000001/phpurs-effect.git",
-      "rev": "3474384968c2d837f45e8a55117f126053db5f29"
+      "rev": "9cc8870f7c4d0c8288a2982d459c1ebbcbddb1f6"
     },
     "enums": {
       "url": "https://github.com/0x000000000000000000001/phpurs-enums.git",
-      "rev": "c5d7a18a3612a2254407339c18497e742f33c59e"
+      "rev": "4196c3d4f6a97e29f2ce2737f2103778101ea448"
     },
     "exceptions": {
       "url": "https://github.com/0x000000000000000000001/phpurs-exceptions.git",
-      "rev": "3717614f55c1f0a9c075122484a280d72caf0c8c"
+      "rev": "6a78b76e4e13ab1e85f49d6de56011444ca71fac"
     },
     "foldable-traversable": {
       "url": "https://github.com/0x000000000000000000001/phpurs-foldable-traversable.git",
-      "rev": "def45f5fae9f906e4acafefb19fd81229d474881"
+      "rev": "6f1ff2f0dcd37437f2bfc08d834f415907bcb669"
     },
     "foreign": {
       "url": "https://github.com/0x000000000000000000001/phpurs-foreign.git",
-      "rev": "a2c12914661ce1795d25a30b31f52c0121390b70"
+      "rev": "c5d75221a2a5d9cd0da050966436ce1920592344"
     },
     "foreign-object": {
       "url": "https://github.com/0x000000000000000000001/phpurs-foreign-object.git",
-      "rev": "3118e8362bb032f968ddaf1a6d1345d832eb384d"
+      "rev": "013617c337692dc285346272ab15cec012a5cfb0"
     },
     "functions": {
       "url": "https://github.com/0x000000000000000000001/phpurs-functions.git",
-      "rev": "ef7bc6d0119735d07e62f699dca5afa39e61b15c"
+      "rev": "5e818243f148cee7deaf1bfe627fe3b4903a0dcd"
     },
     "integers": {
       "url": "https://github.com/0x000000000000000000001/phpurs-integers.git",
-      "rev": "29cf631b89e8827ca9efd44a44ebf7309c81487c"
+      "rev": "3f2b899a199292a875bf288c7f73d55f00c2e3f3"
     },
     "lazy": {
       "url": "https://github.com/0x000000000000000000001/phpurs-lazy.git",
-      "rev": "cf0a979eb30e945f97e96fdbd9288f02d26794d2"
+      "rev": "18f99c27d55302448908c435acf2c5932c264a56"
     },
     "math": {
       "url": "https://github.com/0x000000000000000000001/phpurs-math.git",
-      "rev": "25d7d1af1f34d4dc857d0bfdc1236e1698463929"
+      "rev": "9dd8598577eb958039476dc4942ab4f4e7e15665"
     },
     "now": {
       "url": "https://github.com/0x000000000000000000001/phpurs-now.git",
-      "rev": "c66c5082b1ecc785b2b12919f4e15d6f2a0803ee"
+      "rev": "5ecba7beb291ebbc543351831d82b53601849def"
     },
     "nullable": {
       "url": "https://github.com/0x000000000000000000001/phpurs-nullable.git",
-      "rev": "43a3924c67d1752953f502183d54fb511e1419be"
+      "rev": "c8171593daf07c84cd13e45abfc930a3a8b110cd"
     },
     "numbers": {
       "url": "https://github.com/0x000000000000000000001/phpurs-numbers.git",
-      "rev": "b87d17885f98698baafcdbe163ee0630c3fe0175"
+      "rev": "3aa82dc93072fec8315b31edc727b8fcc97205e0"
     },
     "ordered-collections": {
       "url": "https://github.com/0x000000000000000000001/phpurs-ordered-collections.git",
-      "rev": "b7aa94ab988894d4efae3b535dedf10f8d8bfed3"
+      "rev": "7ce822e37f52d2548f68a4c8abcfa4230486be67"
     },
     "partial": {
       "url": "https://github.com/0x000000000000000000001/phpurs-partial.git",
-      "rev": "109abd5fbbf05bdd6512360e414860b06cc3d9f5"
+      "rev": "0426a917b4c27846ef26301ff586c77829ec9389"
     },
     "prelude": {
       "url": "https://github.com/0x000000000000000000001/phpurs-prelude.git",
-      "rev": "6e035c05134ed83232c85fc558f75abbe0517991"
+      "rev": "243f64e9e7dad0b76dad1d3231d451f2d534eeb3"
     },
     "random": {
       "url": "https://github.com/0x000000000000000000001/phpurs-random.git",
-      "rev": "6d354e50012a62d7820bef3d7ddba0249c984b5c"
+      "rev": "a17a6e69cb13f5541b386047332cb50ad788d8f1"
     },
     "record": {
       "url": "https://github.com/0x000000000000000000001/phpurs-record.git",
-      "rev": "afcc465941d24489fe6a17061c1044e02c271f57"
+      "rev": "a132b558bff5746aebb7c98876ebfcbdb19ebafe"
     },
     "refs": {
       "url": "https://github.com/0x000000000000000000001/phpurs-refs.git",
-      "rev": "6c923ef259e600129e366e6bbb90d5c01ffd488a"
+      "rev": "6a631671efc855dc7bf0ec11cd284b36df78ca32"
     },
     "simple-json": {
       "url": "https://github.com/0x000000000000000000001/phpurs-simple-json.git",
-      "rev": "551191b76a9376e4ed452be5463c05823837f342"
+      "rev": "afc9b0a4cc1cb07c53086c02c00f828f08b9ffe0"
     },
     "st": {
       "url": "https://github.com/0x000000000000000000001/phpurs-st.git",
-      "rev": "c139b764de87d64008c6c1a72744f18ac7917f6e"
+      "rev": "9963e891c116a6cec732c88f8065eab15657cec0"
     },
     "strings": {
       "url": "https://github.com/0x000000000000000000001/phpurs-strings.git",
-      "rev": "1a5ce9ad80e11e2f756a8bbc3408a8b6f503918b"
+      "rev": "ced481aeade78fec359ee5c10f67d0593d7091b6"
     },
     "strings-extra": {
       "url": "https://github.com/0x000000000000000000001/phpurs-strings-extra.git",
-      "rev": "6b5a7f757fe19701dfab5d58d115b5d2bd561557"
+      "rev": "49c6365ab7fd47505fb688fd79b03a267fdd0140"
     },
     "unfoldable": {
       "url": "https://github.com/0x000000000000000000001/phpurs-unfoldable.git",
-      "rev": "c0981a12e77f0df63944e52a2b8b13739b92bb9f"
+      "rev": "d61f1ec66f12bcfe7ff0967aa4cca0016ddf698b"
     },
     "unsafe-coerce": {
       "url": "https://github.com/0x000000000000000000001/phpurs-unsafe-coerce.git",
-      "rev": "8bcd1cc72db06ad4260d82aae5319f3948986362"
+      "rev": "4294c0ad15bb07e09059033d4442ce721a91ce95"
     },
     "variant": {
       "url": "https://github.com/0x000000000000000000001/phpurs-variant.git",
-      "rev": "cebfe1ee8f8d1541caea9bb777b80d63d586611b"
+      "rev": "fa922e17c0972b8d15bd275cfbf1cb78d9962685"
     }
   }
 }

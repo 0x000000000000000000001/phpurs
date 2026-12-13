@@ -2,7 +2,8 @@
 -- | Schwartzian `sortWith`/`sortBy` key projections via `\sort`, `\rsort`, and
 -- | `\array_multisort`.
 module Phpurs.CodeGen.Loops.ArrayLoops.Sort
-  ( lowerSortDirect
+  ( isOrderingToIntFn
+  , lowerSortDirect
   , lowerSortWith
   , lowerSortWithSpec
   , matchCompareSortSpec
@@ -12,6 +13,8 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Sort
 
 import Prelude
 
+import Data.Array as A
+import Data.Array.NonEmpty as NEA
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
@@ -23,6 +26,7 @@ import Phpurs.CodeGen.Loops.Common
   , countTcoLevel
   , flattenAnyCall
   , incStmt
+  , isCtorTag
   , isLocalTco
   , isQualified
   , matchOneArgAbs
@@ -34,7 +38,7 @@ import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
 import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level)
+import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level, Pair(..))
 
 type SortSpec = { fn :: String, flag :: String }
 
@@ -59,6 +63,26 @@ matchOrdSortFlagSuffix suffix expr
   | isQualified "Data.Ord" ("ordString" <> suffix) expr = Just "\\SORT_STRING"
   | isQualified "Data.Ord" ("ordChar" <> suffix) expr = Just "\\SORT_STRING"
   | otherwise = Nothing
+
+-- | Verify the second argument to `Data.Array.sortByImpl` is the standard
+-- | `Ordering -> Int` converter (`GT -> 1`, `EQ -> 0`, `LT -> -1`).
+isOrderingToIntFn :: TcoExpr -> Boolean
+isOrderingToIntFn expr = case matchOneArgAbs expr of
+  Nothing -> false
+  Just { pLvl, body } -> case peelTco body of
+    Branch pairs def | Fail _ <- peelTco def ->
+      let
+        arms = NEA.toArray pairs
+        hasArm ctor n = A.any
+          ( \(Pair c b) ->
+              isCtorTag "Data.Ordering" ctor pLvl c && case peelTco b of
+                Lit (LitInt k) -> k == n
+                _ -> false
+          )
+          arms
+      in
+        A.length arms == 3 && hasArm "GT" 1 && hasArm "EQ" 0 && hasArm "LT" (-1)
+    _ -> false
 
 -- | Match a primitive `Data.Ord` dictionary safe for direct PHP sorting.
 matchOrdSortFlag :: TcoExpr -> Maybe String

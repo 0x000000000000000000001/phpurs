@@ -7,8 +7,13 @@ import test from 'node:test';
 import {
   v,
   loc,
+  lit,
   app,
+  uapp,
   abs,
+  branch,
+  fail,
+  isTag,
   nonRec,
   prop,
   ordCtor,
@@ -144,6 +149,77 @@ if (array_map(fn($o) => $o->id, $asc) !== ['d', 'a', 'c', 'b']) throw new Except
 if (array_map(fn($o) => $o->id, $desc) !== ['b', 'a', 'c', 'd']) throw new Exception("desc fail");
 if (array_map(fn($o) => $o->id, $orig) !== ['a', 'b', 'c', 'd']) throw new Exception("cow fail");
 if ($strs !== ['01', '1', '10', '2']) throw new Exception("str fail");
+`,
+  );
+});
+
+test('ArrayLoops.Sort: lowers PBO-inlined sortByImpl across Int/String keys while refusing Number', () => {
+  const ordToInt = () =>
+    abs(
+      [9],
+      branch(
+        [
+          [isTag('GT', 'Data.Ordering', loc(9)), lit(1)],
+          [isTag('EQ', 'Data.Ordering', loc(9)), lit(0)],
+          [isTag('LT', 'Data.Ordering', loc(9)), lit(-1)],
+        ],
+        fail('ordering'),
+      ),
+    );
+  const sortImplIntKey = abs(
+    [0],
+    uapp(v('sortByImpl', 'Data.Array'), [
+      abs([1, 2], ordImpl('ordIntImpl', prop(loc(1), 'w'), prop(loc(2), 'w'))),
+      ordToInt(),
+      loc(0),
+    ]),
+  );
+  const sortImplStrKey = abs(
+    [0],
+    uapp(v('sortByImpl', 'Data.Array'), [
+      abs([1, 2], ordImpl('ordStringImpl', prop(loc(1), 's'), prop(loc(2), 's'))),
+      ordToInt(),
+      loc(0),
+    ]),
+  );
+  const sortImplNumKey = abs(
+    [0],
+    uapp(v('sortByImpl', 'Data.Array'), [
+      abs([1, 2], ordImpl('ordNumberImpl', prop(loc(1), 'x'), prop(loc(2), 'x'))),
+      ordToInt(),
+      loc(0),
+    ]),
+  );
+
+  const php = render([
+    nonRec('sortImplIntKey', sortImplIntKey),
+    nonRec('sortImplStrKey', sortImplStrKey),
+    nonRec('sortImplNumKey', sortImplNumKey),
+  ]);
+
+  const intSec = php.slice(
+    php.indexOf('// Demo_sortImplIntKey'),
+    php.indexOf('// Demo_sortImplStrKey'),
+  );
+  const strSec = php.slice(
+    php.indexOf('// Demo_sortImplStrKey'),
+    php.indexOf('// Demo_sortImplNumKey'),
+  );
+  const numSec = php.slice(php.indexOf('// Demo_sortImplNumKey'));
+  assert.match(intSec, /\\array_multisort\([^;]+\\SORT_REGULAR/, 'int key sortByImpl lowered');
+  assert.match(strSec, /\\array_multisort\([^;]+\\SORT_STRING/, 'string key sortByImpl lowered');
+  assert.doesNotMatch(numSec, /\\array_multisort/, 'number key sortByImpl must not lower');
+
+  runPhpWithStubs(
+    php,
+    `
+$ints = [(object)['w'=>3,'id'=>'a'], (object)['w'=>1,'id'=>'b'], (object)['w'=>3,'id'=>'c']];
+$sInt = \\Demo\\majDemo_sortmajImplmajIntmajKey__phpurs_exact($ints);
+if (array_map(fn($o) => $o->id, $sInt) !== ['b', 'a', 'c']) throw new \\Exception('sortByImpl int stability');
+if (array_map(fn($o) => $o->id, $ints) !== ['a', 'b', 'c']) throw new \\Exception('sortByImpl int cow');
+$strs = [(object)['s'=>'2','id'=>'a'], (object)['s'=>'10','id'=>'b'], (object)['s'=>'01','id'=>'c'], (object)['s'=>'1','id'=>'d']];
+$sStr = \\Demo\\majDemo_sortmajImplmajStrmajKey__phpurs_exact($strs);
+if (array_map(fn($o) => $o->id, $sStr) !== ['c', 'd', 'b', 'a']) throw new \\Exception('sortByImpl str numeric parity');
 `,
   );
 });

@@ -167,6 +167,12 @@ encodeTypeNodeCompound w ty = case ty of
       writeU8 nw 15
       writeArray nw writeStr vars
       writeTypeRef nw tId
+  TypeLam vars t -> do
+    tId <- internExprType w t
+    emitWith \nw -> do
+      writeU8 nw 17
+      writeArray nw writeStr vars
+      writeTypeRef nw tId
   ConstrainedType cs t -> do
     cIds <- mapEffectArray
       (\(Tuple cls args) -> Tuple cls <$> mapEffectArray (internExprType w) args)
@@ -244,6 +250,10 @@ decodeTypeNode r seen = readU8 r >>= case _ of
       pure (Tuple cls args)
     t <- readRef r
     pure (ConstrainedType cs t)
+  17 -> do
+    vars <- readArray r readStr
+    t <- readRef r
+    pure (TypeLam vars t)
   _ -> do
     failReader r
     pure Any

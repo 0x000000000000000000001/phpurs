@@ -1,10 +1,14 @@
 -- | Shared AST predicates, exit-return variable analysis, fresh temp helpers,
 -- | and tail-jump slice parsing for `Phpurs.PhpPass.TcoRecordOpt`.
 module Phpurs.PhpPass.TcoRecordOpt.Support
-  ( TailJumpSlice
+  ( CloneStep
+  , TailJumpSlice
   , allocFreshOrDefault
   , collectReturnVars
+  , countVarAssignsBlock
+  , countVarRefsBlock
   , hasLabel
+  , matchCloneStep
   , parseTailJumpAt
   , sumMaybes
   ) where
@@ -13,16 +17,25 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (all, any, foldl)
-import Data.Maybe (Maybe(..), isJust)
+import Data.Map (Map)
+import Data.Map as Map
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Analysis (freshLocalName, stripRef)
+import Phpurs.PhpAst.Analysis (freshLocalName, mentionsVar, stripRef)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (children, localChildren)
+
+type CloneStep =
+  { objVar :: String
+  , parent :: String
+  , writes :: Array { key :: String, rhs :: PhpExpr }
+  , rest :: Array PhpExpr
+  }
 
 -- | Locate a tail-jump block ending in `PhpGoto label` inside a statement list
 -- | and parse the staged `$__tco_i = expr` / `$param = $__tco_i` assignments.
@@ -156,3 +169,67 @@ parseTailJumpAt label stmts =
 
 sumMaybes :: Array (Maybe Int) -> Maybe Int
 sumMaybes = foldl (\acc m -> (+) <$> acc <*> m) (Just 0)
+
+matchCloneStep :: Set String -> Array PhpExpr -> Maybe CloneStep
+matchCloneStep derived stmts = case A.uncons stmts of
+  Just { head: PhpAssign objVar (PhpClone (PhpVar parent)), tail }
+    | Set.member parent derived && not (Set.member objVar derived) ->
+        let
+          Tuple writes rest = peelWrites objVar tail
+        in
+          if A.null writes then Nothing
+          else Just { objVar, parent, writes, rest }
+  _ -> Nothing
+  where
+  peelWrites v arr = go arr []
+    where
+    go cur acc = case A.uncons cur of
+      Just { head: PhpAssignExpr lhs rhs, tail }
+        | Just key <- matchDirectProp v lhs
+        , not (mentionsVar v rhs) ->
+            go tail (A.snoc acc { key, rhs })
+      _ -> Tuple acc cur
+  matchDirectProp v = case _ of
+    PhpPropertyAccess (PhpVar o) k | o == v -> Just k
+    PhpRecordAccess (PhpVar o) k | o == v -> Just k
+    _ -> Nothing
+
+countVarRefsBlock :: Array PhpExpr -> Map String Int
+countVarRefsBlock = foldl countExpr Map.empty
+  where
+  inc v m = Map.alter (\mb -> Just (fromMaybe 0 mb + 1)) v m
+  countExpr m = case _ of
+    PhpVar v -> inc v m
+    PhpAssign v e -> countExpr (inc v m) e
+    PhpUnset v -> inc v m
+    PhpIf c t e -> foldl countExpr (foldl countExpr (countExpr m c) t) e
+    PhpWhile c b -> foldl countExpr (countExpr m c) b
+    PhpSwitch s cs md ->
+      let
+        m1 = foldl (\a c -> foldl countExpr (foldl countExpr a c.matchCases) c.stmts)
+          (countExpr m s)
+          cs
+      in
+        case md of
+          Just d -> foldl countExpr m1 d
+          Nothing -> m1
+    PhpFunction caps _ _ _ -> foldl (\a c -> inc (stripRef c) a) m caps
+    PhpCompactFunction caps _ _ _ -> foldl (\a c -> inc (stripRef c) a) m caps
+    other -> foldl countExpr m (localChildren other)
+
+countVarAssignsBlock :: Array PhpExpr -> Map String Int
+countVarAssignsBlock = foldl countStmt Map.empty
+  where
+  inc v m = Map.alter (\mb -> Just (fromMaybe 0 mb + 1)) v m
+  countStmt m = case _ of
+    PhpAssign v _ -> inc v m
+    PhpIf _ t e -> foldl countStmt (foldl countStmt m t) e
+    PhpWhile _ b -> foldl countStmt m b
+    PhpSwitch _ cs md ->
+      let
+        m1 = foldl (\a c -> foldl countStmt a c.stmts) m cs
+      in
+        case md of
+          Just d -> foldl countStmt m1 d
+          Nothing -> m1
+    _ -> m

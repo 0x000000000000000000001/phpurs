@@ -31,6 +31,7 @@ import Phpurs.TastPass.ListFusion as ListFusion
 import Phpurs.TastPass.PartialBindings as PartialBindings
 import Phpurs.TastPass.Simplify as Simplify
 import Phpurs.TastPass.StateFusion as StateFusion
+import Phpurs.TastPass.StaticSpec as StaticSpec
 import Phpurs.TastPass.ThunkFusion as ThunkFusion
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident)
@@ -225,14 +226,26 @@ runTastPipeline callbacks traversals input =
     tracked = foldl step { acc: emptyTastAcc input, results: [] }
       (trackedPasses callbacks traversals)
     deforested = GenericDeforest.optimize tracked.acc.mod
-    simplified = Simplify.optimize deforested
+    simplified0 = Simplify.optimize deforested
+    spec1 = StaticSpec.optimize simplified0
+    simplified1 =
+      if Set.isEmpty spec1.privateNames && not spec1.changed then simplified0
+      else Simplify.optimize spec1.module_
+    spec2 =
+      if Set.isEmpty spec1.privateNames && not spec1.changed then
+        { module_: simplified1, privateNames: Set.empty, changed: false }
+      else StaticSpec.optimize simplified1
+    simplified =
+      if Set.isEmpty spec2.privateNames && not spec2.changed then simplified1
+      else Simplify.optimize spec2.module_
     lifted = LetRecLift.optimize simplified
     mod =
       if Set.isEmpty lifted.privateNames then lifted.module_
       else Simplify.optimize lifted.module_
   in
     { mod
-    , privateNames: Set.union tracked.acc.privateNames lifted.privateNames
+    , privateNames: Set.unions
+        [ tracked.acc.privateNames, spec1.privateNames, spec2.privateNames, lifted.privateNames ]
     , checkedNames: tracked.acc.checkedNames
     , regionPrivateNames: tracked.acc.regionPrivateNames
     , privateConstructors: tracked.acc.privateConstructors

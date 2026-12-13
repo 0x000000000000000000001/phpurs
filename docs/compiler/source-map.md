@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (279 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (290 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -11,9 +11,9 @@ Generated from module headers by `npm run docs:source-map` (279 modules across 1
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 6 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 11 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 12 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
-| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 60 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
+| [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 69 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 65 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
-| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 69 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
+| [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 71 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 16 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 27 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
@@ -137,19 +137,24 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.ListFusion.Sieve`](../../src/Phpurs/TastPass/ListFusion/Sieve.purs) | Progression-sieve recognizer for `Phpurs.TastPass.ListFusion`: proves recursive `sieve (Cons p xs) = Cons p (sieve (filter (\x -> mod x p /= 0) xs))`. |
 | [`Phpurs.TastPass.PartialBindings`](../../src/Phpurs/TastPass/PartialBindings.purs) | Reuse a closure binding inside a closed, immediately consumed chain. |
 | [`Phpurs.TastPass.Protocol`](../../src/Phpurs/TastPass/Protocol.purs) | Shared protocol for local optimization passes: a pure `BackendModule` rewrite that also reports the private names it introduced. |
-| [`Phpurs.TastPass.Simplify`](../../src/Phpurs/TastPass/Simplify.purs) | General typed-AST simplifications on `NeutralExpr`, run up to `Budget.simplifyMaxRounds` outer fixpoint rounds while top-level arities stabilize: - Top-level HOF specialization (`PartialHof`), outer `Abs` flattening   (`TopLevel`), and self-recursive `Abs` floating (`Hoist`). |
+| [`Phpurs.TastPass.Simplify`](../../src/Phpurs/TastPass/Simplify.purs) | General typed-AST simplifications on `NeutralExpr`, run up to `Budget.simplifyMaxRounds` outer fixpoint rounds while top-level arities stabilize: top-level HOF specialization, algebraic & `Record.Builder` folding, copy propagation, `Let`/`EffectBind`/`LetRec` rewrites, and branch normalizations. |
 | [`Phpurs.TastPass.Simplify.Algebra`](../../src/Phpurs/TastPass/Simplify/Algebra.purs) | Application-level algebraic simplifications: beta reduction, `const` lowering, string length zero checks, fold callback eta-expansion, and known partial-application flattening. |
+| [`Phpurs.TastPass.Simplify.AppDispatch`](../../src/Phpurs/TastPass/Simplify/AppDispatch.purs) | Special-application and record-let lowering dispatch for `Phpurs.TastPass.Simplify`. |
 | [`Phpurs.TastPass.Simplify.Branches`](../../src/Phpurs/TastPass/Simplify/Branches.purs) | Branch simplifications: constant-condition folding, identity constructor re-wrap elimination, identity branch collapsing, and single-use `Branch` application commutation. |
 | [`Phpurs.TastPass.Simplify.CaseOfCase`](../../src/Phpurs/TastPass/Simplify/CaseOfCase.purs) | Bounded, zero-duplication case-of-case commutation for `let x = Branch ... |
+| [`Phpurs.TastPass.Simplify.ChurchBranch`](../../src/Phpurs/TastPass/Simplify/ChurchBranch.purs) | Multi-consumer fusion for `Let x (Branch ...) body` when `val` is a Church/Scott branch of lambdas (`\h -> h.<tag> payload`) and every use of `x` in `body` is a direct unconditional application to a static handler record (`x { ... |
 | [`Phpurs.TastPass.Simplify.Compose`](../../src/Phpurs/TastPass/Simplify/Compose.purs) | Lower `Control.Semigroupoid.composeImpl` applications into direct calls and single-argument lambdas. |
 | [`Phpurs.TastPass.Simplify.DataElim`](../../src/Phpurs/TastPass/Simplify/DataElim.purs) | Direct projection and non-escaping `Let` scalar replacement for record literals and saturated ADT constructors. |
 | [`Phpurs.TastPass.Simplify.Effects`](../../src/Phpurs/TastPass/Simplify/Effects.purs) | Lower saturated `Effect.Ref` / `ST.Internal.modifyImpl` calls to `PrimEffect` nodes, and lower saturated monad-transformer dictionary calls (`StateT`, `ReaderT`, `ExceptT`) over concrete base monads (`Effect`, `Identity`) into direct `EffectPure` / `EffectBind` / value expressions. |
+| [`Phpurs.TastPass.Simplify.Freshen`](../../src/Phpurs/TastPass/Simplify/Freshen.purs) | Monotonic binder alpha-renaming (`State Int`) for `Phpurs.TastPass.Simplify`. |
 | [`Phpurs.TastPass.Simplify.Hoist`](../../src/Phpurs/TastPass/Simplify/Hoist.purs) | General TAST hoisting and scalar-replacement helpers for `Phpurs.TastPass.Simplify`: 1. Inline `Let x (Var q) body` when `x` is only called directly (turns indirect    `$GLOBALS` closure calls into direct calls / `new` constructors). |
 | [`Phpurs.TastPass.Simplify.Inline`](../../src/Phpurs/TastPass/Simplify/Inline.purs) | Call-site inlining of `const`, pattern-guard failure thunks, known local partial applications, and saturated `LetRec` uncurrying. |
 | [`Phpurs.TastPass.Simplify.JoinPoint`](../../src/Phpurs/TastPass/Simplify/JoinPoint.purs) | Bounded beta-reduction of small non-recursive local join-point lambdas (for example PBO pattern-match join closures called in 2..3 branches). |
 | [`Phpurs.TastPass.Simplify.Lazy`](../../src/Phpurs/TastPass/Simplify/Lazy.purs) | `Data.Lazy` force/defer lowering and single-use lazy `Let` fusion. |
 | [`Phpurs.TastPass.Simplify.OrdDeforest`](../../src/Phpurs/TastPass/Simplify/OrdDeforest.purs) | Deforestation of primitive `Data.Ord.ord*Impl` comparisons tested solely via `OpIsTag Data.Ordering.{LT,EQ,GT}`, including 2-level lexicographical comparisons. |
+| [`Phpurs.TastPass.Simplify.ParametricCurry`](../../src/Phpurs/TastPass/Simplify/ParametricCurry.purs) | Parametric rank-2 handler-record currying using the typed IR (`ExprType`): when a function `\env run -> run { k1: \p -> e1(env, p), ..., km: \p -> em(env, p) }` invokes a universally quantified dispatcher `run :: forall r. |
 | [`Phpurs.TastPass.Simplify.PartialHof`](../../src/Phpurs/TastPass/Simplify/PartialHof.purs) | Top-level partial and higher-order function specialization on `NeutralExpr`. |
+| [`Phpurs.TastPass.Simplify.RecordBuilder`](../../src/Phpurs/TastPass/Simplify/RecordBuilder.purs) | Compile-time folding of linear `Record.Builder` mutations over record literals (`copyRecord`, `unsafeInsert`, `unsafeDelete`, `unsafeRename`, `unsafeModify`) into single `LitRecord` allocations. |
 | [`Phpurs.TastPass.Simplify.Scope`](../../src/Phpurs/TastPass/Simplify/Scope.purs) | Simplification-specific scope helpers: binder freshening, saturation predicates, atomic safety checks, and linear-time single-occurrence descent. |
 | [`Phpurs.TastPass.Simplify.SingleCall`](../../src/Phpurs/TastPass/Simplify/SingleCall.purs) | Single-use `Let`-bound lambda and pure partial constructor inlining in direct call position. |
 | [`Phpurs.TastPass.Simplify.Support`](../../src/Phpurs/TastPass/Simplify/Support.purs) | Shared context, syntax inspection, and purity predicates for TAST simplification. |
@@ -159,6 +164,10 @@ Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generi
 | [`Phpurs.TastPass.StateFusion.Prove`](../../src/Phpurs/TastPass/StateFusion/Prove.purs) | Proof for an immediately executed State chain. |
 | [`Phpurs.TastPass.StateFusion.Rewrite`](../../src/Phpurs/TastPass/StateFusion/Rewrite.purs) | Apply a proven State chain: private scalar workers, guards, and call-site rewrites. |
 | [`Phpurs.TastPass.StateFusion.Types`](../../src/Phpurs/TastPass/StateFusion/Types.purs) | Shared types for the State-fusion proof and its rewrite. |
+| [`Phpurs.TastPass.StaticSpec`](../../src/Phpurs/TastPass/StaticSpec.purs) | Same-module static specialization pass on `NeutralExpr`: 1. Specializes self-recursive functions on loop-invariant static    dictionary/record/lambda parameters into private worker-wrapper copies. |
+| [`Phpurs.TastPass.StaticSpec.NonRecInline`](../../src/Phpurs/TastPass/StaticSpec/NonRecInline.purs) | Same-module non-recursive call-site inlining for higher-order CPS continuations and static dictionary arguments, plus static dictionary field projection. |
+| [`Phpurs.TastPass.StaticSpec.RecSpec`](../../src/Phpurs/TastPass/StaticSpec/RecSpec.purs) | Self-recursive static-parameter worker-wrapper specialization. |
+| [`Phpurs.TastPass.StaticSpec.Support`](../../src/Phpurs/TastPass/StaticSpec/Support.purs) | Shared staged-function peeling, static record dictionary extraction, purity checks, and capture-avoiding instantiation for `StaticSpec`. |
 | [`Phpurs.TastPass.ThunkFusion`](../../src/Phpurs/TastPass/ThunkFusion.purs) | Fuse an immediately forced, closed chain into a scalar TCO worker. |
 
 ## Code Generation
@@ -303,10 +312,12 @@ Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewri
 | [`Phpurs.PhpPass.TailInline`](../../src/Phpurs/PhpPass/TailInline.purs) | Bounded single-pass terminal-call inlining over untyped leaf functions. |
 | [`Phpurs.PhpPass.TailInline.Proof`](../../src/Phpurs/PhpPass/TailInline/Proof.purs) | Pure predicates and name scans used by tail inlining. |
 | [`Phpurs.PhpPass.TailInline.Rewrite`](../../src/Phpurs/PhpPass/TailInline/Rewrite.purs) | Return simplification, leaf copy compaction, and local renaming for tail inlining. |
-| [`Phpurs.PhpPass.TcoRecordOpt`](../../src/Phpurs/PhpPass/TcoRecordOpt.purs) | General PHP-AST TCO record optimizations: 1. Nested/flat record literal scalarization for non-escaping TCO loop    accumulators (`Scalarize`): unboxes leaf paths before the loop, updates    scalar locals per iteration, and reconstructs the object tree once on    exit if at least one iteration executed. |
+| [`Phpurs.PhpPass.TcoRecordOpt`](../../src/Phpurs/PhpPass/TcoRecordOpt.purs) | General PHP-AST TCO record optimizations: 1. Nested/flat record & product-constructor literal scalarization for    non-escaping TCO loop accumulators (`Scalarize`), covering both    function-level and inline `LetRec` `tco_loop_*` loops. |
+| [`Phpurs.PhpPass.TcoRecordOpt.CloneScalarize`](../../src/Phpurs/PhpPass/TcoRecordOpt/CloneScalarize.purs) | Sub-pass B0 of `TcoRecordOpt`: clone-chain record scalarization for non-escaping TCO loop accumulators. |
 | [`Phpurs.PhpPass.TcoRecordOpt.EffectLoop`](../../src/Phpurs/PhpPass/TcoRecordOpt/EffectLoop.purs) | General flat-record state scalarization for `Effect`/`ST` `tailRecM` loops (`tco_eff_loop_*`). |
 | [`Phpurs.PhpPass.TcoRecordOpt.InPlace`](../../src/Phpurs/PhpPass/TcoRecordOpt/InPlace.purs) | Sub-pass B of `TcoRecordOpt`: unique-ownership single-clone for non-escaping TCO record updates. |
-| [`Phpurs.PhpPass.TcoRecordOpt.Scalarize`](../../src/Phpurs/PhpPass/TcoRecordOpt/Scalarize.purs) | Sub-pass A of `TcoRecordOpt`: nested/flat record literal scalarization for non-escaping TCO loop accumulators. |
+| [`Phpurs.PhpPass.TcoRecordOpt.Scalarize`](../../src/Phpurs/PhpPass/TcoRecordOpt/Scalarize.purs) | Sub-pass A of `TcoRecordOpt`: nested/flat record and product-constructor literal scalarization for non-escaping TCO loop accumulators. |
+| [`Phpurs.PhpPass.TcoRecordOpt.ScalarizeShape`](../../src/Phpurs/PhpPass/TcoRecordOpt/ScalarizeShape.purs) | Recursive shape representation for `TcoRecordOpt.Scalarize`, covering both record literals (`PhpAssocArray`) and PureScript positional product constructors (`PhpNew cls args` with `value0`, `value1`, ... |
 | [`Phpurs.PhpPass.TcoRecordOpt.Support`](../../src/Phpurs/PhpPass/TcoRecordOpt/Support.purs) | Shared AST predicates, exit-return variable analysis, fresh temp helpers, and tail-jump slice parsing for `Phpurs.PhpPass.TcoRecordOpt`. |
 
 ## Printer & Runtime

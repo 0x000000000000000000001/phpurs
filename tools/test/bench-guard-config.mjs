@@ -41,7 +41,11 @@ export const PHP_JIT_FLAGS = [
   '-d',
   'opcache.jit_buffer_size=128M',
   '-d',
-  'opcache.jit=1255',
+  'opcache.jit=1254',
+  '-d',
+  'opcache.jit_max_root_traces=8192',
+  '-d',
+  'opcache.jit_max_exit_counters=32767',
 ];
 
 export const runCmd = (cmd, args, opts = {}) => {
@@ -101,15 +105,13 @@ const resolveBaselinePath = (altbakDir, explicitBaseline) => {
   if (fs.existsSync(resultsDir)) {
     const candidates = fs
       .readdirSync(resultsDir)
-      .filter((name) => /^\d{4}-\d{2}-\d{2}-phpurs-.*-full146\.json$/.test(name))
+      .filter((name) => /^\d{4}-\d{2}-\d{2}-phpurs-(?:.*-)?full\d+\.json$/.test(name))
       .sort();
     if (candidates.length > 0) {
       return path.join(resultsDir, candidates[candidates.length - 1]);
     }
   }
-  throw new Error(
-    `No phpurs full146 baseline JSON found under ${resultsDir}; pass --baseline <file>`,
-  );
+  throw new Error(`No phpurs full baseline JSON found under ${resultsDir}; pass --baseline <file>`);
 };
 
 export const loadBaseline = (altbakDir, explicitBaseline = null) => {
@@ -304,13 +306,15 @@ export const checkCodegenSentinels = (outDir, entryModule = 'AppWip') => {
 export const formatSummaryMarkdown = (ctx) => {
   const { opts, cal, rel, relWallMs, dev, devWallMs, baseline, runtime, caps } = ctx;
   const { slowestModules, failures, warnings, entryModule = 'AppWip' } = ctx;
+  const nTotal = baseline.allLabels.length;
+  const nExtra = baseline.wipLibLabels.length;
   const pct = (actual, base) => `${(actual / (base * cal.scale)).toFixed(2)}×`;
   return [
-    `## phpurs CI Benchmark & Compile Guardrails (\`altbak.pub\` 143/143)`,
+    `## phpurs CI Benchmark & Compile Guardrails (\`altbak.pub\` ${nTotal}/${nTotal})`,
     '',
     `- **Status:** ${failures.length === 0 ? '✅ PASS' : `❌ FAIL (${failures.length} violation(s))`}`,
     `- **Binary:** \`${path.basename(opts.bin)}\` · **Runner scale:** \`${cal.scale.toFixed(2)}×\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,
-    `- **Oracles:** \`143 / 143\` exact values validated`,
+    `- **Oracles:** \`${nTotal} / ${nTotal}\` exact values validated`,
     '',
     `### Compile Time (\`${entryModule}\`, ${rel.modulesTotal} modules)`,
     '| Mode | `mu` frontend | Optimize + emit | Backend total | Wall clock | Cap |',
@@ -323,8 +327,8 @@ export const formatSummaryMarkdown = (ctx) => {
     '|---|---:|---:|---:|---:|',
     `| 14 Core | ${runtime.coreMs.toFixed(2)} ms | ${(baseline.coreTotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.coreMs, baseline.coreTotalMs)} | - |`,
     `| 103 Stable (core + lib) | **${runtime.stable103Ms.toFixed(2)} ms** | ${(baseline.stable103TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.stable103Ms, baseline.stable103TotalMs)}** | ${caps.stable103CapMs.toFixed(0)} ms |`,
-    `| 40 WIP macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | - |`,
-    `| **All 143** | **${runtime.all143Ms.toFixed(2)} ms** | ${(baseline.all143TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.all143Ms, baseline.all143TotalMs)}** | ${caps.all143CapMs.toFixed(0)} ms |`,
+    `| ${nExtra} Macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | - |`,
+    `| **All ${nTotal}** | **${runtime.all143Ms.toFixed(2)} ms** | ${(baseline.all143TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.all143Ms, baseline.all143TotalMs)}** | ${caps.all143CapMs.toFixed(0)} ms |`,
     '',
     '### Highest Runtime Ratios (baseline >= 200 μs)',
     '| Benchmark | Measured | Calibrated baseline | Ratio |',

@@ -2,15 +2,13 @@
 -- | predicates, atomic safety checks, and linear-time single-occurrence descent.
 module Phpurs.TastPass.Simplify.Scope
   ( module ReExports
+  , module FreshenExports
   , SpineHooks
   , UniqueConfig
   , UniqueResult
   , UniqueStep(..)
   , allUsesAreSaturatedCalls
   , allUsesAreSaturatedUncurriedCalls
-  , freshLevel
-  , freshenAbsM
-  , freshenBindersM
   , isAtomicSafe
   , replaceUniqueOccurrence
   , traverseChangedNonShadowed
@@ -18,20 +16,15 @@ module Phpurs.TastPass.Simplify.Scope
 
 import Prelude
 
-import Control.Monad.State (State, get, modify_)
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
-import Data.Foldable (any, foldM)
-import Data.List (List(..))
-import Data.List as List
-import Data.Map (Map)
-import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Foldable (any)
+import Data.Maybe (Maybe(..), maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
-import Phpurs.TastPass.Common.NeutralExpr (Binder, collectFlatApps, peel)
+import Phpurs.TastPass.Common.NeutralExpr (collectFlatApps, peel)
 import Phpurs.TastPass.Common.Scope (hasFreeLevel) as ReExports
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowedTracking
@@ -39,99 +32,22 @@ import Phpurs.TastPass.Common.Scope
   , bindsLevel
   , hasFreeLevel
   )
-import Phpurs.TastPass.Common.ScopeWalk (anyBindsLevel, anyBindsLevelNea)
-import PureScript.Backend.Optimizer.CoreFn (Literal(..))
+import Phpurs.TastPass.Common.ScopeWalk
+  ( anyBindsLevel
+  , anyBindsLevelNea
+  , anyInLevelSet
+  , anyInLevelSetNea
+  )
+import Phpurs.TastPass.Simplify.Freshen (freshLevel, freshenAbsM, freshenBindersM) as FreshenExports
+import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator(..)
   , BackendSyntax(..)
-  , Level(..)
+  , Level
   , Pair(..)
   )
 import PureScript.Backend.Optimizer.Syntax as Syn
-
-freshLevel :: State Int Level
-freshLevel = do
-  n <- get
-  modify_ (_ + 1)
-  pure (Level n)
-
-freshenPair :: Map Level Level -> Binder -> State Int (Tuple (Map Level Level) Binder)
-freshenPair env (Tuple mbId l) = do
-  l' <- freshLevel
-  pure (Tuple (Map.insert l l' env) (Tuple mbId l'))
-
-freshenBindersArr
-  :: Map Level Level -> Array Binder -> State Int (Tuple (Map Level Level) (Array Binder))
-freshenBindersArr env0 bs = do
-  Tuple env' rev <- foldM step (Tuple env0 Nil) bs
-  pure (Tuple env' (A.fromFoldable (List.reverse rev)))
-  where
-  step (Tuple env acc) b = do
-    Tuple env' b' <- freshenPair env b
-    pure (Tuple env' (Cons b' acc))
-
-freshenBindersNea
-  :: Map Level Level
-  -> NEA.NonEmptyArray Binder
-  -> State Int (Tuple (Map Level Level) (NEA.NonEmptyArray Binder))
-freshenBindersNea env0 ps = do
-  let { head, tail } = NEA.uncons ps
-  Tuple env1 h' <- freshenPair env0 head
-  Tuple env2 t' <- freshenBindersArr env1 tail
-  pure (Tuple env2 (NEA.cons' h' t'))
-
--- | Alpha-rename all binders introduced inside an expression to fresh levels
--- | using a monotonic `State Int` counter so multiple inlined copies never collide.
-freshenBindersM :: NeutralExpr -> State Int NeutralExpr
-freshenBindersM = freshenWithEnv Map.empty
-
--- | Alpha-rename an `Abs` directly into `(freshParams, freshBody)` without
--- | wrapping/unwrapping an intermediate `NeutralExpr`.
-freshenAbsM
-  :: NEA.NonEmptyArray Binder
-  -> NeutralExpr
-  -> State Int (Tuple (NEA.NonEmptyArray Binder) NeutralExpr)
-freshenAbsM params body = do
-  Tuple env' ps' <- freshenBindersNea Map.empty params
-  body' <- freshenWithEnv env' body
-  pure (Tuple ps' body')
-
-freshenWithEnv :: Map Level Level -> NeutralExpr -> State Int NeutralExpr
-freshenWithEnv env (NeutralExpr syntax) = case syntax of
-  Local mbId l ->
-    case Map.lookup l env of
-      Just l' -> pure (NeutralExpr (Local mbId l'))
-      Nothing -> pure (NeutralExpr (Local mbId l))
-  Let ident l v b -> do
-    v' <- freshenWithEnv env v
-    l' <- freshLevel
-    b' <- freshenWithEnv (Map.insert l l' env) b
-    pure (NeutralExpr (Let ident l' v' b'))
-  EffectBind ident l v b -> do
-    v' <- freshenWithEnv env v
-    l' <- freshLevel
-    b' <- freshenWithEnv (Map.insert l l' env) b
-    pure (NeutralExpr (EffectBind ident l' v' b'))
-  Abs params b -> do
-    Tuple env' ps' <- freshenBindersNea env params
-    b' <- freshenWithEnv env' b
-    pure (NeutralExpr (Abs ps' b'))
-  UncurriedAbs params b -> do
-    Tuple env' ps' <- freshenBindersArr env params
-    b' <- freshenWithEnv env' b
-    pure (NeutralExpr (UncurriedAbs ps' b'))
-  UncurriedEffectAbs params b -> do
-    Tuple env' ps' <- freshenBindersArr env params
-    b' <- freshenWithEnv env' b
-    pure (NeutralExpr (UncurriedEffectAbs ps' b'))
-  LetRec l binds b -> do
-    l' <- freshLevel
-    let env' = Map.insert l l' env
-    binds' <- traverse (\(Tuple id v) -> Tuple id <$> freshenWithEnv env' v) binds
-    b' <- freshenWithEnv env' b
-    pure (NeutralExpr (LetRec l' binds' b'))
-  other -> NeutralExpr <$> traverse (freshenWithEnv env) other
 
 allUsesAreSaturatedCalls :: Level -> Int -> Set Level -> NeutralExpr -> Boolean
 allUsesAreSaturatedCalls target minArity repFvs = go false
@@ -191,6 +107,7 @@ type UniqueConfig =
   , repFvs :: Set Level
   , crossEffectBind :: Boolean
   , crossPureOps :: Boolean
+  , crossAbs :: Boolean
   , onApp ::
       (NeutralExpr -> UniqueResult)
       -> NeutralExpr
@@ -239,6 +156,16 @@ descendUnique cfg expr@(NeutralExpr syntax) = case syntax of
     Replaced d' -> Replaced (rebuilt (NeutralExpr (Branch pairs d')))
     Blocked -> Blocked
     NotFound -> goPairs go pairs (\ps -> rebuilt (NeutralExpr (Branch ps def)))
+  Abs params b | cfg.crossAbs ->
+    descendAbs cfg (anyBindsLevelNea cfg.target params) (anyInLevelSetNea cfg.repFvs params)
+      (\b' -> rebuilt (NeutralExpr (Abs params b')))
+      b
+  UncurriedAbs params b | cfg.crossAbs ->
+    descendAbs cfg (anyBindsLevel cfg.target params) (anyInLevelSet cfg.repFvs params)
+      (\b' -> rebuilt (NeutralExpr (UncurriedAbs params b')))
+      b
+  LetRec l binds b | cfg.crossAbs ->
+    descendLetRec cfg l binds b (\bs' b' -> rebuilt (NeutralExpr (LetRec l bs' b')))
   other ->
     if anyNonShadowed cfg.target (hasFreeLevel cfg.target) other then Blocked else NotFound
   where
@@ -250,6 +177,55 @@ mapUnique f = case _ of
   Replaced x -> Replaced (f x)
   Blocked -> Blocked
   NotFound -> NotFound
+
+descendAbs
+  :: UniqueConfig
+  -> Boolean
+  -> Boolean
+  -> (NeutralExpr -> NeutralExpr)
+  -> NeutralExpr
+  -> UniqueResult
+descendAbs cfg bindsTarget shadowsFv rebuild b
+  | bindsTarget = NotFound
+  | shadowsFv = if hasFreeLevel cfg.target b then Blocked else NotFound
+  | otherwise = mapUnique rebuild (descendUnique cfg b)
+
+descendLetRec
+  :: UniqueConfig
+  -> Level
+  -> NEA.NonEmptyArray (Tuple Ident NeutralExpr)
+  -> NeutralExpr
+  -> (NEA.NonEmptyArray (Tuple Ident NeutralExpr) -> NeutralExpr -> NeutralExpr)
+  -> UniqueResult
+descendLetRec cfg l binds b rebuild
+  | l == cfg.target = NotFound
+  | Set.member l cfg.repFvs =
+      if NEA.any (\(Tuple _ v) -> hasFreeLevel cfg.target v) binds || hasFreeLevel cfg.target b then
+        Blocked
+      else NotFound
+  | otherwise = case descendUnique cfg b of
+      Replaced b' -> Replaced (rebuild binds b')
+      Blocked -> Blocked
+      NotFound -> case goTupleArr (descendUnique cfg) (NEA.toArray binds) of
+        Replaced bs' -> case NEA.fromArray bs' of
+          Just ne -> Replaced (rebuild ne b)
+          Nothing -> Blocked
+        Blocked -> Blocked
+        NotFound -> NotFound
+
+goTupleArr
+  :: forall k
+   . (NeutralExpr -> UniqueResult)
+  -> Array (Tuple k NeutralExpr)
+  -> UniqueStep (Array (Tuple k NeutralExpr))
+goTupleArr go fields = loop 0
+  where
+  loop i = case A.index fields i of
+    Nothing -> NotFound
+    Just (Tuple k el) -> case go el of
+      Replaced el' -> maybe Blocked Replaced (A.updateAt i (Tuple k el') fields)
+      Blocked -> Blocked
+      NotFound -> loop (i + 1)
 
 descendBind
   :: UniqueConfig
@@ -286,9 +262,7 @@ goArr go arr = loop 0
   loop i = case A.index arr i of
     Nothing -> NotFound
     Just el -> case go el of
-      Replaced el' -> case A.updateAt i el' arr of
-        Just arr' -> Replaced arr'
-        Nothing -> Blocked
+      Replaced el' -> maybe Blocked Replaced (A.updateAt i el' arr)
       Blocked -> Blocked
       NotFound -> loop (i + 1)
 
@@ -297,9 +271,7 @@ goNea
   -> NEA.NonEmptyArray NeutralExpr
   -> UniqueStep (NEA.NonEmptyArray NeutralExpr)
 goNea go nea = case goArr go (NEA.toArray nea) of
-  Replaced arr' -> case NEA.fromArray arr' of
-    Just nea' -> Replaced nea'
-    Nothing -> Blocked
+  Replaced arr' -> maybe Blocked Replaced (NEA.fromArray arr')
   Blocked -> Blocked
   NotFound -> NotFound
 
@@ -308,16 +280,7 @@ goCtorFields
   -> Array (Tuple String NeutralExpr)
   -> (Array (Tuple String NeutralExpr) -> NeutralExpr)
   -> UniqueResult
-goCtorFields go fields rebuild = loop 0
-  where
-  loop i = case A.index fields i of
-    Nothing -> NotFound
-    Just (Tuple fName el) -> case go el of
-      Replaced el' -> case A.updateAt i (Tuple fName el') fields of
-        Just fs' -> Replaced (rebuild fs')
-        Nothing -> Blocked
-      Blocked -> Blocked
-      NotFound -> loop (i + 1)
+goCtorFields go fields rebuild = mapUnique rebuild (goTupleArr go fields)
 
 goPairs
   :: (NeutralExpr -> UniqueResult)

@@ -90,7 +90,7 @@ test('references: ref primitives reach the runtime, execute, and capture free va
   assert.doesNotMatch(php, /TODO_PrimEffect/, 'no placeholder survives');
   assert.match(
     php,
-    /use \(\$x0_0\)\s*\{\s*return \(object\)\["value" => \$x0_0\]/,
+    /use \(\$x0_0\)\s*\{\s*\$r_\d+_\d+ = \(object\)\["value" => \$x0_0\]/,
     'deferred ref effects capture their variables',
   );
 

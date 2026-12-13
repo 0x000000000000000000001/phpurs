@@ -11,7 +11,7 @@ module Phpurs.CodeGen.Loops.EffectLoops.TailRecMatch
 import Prelude
 
 import Data.Array.NonEmpty as NEA
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.Tuple (Tuple(..), snd)
 import Phpurs.CodeGen.Loops.Common
   ( countTcoLevel
@@ -54,6 +54,7 @@ type InlinedTailRecMatch =
 
 type RefTailRecSkeleton =
   { rLvl :: Level
+  , mbReadLvl :: Maybe Level
   , initExpr :: TcoExpr
   , loopCurLvl :: Level
   , loopRawStep :: TcoExpr
@@ -82,7 +83,7 @@ matchTailRecCore mbStepLvl expr = do
 matchInlinedTailRecCore :: TcoExpr -> Maybe InlinedTailRecMatch
 matchInlinedTailRecCore expr = do
   sk <- matchRefTailRecSkeleton expr
-  { param, loopStep } <- extractInlinedStep sk.rLvl sk.loopCurLvl sk.loopRawStep
+  { param, loopStep } <- extractInlinedStep sk.rLvl sk.mbReadLvl sk.loopCurLvl sk.loopRawStep
   Just { initStep: sk.initExpr, param, loopStep, doneCont: sk.doneCont }
 
 matchRefTailRecSkeleton :: TcoExpr -> Maybe RefTailRecSkeleton
@@ -97,17 +98,32 @@ matchRefTailRecSkeleton expr = case peelTco expr of
     _ -> Nothing
   _ -> Nothing
 
+isDirectRefRead :: Level -> TcoExpr -> Boolean
+isDirectRefRead rLvl expr = case peelTco expr of
+  PrimEffect (EffectRefRead rRef) -> isLocalTco rLvl rRef
+  _ -> false
+
+isRefRead :: Level -> Maybe Level -> TcoExpr -> Boolean
+isRefRead rLvl mbReadLvl expr =
+  isDirectRefRead rLvl expr || maybe false (\rl -> isLocalTco rl expr) mbReadLvl
+
 matchAfterRef :: Level -> TcoExpr -> TcoExpr -> Maybe RefTailRecSkeleton
 matchAfterRef rLvl initExpr afterNew = case peelTco afterNew of
+  Let _ readLvl refReadExpr rest | isDirectRefRead rLvl refReadExpr ->
+    matchAfterRefBody rLvl (Just readLvl) initExpr rest
+  _ -> matchAfterRefBody rLvl Nothing initExpr afterNew
+
+matchAfterRefBody :: Level -> Maybe Level -> TcoExpr -> TcoExpr -> Maybe RefTailRecSkeleton
+matchAfterRefBody rLvl mbReadLvl initExpr afterNew = case peelTco afterNew of
   EffectBind _ _ loopCall afterLoop -> case peelTco afterLoop of
     EffectBind finalId finalLvl refReadExpr cont -> do
-      case peelTco refReadExpr of
-        PrimEffect (EffectRefRead rRef) | isLocalTco rLvl rRef -> pure unit
-        _ -> Nothing
+      if not (isRefRead rLvl mbReadLvl refReadExpr) then Nothing else pure unit
       if countTcoLevel rLvl cont /= 0 then Nothing else pure unit
-      { loopCurLvl, loopRawStep } <- matchLoopCall rLvl loopCall
+      if maybe false (\rl -> countTcoLevel rl cont /= 0) mbReadLvl then Nothing else pure unit
+      { loopCurLvl, loopRawStep } <- matchLoopCall rLvl mbReadLvl loopCall
       Just
         { rLvl
+        , mbReadLvl
         , initExpr
         , loopCurLvl
         , loopRawStep
@@ -116,41 +132,42 @@ matchAfterRef rLvl initExpr afterNew = case peelTco afterNew of
     _ -> Nothing
   _ -> Nothing
 
-matchLoopCall :: Level -> TcoExpr -> Maybe { loopCurLvl :: Level, loopRawStep :: TcoExpr }
-matchLoopCall rLvl loopCall = case flattenAnyCall loopCall of
+matchLoopCall
+  :: Level -> Maybe Level -> TcoExpr -> Maybe { loopCurLvl :: Level, loopRawStep :: TcoExpr }
+matchLoopCall rLvl mbReadLvl loopCall = case flattenAnyCall loopCall of
   Tuple head [ body ] | isQualified "Effect" "untilE" head ->
-    matchLoopBody rLvl true (snd (unwrapDefer body))
+    matchLoopBody rLvl mbReadLvl true (snd (unwrapDefer body))
   Tuple head [ condBody, loopBody ]
     | isQualified "Control.Monad.ST.Internal" "while" head ->
-        if matchStWhileCond rLvl (snd (unwrapDefer condBody)) then
-          matchLoopBody rLvl false (snd (unwrapDefer loopBody))
+        if matchStWhileCond rLvl mbReadLvl (snd (unwrapDefer condBody)) then
+          matchLoopBody rLvl mbReadLvl false (snd (unwrapDefer loopBody))
         else Nothing
   _ -> Nothing
 
-matchStWhileCond :: Level -> TcoExpr -> Boolean
-matchStWhileCond rLvl condBody = case peelTco condBody of
-  EffectBind _ sLvl refReadExpr rest -> case peelTco refReadExpr of
-    PrimEffect (EffectRefRead rRef) | isLocalTco rLvl rRef ->
-      let
-        Tuple targetLvl inner = peelLocalAlias sLvl rest
-      in
-        case peelTco inner of
-          EffectPure checkExpr ->
-            let
-              Tuple targetLvl2 checkInner = peelLocalAlias targetLvl checkExpr
-            in
-              isCtorTag "Control.Monad.Rec.Class" "Loop" targetLvl2 checkInner
-          _ -> false
-    _ -> false
+matchStWhileCond :: Level -> Maybe Level -> TcoExpr -> Boolean
+matchStWhileCond rLvl mbReadLvl condBody = case peelTco condBody of
+  EffectBind _ sLvl refReadExpr rest | isRefRead rLvl mbReadLvl refReadExpr ->
+    let
+      Tuple targetLvl inner = peelLocalAlias sLvl rest
+    in
+      case peelTco inner of
+        EffectPure checkExpr ->
+          let
+            Tuple targetLvl2 checkInner = peelLocalAlias targetLvl checkExpr
+          in
+            isCtorTag "Control.Monad.Rec.Class" "Loop" targetLvl2 checkInner
+        _ -> false
   _ -> false
 
 matchLoopBody
-  :: Level -> Boolean -> TcoExpr -> Maybe { loopCurLvl :: Level, loopRawStep :: TcoExpr }
-matchLoopBody rLvl isUntil body = case peelTco body of
-  EffectBind _ curLvl refReadExpr branchExpr -> case peelTco refReadExpr of
-    PrimEffect (EffectRefRead rRef) | isLocalTco rLvl rRef ->
-      matchStepBranch rLvl curLvl isUntil branchExpr
-    _ -> Nothing
+  :: Level
+  -> Maybe Level
+  -> Boolean
+  -> TcoExpr
+  -> Maybe { loopCurLvl :: Level, loopRawStep :: TcoExpr }
+matchLoopBody rLvl mbReadLvl isUntil body = case peelTco body of
+  EffectBind _ curLvl refReadExpr branchExpr | isRefRead rLvl mbReadLvl refReadExpr ->
+    matchStepBranch rLvl curLvl isUntil branchExpr
   _ -> Nothing
 
 matchStepBranch
@@ -211,21 +228,25 @@ isExtractDone finalLvl expr =
 
 extractInlinedStep
   :: Level
+  -> Maybe Level
   -> Level
   -> TcoExpr
   -> Maybe { param :: Maybe { id :: Maybe Ident, lvl :: Level }, loopStep :: TcoExpr }
-extractInlinedStep rLvl curLvl rawStep =
+extractInlinedStep rLvl mbReadLvl curLvl rawStep =
   let
     unwrapped = snd (unwrapDefer rawStep)
+    readFree e = maybe true (\rl -> countTcoLevel rl e == 0) mbReadLvl
   in
     case peelTco unwrapped of
       Let pId pLvl val body
         | isCtorField0 "Control.Monad.Rec.Class" "Loop" curLvl val
         , countTcoLevel curLvl body == 0
-        , countTcoLevel rLvl body == 0 ->
+        , countTcoLevel rLvl body == 0
+        , readFree body ->
             Just { param: Just { id: pId, lvl: pLvl }, loopStep: body }
       _
         | countTcoLevel curLvl unwrapped == 0
-        , countTcoLevel rLvl unwrapped == 0 ->
+        , countTcoLevel rLvl unwrapped == 0
+        , readFree unwrapped ->
             Just { param: Nothing, loopStep: unwrapped }
       _ -> Nothing

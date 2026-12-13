@@ -49,7 +49,7 @@ import Phpurs.TastPass.Simplify.Support
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
+import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level(..))
 
 -- | Inline `let x = Data.Function.const val in body` when every use of `x` is
 -- | a saturated call `x arg [rest...]` and either `x` is used once or `val` is pure.
@@ -198,11 +198,19 @@ freshenUncurryParams base0 qsArr innerBody =
   in
     { params: res.params, body: res.body }
 
+-- | Pure zero-allocation atom or immutable field/constructor projection chain
+-- | safe to inline into saturated partial local applications.
+isPureAtomOrProj :: NeutralExpr -> Boolean
+isPureAtomOrProj expr = case peel expr of
+  Accessor base (GetProp _) -> isPureAtomOrProj base
+  Accessor base (GetCtorField _ _ _ _ _ _) -> isPureAtomOrProj base
+  _ -> isStrictAtomicPure expr
+
 -- | Inline `let v = localFn a1..ak in body` when `localFn` is a known
--- | module-local `Abs` with arity > k, `a1..ak` are strictly atomic & pure,
--- | and every reference to `v` in `body` is a call supplying at least the
--- | remaining `arity - k` arguments (so every site becomes a saturated static
--- | call with zero closure allocation and zero duplicated work).
+-- | module-local `Abs` with arity > k, `a1..ak` are strictly atomic or pure
+-- | field/ctor projections, and every reference to `v` in `body` is a call
+-- | supplying at least the remaining `arity - k` arguments (so every site
+-- | becomes a saturated static call with zero closure allocation).
 tryInlinePartialLocalApp
   :: SimplifyCtx -> Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 tryInlinePartialLocalApp ctx lvl val body =
@@ -216,7 +224,7 @@ tryInlinePartialLocalApp ctx lvl val body =
         , Just arity <- Map.lookup ident ctx.localArities
         , k >= 1
         , k < arity
-        , A.all isStrictAtomicPure partialArgs ->
+        , A.all isPureAtomOrProj partialArgs ->
             let
               partialFvs = foldl (\s a -> Set.union s (freeLevels a)) Set.empty partialArgs
               minExtra = arity - k

@@ -2,6 +2,9 @@
 -- | `LetRec` producers/consumers and recognizes fusible list and sieve chains.
 module Phpurs.TastPass.ListFusion.Match
   ( Env
+  , RangeVal
+  , SieveVal
+  , classifyLet
   , classifyLetRec
   , matchSievePipeline
   , tryFuseListPipeline
@@ -44,6 +47,10 @@ import PureScript.Backend.Optimizer.CoreFn (ExprType(..), Ident, ModuleName, Qua
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
+type RangeVal = { proof :: RangeProof, hiExpr :: NeutralExpr }
+
+type SieveVal = { layout :: ListLayout, proof :: RangeProof, hiExpr :: NeutralExpr }
+
 type Env =
   { modName :: ModuleName
   , layouts :: Array ListLayout
@@ -53,7 +60,16 @@ type Env =
   , ranges :: Map Level RangeProof
   , filters :: Map Level FilterProof
   , folds :: Map Level DirectFoldProof
+  , rangeVals :: Map Level RangeVal
+  , sieveVals :: Map Level SieveVal
   }
+
+classifyLet :: Env -> Level -> NeutralExpr -> Tuple Boolean Env
+classifyLet env l val = case matchRangeCall env val of
+  Just rv -> Tuple true (env { rangeVals = Map.insert l rv env.rangeVals })
+  Nothing -> case matchSieveCall env val of
+    Just sv -> Tuple true (env { sieveVals = Map.insert l sv env.sieveVals })
+    Nothing -> Tuple false env
 
 classifyLetRec :: Env -> Level -> NeutralExpr -> Env
 classifyLetRec env l fnExpr = case proveRange env.layouts l fnExpr of
@@ -71,20 +87,25 @@ peelLocalLetRecs env expr = case peel expr of
     _ -> Tuple env expr
   _ -> Tuple env expr
 
-matchRangeCall :: Env -> NeutralExpr -> Maybe { proof :: RangeProof, hiExpr :: NeutralExpr }
+matchRangeCall :: Env -> NeutralExpr -> Maybe RangeVal
 matchRangeCall env0 expr0 =
   let
     Tuple env expr = peelLocalLetRecs env0 expr0
-    Tuple callFn callArgs = collectFlatApps expr
   in
-    case peel callFn, callArgs of
-      Local _ l, [ a0, a1 ] -> do
-        proof <- Map.lookup l env.ranges
-        let Tuple hiExpr nilArg = if proof.currFirst then Tuple a0 a1 else Tuple a1 a0
-        require (isNilExpr proof.layout nilArg)
-        require (scalarInput env.locals proof.loExpr && scalarInput env.locals hiExpr)
-        pure { proof, hiExpr }
-      _, _ -> Nothing
+    case peel expr of
+      Local _ l -> Map.lookup l env.rangeVals
+      _ ->
+        let
+          Tuple callFn callArgs = collectFlatApps expr
+        in
+          case peel callFn, callArgs of
+            Local _ l, [ a0, a1 ] -> do
+              proof <- Map.lookup l env.ranges
+              let Tuple hiExpr nilArg = if proof.currFirst then Tuple a0 a1 else Tuple a1 a0
+              require (isNilExpr proof.layout nilArg)
+              require (scalarInput env.locals proof.loExpr && scalarInput env.locals hiExpr)
+              pure { proof, hiExpr }
+            _, _ -> Nothing
 
 matchRevFilterCall
   :: Env
@@ -137,6 +158,25 @@ matchFoldCall env expr =
         pure { layout: df.layout, combiner, seed, listExpr }
       _, _ -> Nothing
 
+matchSieveCall :: Env -> NeutralExpr -> Maybe SieveVal
+matchSieveCall env0 expr0 =
+  let
+    Tuple env listExpr = peelLocalLetRecs env0 expr0
+  in
+    case peel listExpr of
+      Local _ l -> Map.lookup l env.sieveVals
+      _ ->
+        let
+          Tuple sieveFn sieveArgs = collectFlatApps listExpr
+        in
+          case peel sieveFn, sieveArgs of
+            Var (Qualified (Just mn) sIdent), [ rangeArg ] | mn == env.modName -> do
+              sLayout <- Map.lookup sIdent env.topSieves
+              { proof: rp, hiExpr } <- matchRangeCall env rangeArg
+              require (rp.layout.cons == sLayout.cons)
+              pure { layout: sLayout, proof: rp, hiExpr }
+            _, _ -> Nothing
+
 matchSievePipeline
   :: Env
   -> NeutralExpr
@@ -145,16 +185,9 @@ matchSievePipeline env0 expr = do
   fc <- matchFoldCall env0 expr
   let FoldCombiner comb = fc.combiner
   require comb.isPureIntAdd
-  let Tuple env listExpr = peelLocalLetRecs env0 fc.listExpr
-  let Tuple sieveFn sieveArgs = collectFlatApps listExpr
-  case peel sieveFn, sieveArgs of
-    Var (Qualified (Just mn) sIdent), [ rangeArg ] | mn == env.modName -> do
-      sLayout <- Map.lookup sIdent env.topSieves
-      require (sLayout.cons == fc.layout.cons)
-      { proof: rp, hiExpr } <- matchRangeCall env rangeArg
-      require (rp.layout.cons == fc.layout.cons)
-      pure { loExpr: rp.loExpr, hiExpr, seed: fc.seed }
-    _, _ -> Nothing
+  sv <- matchSieveCall env0 fc.listExpr
+  require (sv.layout.cons == fc.layout.cons)
+  pure { loExpr: sv.proof.loExpr, hiExpr: sv.hiExpr, seed: fc.seed }
 
 tryFuseListPipeline
   :: Env

@@ -208,10 +208,10 @@ test('STArray intrinsics: unboxed local STArray, FlaggedMaybe null safety, COW t
       ebind(
         '_',
         15,
-        app(
+        app(v('invoke', 'Demo'), [
           new S.Abs([new Tuple(new Just('k'), 14)], defer(stCall('pushImpl', [loc(14, 'k'), arr]))),
-          [a0],
-        ),
+          a0,
+        ]),
         stCall('unsafeFreezeImpl', [arr]),
       ),
     ),
@@ -321,6 +321,10 @@ test('STArray intrinsics: unboxed local STArray, FlaggedMaybe null safety, COW t
 
   const harness = `
   $GLOBALS['Data_Unit_unit'] = null;
+  $GLOBALS['Demo_invoke'] = static function ($f, $x = null) {
+    $run = static function ($x) use ($f) { return $f($x); };
+    return \\func_num_args() < 2 ? $run : $run($x);
+  };
   $GLOBALS['Data_Array_replicate'] = static function ($n, $v = null) {
     $run = static function ($v) use ($n) { return \\array_fill(0, $n, $v); };
     return \\func_num_args() < 2 ? $run : $run($v);

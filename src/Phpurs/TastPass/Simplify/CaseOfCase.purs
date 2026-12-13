@@ -18,9 +18,10 @@ import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr (local, peel)
 import Phpurs.TastPass.Common.Scope (freeLevels, hasFreeLevel, maxLevel, renameLevel)
+import Phpurs.TastPass.Simplify.DataElim (matchCtorVal)
 import Phpurs.TastPass.Simplify.Scope (freshLevel, freshenBindersM)
 import Phpurs.TastPass.Simplify.Support (exprSizeCap)
-import PureScript.Backend.Optimizer.CoreFn (Ident, Qualified)
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator(..)
@@ -130,13 +131,21 @@ analyzeBranchVal ctx depth knownTags e = case peel e of
         analyzeBranchVal ctx (depth - 1) (Map.delete l knownTags) b
   Fail _ ->
     { knownLeaves: 0, unknownLeaves: 0, totalLeaves: 1, armCounts: Map.empty }
-  CtorSaturated qual _ _ _ _ -> knownLeafStat (matchArmIdx ctx.tagArms qual)
   Local _ l | Just qual <- Map.lookup l knownTags -> knownLeafStat (matchArmIdx ctx.tagArms qual)
+  _ | Just qual <- matchKnownTag e -> knownLeafStat (matchArmIdx ctx.tagArms qual)
   _ ->
     { knownLeaves: 0, unknownLeaves: 1, totalLeaves: 1, armCounts: Map.empty }
   where
   knownLeafStat idx =
     { knownLeaves: 1, unknownLeaves: 0, totalLeaves: 1, armCounts: Map.insert idx 1 Map.empty }
+
+matchKnownTag :: NeutralExpr -> Maybe (Qualified Ident)
+matchKnownTag e = case matchCtorVal e of
+  Just { qual } -> Just qual
+  Nothing -> case peel e of
+    Var q@(Qualified (Just (ModuleName "Data.Maybe")) (Ident "Nothing")) -> Just q
+    Var q@(Qualified (Just (ModuleName "Data.List.Types")) (Ident "Nil")) -> Just q
+    _ -> Nothing
 
 bindBranchLeafM :: BranchRewriteCtx -> NeutralExpr -> NeutralExpr -> State Int NeutralExpr
 bindBranchLeafM ctx leaf targetExpr = do
@@ -160,8 +169,8 @@ rewriteBranchVal ctx depth knownTags e = case peel e of
         b2' <- rewriteBranchVal ctx (depth - 1) (Map.delete l2 knownTags) b2
         pure (NeutralExpr (Let id2 l2 v2 b2'))
   Fail _ -> pure e
-  CtorSaturated qual _ _ _ _ -> bindKnownArm qual
   Local _ l | Just qual <- Map.lookup l knownTags -> bindKnownArm qual
+  _ | Just qual <- matchKnownTag e -> bindKnownArm qual
   _ -> bindBranchLeafM ctx e ctx.body
   where
   bindKnownArm qual =

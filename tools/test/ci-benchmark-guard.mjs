@@ -187,8 +187,9 @@ const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => 
   );
   const all143CapMs = Math.max(1500, baseline.all143TotalMs * cal.scale * opts.totalMultiplier);
 
+  const nTotal = baseline.allLabels.length;
   console.log(
-    `Runtime (143/143 oracles PASS): core=${coreMs.toFixed(2)} ms | stable103=${stable103Ms.toFixed(2)} ms (cap ${stable103CapMs.toFixed(0)} ms) | all143=${all143Ms.toFixed(2)} ms (cap ${all143CapMs.toFixed(0)} ms)`,
+    `Runtime (${allLabels.length}/${nTotal} oracles PASS): core=${coreMs.toFixed(2)} ms | stable103=${stable103Ms.toFixed(2)} ms (cap ${stable103CapMs.toFixed(0)} ms) | all${nTotal}=${all143Ms.toFixed(2)} ms (cap ${all143CapMs.toFixed(0)} ms)`,
   );
 
   if (!Number.isFinite(stable103Ms) || stable103Ms > stable103CapMs) {
@@ -198,7 +199,7 @@ const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => 
   }
   if (!Number.isFinite(all143Ms) || all143Ms > all143CapMs) {
     failures.push(
-      `Layer 2 runtime: 143 total ${all143Ms.toFixed(2)} ms > ${all143CapMs.toFixed(0)} ms cap (calibrated baseline ${(baseline.all143TotalMs * cal.scale).toFixed(1)} ms)`,
+      `Layer 2 runtime: ${nTotal} total ${all143Ms.toFixed(2)} ms > ${all143CapMs.toFixed(0)} ms cap (calibrated baseline ${(baseline.all143TotalMs * cal.scale).toFixed(1)} ms)`,
     );
   }
 

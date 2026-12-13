@@ -39,6 +39,7 @@ import Phpurs.TastPass.ListFusion.Layout
   )
 import Phpurs.TastPass.ListFusion.Match
   ( Env
+  , classifyLet
   , classifyLetRec
   , matchSievePipeline
   , tryFuseListPipeline
@@ -46,9 +47,9 @@ import Phpurs.TastPass.ListFusion.Match
 import Phpurs.TastPass.ListFusion.Sieve (proveSieve)
 import Phpurs.TastPass.Protocol (privateName, scanGroups, smallModule)
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName, Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
-import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level, Pair(..))
 
 type ListFusionResult =
   { module_ :: BackendModule
@@ -109,8 +110,11 @@ descend loopPrefix sieveIdent env syntax = case syntax of
     NeutralExpr <<< UncurriedEffectAbs args <$> recur (addLocals args env) body
   Let ident l value body -> do
     value' <- recur env value
-    body' <- recur (addLocals [ Tuple ident l ] env) body
-    pure (NeutralExpr (Let ident l value' body'))
+    let
+      Tuple tracked bodyEnv = classifyLet (addLocals [ Tuple ident l ] env) l value'
+    body' <- recur bodyEnv body
+    if tracked then pure (sinkTrackedLet env.modName ident l value' body')
+    else pure (NeutralExpr (Let ident l value' body'))
   EffectBind ident l value body -> do
     value' <- recur env value
     body' <- recur (addLocals [ Tuple ident l ] env) body
@@ -119,6 +123,22 @@ descend loopPrefix sieveIdent env syntax = case syntax of
   _ -> NeutralExpr <$> traverse (recur env) syntax
   where
   recur = scan loopPrefix sieveIdent
+
+-- | Drop a dead tracked range/sieve `Let` binding, or sink it into the
+-- | fallback arm of a guarded worker so the fast path never builds the list.
+sinkTrackedLet
+  :: ModuleName -> Maybe Ident -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr
+sinkTrackedLet modName ident l value' body' =
+  if countLevel l body' == 0 then body'
+  else if isAlreadyGuardedWorker modName body' then sinkIntoGuard body'
+  else NeutralExpr (Let ident l value' body')
+  where
+  sinkIntoGuard (NeutralExpr syn) = case syn of
+    Typed ty inner -> NeutralExpr (Typed ty (sinkIntoGuard inner))
+    Branch pairs fallback
+      | NEA.all (\(Pair c b) -> countLevel l c == 0 && countLevel l b == 0) pairs ->
+          NeutralExpr (Branch pairs (NeutralExpr (Let ident l value' fallback)))
+    _ -> NeutralExpr (Let ident l value' (NeutralExpr syn))
 
 addLocals :: Array Binder -> Env -> Env
 addLocals bs env =
@@ -130,6 +150,8 @@ addLocals bs env =
       , ranges = foldl (flip Map.delete) env.ranges lvls
       , filters = foldl (flip Map.delete) env.filters lvls
       , folds = foldl (flip Map.delete) env.folds lvls
+      , rangeVals = foldl (flip Map.delete) env.rangeVals lvls
+      , sieveVals = foldl (flip Map.delete) env.sieveVals lvls
       }
 
 descendLetRec
@@ -147,6 +169,8 @@ descendLetRec loopPrefix sieveIdent env l bindings body = do
       , ranges = Map.delete l env.ranges
       , filters = Map.delete l env.filters
       , folds = Map.delete l env.folds
+      , rangeVals = Map.delete l env.rangeVals
+      , sieveVals = Map.delete l env.sieveVals
       }
   bindings' <- traverse (traverse (scan loopPrefix sieveIdent outside)) bindings
   let
@@ -198,6 +222,8 @@ runFusion mod layouts =
       , ranges: Map.empty
       , filters: Map.empty
       , folds: Map.empty
+      , rangeVals: Map.empty
+      , sieveVals: Map.empty
       }
     Tuple bindings final = runState (scanGroups (scan loopPrefix sieveIdent env0) mod)
       { fuel: Budget.stateFuel, nextLoop: 0, loopWorkers: [], sieveWorker: Nothing }

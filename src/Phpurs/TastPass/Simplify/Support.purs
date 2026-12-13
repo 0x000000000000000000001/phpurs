@@ -25,7 +25,7 @@ import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
 import Phpurs.TastPass.Common.NeutralExpr (Binder, peel)
-import Phpurs.TastPass.Common.Scope (maxLevel, renameLevel)
+import Phpurs.TastPass.Common.Scope (hasFreeLevel, maxLevel, renameLevel)
 import Phpurs.TastPass.Common.ScopeWalk (exprSizeCap) as ReExports
 import Phpurs.TastPass.Common.ScopeWalk (exprSizeCap)
 import PureScript.Backend.Optimizer.CoreFn
@@ -50,7 +50,7 @@ wrapLets bindings body =
 freshenIfSameLevel
   :: Level -> Level -> NeutralExpr -> NeutralExpr -> NeutralExpr -> Tuple Level NeutralExpr
 freshenIfSameLevel outerLvl innerLvl outerVal outerBody innerBody =
-  if innerLvl == outerLvl then
+  if innerLvl == outerLvl || hasFreeLevel innerLvl outerBody then
     let
       fresh = Level (max (maxLevel outerVal) (maxLevel outerBody) + 1)
     in

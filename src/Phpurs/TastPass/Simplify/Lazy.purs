@@ -83,6 +83,7 @@ tryFuseLazyLet hooks lvl val body = case matchLazyDefer val of
           , repFvs
           , crossEffectBind: false
           , crossPureOps: true
+          , crossAbs: false
           , onRebuilt: hooks.stepAncestor
           , onApp: \go expr _ _ -> matchLazyApp hooks.simplifySite lvl thunkBody repFvs go expr
           , onUncurriedApp: \_ _ -> Nothing

@@ -11,6 +11,8 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Map
 
 import Prelude
 
+import Data.Array.NonEmpty as NEA
+import Data.Foldable (foldl)
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
@@ -23,12 +25,15 @@ import Phpurs.CodeGen.Loops.Common
   , bindLoopVars
   , incStmt
   , matchOneArgAbs
+  , peelTco
   , pushStmt
   , tupleClass
   )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
+import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
 
 -- | Lower `Data.Functor.arrayMap outerAbs xs`, fusing adjacent `arrayMap`
 -- | calls into a single pass without intermediate array allocation.
@@ -223,7 +228,9 @@ lowerMapWithIndexTuple translate ctx nextId xs =
     , nextId: baseId + 1
     }
 
--- | Lower `Control.Bind.arrayBind xs abs1` into nested flat `while` loops.
+-- | Lower `Control.Bind.arrayBind xs abs1` into flat `while` loops, deforesting
+-- | callbacks whose every return leaf is a literal array (e.g. PBO-inlined
+-- | `mapMaybe` / `filter` / fixed-arity `concatMap`).
 lowerArrayBind
   :: Translate -> TranslationContext -> Int -> TcoExpr -> OneArgAbs -> TranslationResult
 lowerArrayBind translate ctx nextId xs abs1 =
@@ -234,13 +241,31 @@ lowerArrayBind translate ctx nextId xs abs1 =
     lenVar = "__al_len_" <> show baseId
     outVar = "__al_out_" <> show baseId
     iVar = "__al_i_" <> show baseId
-    subVar = "__al_sub_" <> show baseId
-    slenVar = "__al_slen_" <> show baseId
-    jVar = "__al_j_" <> show baseId
     oldP = localId abs1.pId abs1.pLvl
     pVar = oldP <> "_" <> show (baseId + 1)
     bodyCtx = bindLoopVar oldP pVar (valueContext ctx)
-    resBody = translateValue translate bodyCtx (baseId + 2) abs1.body
+    Tuple loopBodyStmts nextOutId =
+      case lowerLitArrayBindBody translate bodyCtx (baseId + 2) outVar abs1.body of
+        Just direct -> Tuple direct.stmts direct.nextId
+        Nothing ->
+          let
+            subVar = "__al_sub_" <> show baseId
+            slenVar = "__al_slen_" <> show baseId
+            jVar = "__al_j_" <> show baseId
+            resBody = translateValue translate bodyCtx (baseId + 2) abs1.body
+          in
+            Tuple
+              ( resBody.stmts <>
+                  [ PhpAssign subVar resBody.expr
+                  , PhpAssign slenVar (PhpNamedCall "\\count" [ PhpVar subVar ])
+                  , PhpAssign jVar (PhpInt 0)
+                  , PhpWhile (PhpBinOp "<" (PhpVar jVar) (PhpVar slenVar))
+                      [ pushStmt outVar (PhpArrayIndex (PhpVar subVar) (PhpVar jVar))
+                      , incStmt jVar
+                      ]
+                  ]
+              )
+              resBody.nextId
   in
     { stmts:
         resXs.stmts <>
@@ -251,19 +276,97 @@ lowerArrayBind translate ctx nextId xs abs1 =
           , PhpAssign iVar (PhpInt 0)
           , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
               ( [ PhpAssign pVar (PhpArrayIndex (PhpVar srcVar) (PhpVar iVar)) ]
-                  <> resBody.stmts
-                  <>
-                    [ PhpAssign subVar resBody.expr
-                    , PhpAssign slenVar (PhpNamedCall "\\count" [ PhpVar subVar ])
-                    , PhpAssign jVar (PhpInt 0)
-                    , PhpWhile (PhpBinOp "<" (PhpVar jVar) (PhpVar slenVar))
-                        [ pushStmt outVar (PhpArrayIndex (PhpVar subVar) (PhpVar jVar))
-                        , incStmt jVar
-                        ]
-                    , incStmt iVar
-                    ]
+                  <> loopBodyStmts
+                  <> [ incStmt iVar ]
               )
           ]
     , expr: PhpVar outVar
-    , nextId: resBody.nextId
+    , nextId: nextOutId
     }
+
+lowerLitArrayBindBody
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> String
+  -> TcoExpr
+  -> Maybe { stmts :: Array PhpExpr, nextId :: Int }
+lowerLitArrayBindBody translate ctx nextId outVar expr = case peelTco expr of
+  Lit (LitArray elems) ->
+    let
+      step acc el =
+        let
+          r = translateValue translate ctx acc.nextId el
+        in
+          { stmts: acc.stmts <> r.stmts <> [ pushStmt outVar r.expr ], nextId: r.nextId }
+    in
+      Just (foldl step { stmts: [], nextId } elems)
+  Let mbId lvl val body ->
+    let
+      rVal = translateValue translate ctx nextId val
+      oldV = localId mbId lvl
+      vVar = oldV <> "_" <> show rVal.nextId
+      bodyCtx = bindLoopVar oldV vVar ctx
+    in
+      map
+        ( \rBody ->
+            { stmts: rVal.stmts <> [ PhpAssign vVar rVal.expr ] <> rBody.stmts
+            , nextId: rBody.nextId
+            }
+        )
+        (lowerLitArrayBindBody translate bodyCtx (rVal.nextId + 1) outVar body)
+  Branch pairs def -> lowerLitArrayBranch translate ctx nextId outVar (NEA.toArray pairs) def
+  _ -> Nothing
+
+lowerLitArrayBranch
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> String
+  -> Array (Pair TcoExpr)
+  -> TcoExpr
+  -> Maybe { stmts :: Array PhpExpr, nextId :: Int }
+lowerLitArrayBranch translate ctx nextId outVar pairs def = case pairs of
+  [ Pair cond thenBody ] -> do
+    let rCond = translateValue translate ctx nextId cond
+    rThen <- lowerLitArrayBindBody translate ctx rCond.nextId outVar thenBody
+    case peelTco def of
+      Fail _ ->
+        Just
+          { stmts: rCond.stmts <>
+              [ PhpIf rCond.expr rThen.stmts
+                  [ PhpThrow (PhpNew "\\Exception" [ PhpString "Failed pattern match" ]) ]
+              ]
+          , nextId: rThen.nextId
+          }
+      _ -> do
+        rElse <- lowerLitArrayBindBody translate ctx rThen.nextId outVar def
+        Just
+          { stmts: rCond.stmts <> [ PhpIf rCond.expr rThen.stmts rElse.stmts ]
+          , nextId: rElse.nextId
+          }
+  _ -> do
+    let endLbl = "end_al_bind_" <> show nextId
+    let
+      step acc (Pair cond armBody) = do
+        st <- acc
+        let rCond = translateValue translate ctx st.nextId cond
+        rArm <- lowerLitArrayBindBody translate ctx rCond.nextId outVar armBody
+        Just
+          { stmts: st.stmts <> rCond.stmts <>
+              [ PhpIf rCond.expr (rArm.stmts <> [ PhpGoto endLbl ]) [] ]
+          , nextId: rArm.nextId
+          }
+    afterPairs <- foldl step (Just { stmts: [], nextId: nextId + 1 }) pairs
+    case peelTco def of
+      Fail _ ->
+        Just
+          { stmts: afterPairs.stmts <>
+              [ PhpThrow (PhpNew "\\Exception" [ PhpString "Failed pattern match" ])
+              , PhpLabel endLbl
+              ]
+          , nextId: afterPairs.nextId
+          }
+      _ -> do
+        rDef <- lowerLitArrayBindBody translate ctx afterPairs.nextId outVar def
+        Just { stmts: afterPairs.stmts <> rDef.stmts <> [ PhpLabel endLbl ], nextId: rDef.nextId }

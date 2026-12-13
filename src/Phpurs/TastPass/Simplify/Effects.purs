@@ -138,20 +138,40 @@ lowerRefModifyWith mode nextL f ref =
   in
     bindIf fDirect lF f (bindIf refLocal lRef ref core)
 
--- | Lower saturated monad-transformer typeclass dictionary calls over known
--- | concrete base monads (`Effect.monadEffect`, `Data.Identity.monadIdentity`,
--- | `Effect.Class.monadEffectEffect`) to direct `EffectPure`/`EffectBind`/values.
+-- | Lower saturated monad-transformer and concrete base-monad typeclass
+-- | dictionary calls (`StateT`, `ReaderT`, `ExceptT`, `Effect`, `Identity`)
+-- | to direct `EffectPure`/`EffectBind`/value expressions.
 tryLowerTransformerDict :: NeutralExpr -> Maybe NeutralExpr
 tryLowerTransformerDict expr =
   let
     Tuple head args = flattenNeutralCall expr
   in
     case peel head of
+      Var q
+        | q == qualified "Effect" "pureE", [ val ] <- args ->
+            Just (NeutralExpr (EffectPure val))
+        | q == qualified "Effect" "bindE", [ m, k ] <- args ->
+            Just (lowerEffectBind (maxLevel expr + 1) m k)
       Accessor dictExpr (GetProp prop) ->
         let
           Tuple dHead dArgs = flattenNeutralCall dictExpr
         in
           case peel dHead, dArgs, prop, args of
+            Var q, [], "pure", [ val ]
+              | q == qualified "Effect" "applicativeEffect" ->
+                  Just (NeutralExpr (EffectPure val))
+              | q == qualified "Data.Identity" "applicativeIdentity" ->
+                  Just val
+            Var q, [], "bind", [ m, k ]
+              | q == qualified "Effect" "bindEffect" ->
+                  Just (lowerEffectBind (maxLevel expr + 1) m k)
+              | q == qualified "Data.Identity" "bindIdentity" ->
+                  Just (NeutralExpr (App k (NEA.singleton m)))
+            Var q, [], "map", [ f, m ]
+              | q == qualified "Effect" "functorEffect" ->
+                  Just (lowerEffectMap (maxLevel expr + 1) f m)
+              | q == qualified "Data.Identity" "functorIdentity" ->
+                  Just (NeutralExpr (App f (NEA.singleton m)))
             Var q, [ baseDict ], "state", [ f, s ]
               | q == qualified "Control.Monad.State.Trans" "monadStateStateT" ->
                   wrapBaseMonad baseDict (NeutralExpr (App f (NEA.singleton s)))
@@ -167,6 +187,28 @@ tryLowerTransformerDict expr =
                   wrapBaseMonad baseDict (mkEitherLeft err)
             _, _, _, _ -> Nothing
       _ -> Nothing
+
+lowerEffectBind :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
+lowerEffectBind nextL m k =
+  let
+    lA = Level nextL
+  in
+    NeutralExpr
+      ( EffectBind Nothing lA m
+          (NeutralExpr (App k (NEA.singleton (NeutralExpr (Local Nothing lA)))))
+      )
+
+lowerEffectMap :: Int -> NeutralExpr -> NeutralExpr -> NeutralExpr
+lowerEffectMap nextL f m =
+  let
+    lA = Level nextL
+  in
+    NeutralExpr
+      ( EffectBind Nothing lA m
+          ( NeutralExpr
+              (EffectPure (NeutralExpr (App f (NEA.singleton (NeutralExpr (Local Nothing lA))))))
+          )
+      )
 
 wrapBaseMonad :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
 wrapBaseMonad baseDict val

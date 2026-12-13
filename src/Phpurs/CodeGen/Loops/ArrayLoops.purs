@@ -45,7 +45,8 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Nub
   , matchOrdNubKind
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.Sort
-  ( lowerSortDirect
+  ( isOrderingToIntFn
+  , lowerSortDirect
   , lowerSortWith
   , lowerSortWithSpec
   , matchCompareSortSpec
@@ -259,12 +260,13 @@ dispatchArrayScanOrOrder translate ctx nextId name args = case name of
       withExtra translate ctx extra (lowerSortDirect translate ctx nextId { fn: "\\sort", flag } xs)
     Nothing -> Nothing
   "sortBy" -> case split2 args of
-    Just { a: cmpFn, b: xs, extra } -> case matchCompareSortSpec cmpFn of
-      Just spec -> withExtra translate ctx extra (lowerSortDirect translate ctx nextId spec xs)
-      Nothing -> do
-        swSpec <- matchCompareSortWithSpec cmpFn
-        withExtra translate ctx extra (lowerSortWithSpec translate ctx nextId swSpec xs)
+    Just { a: cmpFn, b: xs, extra } ->
+      lowerSortByArgs translate ctx nextId cmpFn xs extra
     Nothing -> Nothing
+  "sortByImpl" -> case split3 args of
+    Just { a: cmpFn, b: toIntFn, c: xs, extra } | isOrderingToIntFn toIntFn ->
+      lowerSortByArgs translate ctx nextId cmpFn xs extra
+    _ -> Nothing
   "sortWith" -> case split3 args of
     Just { a: dictOrd, b: keyFn, c: xs, extra } -> do
       sortFlag <- matchOrdSortFlag dictOrd
@@ -281,6 +283,20 @@ dispatchArrayScanOrOrder translate ctx nextId name args = case name of
       withExtra translate ctx extra (lowerNub translate ctx nextId nubKind xs)
     Nothing -> Nothing
   _ -> Nothing
+
+lowerSortByArgs
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> TcoExpr
+  -> TcoExpr
+  -> Array TcoExpr
+  -> Maybe TranslationResult
+lowerSortByArgs translate ctx nextId cmpFn xs extra = case matchCompareSortSpec cmpFn of
+  Just spec -> withExtra translate ctx extra (lowerSortDirect translate ctx nextId spec xs)
+  Nothing -> do
+    swSpec <- matchCompareSortWithSpec cmpFn
+    withExtra translate ctx extra (lowerSortWithSpec translate ctx nextId swSpec xs)
 
 dispatchEnumCall
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult

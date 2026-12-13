@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 )
 
-const cacheV2Magic = "PHPURS-CACHE-V3\n"
+const cacheV2Magic = "PHPURS-CACHE-V4\n"
 
 type TypeHashCache struct {
 	ptrs   any

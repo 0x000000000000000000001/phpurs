@@ -23,18 +23,20 @@ import Phpurs.Build.CacheBin
   , writeU8
   , writeVarInt
   )
-import Phpurs.Build.CacheWire.ExprType (WireReader)
+import Phpurs.Build.CacheWire.ExprType (WireReader, readExprType, writeExprType)
 import Phpurs.Build.CacheWire.Primitives
   ( readArray
   , readBool
   , readCtorType
   , readMap
+  , readMaybe
   , readQualIdent
   , readSet
   , writeArray
   , writeBool
   , writeCtorType
   , writeMap
+  , writeMaybe
   , writeQualIdent
   , writeSet
   )
@@ -152,9 +154,10 @@ writeExternImpl w = case _ of
     writeU8 w 0
     writeArray w writeQualIdent deps
     writeNeutralExpr w expr
-  ExternDict deps props -> do
+  ExternDict deps mbTy props -> do
     writeU8 w 1
     writeArray w writeQualIdent deps
+    writeMaybe w writeExprType mbTy
     writeArray w writeDictProp props
   ExternCtor dt ct (ProperName pn) (Ident id_) fields -> do
     writeU8 w 2
@@ -177,8 +180,9 @@ readExternImpl wr = readU8 wr.r >>= case _ of
     pure (ExternExpr deps expr)
   1 -> do
     deps <- readArray wr.r readQualIdent
+    mbTy <- readMaybe wr.r (\_ -> readExprType wr)
     props <- readArray wr.r readDictProp
-    pure (ExternDict deps props)
+    pure (ExternDict deps mbTy props)
   2 -> do
     dt <- readDataTypeMeta wr.r
     ct <- readCtorType wr.r

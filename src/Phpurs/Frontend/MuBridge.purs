@@ -106,6 +106,7 @@ typeConverter tyMemo = convType
       Pbo.Row (map (\(Tuple lbl t) -> Tuple lbl (convType t)) fields) (map convType mbTail)
     Mu.CFRecord inner -> Pbo.Record (convType inner)
     Mu.CFForAll vars body -> Pbo.ForAll vars (convType body)
+    Mu.CFTypeLam vars body -> Pbo.TypeLam vars (convType body)
     Mu.CFConstrainedType constraints body ->
       Pbo.ConstrainedType
         (map (\(Tuple cls args) -> Tuple cls (map convType args)) constraints)

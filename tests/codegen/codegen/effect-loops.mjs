@@ -16,6 +16,8 @@ import {
   app,
   uapp,
   abs,
+  let_,
+  rec,
   prop,
   ctor,
   isTag,
@@ -433,5 +435,139 @@ test('EffectLoops.FoldM.translateTraverseEffect: lowers Effect traverseArrayImpl
       throw new \\Exception('mismatch: ' . json_encode([$r1, $r2]));
     }
     `,
+  );
+});
+
+test('EffectLoops.TailRecMatch: lowers Let-aliased EffectRefRead in inlined untilE loop', () => {
+  // PBO CSE can hoist `let readR = EffectRefRead r` above `untilE` and reuse it
+  // in both the loop body and the post-loop read.
+  const stepBody = (sName, sLvl) =>
+    new S.Branch(
+      [
+        new S.Pair(
+          lt(prop(loc(sLvl, sName), 'i'), loc(0)),
+          new S.EffectPure(
+            ctor('Loop', 'Control.Monad.Rec.Class', [
+              rec([
+                ['i', add(prop(loc(sLvl, sName), 'i'), lit(1))],
+                ['acc', add(prop(loc(sLvl, sName), 'acc'), prop(loc(sLvl, sName), 'i'))],
+              ]),
+            ]),
+          ),
+        ),
+      ],
+      new S.EffectPure(ctor('Done', 'Control.Monad.Rec.Class', [prop(loc(sLvl, sName), 'acc')])),
+    );
+
+  const loopWithReadAlias = new Tuple(
+    'loopReadAlias',
+    abs(
+      [0],
+      new S.EffectDefer(
+        new S.EffectBind(
+          new Just('v0'),
+          1,
+          let_(
+            10,
+            rec([
+              ['i', lit(0)],
+              ['acc', lit(0)],
+            ]),
+            stepBody('s0', 10),
+            's0',
+          ),
+          new S.EffectBind(
+            new Just('r'),
+            2,
+            new S.PrimEffect(new S.EffectRefNew(loc(1, 'v0'))),
+            let_(
+              3,
+              new S.PrimEffect(new S.EffectRefRead(loc(2, 'r'))),
+              new S.EffectBind(
+                Nothing.value,
+                4,
+                app(v('untilE', 'Effect'), [
+                  new S.EffectDefer(
+                    new S.EffectBind(
+                      new Just('cur'),
+                      5,
+                      loc(3, 'readR'),
+                      new S.Branch(
+                        [
+                          new S.Pair(
+                            isTag('Loop', 'Control.Monad.Rec.Class', loc(5, 'cur')),
+                            new S.EffectBind(
+                              new Just('nxt'),
+                              6,
+                              let_(
+                                11,
+                                sumField(
+                                  loc(5, 'cur'),
+                                  'Loop',
+                                  'Step',
+                                  0,
+                                  'Control.Monad.Rec.Class',
+                                ),
+                                stepBody('s1', 11),
+                                's1',
+                              ),
+                              new S.EffectBind(
+                                Nothing.value,
+                                7,
+                                new S.PrimEffect(new S.EffectRefWrite(loc(2, 'r'), loc(6, 'nxt'))),
+                                new S.EffectPure(new S.Lit(new T.LitBoolean(false))),
+                              ),
+                            ),
+                          ),
+                          new S.Pair(
+                            isTag('Done', 'Control.Monad.Rec.Class', loc(5, 'cur')),
+                            new S.EffectPure(new S.Lit(new T.LitBoolean(true))),
+                          ),
+                        ],
+                        new S.Fail('unreachable'),
+                      ),
+                    ),
+                  ),
+                ]),
+                new S.EffectBind(
+                  new Just('fin'),
+                  8,
+                  loc(3, 'readR'),
+                  new S.EffectPure(
+                    new S.Branch(
+                      [
+                        new S.Pair(
+                          isTag('Done', 'Control.Monad.Rec.Class', loc(8, 'fin')),
+                          sumField(loc(8, 'fin'), 'Done', 'Step', 0, 'Control.Monad.Rec.Class'),
+                        ),
+                      ],
+                      new S.Fail('unreachable'),
+                    ),
+                  ),
+                ),
+              ),
+              'readR',
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  const php = render([{ recursive: false, bindings: [loopWithReadAlias] }]);
+  const sec = php.slice(php.indexOf('// Demo_loopReadAlias'));
+  assert.match(
+    sec,
+    /goto tco_eff_loop_/,
+    'expected Let-aliased EffectRefRead lowered to goto loop',
+  );
+  assert.doesNotMatch(sec, /phpurs_ref_new|untilmajE/, 'expected zero Ref/untilE fallback');
+
+  runPhpWithStubs(
+    php,
+    `
+$GLOBALS['Data_Unit_unit'] = null;
+if ((\\Demo\\majDemo_loopmajReadmajAlias(0))() !== 0) throw new \\Exception('alias(0)');
+if ((\\Demo\\majDemo_loopmajReadmajAlias(10))() !== 45) throw new \\Exception('alias(10)');
+`,
   );
 });

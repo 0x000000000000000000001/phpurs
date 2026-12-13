@@ -184,14 +184,20 @@ const mkSieve = () => {
         [lvl + 1, lvl + 2],
         branch(
           [
-            [isSeqTag('Empty', loc(lvl + 1, 'zs', seqTy)), loc(lvl + 2, 'ra', seqTy)],
             [
-              isSeqTag('Push', loc(lvl + 1, 'zs', seqTy)),
+              isSeqTag('Empty', loc(lvl + 1, 'p' + (lvl + 1), seqTy)),
+              loc(lvl + 2, 'p' + (lvl + 2), seqTy),
+            ],
+            [
+              isSeqTag('Push', loc(lvl + 1, 'p' + (lvl + 1), seqTy)),
               app(
                 loc(lvl, 'rv'),
                 [
-                  field(loc(lvl + 1, 'zs', seqTy), 1),
-                  pushCtor(field(loc(lvl + 1, 'zs', seqTy), 0), loc(lvl + 2, 'ra', seqTy)),
+                  field(loc(lvl + 1, 'p' + (lvl + 1), seqTy), 1),
+                  pushCtor(
+                    field(loc(lvl + 1, 'p' + (lvl + 1), seqTy), 0),
+                    loc(lvl + 2, 'p' + (lvl + 2), seqTy),
+                  ),
                 ],
                 seqTy,
               ),
@@ -469,4 +475,156 @@ namespace Data\\Foldable {
     `,
     stubs,
   );
+});
+
+test('ListFusion.Sieve: fuses when LetRec filter wraps Cons.tail and range/sieve are Let-bound', () => {
+  // Build a sieve whose Cons branch places `LetRec sf in sieve (sf xs Nil)`
+  // inside Cons.tail (the shape produced by let-floating in PBO), and bind
+  // intermediate range/sieve values via `Let` in the consumer.
+  const rev = (lvl, accExpr) =>
+    letRec(
+      lvl,
+      'rv',
+      abs(
+        [lvl + 1, lvl + 2],
+        branch(
+          [
+            [
+              isSeqTag('Empty', loc(lvl + 1, 'p' + (lvl + 1), seqTy)),
+              loc(lvl + 2, 'p' + (lvl + 2), seqTy),
+            ],
+            [
+              isSeqTag('Push', loc(lvl + 1, 'p' + (lvl + 1), seqTy)),
+              app(
+                loc(lvl, 'rv'),
+                [
+                  field(loc(lvl + 1, 'p' + (lvl + 1), seqTy), 1),
+                  pushCtor(
+                    field(loc(lvl + 1, 'p' + (lvl + 1), seqTy), 0),
+                    loc(lvl + 2, 'p' + (lvl + 2), seqTy),
+                  ),
+                ],
+                seqTy,
+              ),
+            ],
+          ],
+          fail('fail'),
+          seqTy,
+        ),
+        new T.Func([seqTy, seqTy], seqTy),
+      ),
+      app(loc(lvl, 'rv'), [accExpr, emptyCtor()], seqTy),
+      seqTy,
+    );
+  const floatedTail = letRec(
+    2,
+    'sf',
+    abs(
+      [3, 4],
+      branch(
+        [
+          [isSeqTag('Empty', loc(3, 'p3', seqTy)), rev(12, loc(4, 'p4', seqTy))],
+          [
+            isSeqTag('Push', loc(3, 'p3', seqTy)),
+            branch(
+              [
+                [
+                  typed(
+                    bool,
+                    boolNot(
+                      typed(
+                        bool,
+                        eqInt(
+                          typed(int, modInt(field(loc(3, 'p3', seqTy), 0), loc(1, 'p'))),
+                          lit(0),
+                        ),
+                      ),
+                    ),
+                  ),
+                  app(
+                    loc(2, 'sf'),
+                    [
+                      field(loc(3, 'p3', seqTy), 1),
+                      pushCtor(field(loc(3, 'p3', seqTy), 0), loc(4, 'p4', seqTy)),
+                    ],
+                    seqTy,
+                  ),
+                ],
+              ],
+              app(loc(2, 'sf'), [field(loc(3, 'p3', seqTy), 1), loc(4, 'p4', seqTy)], seqTy),
+              seqTy,
+            ),
+          ],
+        ],
+        fail('fail'),
+        seqTy,
+      ),
+      new T.Func([seqTy, seqTy], seqTy),
+    ),
+    app(v('cull'), [app(loc(2, 'sf'), [field(loc(0, 'p0', seqTy), 1), emptyCtor()], seqTy)], seqTy),
+    seqTy,
+  );
+  const floatedSieve = new Tuple(
+    'cull',
+    abs(
+      [0],
+      branch(
+        [
+          [isSeqTag('Empty', loc(0, 'p0', seqTy)), emptyCtor()],
+          [
+            isSeqTag('Push', loc(0, 'p0', seqTy)),
+            new S.Let(
+              new Just('p'),
+              1,
+              field(loc(0, 'p0', seqTy), 0),
+              pushCtor(loc(1, 'p'), floatedTail),
+            ),
+          ],
+        ],
+        fail('fail'),
+        seqTy,
+      ),
+      new T.Func([seqTy], seqTy),
+    ),
+  );
+
+  const consumer = new Tuple(
+    'sieve_let',
+    abs(
+      [0, 1],
+      new S.Let(
+        new Just('rng'),
+        40,
+        mkRangeLetRec(20, loc(0), loc(1)),
+        new S.Let(
+          new Just('sv'),
+          41,
+          app(v('cull'), [loc(40, 'rng', seqTy)], seqTy),
+          app(v('reduce'), [v('intAdd', 'Data.Semiring'), lit(0), loc(41, 'sv', seqTy)]),
+        ),
+      ),
+      new T.Func([int, int], int),
+    ),
+  );
+
+  const mod = mkMod([
+    { recursive: true, bindings: [mkFoldl()] },
+    { recursive: true, bindings: [floatedSieve] },
+    { recursive: false, bindings: [consumer] },
+  ]);
+  const res = ListFusion.optimize(mod);
+  assert.equal(res.phpWorkers.length, 1, 'expected progression-sieve worker for floated tail');
+
+  const php = renderModule(mod);
+  assert.match(php, /__phpurs_sieve_0_0/, 'expected sieve worker emitted in PHP');
+  const out = execPhpWithRuntime(
+    php,
+    `$GLOBALS['Data_Semiring_intAdd'] = fn($a, $b) => $a + $b;
+    echo json_encode([
+      $GLOBALS['SeqDemo_sieve_let'](2, 30),
+      $GLOBALS['SeqDemo_sieve_let'](2, 500),
+      $GLOBALS['SeqDemo_sieve_let'](5, 2),
+    ]);`,
+  );
+  assert.equal(out, '[129,21536,0]');
 });

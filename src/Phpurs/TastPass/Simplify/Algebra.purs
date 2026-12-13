@@ -7,7 +7,11 @@ module Phpurs.TastPass.Simplify.Algebra
   , flattenKnownPartialApp
   , liftLetOutOfApp
   , simplifyStringLenZeroCmp
+  , tryCopyPropLocal
   , tryEtaExpandFoldCallback
+  , tryFoldIntPrimOp
+  , tryFoldStringLen
+  , tryLowerCoerce
   , tryLowerConst
   ) where
 
@@ -17,9 +21,16 @@ import Data.Array as A
 import Data.Array.NonEmpty as NEA
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Set as Set
+import Data.String.CodeUnits as SCU
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, collectFlatApps, peel, rewrapLetFrames)
-import Phpurs.TastPass.Common.Scope (hasFreeLevel, maxLevel)
+import Phpurs.TastPass.Common.Scope
+  ( allNonShadowedTracking
+  , hasFreeLevel
+  , maxLevel
+  , renameLevelWithIdent
+  )
 import Phpurs.TastPass.Simplify.Support
   ( SimplifyCtx
   , isPureAllocOrAtom
@@ -31,6 +42,7 @@ import PureScript.Backend.Optimizer.Syntax
   ( BackendAccessor(..)
   , BackendOperator(..)
   , BackendOperator2(..)
+  , BackendOperatorNum(..)
   , BackendOperatorOrd(..)
   , BackendSyntax(..)
   , Level(..)
@@ -132,6 +144,7 @@ isCheapConstVal e = case peel e of
 isImmediateConstArg :: NeutralExpr -> Boolean
 isImmediateConstArg e = case peel e of
   Abs _ _ -> true
+  UncurriedAbs _ _ -> true
   Local _ _ -> true
   Var _ -> true
   Lit _ -> true
@@ -227,3 +240,84 @@ flattenKnownPartialApp ctx fn args = case peel fn of
                 Nothing -> Nothing
         _ -> Nothing
   _ -> Nothing
+
+-- | Capture-avoiding local-to-local copy propagation: `let y = x in body` ->
+-- | `body[y := x]` whenever no free occurrence of `y` in `body` falls under a
+-- | shadowing rebinding of `x`.
+tryCopyPropLocal :: Level -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryCopyPropLocal lvl val body = case peel val of
+  Local srcId srcLvl
+    | srcLvl == lvl || isUnshadowed lvl srcLvl body ->
+        Just (renameLevelWithIdent lvl srcId srcLvl body)
+  _ -> Nothing
+  where
+  isUnshadowed target src = go false
+    where
+    tracked = Set.singleton src
+    go shadowed (NeutralExpr syntax) = case syntax of
+      Local _ l | l == target -> not shadowed
+      other -> allNonShadowedTracking target tracked shadowed go other
+
+-- | Lower `Safe.Coerce.coerce` and `Unsafe.Coerce.unsafeCoerce` (zero-cost
+-- | runtime identities) so downstream composition and beta-reduction fuse.
+tryLowerCoerce :: ModuleName -> NeutralExpr -> Maybe NeutralExpr
+tryLowerCoerce modName expr
+  | modName == ModuleName "Safe.Coerce" || modName == ModuleName "Unsafe.Coerce" = Nothing
+  | otherwise =
+      let
+        Tuple head allArgs = collectFlatApps expr
+      in
+        case peel head of
+          Var (Qualified (Just (ModuleName "Safe.Coerce")) (Ident "coerce")) ->
+            case A.index allArgs 0, A.index allArgs 1 of
+              Just dict, Just x ->
+                let
+                  core = case NEA.fromArray (A.drop 2 allArgs) of
+                    Just rest -> NeutralExpr (App x rest)
+                    Nothing -> x
+                in
+                  if isPureAllocOrAtom dict then Just core
+                  else Just (NeutralExpr (Let Nothing (Level (maxLevel expr + 1)) dict core))
+              Just dict, Nothing ->
+                let
+                  base = maxLevel expr + 1
+                  xLvl = Level base
+                  idFn = NeutralExpr
+                    ( Abs (NEA.singleton (Tuple (Just (Ident "__coerce_x")) xLvl))
+                        (NeutralExpr (Local (Just (Ident "__coerce_x")) xLvl))
+                    )
+                in
+                  if isPureAllocOrAtom dict then Just idFn
+                  else Just (NeutralExpr (Let Nothing (Level (base + 1)) dict idFn))
+              _, _ -> Nothing
+          Var (Qualified (Just (ModuleName "Unsafe.Coerce")) (Ident "unsafeCoerce")) ->
+            case A.index allArgs 0 of
+              Just x ->
+                Just case NEA.fromArray (A.drop 1 allArgs) of
+                  Just rest -> NeutralExpr (App x rest)
+                  Nothing -> x
+              Nothing -> Nothing
+          _ -> Nothing
+
+-- | Constant-fold `Data.String.CodeUnits.length` on string literals using exact
+-- | UTF-16 code-unit length.
+tryFoldStringLen :: ModuleName -> NeutralExpr -> Maybe NeutralExpr
+tryFoldStringLen modName expr
+  | modName == ModuleName "Data.String.CodeUnits" = Nothing
+  | otherwise = case peel expr of
+      App fn args
+        | [ sArg ] <- NEA.toArray args
+        , Var (Qualified (Just (ModuleName "Data.String.CodeUnits")) (Ident "length")) <- peel fn
+        , Lit (LitString s) <- peel sArg ->
+            Just (NeutralExpr (Lit (LitInt (SCU.length s))))
+      _ -> Nothing
+
+-- | Constant-fold 32-bit `Int` arithmetic primitive operators on literal ints.
+tryFoldIntPrimOp :: BackendOperator2 -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+tryFoldIntPrimOp op left right = case peel left, peel right of
+  Lit (LitInt a), Lit (LitInt b) -> case op of
+    OpIntNum OpAdd -> Just (NeutralExpr (Lit (LitInt (a + b))))
+    OpIntNum OpSubtract -> Just (NeutralExpr (Lit (LitInt (a - b))))
+    OpIntNum OpMultiply -> Just (NeutralExpr (Lit (LitInt (a * b))))
+    _ -> Nothing
+  _, _ -> Nothing

@@ -10,9 +10,11 @@ import {
   loc,
   lit,
   litNum,
+  litStr,
   litArr,
   app,
   abs,
+  let_,
   letRec,
   branch,
   defer,
@@ -403,4 +405,73 @@ test('ArrayLoops.FoldScalar: scalarizes record across non-capturing LetRec', () 
   const foldPhp = render([nonRec('run', foldExpr)]);
   assert.match(foldPhp, /__al_fs_/, 'FoldScalar scalarizes record across non-capturing LetRec');
   assert.doesNotMatch(foldPhp, /snoc/, 'FoldScalar lowers snoc field update to COW push');
+});
+
+test('ArrayLoops.Map: deforests LitArray-leaf arrayBind across Int/String/Record branches', () => {
+  const bindBranch = abs(
+    [0],
+    app(v('arrayBind', 'Control.Bind'), [
+      loc(0),
+      abs(
+        [1],
+        let_(
+          2,
+          add(prop(loc(1), 'n'), lit(1)),
+          branch(
+            [
+              [
+                gtInt(loc(2), lit(0)),
+                litArr([
+                  rec([
+                    ['v', loc(2)],
+                    ['tag', prop(loc(1), 'tag')],
+                  ]),
+                ]),
+              ],
+              [
+                eqInt(loc(2), lit(0)),
+                litArr([
+                  rec([
+                    ['v', lit(0)],
+                    ['tag', litStr('z1')],
+                  ]),
+                  rec([
+                    ['v', lit(0)],
+                    ['tag', litStr('z2')],
+                  ]),
+                ]),
+              ],
+            ],
+            litArr([]),
+          ),
+        ),
+      ),
+    ]),
+  );
+  const php = render([nonRec('bindBranch', bindBranch)]);
+  assert.doesNotMatch(
+    php,
+    /__al_sub_/,
+    'expected LitArray leaves pushed directly without temp sub-array',
+  );
+  assert.doesNotMatch(php, /arraymajBind/, 'expected arrayBind lowered inline');
+
+  runPhpWithStubs(
+    php,
+    `
+$in = [
+  (object)['n' => -3, 'tag' => 'drop'],
+  (object)['n' => -1, 'tag' => 'zero'],
+  (object)['n' => 4, 'tag' => 'keep'],
+];
+$out = \\Demo\\majDemo_bindmajBranch__phpurs_exact($in);
+if (count($out) !== 3 || $out[0]->tag !== 'z1' || $out[1]->tag !== 'z2' || $out[2]->v !== 5 || $out[2]->tag !== 'keep') {
+  throw new \\Exception('bindBranch mismatch: ' . json_encode($out));
+}
+$iterOut = \\Demo\\majDemo_bindmajBranch__phpurs_exact(new \\ArrayIterator($in));
+if (count($iterOut) !== 3 || $iterOut[2]->v !== 5) {
+  throw new \\Exception('bindBranch iterator mismatch');
+}
+`,
+  );
 });

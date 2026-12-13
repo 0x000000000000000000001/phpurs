@@ -6,6 +6,7 @@ module Phpurs.CodeGen.Intrinsics.CodeUnits
 import Prelude
 
 import Data.Maybe (Maybe(..))
+import Data.String.CodeUnits as SCU
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
@@ -54,10 +55,13 @@ lowerLength translate ctx nextId sArg =
   let
     resS = translateValue translate ctx nextId sArg
   in
-    { stmts: resS.stmts
-    , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_length" [ resS.expr ]
-    , nextId: resS.nextId
-    }
+    case resS.expr of
+      PhpString s -> { stmts: resS.stmts, expr: PhpInt (SCU.length s), nextId: resS.nextId }
+      _ ->
+        { stmts: resS.stmts
+        , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_length" [ resS.expr ]
+        , nextId: resS.nextId
+        }
 
 lowerCountPrefix
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult

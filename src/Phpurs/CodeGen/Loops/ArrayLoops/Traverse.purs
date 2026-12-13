@@ -17,9 +17,12 @@ import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueConte
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
 import Phpurs.CodeGen.Loops.ArrayLoops.TraverseStep (TraverseKind) as TraverseStepReexport
 import Phpurs.CodeGen.Loops.ArrayLoops.TraverseStep
-  ( TravTarget
+  ( ConstMonoidOp(..)
+  , TravTarget
   , TraverseKind(..)
   , dynamicDispatch
+  , lowerConstMonoidArray
+  , lowerIdentityArray
   , translateTravStep
   )
 import Phpurs.CodeGen.Loops.Common
@@ -41,8 +44,17 @@ import Phpurs.CodeGen.Loops.Common
   )
 import Phpurs.PhpAst (PhpExpr(..))
 import PureScript.Backend.Optimizer.Codegen.Tco (TcoExpr)
+import PureScript.Backend.Optimizer.CoreFn (Literal(..))
 import PureScript.Backend.Optimizer.FreeVars (localId)
-import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level, Pair(..))
+import PureScript.Backend.Optimizer.Syntax
+  ( BackendAccessor(..)
+  , BackendOperator(..)
+  , BackendOperator2(..)
+  , BackendOperatorNum(..)
+  , BackendSyntax(..)
+  , Level
+  , Pair(..)
+  )
 
 type TravLoopVars =
   { baseId :: Int
@@ -53,14 +65,68 @@ type TravLoopVars =
   }
 
 -- | Recognize the `(apply, map, pure)` triple passed to `traverseArrayImpl` for
--- | `Maybe` or `Either`, including PBO-inlined `functor*`/`apply*` lambdas.
+-- | `Maybe`, `Either`, `Identity`, or strictly associative `Const`/`Forget` monoids.
 matchTraverseKind :: TcoExpr -> TcoExpr -> TcoExpr -> Maybe TraverseKind
 matchTraverseKind applyE mapE pureE
   | isQualified "Data.Maybe" "Just" pureE && isMaybeApply applyE && isMaybeMap mapE =
       Just TravMaybe
   | isQualified "Data.Either" "Right" pureE && isEitherApply applyE && isEitherMap mapE =
       Just TravEither
+  | isIdentityApply applyE && isIdentityMap mapE && isIdentityPure pureE =
+      Just TravIdentity
+  | isConstMap mapE
+  , Just op <- matchConstMonoid applyE pureE =
+      Just (TravConstMonoid op)
   | otherwise = Nothing
+
+isIdentityFn1 :: TcoExpr -> Boolean
+isIdentityFn1 e = case matchOneArgAbs e of
+  Just { pLvl, body } -> isLocalTco pLvl body
+  Nothing -> false
+
+isApplyFn2 :: TcoExpr -> Boolean
+isApplyFn2 e = case matchTwoArgAbs e of
+  Just { p1Lvl, p2Lvl, body } -> case flattenAnyCall body of
+    Tuple f [ a ] -> isLocalTco p1Lvl f && isLocalTco p2Lvl a
+    _ -> false
+  Nothing -> false
+
+isIdentityApply :: TcoExpr -> Boolean
+isIdentityApply e = case peelTco e of
+  Accessor d (GetProp "apply") | isQualified "Data.Identity" "applyIdentity" d -> true
+  _ -> isIdentityFn1 e || isApplyFn2 e
+
+isIdentityMap :: TcoExpr -> Boolean
+isIdentityMap e = case peelTco e of
+  Accessor d (GetProp "map") | isQualified "Data.Identity" "functorIdentity" d -> true
+  _ -> isIdentityFn1 e || isApplyFn2 e
+
+isIdentityPure :: TcoExpr -> Boolean
+isIdentityPure e = case peelTco e of
+  Accessor d (GetProp "pure") | isQualified "Data.Identity" "applicativeIdentity" d -> true
+  _ -> isIdentityFn1 e || isQualified "Data.Identity" "Identity" e
+
+isConstMap :: TcoExpr -> Boolean
+isConstMap e = case peelTco e of
+  Accessor d (GetProp "map") | isQualified "Data.Const" "functorConst" d -> true
+  _ -> case matchTwoArgAbs e of
+    Just { p2Lvl, body } -> isLocalTco p2Lvl body
+    Nothing -> false
+
+matchConstMonoid :: TcoExpr -> TcoExpr -> Maybe ConstMonoidOp
+matchConstMonoid applyE pureE = do
+  { body: memptyBody } <- matchOneArgAbs pureE
+  { p1Lvl, p2Lvl, body: appBody } <- matchTwoArgAbs applyE
+  case peelTco appBody, peelTco memptyBody of
+    PrimOp (Op2 op lhs rhs), Lit lit
+      | isLocalTco p1Lvl lhs && isLocalTco p2Lvl rhs -> case op, lit of
+          OpIntNum OpAdd, LitInt 0 -> Just MonoidIntAdd
+          OpIntNum OpMultiply, LitInt 1 -> Just MonoidIntMul
+          OpStringAppend, LitString "" -> Just MonoidStringAppend
+          OpBooleanAnd, LitBoolean true -> Just MonoidBoolAnd
+          OpBooleanOr, LitBoolean false -> Just MonoidBoolOr
+          _, _ -> Nothing
+    _, _ -> Nothing
 
 isNothingExpr :: Level -> TcoExpr -> Boolean
 isNothingExpr lvl e = isCtor0 "Data.Maybe" "Nothing" e || isLocalTco lvl e
@@ -205,6 +271,7 @@ isEitherApply expr = case peelTco expr of
 wrapOk :: TraverseKind -> PhpExpr -> PhpExpr
 wrapOk TravMaybe v = PhpNew justClass [ v ]
 wrapOk TravEither v = PhpNew rightClass [ v ]
+wrapOk _ v = v
 
 -- | Lower `Data.Traversable.traverseArrayImpl` over `Maybe` or `Either` into a
 -- | flat short-circuiting `while` loop.
@@ -216,7 +283,20 @@ lowerTraverseArray
   -> TcoExpr
   -> TcoExpr
   -> TranslationResult
-lowerTraverseArray translate ctx nextId kind fn xs =
+lowerTraverseArray translate ctx nextId kind fn xs = case kind of
+  TravIdentity -> lowerIdentityArray translate ctx nextId fn xs
+  TravConstMonoid op -> lowerConstMonoidArray translate ctx nextId op fn xs
+  _ -> lowerTraverseShortCircuit translate ctx nextId kind fn xs
+
+lowerTraverseShortCircuit
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> TraverseKind
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+lowerTraverseShortCircuit translate ctx nextId kind fn xs =
   let
     resXs = translateValue translate ctx nextId xs
     baseId = resXs.nextId

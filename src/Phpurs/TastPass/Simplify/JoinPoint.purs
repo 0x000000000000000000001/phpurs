@@ -75,16 +75,20 @@ inlineJoin hooks lvl val isUncurried arity rhs body =
   else
     let
       valFvs = freeLevels val
-      allSaturated =
-        if isUncurried then allUsesAreSaturatedUncurriedCalls lvl arity valFvs body
-        else allUsesAreSaturatedCalls lvl arity valFvs body
+      mbArity =
+        if isUncurried then
+          if allUsesAreSaturatedUncurriedCalls lvl arity valFvs body then Just arity else Nothing
+        else if allUsesAreSaturatedCalls lvl arity valFvs body then Just arity
+        else if allUsesAreSaturatedCalls lvl 1 valFvs body then Just 1
+        else Nothing
     in
-      if not allSaturated then Nothing
-      else Just
-        ( replaceJoinCalls hooks lvl val isUncurried arity
-            (max (maxLevel val) (maxLevel body) + 1)
-            body
-        )
+      case mbArity of
+        Nothing -> Nothing
+        Just minArity -> Just
+          ( replaceJoinCalls hooks lvl val isUncurried minArity
+              (max (maxLevel val) (maxLevel body) + 1)
+              body
+          )
 
 -- | Preserve local lambdas invoked inside deferred effect loops (`EffectDefer`,
 -- | `UncurriedEffectAbs`, `LetRec`), such as PBO-inlined `tailRecM` step

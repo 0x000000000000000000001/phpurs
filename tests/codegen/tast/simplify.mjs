@@ -11,6 +11,7 @@ import {
   v,
   loc,
   lit,
+  litStr,
   litBool,
   app,
   uapp,
@@ -737,6 +738,72 @@ test('Simplify.PartialHof: specializes top-level HOFs into direct native functio
 $a = \\Demo\\majDemo_stepmajAsc__phpurs_exact(new \\Demo\\Demo_Step(10));
 $b = \\Demo\\majDemo_stepmajAsc__phpurs_exact(\\Demo\\Demo_Done::$instance);
 if ($a !== 21 || $b !== 7) { exit(1); }
+`,
+  );
+});
+
+test('Simplify.Effects: lowers Effect/Identity dictionary calls and sinks Let-bound EffectPure/EffectBind', () => {
+  const effDictChain = abs(
+    [0, 1],
+    let_(
+      2,
+      defer(
+        app(prop(v('applicativeEffect', 'Effect'), 'pure'), [
+          rec([
+            ['n', add(loc(0), lit(1))],
+            ['s', loc(1)],
+          ]),
+        ]),
+      ),
+      app(prop(v('bindEffect', 'Effect'), 'bind'), [
+        loc(2),
+        abs(
+          [3],
+          app(prop(v('functorEffect', 'Effect'), 'map'), [
+            abs(
+              [4],
+              rec([
+                ['n', mulInt(loc(4), lit(2))],
+                ['s', prop(loc(3), 's')],
+              ]),
+            ),
+            app(v('pureE', 'Effect'), [prop(loc(3), 'n')]),
+          ]),
+        ),
+      ]),
+    ),
+  );
+  const idDictChain = abs(
+    [0],
+    app(prop(v('bindIdentity', 'Data.Identity'), 'bind'), [
+      app(prop(v('applicativeIdentity', 'Data.Identity'), 'pure'), [loc(0)]),
+      abs(
+        [1],
+        app(prop(v('functorIdentity', 'Data.Identity'), 'map'), [
+          abs([2], add(loc(2), lit(5))),
+          loc(1),
+        ]),
+      ),
+    ]),
+  );
+  const php = render([nonRec('effDictChain', effDictChain), nonRec('idDictChain', idDictChain)]);
+  assert.doesNotMatch(php, /applicativeEffect|bindEffect|functorEffect/, 'Effect dicts eliminated');
+  assert.doesNotMatch(
+    php,
+    /applicativeIdentity|bindIdentity|functorIdentity/,
+    'Identity dicts eliminated',
+  );
+  assert.doesNotMatch(php, /Effect_pureE/, 'Effect.pureE eliminated');
+
+  runPhpWithStubs(
+    php,
+    `
+$GLOBALS['Data_Unit_unit'] = null;
+$e = \\phpurs_execute_effect(\\Demo\\majDemo_effmajDictmajChain__phpurs_exact(20, 'ok'));
+$i = \\Demo\\majDemo_idmajDictmajChain__phpurs_exact(7);
+if ($e->n !== 42 || $e->s !== 'ok' || $i !== 12) {
+  throw new \\Exception('dict chain mismatch: ' . json_encode([$e, $i]));
+}
 `,
   );
 });

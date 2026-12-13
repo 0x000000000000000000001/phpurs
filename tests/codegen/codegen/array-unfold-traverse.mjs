@@ -4,14 +4,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  S,
+  T,
   v,
   loc,
   lit,
+  litNum,
+  litStr,
+  litBool,
   app,
   abs,
   branch,
   fail,
   nonRec,
+  rec,
   prop,
   ctor,
   sumField,
@@ -21,6 +27,7 @@ import {
   rightCtor,
   tupleCtor,
   add,
+  mulInt,
   subInt,
   gtInt,
   eqInt,
@@ -222,5 +229,147 @@ test('ArrayLoops.Traverse: lowers Maybe and Either traverseArrayImpl with fail-f
       throw new \\Exception('mismatch: ' . json_encode($got));
     }
     `,
+  );
+});
+
+test('ArrayLoops.Traverse: lowers Identity and strictly-associative Const monoids, guards floats', () => {
+  const op2 = (op, a, b) => new S.PrimOp(new S.Op2(op, a, b));
+  const constMap = abs([90, 91], loc(91));
+
+  // 1. Identity traverse over mixed-type records (Int, Number -0.0/NaN, String, Record)
+  const travId = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      prop(v('applyIdentity', 'Data.Identity'), 'apply'),
+      prop(v('functorIdentity', 'Data.Identity'), 'map'),
+      v('Identity', 'Data.Identity'),
+      abs(
+        [1],
+        rec([
+          ['v', add(prop(loc(1), 'v'), lit(1))],
+          ['f', prop(loc(1), 'f')],
+        ]),
+      ),
+      loc(0),
+    ]),
+  );
+
+  // 2. Const Additive Int (incl. 32-bit overflow!)
+  const travIntAdd = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], add(loc(10), loc(11))),
+      constMap,
+      abs([12], lit(0)),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+
+  // 3. Const Multiplicative Int
+  const travIntMul = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], mulInt(loc(10), loc(11))),
+      constMap,
+      abs([12], lit(1)),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+
+  // 4. Const String append
+  const travStr = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], op2(S.OpStringAppend.value, loc(10), loc(11))),
+      constMap,
+      abs([12], litStr('')),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+
+  // 5. Const Conj Boolean & Disj Boolean (strict left-to-right fold)
+  const travConj = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], op2(S.OpBooleanAnd.value, loc(10), loc(11))),
+      constMap,
+      abs([12], litBool(true)),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+  const travDisj = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], op2(S.OpBooleanOr.value, loc(10), loc(11))),
+      constMap,
+      abs([12], litBool(false)),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+
+  // 6. NEGATIVE GUARD: Const Additive Number (IEEE-754 float addition is NOT associative!)
+  //    Must NOT be lowered to TravConstMonoid (keeps traverseArrayImpl call).
+  const travFloatAdd = abs(
+    [0],
+    app(v('traverseArrayImpl', 'Data.Traversable'), [
+      abs([10, 11], op2(new S.OpNumberNum(S.OpAdd.value), loc(10), loc(11))),
+      constMap,
+      abs([12], litNum(0.0)),
+      abs([1], loc(1)),
+      loc(0),
+    ]),
+  );
+
+  const php = render([
+    nonRec('travId', travId),
+    nonRec('travIntAdd', travIntAdd),
+    nonRec('travIntMul', travIntMul),
+    nonRec('travStr', travStr),
+    nonRec('travConj', travConj),
+    nonRec('travDisj', travDisj),
+    nonRec('travFloatAdd', travFloatAdd),
+  ]);
+
+  const loweredSec = php.slice(0, php.indexOf('// Demo_travFloatAdd'));
+  assert.doesNotMatch(
+    loweredSec,
+    /traverseArrayImpl|traversemajArraymajImpl/,
+    'Identity and associative Const monoids lowered',
+  );
+
+  const floatSec = php.slice(php.indexOf('// Demo_travFloatAdd'));
+  assert.match(
+    floatSec,
+    /traverseArrayImpl/,
+    'IEEE-754 float Const monoid deliberately NOT reassociated',
+  );
+
+  runPhpWithStubs(
+    php,
+    `
+$idOut = \\Demo\\majDemo_travmajId__phpurs_exact([(object)['v' => 1, 'f' => -0.0], (object)['v' => 2, 'f' => NAN]]);
+if ($idOut[0]->v !== 2 || fdiv(1.0, $idOut[0]->f) !== -INF || $idOut[1]->v !== 3 || !is_nan($idOut[1]->f)) {
+  throw new \\Exception('travId mismatch');
+}
+// Int addition and 32-bit Int multiplication wrapping in Const monoids
+if (\\Demo\\majDemo_travmajIntmajAdd__phpurs_exact([10, -3, 35]) !== 42) throw new \\Exception('intAdd');
+if (\\Demo\\majDemo_travmajIntmajAdd__phpurs_exact([]) !== 0) throw new \\Exception('intAdd empty');
+if (\\Demo\\majDemo_travmajIntmajMul__phpurs_exact([2, 3, 7]) !== 42) throw new \\Exception('intMul');
+if (\\Demo\\majDemo_travmajIntmajMul__phpurs_exact([65536, 65536]) !== 0) throw new \\Exception('intMul wrap');
+if (\\Demo\\majDemo_travmajIntmajMul__phpurs_exact([]) !== 1) throw new \\Exception('intMul empty');
+if (\\Demo\\majDemo_travmajStr__phpurs_exact(['a', 'é', '😀']) !== 'aé😀') throw new \\Exception('str');
+if (\\Demo\\majDemo_travmajStr__phpurs_exact([]) !== '') throw new \\Exception('str empty');
+if (\\Demo\\majDemo_travmajConj__phpurs_exact([true, true]) !== true || \\Demo\\majDemo_travmajConj__phpurs_exact([true, false]) !== false || \\Demo\\majDemo_travmajConj__phpurs_exact([]) !== true) {
+  throw new \\Exception('conj');
+}
+if (\\Demo\\majDemo_travmajDisj__phpurs_exact([false, true]) !== true || \\Demo\\majDemo_travmajDisj__phpurs_exact([false, false]) !== false || \\Demo\\majDemo_travmajDisj__phpurs_exact([]) !== false) {
+  throw new \\Exception('disj');
+}
+`,
   );
 });

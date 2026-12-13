@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 
-const MAGIC = Buffer.from('PHPURS-CACHE-V3\n', 'ascii');
+const MAGIC = Buffer.from('PHPURS-CACHE-V4\n', 'ascii');
 
 const sha256Buf = (buf) => createHash('sha256').update(buf).digest();
 const sha256HexBuf = (buf) => createHash('sha256').update(buf).digest('hex');

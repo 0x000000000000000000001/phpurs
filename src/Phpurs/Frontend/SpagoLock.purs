@@ -10,7 +10,7 @@ module Phpurs.Frontend.SpagoLock
 import Prelude
 
 import Data.Argonaut.Core (Json)
-import Data.Argonaut.Decode (JsonDecodeError, decodeJson, getField, getFieldOptional)
+import Data.Argonaut.Decode (JsonDecodeError(..), decodeJson, getField, getFieldOptional)
 import Data.Argonaut.Decode.Error (printJsonDecodeError)
 import Data.Argonaut.Parser (jsonParser)
 import Data.Array as Array
@@ -100,8 +100,22 @@ decodeSectionDeps obj key = do
     Nothing -> pure []
     Just sec -> do
       bp <- fromMaybe [] <$> (getFieldOptional sec "build_plan" :: _ (Maybe (Array String)))
-      ds <- fromMaybe [] <$> (getFieldOptional sec "dependencies" :: _ (Maybe (Array String)))
+      mbRaw <- getFieldOptional sec "dependencies" :: _ (Maybe (Array Json))
+      ds <- case mbRaw of
+        Nothing -> pure []
+        Just arr -> traverse decodeDepEntry arr
       pure (if Array.null bp then ds else bp)
+
+-- | Spago 1.x writes package dependencies either as plain package names
+-- | (`"aff"`) or as single-key range objects (`{ "aff": ">=7.0.0 <9.0.0" }`).
+decodeDepEntry :: Json -> Either JsonDecodeError String
+decodeDepEntry json = case (decodeJson json :: _ String) of
+  Right name -> Right name
+  Left _ -> case (decodeJson json :: _ (Object Json)) of
+    Right obj -> case Array.head (Object.keys obj) of
+      Just name -> Right name
+      Nothing -> Left (TypeMismatch "String or single-key dependency object")
+    Left err -> Left err
 
 decodeLockPkg :: Json -> Either JsonDecodeError LockPkg
 decodeLockPkg json = do
@@ -111,6 +125,8 @@ decodeLockPkg json = do
   rev <- getFieldOptional obj "rev" :: _ (Maybe String)
   path <- getFieldOptional obj "path" :: _ (Maybe String)
   subdir <- getFieldOptional obj "subdir" :: _ (Maybe String)
-  dependencies <- fromMaybe [] <$>
-    (getFieldOptional obj "dependencies" :: _ (Maybe (Array String)))
+  mbRaw <- getFieldOptional obj "dependencies" :: _ (Maybe (Array Json))
+  dependencies <- case mbRaw of
+    Nothing -> pure []
+    Just arr -> traverse decodeDepEntry arr
   pure { pkgType, version, rev, path, subdir, dependencies }

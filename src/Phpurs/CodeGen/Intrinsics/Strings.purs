@@ -92,7 +92,7 @@ lowerUnaryString translate ctx nextId sArg mkExpr =
 lowerSplit :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerSplit translate ctx nextId sepArg sArg =
   lowerSplitDispatch translate ctx nextId sepArg sArg
-    (\s -> PhpNamedCall "\\str_split" [ s ])
+    (\s -> PhpCall (PhpGlobalVar (Just [ "Data", "String", "Common" ]) "split") [ PhpString "", s ])
     (\sep s -> PhpNamedCall "\\explode" [ sep, s ])
 
 lowerSplitDispatch
@@ -227,8 +227,9 @@ lowerCodePointsLength translate ctx nextId sArg =
     }
 
 -- | Algebraic fusion: `Data.Array.length (Data.String.Common.split sep s)`
--- | equals `strlen($s)` when `$sep === ""` and `substr_count($s, $sep) + 1`
--- | otherwise, avoiding allocating the intermediate split array.
+-- | equals `strlen($s)` for ASCII strings when `$sep === ""` (falling back to
+-- | `count(split "" $s)` for non-ASCII UTF-16 code-unit fidelity) and
+-- | `substr_count($s, $sep) + 1` for non-empty separators.
 tryTranslateSplitLength
   :: Translate -> TranslationContext -> Int -> TcoExpr -> Maybe TranslationResult
 tryTranslateSplitLength translate ctx nextId expr
@@ -239,7 +240,14 @@ tryTranslateSplitLength translate ctx nextId expr
             peelType flatFn ->
             Just
               ( lowerSplitDispatch translate ctx nextId sepArg sArg
-                  (\s -> PhpNamedCall "\\strlen" [ s ])
+                  ( \s -> PhpTernary (PhpNamedCall "\\mb_check_encoding" [ s, PhpString "ASCII" ])
+                      (PhpNamedCall "\\strlen" [ s ])
+                      ( PhpNamedCall "\\count"
+                          [ PhpCall (PhpGlobalVar (Just [ "Data", "String", "Common" ]) "split")
+                              [ PhpString "", s ]
+                          ]
+                      )
+                  )
                   (\sep s -> PhpBinOp "+" (PhpNamedCall "\\substr_count" [ s, sep ]) (PhpInt 1))
               )
       _ -> Nothing

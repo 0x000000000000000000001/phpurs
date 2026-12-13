@@ -698,7 +698,7 @@ test('Simplify.PartialHof: specializes top-level HOFs into direct native functio
           ),
         ],
       ],
-      loc(5),
+      loc(5, 'go'),
     ),
   );
   const stepAscDef = app(v('stepWith', 'Demo'), [

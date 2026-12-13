@@ -19,6 +19,7 @@ import Prelude
 
 import Data.Array as A
 import Data.Array.NonEmpty as NEA
+import Data.Foldable (foldl)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Set as Set
@@ -27,8 +28,10 @@ import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, collectFlatApps, peel, rewrapLetFrames)
 import Phpurs.TastPass.Common.Scope
   ( allNonShadowedTracking
+  , freeLevels
   , hasFreeLevel
   , maxLevel
+  , renameLevel
   , renameLevelWithIdent
   )
 import Phpurs.TastPass.Simplify.Support
@@ -207,14 +210,36 @@ betaReduceApp fn argsNea = case peel fn of
       args = NEA.toArray argsNea
       pLen = A.length ps
       aLen = A.length args
+      k = min pLen aLen
+      supplied = A.take k ps
+      argFvs = foldl (\acc a -> Set.union acc (freeLevels a)) Set.empty args
+      needsFresh = A.any (\(Tuple _ l) -> Set.member l argFvs) supplied
+      Tuple safeSupplied safeBody =
+        if not needsFresh then Tuple supplied body
+        else
+          let
+            start = max (maxLevel fn) (foldl (\m a -> max m (maxLevel a)) 0 args) + 1
+            step acc (Tuple mbId oldLvl) =
+              if Set.member oldLvl argFvs then
+                let
+                  fresh = Level acc.next
+                in
+                  { next: acc.next + 1
+                  , bs: A.snoc acc.bs (Tuple mbId fresh)
+                  , body: renameLevel oldLvl fresh acc.body
+                  }
+              else acc { bs = A.snoc acc.bs (Tuple mbId oldLvl) }
+            res = foldl step { next: start, bs: [], body } supplied
+          in
+            Tuple res.bs res.body
     in
       if pLen == aLen then
-        Just (BetaExact (A.zip ps args) body)
+        Just (BetaExact (A.zip safeSupplied args) safeBody)
       else if pLen > aLen then
-        (\remParams -> BetaExact (A.zip (A.take aLen ps) args) (NeutralExpr (Abs remParams body)))
+        (\remParams -> BetaExact (A.zip safeSupplied args) (NeutralExpr (Abs remParams safeBody)))
           <$> NEA.fromArray (A.drop aLen ps)
       else
-        (\remArgs -> BetaOver (A.zip ps (A.take pLen args)) body remArgs)
+        (\remArgs -> BetaOver (A.zip safeSupplied (A.take pLen args)) safeBody remArgs)
           <$> NEA.fromArray (A.drop pLen args)
   _ -> Nothing
 

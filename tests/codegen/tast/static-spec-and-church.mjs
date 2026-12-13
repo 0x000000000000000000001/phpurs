@@ -355,3 +355,78 @@ if (\\Demo\\majDemo_monomajApply__phpurs_exact(10, $inspector) !== 18) throw new
 `,
   );
 });
+
+test('StaticSpec & Simplify preserve distinct (Maybe Ident, Level) binders and avoid beta-capture', () => {
+  // Two distinct binders sharing the same numeric Level (Nothing, 9) vs (Just "named", 9)
+  // inside a dictionary method specialized by StaticSpec, plus an over-applied lambda whose
+  // second argument references a Level colliding with the first parameter's Level.
+  const anonLoc = (lvl) => new S.Local(Nothing.value, lvl);
+  const namedLoc = (name, lvl) => new S.Local(new Just(name), lvl);
+  const namedLet = (name, lvl, val, body) => new S.Let(new Just(name), lvl, val, body);
+  const anonAbs = (lvls, body) =>
+    new S.Abs(
+      lvls.map((n) => new Tuple(Nothing.value, n)),
+      body,
+    );
+
+  const cmpDict = nonRec(
+    'cmpDict',
+    rec([
+      [
+        'combine',
+        anonAbs(
+          [9, 10],
+          namedLet('tmp', 9, add(anonLoc(9), lit(100)), add(namedLoc('tmp', 9), anonLoc(10))),
+        ),
+      ],
+    ]),
+  );
+
+  // Over-applied lambda (BetaOver): ((\a -> \b -> a + b) argA) argB where argB references Level 1
+  const betaCapture = nonRec(
+    'betaCapture',
+    abs(
+      [1, 2],
+      app(abs([1], abs([3], add(loc(1), loc(3)))), [add(loc(2), lit(10)), add(loc(1), lit(1))]),
+    ),
+  );
+
+  const loop = recGroup(
+    'loopCmp',
+    abs(
+      [1, 2, 3],
+      branch(
+        [[gte(loc(2), lit(0)), loc(3)]],
+        app(v('loopCmp'), [
+          loc(1),
+          add(loc(2), lit(1)),
+          app(prop(loc(1), 'combine'), [loc(3), loc(2)]),
+        ]),
+      ),
+    ),
+  );
+
+  const entry = nonRec('runBinder', abs([0], app(v('loopCmp'), [v('cmpDict'), lit(-3), loc(0)])));
+  const php = render([cmpDict, loop, entry, betaCapture]);
+
+  const specSec = php.slice(php.indexOf('// Demo___phpurs_spec_0_loopCmp_0'));
+  assert.doesNotMatch(
+    specSec,
+    /\$__local_var_9\b/,
+    'no leaked unbound anonymous local var in spec worker',
+  );
+
+  runPhpWithStubs(
+    php,
+    `
+// loopCmp(-3, 5): (5+100-3)=102 -> (102+100-2)=200 -> (200+100-1)=299
+if (\\Demo\\majDemo_runmajBinder__phpurs_exact(5) !== 299) {
+  throw new \\Exception('binder collision: ' . \\Demo\\majDemo_runmajBinder__phpurs_exact(5));
+}
+// betaCapture(100, 7): (7 + 10) + (100 + 1) = 118 (capture bug would compute (7+10) + ((7+10)+1) = 35!)
+if (\\Demo\\majDemo_betamajCapture__phpurs_exact(100, 7) !== 118) {
+  throw new \\Exception('betaCapture: ' . \\Demo\\majDemo_betamajCapture__phpurs_exact(100, 7));
+}
+`,
+  );
+});

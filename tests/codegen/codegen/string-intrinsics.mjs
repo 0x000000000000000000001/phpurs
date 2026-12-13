@@ -20,6 +20,7 @@ import {
   abs,
   nonRec,
   render,
+  siblingPhp,
 } from '../fixtures/tast-builders.mjs';
 
 const arrStrTy = new T.Array(strTy);
@@ -105,7 +106,14 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
   assert.match(php, /\\str_replace\(/, 'Common.replaceAll uses str_replace');
   assert.match(php, /\\implode\(/, 'Common.joinWith uses implode');
 
+  const commonPhp = siblingPhp('phpurs-strings/src/Data/String/Common.php');
   const harness = `
+  $__common = require ${JSON.stringify(commonPhp)};
+  $GLOBALS['Data_String_Common_split'] = static function ($sep, $str = null) use ($__common) {
+    return \\func_num_args() < 2
+      ? static function ($s) use ($__common, $sep) { return ($__common['split'])($sep, $s); }
+      : ($__common['split'])($sep, $str);
+  };
   $GLOBALS['Data_String_CodePoints_take'] = static function ($n, $str = null) {
     $run = static function ($str) use ($n) {
       if ($n <= 0 || $str === '') return '';
@@ -150,13 +158,17 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
     'splitStatic' => ($GLOBALS['Demo_splitStatic'])("hello world e"),
     'splitEmpty' => ($GLOBALS['Demo_splitEmpty'])("abc"),
     'splitEmptyOnEmpty' => ($GLOBALS['Demo_splitEmpty'])(""),
+    'splitEmptyUtf8' => ($GLOBALS['Demo_splitEmpty'])("éa"),
     'splitDynEmpty' => ($GLOBALS['Demo_splitDyn'])("")("ab"),
+    'splitDynEmptyUtf8' => ($GLOBALS['Demo_splitDyn'])("")("éa"),
     'splitDynNonEmpty' => ($GLOBALS['Demo_splitDyn'])("aa")("aaa"),
     'splitLenOverlap3' => ($GLOBALS['Demo_splitLenStatic'])("aaa"),
     'splitLenOverlap4' => ($GLOBALS['Demo_splitLenStatic'])("aaaa"),
     'splitLenEmptyStr' => ($GLOBALS['Demo_splitLenStatic'])(""),
     'splitLenSepEmpty' => ($GLOBALS['Demo_splitLenEmpty'])("abc"),
     'splitLenSepEmpty0' => ($GLOBALS['Demo_splitLenEmpty'])(""),
+    'splitLenSepEmptyUtf8' => ($GLOBALS['Demo_splitLenEmpty'])("é"),
+    'splitLenSepEmptyEmoji' => ($GLOBALS['Demo_splitLenEmpty'])("🚀"),
     'splitLenDynEmpty' => ($GLOBALS['Demo_splitLenDyn'])("")("é"),
     'splitLenDynEmoji' => ($GLOBALS['Demo_splitLenDyn'])("🚀")("🚀a🚀b🚀"),
     'repAll' => ($GLOBALS['Demo_repAll'])("ab")("X")("ab1ab2ab"),
@@ -190,14 +202,18 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
   assert.deepEqual(out.splitStatic, ['h', 'llo world ', '']);
   assert.deepEqual(out.splitEmpty, ['a', 'b', 'c']);
   assert.deepEqual(out.splitEmptyOnEmpty, []);
+  assert.deepEqual(out.splitEmptyUtf8, ['é', 'a']);
   assert.deepEqual(out.splitDynEmpty, ['a', 'b']);
+  assert.deepEqual(out.splitDynEmptyUtf8, ['é', 'a']);
   assert.deepEqual(out.splitDynNonEmpty, ['', 'a']);
   assert.equal(out.splitLenOverlap3, 2);
   assert.equal(out.splitLenOverlap4, 3);
   assert.equal(out.splitLenEmptyStr, 1);
   assert.equal(out.splitLenSepEmpty, 3);
   assert.equal(out.splitLenSepEmpty0, 0);
-  assert.equal(out.splitLenDynEmpty, 2);
+  assert.equal(out.splitLenSepEmptyUtf8, 1);
+  assert.equal(out.splitLenSepEmptyEmoji, 2);
+  assert.equal(out.splitLenDynEmpty, 1);
   assert.equal(out.splitLenDynEmoji, 4);
   assert.equal(out.repAll, 'X1X2X');
   assert.equal(out.repFirst, 'X1ab2ab');

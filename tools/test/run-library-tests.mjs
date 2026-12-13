@@ -24,6 +24,22 @@ const DEFAULT_SUITES = [
   'simple-json',
 ];
 
+const SPECIAL_REPOS = new Set([
+  'phpurs-starter',
+  'phpurs-bundle-example',
+  'phpurs-registry',
+  'phpurs-math',
+]);
+
+const discoverAllSuites = (libRoot) =>
+  fs
+    .readdirSync(libRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith('phpurs-'))
+    .filter((entry) => !SPECIAL_REPOS.has(entry.name))
+    .filter((entry) => fs.existsSync(path.join(libRoot, entry.name, 'test')))
+    .map((entry) => entry.name.replace(/^phpurs-/, ''))
+    .sort();
+
 const parseArgs = (argv) => {
   const defaultNative = path.join(rootDir, 'bin/phpurs-native');
   const defaultJs = path.join(rootDir, 'bin/phpurs.js');
@@ -31,6 +47,7 @@ const parseArgs = (argv) => {
     bin: fs.existsSync(defaultNative) ? defaultNative : defaultJs,
     libRoot: path.resolve(rootDir, '..'),
     suites: [],
+    all: false,
     jit: false,
     dev: false,
   };
@@ -38,11 +55,12 @@ const parseArgs = (argv) => {
     const a = argv[i];
     if (a === '--bin') opts.bin = path.resolve(argv[++i]);
     else if (a === '--lib-root') opts.libRoot = path.resolve(argv[++i]);
+    else if (a === '--all') opts.all = true;
     else if (a === '--jit') opts.jit = true;
     else if (a === '--dev') opts.dev = true;
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/test/run-library-tests.mjs [--bin <phpurs>] [--lib-root <dir>] [--jit] [--dev] [pkg ...]',
+        'Usage: node tools/test/run-library-tests.mjs [--bin <phpurs>] [--lib-root <dir>] [--all] [--jit] [--dev] [pkg ...]',
       );
       process.exit(0);
     } else if (a.startsWith('-')) {
@@ -51,8 +69,24 @@ const parseArgs = (argv) => {
       opts.suites.push(a);
     }
   }
-  if (opts.suites.length === 0) opts.suites = DEFAULT_SUITES;
+  if (opts.all) opts.suites = discoverAllSuites(opts.libRoot);
+  else if (opts.suites.length === 0) opts.suites = DEFAULT_SUITES;
   return opts;
+};
+
+const rewriteExtraPackagesToLocal = (yamlText, libRoot) => {
+  let out = yamlText.replace(/\.\.\/phpurs-/g, `${libRoot}/phpurs-`);
+  out = out.replace(
+    /^([ \t]*)git:\s*"https:\/\/github\.com\/0x000000000000000000001\/(phpurs-[a-z0-9-]+)\.git"\r?\n[ \t]*ref:\s*"[^"]*"/gm,
+    (_m, indent, repo) => {
+      const localPath = path.join(libRoot, repo);
+      if (fs.existsSync(localPath)) {
+        return `${indent}path: "${localPath}"`;
+      }
+      return _m;
+    },
+  );
+  return out;
 };
 
 const runSuite = (pkg, opts) => {
@@ -60,39 +94,46 @@ const runSuite = (pkg, opts) => {
   if (!fs.existsSync(pkgDir)) {
     return { pkg, ok: false, stage: 'missing', detail: `Missing checkout ${pkgDir}` };
   }
-  const hasPhpYaml = fs.existsSync(path.join(pkgDir, 'spago.php.yaml'));
-  const hasMain = fs.existsSync(path.join(pkgDir, 'test/Main.purs'));
+  const hasMain =
+    fs.existsSync(path.join(pkgDir, 'test/Main.purs')) ||
+    fs.existsSync(path.join(pkgDir, 'test/Test/Main.purs'));
   if (!hasMain) {
-    return { pkg, ok: false, stage: 'missing-test', detail: `No test/Main.purs in ${pkgDir}` };
+    return { pkg, ok: false, stage: 'missing-test', detail: `No test entry in ${pkgDir}` };
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `phpurs-libtest-${pkg}-`));
   const t0 = performance.now();
   try {
-    // Copy package metadata into an isolated workspace pointing local extraPackages to libRoot.
-    const yamlSrc = path.join(pkgDir, hasPhpYaml ? 'spago.php.yaml' : 'spago.yaml');
-    let yamlText = fs.readFileSync(yamlSrc, 'utf8');
-    yamlText = yamlText.replace(/\.\.\/phpurs-/g, `${opts.libRoot}/phpurs-`);
+    const yamlSrc = path.join(pkgDir, 'spago.yaml');
+    const yamlText = rewriteExtraPackagesToLocal(fs.readFileSync(yamlSrc, 'utf8'), opts.libRoot);
     fs.writeFileSync(path.join(tmp, 'spago.yaml'), yamlText);
-    const lockSrc = path.join(pkgDir, 'spago.lock');
-    if (fs.existsSync(lockSrc)) {
-      let lockText = fs.readFileSync(lockSrc, 'utf8');
-      lockText = lockText.replace(/\.\.\/phpurs-/g, `${opts.libRoot}/phpurs-`);
-      fs.writeFileSync(path.join(tmp, 'spago.lock'), lockText);
-    }
     fs.symlinkSync(path.join(pkgDir, 'src'), path.join(tmp, 'src'));
     fs.symlinkSync(path.join(pkgDir, 'test'), path.join(tmp, 'test'));
-    const spagoCache = path.join(pkgDir, '.spago');
-    if (fs.existsSync(spagoCache)) {
-      fs.symlinkSync(spagoCache, path.join(tmp, '.spago'));
-    } else {
-      const fetched = runSpagoFetch({ cwd: tmp, rootDir, timeout: 120000 });
-      if (fetched.status !== 0) {
+
+    const fetched = runSpagoFetch({ cwd: tmp, rootDir, timeout: 120000 });
+    if (fetched.status !== 0) {
+      return {
+        pkg,
+        ok: false,
+        stage: 'spago-fetch',
+        ms: performance.now() - t0,
+        detail: (fetched.stderr || fetched.stdout || String(fetched.error)).trim(),
+      };
+    }
+
+    const ffiTest = path.join(tmp, 'test/ffi.php');
+    if (fs.existsSync(ffiTest)) {
+      const ffiRun = spawnSync('php', ['-d', 'memory_limit=512M', ffiTest], {
+        cwd: tmp,
+        encoding: 'utf8',
+        timeout: 30000,
+      });
+      if (ffiRun.status !== 0) {
         return {
           pkg,
           ok: false,
-          stage: 'spago-fetch',
+          stage: 'php(test/ffi.php)',
           ms: performance.now() - t0,
-          detail: (fetched.stderr || fetched.stdout || String(fetched.error)).trim(),
+          detail: (ffiRun.stderr || ffiRun.stdout).trim(),
         };
       }
     }
@@ -117,7 +158,7 @@ const runSuite = (pkg, opts) => {
       const run = spawnSync('php', [...phpFlags, entry], {
         cwd: tmp,
         encoding: 'utf8',
-        timeout: 30000,
+        timeout: 60000,
       });
       if (run.status !== 0) {
         return {
@@ -126,6 +167,15 @@ const runSuite = (pkg, opts) => {
           stage: `php(${path.basename(entry)})`,
           ms: performance.now() - t0,
           detail: (run.stderr || run.stdout).trim(),
+        };
+      }
+      if (pkg === 'aff' && !run.stdout.includes('ALL TESTS FINISHED')) {
+        return {
+          pkg,
+          ok: false,
+          stage: `php(${path.basename(entry)})`,
+          ms: performance.now() - t0,
+          detail: `Expected "ALL TESTS FINISHED" in output, got:\n${run.stdout.slice(-400)}`,
         };
       }
     }

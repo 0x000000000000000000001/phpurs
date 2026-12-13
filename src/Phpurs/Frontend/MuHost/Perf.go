@@ -243,6 +243,13 @@ func ParseHexIntImpl(s string) MuPerfIntResult {
 }
 
 func CharFromCode(code int64) string {
+	if code >= 0xD800 && code <= 0xDFFF {
+		return string([]byte{
+			byte(0xE0 | (code >> 12)),
+			byte(0x80 | ((code >> 6) & 0x3F)),
+			byte(0x80 | (code & 0x3F)),
+		})
+	}
 	return string(rune(code))
 }
 
@@ -326,7 +333,13 @@ func CodePointsToString(cps []int64) string {
 	var b strings.Builder
 	b.Grow(len(cps) * 2)
 	for _, cp := range cps {
-		b.WriteRune(rune(cp))
+		if cp >= 0xD800 && cp <= 0xDFFF {
+			b.WriteByte(byte(0xE0 | (cp >> 12)))
+			b.WriteByte(byte(0x80 | ((cp >> 6) & 0x3F)))
+			b.WriteByte(byte(0x80 | (cp & 0x3F)))
+		} else {
+			b.WriteRune(rune(cp))
+		}
 	}
 	return b.String()
 }

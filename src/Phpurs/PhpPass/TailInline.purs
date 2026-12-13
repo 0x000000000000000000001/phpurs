@@ -15,6 +15,7 @@
 module Phpurs.PhpPass.TailInline
   ( optimize
   , optimizePostClean
+  , optimizePostCleanChanged
   , simplifyReturns
   , bodyBudget
   , callerBudget
@@ -91,23 +92,33 @@ type VisitResult =
   }
 
 optimize :: PhpFile -> PhpFile
-optimize = optimizeWith false
+optimize file = case optimizeTracked false file of
+  Nothing -> file
+  Just res -> res.file
 
 -- | Post-`BranchClean` pass: inlines leaf helpers unlocked by branch/ternary
 -- | cleanup (including into `PhpPrivateFunction` callers) when all call-site
 -- | arguments are simple pure atoms, avoiding code bloat on nested calls.
 optimizePostClean :: PhpFile -> PhpFile
-optimizePostClean = optimizeWith true
+optimizePostClean file = case optimizeTracked true file of
+  Nothing -> file
+  Just res -> res.file
 
-optimizeWith :: Boolean -> PhpFile -> PhpFile
-optimizeWith postClean file =
-  if Map.isEmpty indexed then file
+-- | Post-`BranchClean` pass returning the updated file and per-declaration
+-- | change mask when at least one declaration was rewritten.
+optimizePostCleanChanged :: PhpFile -> Maybe { file :: PhpFile, changed :: Array Boolean }
+optimizePostCleanChanged = optimizeTracked true
+
+optimizeTracked :: Boolean -> PhpFile -> Maybe { file :: PhpFile, changed :: Array Boolean }
+optimizeTracked postClean file =
+  if Map.isEmpty indexed then Nothing
   else
     let
       nextDecls = map (optimizeDecl postClean file.namespace modulePrefix indexed) file.decls
     in
-      if Array.any _.changed nextDecls then file { decls = map _.decl nextDecls }
-      else file
+      if Array.any _.changed nextDecls then
+        Just { file: file { decls = map _.decl nextDecls }, changed: map _.changed nextDecls }
+      else Nothing
   where
   modulePrefix = String.joinWith "_" file.namespace <> "_"
   indexed = indexCandidates (collectCandidates file.decls)

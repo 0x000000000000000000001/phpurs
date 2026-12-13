@@ -64,7 +64,6 @@ PureScript with no host FFI):
 | `Phpurs/Hash.{js,go}` | `Phpurs.Hash` | Shared content-addressed SHA-256 `Fingerprint` hashing for caching and FFI proofs | Pure, no errors |
 | `Phpurs/PhpAst/FreeVars.{js,go}` | `Phpurs.PhpAst.FreeVars` | Immutable `TcoExpr` free-variable memoization (`WeakMap` on JS, pointer map on Go) | Callback errors propagate |
 | `Phpurs/PhpAst/Names.{js,go}` | `Phpurs.PhpAst.Names` | PHP identifier and case-preserving function-name mangling | Pure, no errors |
-| `Phpurs/PhpPass/Pipeline.{js,go}` | `Phpurs.PhpPass.Pipeline` | Pointer/reference identity (`refEq`) for conditional post-clean `BranchClean` | Pure, no errors |
 | `Phpurs/Printer/Expr.{js,go}` | `Phpurs.Printer.Expr` | PHP string escaping and 32-bit signed integer conversions | Pure, no errors |
 
 ## Error coverage

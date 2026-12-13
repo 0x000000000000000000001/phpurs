@@ -35,8 +35,6 @@ import Phpurs.PhpPass.StringCursor as StringCursor
 import Phpurs.PhpPass.TailInline as TailInline
 import Phpurs.PhpPass.TcoRecordOpt as TcoRecordOpt
 
-foreign import refEq :: forall a. a -> a -> Boolean
-
 -- | Whole-module metadata computed during TAST optimization and lowering,
 -- | consumed by the PHP-AST passes below.
 type PhpPassMeta =
@@ -81,9 +79,9 @@ hidePrivateWorker privateNames d =
 -- |  12. `ReturnUnbox.optimize`: unboxes 2..4-field product returns via `&` out
 -- |      params and strips dead `static $__phpurs_caf_*` inits from stage 9.
 -- |  13. `BranchClean.optimize`: CFG cleanup, closed-ADT refinement, `__tco_*`/
--- |      `__elt_*`/`__srt_*` staging elimination, `snoc` COW push, ADT switches, CSE.
--- |  14. `TailInline.optimizePostClean` (+ conditional `BranchClean.optimize` via
--- |      `refEq`): inlines leaf helpers unlocked by stage 13.
+-- |      `__elt_*`/`__srt_*` staging elimination, `snoc` COW push, CSE, ADT switches.
+-- |  14. `TailInline.optimizePostCleanChanged` (+ `BranchClean.optimizeChanged`
+-- |      on dirty declarations): inlines leaf helpers unlocked by stage 13.
 -- |  15. `RegexCursor` -> `PropPromote` -> `ScalarInduction`: `RegexCursor` runs
 -- |      after `BranchClean` to match cleaned regex loops; `PropPromote` peels
 -- |      `__owned_*` and `__phpurs_licm_*` guards (unlocking `ScalarInduction`).
@@ -105,10 +103,9 @@ runPhpPasses meta phpFile =
     unboxed = ReturnUnbox.optimize
       (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))
     cleanedBranches = BranchClean.optimize meta.closedAdts unboxed
-    postTail = TailInline.optimizePostClean cleanedBranches
-    afterPostTail =
-      if refEq postTail cleanedBranches then cleanedBranches
-      else BranchClean.optimizeChanged refEq meta.closedAdts cleanedBranches postTail
+    afterPostTail = case TailInline.optimizePostCleanChanged cleanedBranches of
+      Nothing -> cleanedBranches
+      Just { file, changed } -> BranchClean.optimizeChanged changed meta.closedAdts file
     promoted = ScalarInduction.optimize
       (PropPromote.optimize (RegexCursor.optimize afterPostTail))
   in

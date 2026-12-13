@@ -51,18 +51,18 @@ optimize closedAdts file =
   in
     file { decls = map (cleanDecl mergedAdts allowSnocCow) file.decls }
 
--- | Re-clean only declarations whose reference identity changed since `prevFile`
--- | (e.g. the subset of callers rewritten by post-clean `TailInline`).
-optimizeChanged :: (PhpDecl -> PhpDecl -> Boolean) -> ClosedAdtMap -> PhpFile -> PhpFile -> PhpFile
-optimizeChanged sameDecl closedAdts prevFile file =
+-- | Re-clean only declarations marked changed (e.g. the subset of callers
+-- | rewritten by post-clean `TailInline`).
+optimizeChanged :: Array Boolean -> ClosedAdtMap -> PhpFile -> PhpFile
+optimizeChanged changedMask closedAdts file =
   let
     allowSnocCow = file.namespace /= [ "Data", "Array" ]
     mergedAdts = Map.union closedAdts knownStdlibClosedAdts
     decls =
-      if A.length prevFile.decls == A.length file.decls then
+      if A.length changedMask == A.length file.decls then
         A.zipWith
-          (\prev cur -> if sameDecl cur prev then cur else cleanDecl mergedAdts allowSnocCow cur)
-          prevFile.decls
+          (\dirty cur -> if dirty then cleanDecl mergedAdts allowSnocCow cur else cur)
+          changedMask
           file.decls
       else map (cleanDecl mergedAdts allowSnocCow) file.decls
   in
@@ -130,9 +130,9 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
     noTemps = elimTcoTemps pass2
     matchLowered = lowerSingleArmMatchStmt noTemps
     snocDone = if allowSnocCow then lowerSnocCow refParams matchLowered else matchLowered
-    switched = lowerAdtSwitches snocDone
-    withCse = cseBlock Nothing switched
-    noLabels = stripUnusedLabels withCse
+    withCse = cseBlock Nothing snocDone
+    switched = lowerAdtSwitches withCse
+    noLabels = stripUnusedLabels switched
   in
     compactTerminalCopies refParams (elimDeadTcoEntryCopies noLabels)
 

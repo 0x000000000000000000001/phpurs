@@ -204,13 +204,13 @@ in `Phpurs.CodeGen.Pipeline.passes`. Every numeric safety valve lives in
     product returns via `&` out-parameters (`__phpurs_unboxed`) at non-escaping
     call sites and strips now-dead `static $__phpurs_caf_*` initializers.
 30. **Stage 13, `Phpurs.PhpPass.BranchClean.optimize`**: runs dead-code removal,
-    tail-branch slot lowering, ADT switch/hot-arm dispatch, closed-ADT tag
-    refinement, `__tco_*`/`__elt_*`/`__srt_*` staging elimination, COW `snoc`,
-    property CSE, and entry/terminal copy compaction.
-31. **Stage 14, `Phpurs.PhpPass.TailInline.optimizePostClean` (+ conditional
-    `BranchClean.optimize`)**: inlines leaf helpers unlocked by stage 13 into
-    private callers with atomic arguments, re-running `BranchClean` only when
-    `refEq` detects a change.
+    tail-branch slot lowering, closed-ADT tag refinement,
+    `__tco_*`/`__elt_*`/`__srt_*` staging elimination, COW `snoc`, property CSE,
+    ADT switch/hot-arm dispatch, and entry/terminal copy compaction.
+31. **Stage 14, `Phpurs.PhpPass.TailInline.optimizePostCleanChanged` (+
+    `BranchClean.optimizeChanged`)**: inlines leaf helpers unlocked by stage 13
+    into private callers with atomic arguments, re-running `BranchClean` only on
+    declarations marked changed.
 32. **Stage 15, `RegexCursor` -> `PropPromote` -> `ScalarInduction`**:
     `Phpurs.PhpPass.RegexCursor` matches cleaned regex TCO loops;
     `Phpurs.PhpPass.PropPromote` peels `__owned_*` and `__phpurs_licm_*` guards,

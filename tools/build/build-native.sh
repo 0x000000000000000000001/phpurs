@@ -1,21 +1,31 @@
 #!/usr/bin/env bash
-# Autonomous Go native build for phpurs = mu + pbo + phpurs.
+# Autonomous Rust native build for phpurs = mu + pbo + phpurs.
 # ZERO Node.js, ZERO purs TAST fork, ZERO iris, ZERO spago CLI.
-# Requires only gopurs (native binary) and Go.
+# Requires only purust (native binary) and cargo/rustc.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HTDOCS="$(cd "$ROOT/../.." && pwd)"
-GOPURS_BIN="${GOPURS_BIN:-$HTDOCS/gopurs/gopurs/bin/gopurs}"
-PBO_DIR="${PHPURS_PBO_DIR:-$HTDOCS/purescript-backend-optimizer}"
-MU_DIR="${PHPURS_MU_DIR:-$HTDOCS/mu}"
-LIB_ROOT="${GOPURS_LIBRARY_ROOT:-$HTDOCS/gopurs}"
+PURUST_BIN="${PURUST_BIN:-$HTDOCS/purust/purust/bin/purust}"
+if [[ -z "${PHPURS_PBO_DIR:-}" && -d "$HTDOCS/purescript-backend-optimizer-purust" ]]; then
+  PBO_DIR="$HTDOCS/purescript-backend-optimizer-purust"
+else
+  PBO_DIR="${PHPURS_PBO_DIR:-$HTDOCS/purescript-backend-optimizer}"
+fi
+if [[ -z "${PHPURS_MU_DIR:-}" && -d "$HTDOCS/mu-purust" ]]; then
+  MU_DIR="$HTDOCS/mu-purust"
+else
+  MU_DIR="${PHPURS_MU_DIR:-$HTDOCS/mu}"
+fi
+LIB_ROOT="${PURUST_LIBRARY_ROOT:-$HTDOCS/purust}"
 SPAGO_CACHE="${PHPURS_SPAGO_CACHE:-$ROOT/.spago}"
-WORK="${PHPURS_NATIVE_WORK:-/tmp/phpurs-native-build}"
+WORK="${PHPURS_NATIVE_WORK:-/tmp/phpurs-rust-native-build}"
 OUT_BIN="${PHPURS_NATIVE_OUTPUT:-$ROOT/bin/phpurs-native}"
+LTO_MODE="${PHPURS_NATIVE_LTO:-thin}"
 TARGET="${PHPURS_NATIVE_TARGET:-}"
 PROFILE_FLAG=""
 KEEP_WORKSPACE=0
+RUST_ONLY=0
 tmp_bin=""
 work_created=0
 
@@ -35,22 +45,23 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dev) PROFILE_FLAG="--dev"; shift ;;
     --keep-workspace) KEEP_WORKSPACE=1; shift ;;
+    --rust-only) RUST_ONLY=1; KEEP_WORKSPACE=1; shift ;;
     --target)
-      [[ $# -ge 2 ]] || { echo "Error: --target requires a value (e.g. linux-amd64)" >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "Error: --target requires a value (Rust target triple)" >&2; exit 1; }
       TARGET="$2"; shift 2 ;;
     --output)
       [[ $# -ge 2 ]] || { echo "Error: --output requires a path" >&2; exit 1; }
       OUT_BIN="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: build-native.sh [--dev] [--keep-workspace] [--target <os>-<arch>] [--output <path>]"
+      echo "Usage: build-native-rust.sh [--dev] [--keep-workspace] [--rust-only] [--target <triple>] [--output <path>]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
-if [[ ! -x "$GOPURS_BIN" ]]; then
-  echo "Error: gopurs executable not found: $GOPURS_BIN" >&2
+if [[ ! -x "$PURUST_BIN" ]]; then
+  echo "Error: purust executable not found: $PURUST_BIN" >&2
   exit 1
 fi
 
@@ -66,6 +77,7 @@ mkdir -p "$WORK/output"
 ln -s "$ROOT/src" "$WORK/src"
 ln -s "$SPAGO_CACHE" "$WORK/.spago"
 cp "$ROOT/spago.lock" "$WORK/spago.lock"
+cp "$ROOT/Cargo.toml" "$WORK/Cargo.toml"
 
 {
   awk '
@@ -85,45 +97,25 @@ cp "$ROOT/spago.lock" "$WORK/spago.lock"
   echo "      path: \"$PBO_DIR\""
   echo "    mu:"
   echo "      path: \"$MU_DIR\""
-  for d in "$LIB_ROOT"/gopurs-*; do
+  for d in "$LIB_ROOT"/purust-*; do
     if [[ -d "$d" && -f "$d/spago.yaml" ]]; then
       base="$(basename "$d")"
-      pkg="${base#gopurs-}"
+      pkg="${base#purust-}"
       echo "    $pkg:"
       echo "      path: \"$d\""
     fi
   done
 } > "$WORK/spago.yaml"
 
-cat > "$WORK/output/go.mod" <<'GOMOD'
-module gopurs/output
-
-go 1.24.0
-
-require github.com/dlclark/regexp2 v1.11.5
-GOMOD
-if [[ -f "$LIB_ROOT/gopurs-strings/go.sum" ]]; then
-  cp "$LIB_ROOT/gopurs-strings/go.sum" "$WORK/output/go.sum"
-else
-  cat > "$WORK/output/go.sum" <<'GOSUM'
-github.com/dlclark/regexp2 v1.11.5 h1:Q/sSnsKerHeCkc/jSTNq1oCm7KiVgUMZRDUoRu0JQZQ=
-github.com/dlclark/regexp2 v1.11.5/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
-GOSUM
-fi
-
-echo "=== Building phpurs-native (mu + pbo + phpurs -> Go) ==="
-flags=(--spago --main Main)
+echo "=== Building phpurs-native (mu + pbo + phpurs -> Rust) ==="
+flags=(--rust-only --output "$WORK/output" --main Main)
 if [[ -n "$PROFILE_FLAG" ]]; then
   flags=("$PROFILE_FLAG" "${flags[@]}")
 fi
 
 (
   cd "$WORK"
-  GOPURS_DAEMON=0 \
-  GOPURS_GO_PACKAGES=1 \
-  GOPURS_GO_PACKAGE_OVERLAY=1 \
-  GOPURS_BUILD_MANIFEST=1 \
-  "$GOPURS_BIN" "${flags[@]}"
+  "$PURUST_BIN" "${flags[@]}"
 )
 
 cf_count="$(find "$WORK/output" -name 'corefn.json' | wc -l | tr -d ' ')"
@@ -132,27 +124,34 @@ if [[ "$cf_count" -ne 0 ]]; then
   exit 1
 fi
 
+if [[ "$RUST_ONLY" == "1" ]]; then
+  echo "=== Emitted Rust workspace at $WORK/output/purust_output ==="
+  exit 0
+fi
+
 mkdir -p "$(dirname "$OUT_BIN")"
 OUT_BIN="$(cd "$(dirname "$OUT_BIN")" && pwd)/$(basename "$OUT_BIN")"
 tmp_bin="$(mktemp "$(dirname "$OUT_BIN")/.phpurs-native.XXXXXX")"
-build_env=(CGO_ENABLED=0 GOWORK=off GOPROXY="${PHPURS_GOPROXY:-off}" GOTOOLCHAIN=local)
-if [[ -n "$TARGET" ]]; then
-  target_os="${TARGET%-*}"
-  target_arch="${TARGET#*-}"
-  case "$TARGET" in
-    linux-amd64|linux-arm64|darwin-arm64|darwin-amd64)
-      build_env+=(GOOS="$target_os" GOARCH="$target_arch")
-      ;;
-    *)
-      echo "Error: unsupported --target '$TARGET' (expected linux-amd64, linux-arm64, darwin-arm64, darwin-amd64)" >&2
-      exit 1
-      ;;
-  esac
+
+CARGO_ARGS=(build --manifest-path "$WORK/output/purust_output/Cargo.toml" --bin purust_output)
+BUILT_SUBDIR="release"
+if [[ -n "$PROFILE_FLAG" ]]; then
+  BUILT_SUBDIR="debug"
+else
+  CARGO_ARGS+=(--release)
 fi
-(
-  cd "$WORK/output"
-  env "${build_env[@]}" go build -trimpath -ldflags="-s -w" -o "$tmp_bin" ./main
-)
+if [[ -n "$TARGET" ]]; then
+  CARGO_ARGS+=(--target "$TARGET")
+  BUILT_BIN="$WORK/output/purust_output/target/$TARGET/$BUILT_SUBDIR/purust_output"
+else
+  BUILT_BIN="$WORK/output/purust_output/target/$BUILT_SUBDIR/purust_output"
+fi
+
+CARGO_PROFILE_RELEASE_LTO="$LTO_MODE" cargo "${CARGO_ARGS[@]}"
+cp "$BUILT_BIN" "$tmp_bin"
+if [[ -z "$PROFILE_FLAG" ]] && command -v strip >/dev/null 2>&1; then
+  strip "$tmp_bin" || true
+fi
 chmod 0755 "$tmp_bin"
 mv -f "$tmp_bin" "$OUT_BIN"
 tmp_bin=""

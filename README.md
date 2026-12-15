@@ -130,15 +130,15 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 **Faster** than `purs` JS and hand-written imperative PHP.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg?v=929200b8">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-light.svg?v=3a1cfabf">
-  <img alt="Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-light.svg?v=3a1cfabf">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg?v=2666388e">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-light.svg?v=063ef363">
+  <img alt="Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-light.svg?v=063ef363">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-ratio-js-dark.svg?v=44377d73">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-ratio-js-light.svg?v=7d49eb7c">
-  <img alt="Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg?v=7d49eb7c">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-ratio-js-dark.svg?v=ad9cfb7d">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-ratio-js-light.svg?v=c6f6ec93">
+  <img alt="Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg?v=c6f6ec93">
 </picture>
 
 <sub>Source table: [151 benchmarks](https://github.com/0x000000000000000000001/altbak.pub#php)<br>Related table: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/altbak.pub#extended-results)</sub>
@@ -148,15 +148,15 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 **Faster** than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev`, and nearly 4× faster than `purs → JS` in release.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg?v=112facc2">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-light.svg?v=c8dd1813">
-  <img alt="End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-light.svg?v=c8dd1813">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg?v=7e6d6ae3">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-light.svg?v=8e8739d8">
+  <img alt="End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-light.svg?v=8e8739d8">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-ratio-js-dark.svg?v=4a44a22a">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-ratio-js-light.svg?v=b69d1478">
-  <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=b69d1478">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-ratio-js-dark.svg?v=5ffe000a">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-ratio-js-light.svg?v=ace5b8b6">
+  <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=ace5b8b6">
 </picture>
 
 <sub>Source table: [`b8x` JS vs Go vs PHP](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)</sub>

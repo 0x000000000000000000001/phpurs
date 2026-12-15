@@ -61,9 +61,9 @@ const CHARTS = [
     maxVal: 400,
     ticks: [0, 80, 160, 240, 320, 400],
     rows: [
-      { label: 'phpurs', value: 234.32, color: 'green', bold: true },
-      { label: 'PHP FFI (imp.)', value: 330.08, color: 'orange', bold: false },
-      { label: 'purs JS', value: 340.71, color: 'red', bold: false },
+      { label: 'phpurs', value: 234.32, bold: true },
+      { label: 'PHP FFI (imp.)', value: 330.08, bold: false },
+      { label: 'purs JS', value: 340.71, bold: false },
     ],
   },
   {
@@ -77,9 +77,9 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs', value: 0.69, display: '0.69x', color: 'green', bold: true },
-      { label: 'PHP FFI (imp.)', value: 0.97, display: '0.97x', color: 'orange', bold: false },
-      { label: 'purs JS', value: 1.0, display: '1.00x', color: 'red', bold: false },
+      { label: 'phpurs', value: 0.69, display: '0.69x', bold: true },
+      { label: 'PHP FFI (imp.)', value: 0.97, display: '0.97x', bold: false },
+      { label: 'purs JS', value: 1.0, display: '1.00x', bold: false },
     ],
   },
   {
@@ -90,11 +90,11 @@ const CHARTS = [
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
-      { label: 'PS → IR, mu', value: 4.16, color: 'green', bold: false },
-      { label: 'PS → PHP, phpurs --dev', value: 5.42, color: 'green', bold: true },
-      { label: 'PS → JS, iris', value: 9.8, color: 'green', bold: false },
-      { label: 'PS → PHP, phpurs', value: 12.22, color: 'lime', bold: true },
-      { label: 'PS → JS, purs', value: 48.21, color: 'yellow', bold: false },
+      { label: 'PS → IR, mu', value: 4.16, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 5.42, bold: true },
+      { label: 'PS → JS, iris', value: 9.8, bold: false },
+      { label: 'PS → PHP, phpurs', value: 12.22, bold: true },
+      { label: 'PS → JS, purs', value: 48.21, bold: false },
     ],
   },
   {
@@ -108,17 +108,11 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'PS → IR, mu', value: 0.09, display: '0.09x', color: 'green', bold: false },
-      {
-        label: 'PS → PHP, phpurs --dev',
-        value: 0.11,
-        display: '0.11x',
-        color: 'green',
-        bold: true,
-      },
-      { label: 'PS → JS, iris', value: 0.2, display: '0.20x', color: 'green', bold: false },
-      { label: 'PS → PHP, phpurs', value: 0.25, display: '0.25x', color: 'lime', bold: true },
-      { label: 'PS → JS, purs', value: 1.0, display: '1.00x', color: 'yellow', bold: false },
+      { label: 'PS → IR, mu', value: 0.09, display: '0.09x', bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.11, display: '0.11x', bold: true },
+      { label: 'PS → JS, iris', value: 0.2, display: '0.20x', bold: false },
+      { label: 'PS → PHP, phpurs', value: 0.25, display: '0.25x', bold: true },
+      { label: 'PS → JS, purs', value: 1.0, display: '1.00x', bold: false },
     ],
   },
   {
@@ -129,9 +123,9 @@ const CHARTS = [
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
-      { label: 'phpurs Go --dev', value: 6.35, color: 'green', bold: true },
-      { label: 'phpurs Go host', value: 9.74, color: 'lime', bold: false },
-      { label: 'phpurs JS host', value: 51.23, color: 'red', bold: false },
+      { label: 'phpurs Go --dev', value: 6.35, bold: true },
+      { label: 'phpurs Go host', value: 9.74, bold: false },
+      { label: 'phpurs JS host', value: 51.23, bold: false },
     ],
   },
   {
@@ -145,9 +139,9 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs Go --dev', value: 0.12, display: '0.12x', color: 'green', bold: true },
-      { label: 'phpurs Go host', value: 0.19, display: '0.19x', color: 'lime', bold: false },
-      { label: 'phpurs JS host', value: 1.0, display: '1.00x', color: 'red', bold: false },
+      { label: 'phpurs Go --dev', value: 0.12, display: '0.12x', bold: true },
+      { label: 'phpurs Go host', value: 0.19, display: '0.19x', bold: false },
+      { label: 'phpurs JS host', value: 1.0, display: '1.00x', bold: false },
     ],
   },
 ];
@@ -155,9 +149,28 @@ const CHARTS = [
 const esc = (s) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+function assignColor(v, minVal, maxVal, isLog = false) {
+  if (maxVal <= minVal) return 'green';
+  const t =
+    isLog && minVal > 0 && v > 0
+      ? (Math.log10(v) - Math.log10(minVal)) / (Math.log10(maxVal) - Math.log10(minVal))
+      : (v - minVal) / (maxVal - minVal);
+  if (t < 0.2) return 'green';
+  if (t < 0.4) return 'lime';
+  if (t < 0.6) return 'yellow';
+  if (t < 0.8) return 'orange';
+  return 'red';
+}
+
 function renderSvg(chart, mode) {
   const th = THEMES[mode];
   const isRatio = chart.unit === 'x';
+  const minVal = Math.min(...chart.rows.map((r) => r.value));
+  const maxVal = Math.max(...chart.rows.map((r) => r.value));
+  const coloredRows = chart.rows.map((r) => ({
+    ...r,
+    color: assignColor(r.value, minVal, maxVal, Boolean(chart.isLog)),
+  }));
   const width = 860;
   const padTop = chart.title ? 36 : 24;
   const padBottom = 38;
@@ -165,7 +178,7 @@ function renderSvg(chart, mode) {
   const barHeight = 24;
   const plotLeft = 176;
   const plotWidth = 656;
-  const rowsHeight = chart.rows.length * rowPitch;
+  const rowsHeight = coloredRows.length * rowPitch;
   const height = padTop + rowsHeight + padBottom;
   const axisY = padTop + rowsHeight + 4;
 
@@ -173,7 +186,7 @@ function renderSvg(chart, mode) {
   const mono = `ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace`;
 
   const defs = [];
-  const usedColors = [...new Set(chart.rows.map((r) => r.color))];
+  const usedColors = [...new Set(coloredRows.map((r) => r.color))];
   for (const c of usedColors) {
     const [c0, c1] = PALETTE[c][mode];
     defs.push(
@@ -222,7 +235,7 @@ function renderSvg(chart, mode) {
 
   const bars = [];
   const rowTexts = [];
-  chart.rows.forEach((row, i) => {
+  coloredRows.forEach((row, i) => {
     const isBold = Boolean(row.bold);
     const rowTop = padTop + i * rowPitch;
     const barY = rowTop + (rowPitch - barHeight) / 2;

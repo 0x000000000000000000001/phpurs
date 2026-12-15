@@ -44,6 +44,7 @@
   "scripts": {
     "build": "spago build && node tools/build/bundle.mjs",
     "build:native": "bash tools/build/build-native.sh",
+    "build:native:go": "bash tools/build/build-native-go.sh",
     "check": "npm run format:check && npm run check:conventions && npm run check:source-map && npm run check:docs && npm run check:shell && npm run build && npm run test:golden && npm run test:codegen",
     "check:conventions": "node tools/check/check-conventions.mjs",
     "check:source-map": "node tools/docs/docs-source-map.mjs --check",

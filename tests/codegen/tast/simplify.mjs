@@ -807,3 +807,122 @@ if ($e->n !== 42 || $e->s !== 'ok' || $i !== 12) {
 `,
   );
 });
+
+test('Simplify.Compose: eliminates Unsafe.Coerce.unsafeCoerce and Safe.Coerce.coerce identity across types with module and purity guards', () => {
+  const passFn = abs([0], loc(0));
+  const leftUnsafe = app(v('composeImpl', 'Control.Semigroupoid'), [
+    v('unsafeCoerce', 'Unsafe.Coerce'),
+    v('passFn', 'Demo'),
+  ]);
+  const rightUnsafe = app(v('composeImpl', 'Control.Semigroupoid'), [
+    v('passFn', 'Demo'),
+    v('unsafeCoerce', 'Unsafe.Coerce'),
+  ]);
+  const satSafe = abs(
+    [0],
+    app(v('composeImpl', 'Control.Semigroupoid'), [
+      app(v('coerce', 'Safe.Coerce'), [rec([])]),
+      v('passFn', 'Demo'),
+      loc(0),
+    ]),
+  );
+  const binSafe = app(v('composeImpl', 'Control.Semigroupoid'), [
+    v('passFn', 'Demo'),
+    app(v('coerce', 'Safe.Coerce'), [rec([])]),
+  ]);
+  // Binary compose with a non-atomic dict argument to Safe.Coerce.coerce is NOT
+  // elided by Compose.purs (leaves the composition wrapper instead of collapsing
+  // directly to passFn like binSafe).
+  const impureSafe = app(v('composeImpl', 'Control.Semigroupoid'), [
+    app(v('coerce', 'Safe.Coerce'), [app(v('mkDict', 'App.Impure'), [lit(1)])]),
+    v('passFn', 'Demo'),
+  ]);
+
+  const php = render([
+    nonRec('passFn', passFn),
+    nonRec('leftUnsafe', leftUnsafe),
+    nonRec('rightUnsafe', rightUnsafe),
+    nonRec('satSafe', satSafe),
+    nonRec('binSafe', binSafe),
+    nonRec('impureSafe', impureSafe),
+  ]);
+
+  const sec = (name, next) =>
+    php.slice(php.indexOf(`// Demo_${name}`), next ? php.indexOf(`// Demo_${next}`) : undefined);
+  assert.doesNotMatch(sec('leftUnsafe', 'rightUnsafe'), /unsafeCoerce|composeImpl/);
+  assert.doesNotMatch(sec('rightUnsafe', 'satSafe'), /unsafeCoerce|composeImpl/);
+  assert.doesNotMatch(sec('satSafe', 'binSafe'), /Safe_Coerce_coerce|composeImpl/);
+  assert.doesNotMatch(sec('binSafe', 'impureSafe'), /Safe_Coerce_coerce|composeImpl/);
+  assert.doesNotMatch(sec('binSafe', 'impureSafe'), /\$__cmp_f_/, 'pure coerce elided in compose');
+  assert.match(
+    sec('impureSafe', null),
+    /\$__cmp_f_/,
+    'non-atomic coerce dict not elided by Compose',
+  );
+
+  // Module self-guard: Unsafe.Coerce and Safe.Coerce must not elide their own definitions.
+  const selfUnsafePhp = render(
+    [
+      nonRec(
+        'selfComp',
+        app(v('composeImpl', 'Control.Semigroupoid'), [
+          v('unsafeCoerce', 'Unsafe.Coerce'),
+          abs([0], loc(0)),
+        ]),
+      ),
+    ],
+    { name: 'Unsafe.Coerce' },
+  );
+  assert.match(
+    selfUnsafePhp,
+    /Unsafe_Coerce_unsafeCoerce/,
+    'Unsafe.Coerce module preserves reference to unsafeCoerce',
+  );
+  const selfSafePhp = render(
+    [
+      nonRec(
+        'selfComp',
+        app(v('composeImpl', 'Control.Semigroupoid'), [
+          app(v('coerce', 'Safe.Coerce'), [rec([])]),
+          abs([0], loc(0)),
+        ]),
+      ),
+    ],
+    { name: 'Safe.Coerce' },
+  );
+  assert.match(
+    selfSafePhp,
+    /Safe_Coerce_coerce/,
+    'Safe.Coerce module preserves reference to coerce',
+  );
+
+  runPhpWithStubs(
+    php,
+    `
+$GLOBALS['Safe_Coerce_coerce'] = fn($_dict) => fn($x) => $x;
+$samples = [
+  42,
+  -0.0,
+  INF,
+  -INF,
+  'hello',
+  true,
+  false,
+  (object)['k' => 'v', 'n' => 7],
+  new \\Data\\Maybe\\Data_Maybe_Just('wrapped'),
+];
+foreach ($samples as $idx => $val) {
+  if (($GLOBALS['Demo_leftUnsafe'])($val) !== $val) throw new \\Exception("leftUnsafe $idx");
+  if (($GLOBALS['Demo_rightUnsafe'])($val) !== $val) throw new \\Exception("rightUnsafe $idx");
+  if (\\Demo\\majDemo_satmajSafe__phpurs_exact($val) !== $val) throw new \\Exception("satSafe $idx");
+  if (($GLOBALS['Demo_binSafe'])($val) !== $val) throw new \\Exception("binSafe $idx");
+}
+if (!is_nan(($GLOBALS['Demo_leftUnsafe'])(NAN))) throw new \\Exception('leftUnsafe NaN');
+if (!is_nan(\\Demo\\majDemo_satmajSafe__phpurs_exact(NAN))) throw new \\Exception('satSafe NaN');
+if (\\fdiv(1.0, \\Demo\\majDemo_satmajSafe__phpurs_exact(-0.0)) !== -INF) throw new \\Exception('satSafe -0.0');
+if (($GLOBALS['Demo_impureSafe'])('ok') !== 'ok') {
+  throw new \\Exception('impureSafe runtime');
+}
+`,
+  );
+});

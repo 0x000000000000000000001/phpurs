@@ -13,10 +13,16 @@ import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpPass.HoistCafs.Eligibility (isNonNullResult, isPureClosed)
+import Phpurs.PhpPass.HoistCafs.Eligibility
+  ( PurityEnv
+  , emptyPurityEnv
+  , isNonNullResult
+  , isPureClosed
+  )
 
 type HoistState =
   { nsPrefix :: String
+  , purity :: PurityEnv
   , inClosure :: Boolean
   , nextId :: Int
   , nextGlobalId :: Int
@@ -37,7 +43,7 @@ emitLoopHoist
   -> State HoistState (Tuple PhpExpr (Array PhpExpr))
 emitLoopHoist st idx varName flagName expr' gidAfterNested = do
   let
-    useGlobalBacking = st.inClosure && isPureClosed Set.empty expr'
+    useGlobalBacking = st.inClosure && isPureClosed (emptyPurityEnv []) Set.empty expr'
     gKey = "__phpurs_caf_" <> st.nsPrefix <> "_" <> show gidAfterNested
     nextGid = if useGlobalBacking then gidAfterNested + 1 else gidAfterNested
     nonNull = isNonNullResult expr'

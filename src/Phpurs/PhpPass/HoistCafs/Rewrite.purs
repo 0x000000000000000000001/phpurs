@@ -21,7 +21,13 @@ import Data.Tuple (Tuple(..), fst, snd)
 import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (isTcoLoopLabel, stripRef)
 import Phpurs.PhpAst.Traversal (localChildren)
-import Phpurs.PhpPass.HoistCafs.Eligibility (collectImmutableLocals, hasLoop, isHoistable)
+import Phpurs.PhpPass.HoistCafs.Eligibility
+  ( PurityEnv
+  , collectImmutableLocals
+  , hasLoop
+  , isHoistable
+  , selectPureLocalPrefix
+  )
 import Phpurs.PhpPass.HoistCafs.Slots
   ( HoistState
   , emitClosureHoist
@@ -31,11 +37,11 @@ import Phpurs.PhpPass.HoistCafs.Slots
 
 -- | Recurse into top-level values (e.g. records holding dictionary methods) to
 -- | optimize value-taking closures (`length args > 0`) and 0-arg thunks with loops.
-hoistNestedFunctions :: String -> PhpExpr -> State Int PhpExpr
-hoistNestedFunctions nsPrefix = go
+hoistNestedFunctions :: PurityEnv -> String -> PhpExpr -> State Int PhpExpr
+hoistNestedFunctions purity nsPrefix = go
   where
   go = case _ of
-    PhpFunction caps args ret body -> hoistNestedFn nsPrefix caps args ret body
+    PhpFunction caps args ret body -> hoistNestedFn purity nsPrefix caps args ret body
     PhpIf cond yes no ->
       PhpIf <$> go cond <*> traverse go yes <*> traverse go no
     PhpSwitch subj cases mbDef -> hoistNestedSwitch go subj cases mbDef
@@ -68,13 +74,14 @@ hoistNestedFunctions nsPrefix = go
     other -> pure other
 
 hoistNestedFn
-  :: String
+  :: PurityEnv
+  -> String
   -> Array String
   -> Array { name :: String, type_ :: String }
   -> String
   -> Array PhpExpr
   -> State Int PhpExpr
-hoistNestedFn nsPrefix caps args ret body
+hoistNestedFn purity nsPrefix caps args ret body
   | A.length args > 0 = do
       -- Top-level closed closures inside a module-level `PhpGlobalAssign`
       -- are instantiated once at module load, so `static` inside them is
@@ -84,14 +91,14 @@ hoistNestedFn nsPrefix caps args ret body
       let
         inClos = not (A.null caps)
         excluded = Set.fromFoldable (map stripRef caps <> map _.name args)
-      body' <- hoistBody nsPrefix excluded inClos (hasLoop body) body
+      body' <- hoistBody purity nsPrefix excluded inClos (hasLoop body) body
       pure (PhpFunction caps args ret body')
   | hasLoop body = do
       let excluded = Set.fromFoldable (map stripRef caps <> map _.name args)
-      body' <- hoistBody nsPrefix excluded true true body
+      body' <- hoistBody purity nsPrefix excluded true true body
       pure (PhpFunction caps args ret body')
   | otherwise = do
-      body' <- traverse (hoistNestedFunctions nsPrefix) body
+      body' <- traverse (hoistNestedFunctions purity nsPrefix) body
       pure (PhpFunction caps args ret body')
 
 hoistNestedSwitch
@@ -118,14 +125,21 @@ hoistNestedSwitch go subj cases mbDef = do
 -- |     `$GLOBALS['__phpurs_caf_<ns>_<id>']` slots, because PHP 8 allocates
 -- |     separate `static` variable tables for each closure instance with `use`.
 hoistBody
-  :: String -> Set String -> Boolean -> Boolean -> Array PhpExpr -> State Int (Array PhpExpr)
-hoistBody nsPrefix excluded inClosure isLoop stmts = do
+  :: PurityEnv
+  -> String
+  -> Set String
+  -> Boolean
+  -> Boolean
+  -> Array PhpExpr
+  -> State Int (Array PhpExpr)
+hoistBody purity nsPrefix excluded inClosure isLoop stmts = do
   gid <- get
   let
     imm = if isLoop && inClosure then Set.empty else collectImmutableLocals excluded stmts
     activeLabels = if isLoop then collectActiveLoopLabels stmts else Set.empty
     Tuple rewritten st = runState (hoistStmts (isLoop && inClosure) stmts)
       { nsPrefix
+      , purity
       , inClosure
       , nextId: 0
       , nextGlobalId: gid
@@ -232,7 +246,7 @@ hoistSwitchStmt isLoop subj cases mbDef = do
 hoistExpr :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
 hoistExpr isLoop expr = do
   st <- get
-  if isHoistable isLoop st.cafLocals expr then hoistCandidate isLoop expr
+  if isHoistable st.purity isLoop st.cafLocals expr then hoistCandidate isLoop expr
   else hoistSubExpr isLoop expr
 
 hoistCandidate :: Boolean -> PhpExpr -> State HoistState (Tuple PhpExpr (Array PhpExpr))
@@ -242,7 +256,9 @@ hoistCandidate isLoop expr = do
     idx = st.nextId
     varName = (if isLoop then "__phpurs_licm_" else "__phpurs_caf_") <> show idx
     flagName = varName <> "_init"
-    Tuple expr' gidAfterNested = runState (hoistNestedFunctions st.nsPrefix expr) st.nextGlobalId
+    Tuple expr' gidAfterNested = runState
+      (hoistNestedFunctions st.purity st.nsPrefix expr)
+      st.nextGlobalId
   if isLoop then emitLoopHoist st idx varName flagName expr' gidAfterNested
   else if st.inClosure then emitClosureHoist st idx varName expr' gidAfterNested
   else emitStaticHoist idx varName flagName expr' gidAfterNested
@@ -298,7 +314,7 @@ hoistClosureExpr caps args ret body = do
     -- so CAFs are hoisted to local slots before the loop AND backed by globals.
     excluded = Set.fromFoldable (map stripRef caps <> map _.name args)
     Tuple body' nextGid = runState
-      (hoistBody st.nsPrefix excluded true (hasLoop body) body)
+      (hoistBody st.purity st.nsPrefix excluded true (hasLoop body) body)
       st.nextGlobalId
   modify_ \s -> s { nextGlobalId = nextGid }
   pure (Tuple (PhpFunction caps args ret body') [])
@@ -309,12 +325,18 @@ hoistCallChain isLoop expr = do
   let
     Tuple root stages = peelStages expr
   case root of
-    PhpGlobalVar _ _ -> rebuildStages root stages []
+    PhpGlobalVar _ _ -> case isLoop, selectPureLocalPrefix st.purity st.cafLocals root stages of
+      true, Just prefixLen
+        | prefixExpr <- foldl PhpCall root (A.take prefixLen stages)
+        , isHoistable st.purity true st.cafLocals prefixExpr -> do
+            Tuple hoisted prePrefix <- hoistCandidate true prefixExpr
+            rebuildStages hoisted (A.drop prefixLen stages) prePrefix
+      _, _ -> rebuildStages root stages []
     PhpRecordAccess _ _ -> case A.uncons stages of
       Just { head: stage0, tail }
         | not (A.null tail)
         , all isDictOrFnArg stage0
-        , isHoistable isLoop st.cafLocals (PhpCall root stage0) -> do
+        , isHoistable st.purity isLoop st.cafLocals (PhpCall root stage0) -> do
             Tuple hoisted preFirst <- hoistExpr isLoop (PhpCall root stage0)
             rebuildStages hoisted tail preFirst
       _ -> do

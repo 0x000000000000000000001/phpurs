@@ -13,12 +13,13 @@ import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.Names (isUpperStart)
 import Phpurs.TastPass.Common.NeutralExpr (LetFrame, collectFlatApps, peel, rewrapLetFrames)
 import Phpurs.TastPass.Common.Scope (maxLevel)
+import Phpurs.TastPass.Simplify.Support (isPureAllocOrAtom)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level(..))
 
-tryLowerCompose :: NeutralExpr -> Maybe NeutralExpr
-tryLowerCompose expr =
+tryLowerCompose :: ModuleName -> NeutralExpr -> Maybe NeutralExpr
+tryLowerCompose modName expr =
   let
     Tuple head allArgs = collectFlatApps expr
   in
@@ -27,20 +28,26 @@ tryLowerCompose expr =
         case A.length allArgs of
           n | n >= 3, [ f, g, x ] <- A.take 3 allArgs ->
             let
-              inner = NeutralExpr (App g (NEA.singleton x))
-              applied = NeutralExpr (App f (NEA.singleton inner))
+              applied
+                | isIdentityFn modName f = NeutralExpr (App g (NEA.singleton x))
+                | isIdentityFn modName g = NeutralExpr (App f (NEA.singleton x))
+                | otherwise =
+                    let
+                      inner = NeutralExpr (App g (NEA.singleton x))
+                    in
+                      NeutralExpr (App f (NEA.singleton inner))
             in
               case NEA.fromArray (A.drop 3 allArgs) of
                 Just rest -> Just (NeutralExpr (App applied rest))
                 Nothing -> Just applied
-          2 | [ f, g ] <- allArgs -> lowerComposeBinary f g
+          2 | [ f, g ] <- allArgs -> lowerComposeBinary modName f g
           _ -> Nothing
       _ -> Nothing
 
-lowerComposeBinary :: NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
-lowerComposeBinary f g
-  | isIdentityAbs f = Just g
-  | isIdentityAbs g = Just f
+lowerComposeBinary :: ModuleName -> NeutralExpr -> NeutralExpr -> Maybe NeutralExpr
+lowerComposeBinary modName f g
+  | isIdentityFn modName f = Just g
+  | isIdentityFn modName g = Just f
   | otherwise = case peel f of
       Abs params fBody | [ Tuple mbP pLvl ] <- NEA.toArray params ->
         Just (lowerComposeAbs f g mbP pLvl fBody)
@@ -156,6 +163,20 @@ isPureCombinatorHead h args = case peel h of
     "Data.Array", "filterImpl", 1 -> true
     "Data.Array", "concatMap", 1 -> true
     _, _, _ -> false
+  _ -> false
+
+isIdentityFn :: ModuleName -> NeutralExpr -> Boolean
+isIdentityFn modName e = isIdentityAbs e || isCoerceIdentity modName e
+
+isCoerceIdentity :: ModuleName -> NeutralExpr -> Boolean
+isCoerceIdentity modName e = case peel e of
+  Var (Qualified (Just (ModuleName "Unsafe.Coerce")) (Ident "unsafeCoerce")) ->
+    modName /= ModuleName "Unsafe.Coerce"
+  App fn args
+    | modName /= ModuleName "Safe.Coerce"
+    , Var (Qualified (Just (ModuleName "Safe.Coerce")) (Ident "coerce")) <- peel fn
+    , [ dict ] <- NEA.toArray args ->
+        isPureAllocOrAtom dict
   _ -> false
 
 isIdentityAbs :: NeutralExpr -> Boolean

@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-15
+
+### Added
+
+- **Automated npm + GitHub Release publication via OIDC Trusted Publishing:**
+  - Added `.github/workflows/publish.yml` to verify GitHub build provenance attestations (`gh attestation verify`) and `SHA256SUMS`, publish `phpurs-X.Y.Z.tgz` to npm with `--provenance --access public` using GitHub Actions OIDC (Node 24 / npm 11+, zero `NPM_TOKEN` secret, zero local browser 2FA prompt), compare the published registry tarball byte for byte against the candidate archive, smoke-test `bin/phpurs.js --version`, and promote the draft GitHub Release.
+  - Updated `.github/workflows/release.yml` to pack and attest `phpurs-X.Y.Z.tgz` + `phpurs-X.Y.Z-npm-SHA256SUMS` alongside the three native platform binaries on `linux-amd64`.
+
+### Changed
+
+- **Embedded toolchain and ecosystem pin refresh:**
+  - Updated pinned `purescript-backend-optimizer` (`aee8b14`: lexical shadowing preservation in `Monomorphize`, pending rewrite dependency preservation, curried `Func` unification, Dev-profile `ExternDict` heuristics, capture propagation, and `TypeLam`/HOF inlining) and `mu` (`943245d`: `Prim.Int.{ToString,Add,Mul,Compare}` constraints, generalized `Reflectable`/`Row.Union`/WTF-8 handling, and right-hand duplicate-label order in `Prim.Row.Union`).
+  - Updated pinned `gopurs` native host to `1.5.0`, refreshed `altbak.pub` and `flake.lock`, and pinned 29 newly migrated idiomatic PHP 8 `phpurs-*` libraries (including `declare(strict_types=1);`, module namespaces, `#[\PhpursExport]`, Euclidean `JS.BigInt` `biDiv`/`biMod`, and clean `Node.FS.Async` arity).
+  - Simplified native Go host FFI in `src/Phpurs/Build/Parallel.go` (`ParMapEffectImpl`).
+
+### Fixed
+
+- **Composition identity & pure local combinator LICM (`Compose`, `HoistCafs`):**
+  - Recognized `Unsafe.Coerce.unsafeCoerce` and pure `Safe.Coerce.coerce dict` as identity functions in `Phpurs.TastPass.Simplify.Compose` (guarded against self-modules and non-atomic dictionaries), preserving deforestation of `composeImpl` pipelines after PBO capture-propagation updates.
+  - Added a sound bottom-up fixpoint (`collectPureLocalFns` / `selectPureLocalPrefix`) in `Phpurs.PhpPass.HoistCafs` to hoist closed, non-recursive, throw-free same-module combinator prefixes into per-call LICM slots inside TCO loops without cross-call static caching or hoisting arbitrary external user modules.
+  - Switched `tools/test/bench-guard-config.mjs` from `opcache.jit=1254` to `1253` to avoid a PHP 8.5 AArch64 level-4 tracing JIT side-trace miscompilation on `graph/huffman-tree-1000` while improving `all148` runtime (`~125.8 ms`).
+
 ## [1.3.0] - 2026-12-14
 
 ### Added

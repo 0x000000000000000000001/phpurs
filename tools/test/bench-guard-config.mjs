@@ -38,10 +38,13 @@ export const PHP_JIT_FLAGS = [
   'opcache.enable_cli=1',
   '-d',
   'opcache.file_update_protection=0',
+  // Use tracing level 3 (`1253`: per-function type inference) with raised
+  // trace/exit caps so all 148 benchmarks stay JIT-compiled while avoiding
+  // PHP 8.5 AArch64 level-4/level-5 interprocedural trace miscompilations.
   '-d',
   'opcache.jit_buffer_size=128M',
   '-d',
-  'opcache.jit=1254',
+  'opcache.jit=1253',
   '-d',
   'opcache.jit_max_root_traces=8192',
   '-d',

@@ -66,11 +66,14 @@ following checks on the exact tagged commit:
    `darwin-arm64`; `linux-arm64` skips the npm JS-host comparison because npm
    `purescript` does not publish a Linux arm64 binary), generates `SHA256SUMS`,
    signs GitHub build provenance attestations (`actions/attest-build-provenance`),
-   and uploads artifacts to the `publish-draft` job, which creates a **draft**
-   GitHub Release (`gh release create --draft`).
+   and uploads artifacts to the `publish-draft` job. On `linux-amd64`, the job
+   also packs and attests `phpurs-X.Y.Z.tgz` + `phpurs-X.Y.Z-npm-SHA256SUMS` for
+   npm publication. `publish-draft` creates a **draft** GitHub Release
+   (`gh release create --draft`).
 
 4. Review the draft GitHub Release assets, checksums, and generated notes, then
-   publish the release in GitHub.
+   publish both the npm package and the GitHub Release via `.github/workflows/publish.yml`
+   (see below).
 
 5. Verify the live installer end-to-end:
 
@@ -79,19 +82,46 @@ following checks on the exact tagged commit:
    phpurs --version
    ```
 
-## Publishing the optional npm package
+## Publishing npm and the GitHub Release (OIDC Trusted Publishing)
 
 The npm package (`phpurs`) ships the zero-dependency JavaScript host
-(`bin/phpurs.js`) for npm/Spago workspaces. After the GitHub Release succeeds:
+(`bin/phpurs.js`) for npm/Spago workspaces. Publication is automated via
+`.github/workflows/publish.yml` using npm OIDC Trusted Publishing (no
+`NPM_TOKEN` secret and no local browser 2FA prompt).
+
+### One-time npmjs.com configuration
+
+On `https://www.npmjs.com/package/phpurs/access`, configure a **Trusted Publisher**
+for GitHub Actions:
+
+- **Organization or user:** `0x000000000000000000001`
+- **Repository:** `phpurs`
+- **Workflow filename:** `publish.yml`
+- **Environment:** *(empty)*
+
+### Dispatching publication
+
+Once `.github/workflows/release.yml` finishes and the draft GitHub Release for
+`vX.Y.Z` has been reviewed, dispatch `.github/workflows/publish.yml` on the tag:
 
 ```bash
-npm run check
-npm pack --dry-run   # confirm zero dependencies and clean file list
-npm publish          # interactive 2FA auth on npmjs.org
+gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
 ```
 
-For pre-releases (`X.Y.Z-rc.N`), publish with `--tag next` so `latest` stays on
-the previous stable release.
+The workflow:
+1. Downloads the reviewed draft GitHub Release assets and verifies GitHub build
+   provenance attestations (`gh attestation verify`) and `SHA256SUMS` for all
+   three native targets and `phpurs-X.Y.Z.tgz`.
+2. Publishes `phpurs-X.Y.Z.tgz` to npm with `--provenance --access public`
+   (`latest` for stable versions, `next` for `-rc.N` pre-releases) using Node 24
+   (npm 11+) and GitHub Actions OIDC.
+3. Fetches `phpurs@X.Y.Z` back from the npm registry, compares the tarball byte
+   for byte against the candidate archive, and smoke-tests `bin/phpurs.js --version`.
+4. Promotes the matching GitHub Release from draft to published
+   (`gh release edit vX.Y.Z --draft=false`).
+
+For recovery when npm publication already succeeded and only GitHub Release
+promotion needs to be retried, pass `-f already_published=true`.
 
 ## Rollback policy
 

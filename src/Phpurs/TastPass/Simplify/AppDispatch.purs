@@ -44,7 +44,7 @@ lowerSpecialApp ctx expr = case tryLowerEffectRef expr of
             Just r -> Just r
             Nothing -> case tryLowerConst expr of
               Just r -> Just r
-              Nothing -> case tryLowerCompose expr of
+              Nothing -> case tryLowerCompose ctx.modName expr of
                 Just r -> Just r
                 Nothing -> tryEtaExpandFoldCallback expr
 

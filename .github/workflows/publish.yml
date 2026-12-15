@@ -1,0 +1,119 @@
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Annotated version tag whose CI draft has been reviewed (for example v1.3.1)
+        type: string
+        required: true
+      already_published:
+        description: Verify an existing npm version and publish the GitHub Release without re-publishing to npm
+        type: boolean
+        default: false
+
+concurrency:
+  group: phpurs-publication
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      ALREADY_PUBLISHED: ${{ inputs.already_published }}
+      GH_TOKEN: ${{ github.token }}
+      npm_config_registry: https://registry.npmjs.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate requested version tag
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up Node.js 24 (npm 11+ for OIDC Trusted Publishing)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Verify version matches package.json
+        run: |
+          pkg_ver="$(node -p "require('./package.json').version")"
+          test "$pkg_ver" = "$RELEASE_VERSION"
+
+      - name: Download reviewed draft release assets
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          mkdir -p "$RUNNER_TEMP/candidate"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/candidate"
+
+      - name: Verify GitHub build provenance attestations and checksums
+        run: |
+          commit="$(git rev-parse HEAD)"
+          for target in linux-amd64 linux-arm64 darwin-arm64; do
+            sums="phpurs-${RELEASE_VERSION}-${target}-SHA256SUMS"
+            gh attestation verify "$RUNNER_TEMP/candidate/${sums}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/${RELEASE_TAG}" \
+              --source-digest "$commit" \
+              --deny-self-hosted-runners
+            (cd "$RUNNER_TEMP/candidate" && sha256sum -c "$sums")
+          done
+          npm_sums="phpurs-${RELEASE_VERSION}-npm-SHA256SUMS"
+          gh attestation verify "$RUNNER_TEMP/candidate/${npm_sums}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/${RELEASE_TAG}" \
+            --source-digest "$commit" \
+            --deny-self-hosted-runners
+          (cd "$RUNNER_TEMP/candidate" && sha256sum -c "$npm_sums")
+
+      - name: Publish reviewed tarball to npm via OIDC Trusted Publishing
+        if: inputs.already_published != true
+        run: |
+          channel=latest
+          if [[ "$RELEASE_VERSION" == *-rc.* ]]; then channel=next; fi
+          echo "Using node $(node --version), npm $(npm --version) -> dist-tag ${channel}"
+          npm publish --provenance --access public --ignore-scripts \
+            --tag "$channel" \
+            "$RUNNER_TEMP/candidate/phpurs-${RELEASE_VERSION}.tgz"
+
+      - name: Fetch registry tarball, compare bytes, and smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/registry"
+          deadline=$((SECONDS + 300))
+          until npm pack "phpurs@${RELEASE_VERSION}" --ignore-scripts --pack-destination "$RUNNER_TEMP/registry"; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Timed out waiting for phpurs@${RELEASE_VERSION} on npm" >&2
+              exit 1
+            fi
+            echo "Waiting for npm registry propagation of phpurs@${RELEASE_VERSION}..."
+            sleep 10
+          done
+          cmp "$RUNNER_TEMP/candidate/phpurs-${RELEASE_VERSION}.tgz" "$RUNNER_TEMP/registry/phpurs-${RELEASE_VERSION}.tgz"
+          mkdir -p "$RUNNER_TEMP/npm-smoke"
+          tar -xzf "$RUNNER_TEMP/registry/phpurs-${RELEASE_VERSION}.tgz" -C "$RUNNER_TEMP/npm-smoke"
+          out="$(node "$RUNNER_TEMP/npm-smoke/package/bin/phpurs.js" --version)"
+          echo "$out"
+          test "$out" = "phpurs ${RELEASE_VERSION}"
+
+      - name: Publish GitHub Release
+        run: gh release edit "$RELEASE_TAG" --draft=false

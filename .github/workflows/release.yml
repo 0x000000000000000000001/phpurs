@@ -154,6 +154,17 @@ jobs:
           node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --bundle
           node tools/check/check-output-identity.mjs hosts --js bin/phpurs.js --native "dist/${asset}" --project examples/task-list-api --dev --bundle
 
+      - name: Pack npm tarball and record checksum (linux-amd64)
+        if: matrix.target == 'linux-amd64'
+        run: |
+          npm pack --ignore-scripts --pack-destination dist
+          tarball="phpurs-${{ steps.ver.outputs.version }}.tgz"
+          test -f "dist/${tarball}"
+          (
+            cd dist
+            sha256sum "${tarball}" > "phpurs-${{ steps.ver.outputs.version }}-npm-SHA256SUMS"
+          )
+
       - name: Attest build provenance
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@v2
@@ -161,6 +172,14 @@ jobs:
           subject-path: |
             phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}
             phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}-SHA256SUMS
+
+      - name: Attest npm tarball provenance (linux-amd64)
+        if: github.event_name == 'push' && matrix.target == 'linux-amd64'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}.tgz
+            phpurs/phpurs/dist/phpurs-${{ steps.ver.outputs.version }}-npm-SHA256SUMS
 
       - name: Upload release asset (${{ matrix.target }})
         uses: actions/upload-artifact@v4

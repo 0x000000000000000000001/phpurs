@@ -188,3 +188,211 @@ if ($ticks !== 3 || $res !== 6) {
 `,
   );
 });
+
+test('HoistCafs: hoists proven-pure same-module combinator prefixes into per-call LICM slots across types', () => {
+  // Pure same-module 2-arg combinator returning a proven-pure 1-arg closure
+  // built from dictionary projection. Inside a TCO loop, its closed 2-stage
+  // prefix `mkStep(dict, tag)` and pure closure stage `mkStep(dict, tag)(fn)`
+  // hoist into per-call `$__phpurs_licm_` slots (never cross-call static CAF).
+  const mkStep = new Tuple(
+    'mkStep',
+    abs([0, 1], abs([2], app(prop(loc(0), 'wrap'), [loc(1), loc(2)]))),
+  );
+  const runLoop = new Tuple(
+    'runLoop',
+    abs(
+      [0, 1],
+      new S.Branch(
+        [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+        app(v('runLoop', 'Demo'), [
+          add(loc(0), lit(-1)),
+          app(app(v('mkStep', 'Demo'), [v('stepDict', 'Data.Demo'), v('stepTag', 'Data.Demo')]), [
+            v('stepBody', 'Data.Demo'),
+            loc(1),
+          ]),
+        ]),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [mkStep] },
+    { recursive: true, bindings: [runLoop] },
+  ]);
+  const loopSec = php.slice(
+    php.indexOf('function majDemo_runmajLoop__phpurs_exact'),
+    php.indexOf('function majDemo_runmajLoop('),
+  );
+  assert.match(loopSec, /\$__phpurs_licm_/, 'hoists pure local combinator prefix into LICM slot');
+  assert.doesNotMatch(
+    loopSec,
+    /static \$__phpurs_caf_/,
+    'same-module combinator LICM stays per-call, never cross-call static',
+  );
+
+  runPhp(
+    php,
+    `
+$wrapCalls = 0;
+$GLOBALS['Data_Demo_stepTag'] = 't';
+$GLOBALS['Data_Demo_stepBody'] = fn($x) => $x;
+$GLOBALS['Data_Demo_stepDict'] = (object)[
+  'wrap' => function($tag, $f) use (&$wrapCalls) {
+    ++$wrapCalls;
+    return function($v) use ($f) { return $f($v); };
+  },
+];
+$samples = [
+  42,
+  -0.0,
+  INF,
+  'hello',
+  true,
+  (object)['a' => 1, 'b' => 'ok'],
+  (object)['tag' => 'Just', 'value0' => 9],
+];
+foreach ($samples as $idx => $val) {
+  $before = $wrapCalls;
+  $got = \\Demo\\majDemo_runmajLoop(5, $val);
+  if ($got !== $val) throw new \\Exception("runLoop mismatch $idx");
+  if ($wrapCalls - $before !== 1) {
+    throw new \\Exception("expected 1 LICM init per call at $idx, got " . ($wrapCalls - $before));
+  }
+}
+$beforeNan = $wrapCalls;
+$gotNan = \\Demo\\majDemo_runmajLoop(3, NAN);
+if (!is_nan($gotNan) || $wrapCalls - $beforeNan !== 1) throw new \\Exception('runLoop NaN');
+$beforeNegZero = $wrapCalls;
+$gotNegZero = \\Demo\\majDemo_runmajLoop(3, -0.0);
+if (\\fdiv(1.0, $gotNegZero) !== -INF || $wrapCalls - $beforeNegZero !== 1) {
+  throw new \\Exception('runLoop -0.0');
+}
+`,
+  );
+});
+
+test('HoistCafs: rejects impure, throwing, recursive, or dynamic-call same-module functions from loop LICM', () => {
+  // 1. Calls external user module -> impure -> must NOT hoist.
+  const impureLocal = new Tuple(
+    'impureLocal',
+    abs([0, 1], app(v('tick', 'App.Clock'), [loc(0), loc(1)])),
+  );
+  // 2. Can throw -> impure -> must NOT hoist.
+  const throwLocal = new Tuple(
+    'throwLocal',
+    abs([0, 1], new S.Branch([new S.Pair(lt(loc(0), lit(0)), new S.Fail('boom'))], loc(1))),
+  );
+  // 3. Self-recursive -> excluded by bottom-up fixpoint -> must NOT hoist.
+  const recLocal = new Tuple(
+    'recLocal',
+    abs(
+      [0],
+      new S.Branch(
+        [new S.Pair(lt(loc(0), lit(1)), lit(1))],
+        add(lit(1), app(v('recLocal', 'Demo'), [add(loc(0), lit(-1))])),
+      ),
+    ),
+  );
+  // 4. Pure outer function returning a closure that invokes its own parameter ->
+  //    returnsPureClosure must be false so 2nd-stage call is NOT hoisted.
+  const invokeParam = new Tuple('invokeParam', abs([0], abs([1], app(loc(1), [loc(0)]))));
+
+  const testLoops = [
+    new Tuple(
+      'loopImpure',
+      abs(
+        [0, 1],
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+          app(v('loopImpure', 'Demo'), [
+            add(loc(0), lit(-1)),
+            add(loc(1), app(v('impureLocal', 'Demo'), [lit(1), lit(2)])),
+          ]),
+        ),
+      ),
+    ),
+    new Tuple(
+      'loopThrow',
+      abs(
+        [0, 1],
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+          app(v('loopThrow', 'Demo'), [
+            add(loc(0), lit(-1)),
+            add(loc(1), app(v('throwLocal', 'Demo'), [lit(-1), lit(2)])),
+          ]),
+        ),
+      ),
+    ),
+    new Tuple(
+      'loopRec',
+      abs(
+        [0, 1],
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+          app(v('loopRec', 'Demo'), [
+            add(loc(0), lit(-1)),
+            add(loc(1), app(v('recLocal', 'Demo'), [lit(3)])),
+          ]),
+        ),
+      ),
+    ),
+    new Tuple(
+      'loopInvokeParam',
+      abs(
+        [0, 1],
+        new S.Branch(
+          [new S.Pair(lt(loc(0), lit(1)), loc(1))],
+          app(v('loopInvokeParam', 'Demo'), [
+            add(loc(0), lit(-1)),
+            add(
+              loc(1),
+              app(app(v('invokeParam', 'Demo'), [lit(10)]), [v('probe', 'Data.Demo'), loc(0)]),
+            ),
+          ]),
+        ),
+      ),
+    ),
+  ];
+
+  const php = render([
+    { recursive: false, bindings: [impureLocal, throwLocal, invokeParam] },
+    { recursive: true, bindings: [recLocal] },
+    ...testLoops.map((b) => ({ recursive: true, bindings: [b] })),
+  ]);
+
+  const sec = (name) =>
+    php.slice(
+      php.indexOf(`function majDemo_${name}__phpurs_exact`),
+      php.indexOf(`function majDemo_${name}(`),
+    );
+  assert.doesNotMatch(sec('loopmajImpure'), /\$__phpurs_licm_/, 'impure local not hoisted');
+  assert.doesNotMatch(sec('loopmajThrow'), /\$__phpurs_licm_/, 'throwing local not hoisted');
+  assert.doesNotMatch(sec('loopmajRec'), /\$__phpurs_licm_/, 'recursive local not hoisted');
+
+  runPhp(
+    php,
+    `
+$ticks = 0;
+$GLOBALS['App_Clock_tick'] = function($a, $b) use (&$ticks) { ++$ticks; return $ticks; };
+if (\\Demo\\majDemo_loopmajImpure(3, 0) !== 6 || $ticks !== 3) {
+  throw new \\Exception("impure ticks=$ticks");
+}
+// Zero-iteration loop must NOT throw even if loop body calls throwLocal(-1, 2).
+if (\\Demo\\majDemo_loopmajThrow(0, 99) !== 99) throw new \\Exception('throw 0-iter');
+$threw = false;
+try { \\Demo\\majDemo_loopmajThrow(1, 0); } catch (\\Throwable $e) { $threw = true; }
+if (!$threw) throw new \\Exception('throw 1-iter did not throw');
+if (\\Demo\\majDemo_loopmajRec(3, 0) !== 12) throw new \\Exception('recLocal');
+$probeCalls = 0;
+$GLOBALS['Data_Demo_probe'] = function($base) use (&$probeCalls) {
+  ++$probeCalls;
+  return fn($i) => $base + $i;
+};
+$got = \\Demo\\majDemo_loopmajInvokemajParam(3, 0);
+if ($probeCalls !== 3 || $got !== 36) {
+  throw new \\Exception("invokeParam probeCalls=$probeCalls got=$got");
+}
+`,
+  );
+});

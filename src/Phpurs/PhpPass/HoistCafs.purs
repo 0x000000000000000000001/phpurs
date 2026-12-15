@@ -18,19 +18,26 @@ import Data.String as String
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
-import Phpurs.PhpPass.HoistCafs.Eligibility (hasLoop)
+import Phpurs.PhpPass.HoistCafs.Eligibility
+  ( PurityEnv
+  , collectPureLocalFns
+  , emptyPurityEnv
+  , hasLoop
+  )
 import Phpurs.PhpPass.HoistCafs.Rewrite (hoistBody, hoistNestedFunctions)
 
 optimize :: PhpFile -> PhpFile
 optimize file =
   let
     nsPrefix = String.joinWith "_" file.namespace
-    Tuple decls' _ = runState (traverse (optimizeDecl nsPrefix) file.decls) 0
+    purity = (emptyPurityEnv file.namespace)
+      { pureLocalFns = collectPureLocalFns file.namespace file.decls }
+    Tuple decls' _ = runState (traverse (optimizeDecl purity nsPrefix) file.decls) 0
   in
     file { decls = decls' }
 
-optimizeDecl :: String -> PhpDecl -> State Int PhpDecl
-optimizeDecl nsPrefix decl = case decl.expression of
+optimizeDecl :: PurityEnv -> String -> PhpDecl -> State Int PhpDecl
+optimizeDecl purity nsPrefix decl = case decl.expression of
   PhpNativeFunction name args ret body | A.length args > 0 ->
     hoistDeclBody (PhpNativeFunction name args ret) args body
   PhpUncurriedFunction name args ret body | A.length args > 0 ->
@@ -40,11 +47,11 @@ optimizeDecl nsPrefix decl = case decl.expression of
   PhpCompactLoop name args ret body | A.length args > 0 ->
     hoistDeclBody (PhpCompactLoop name args ret) args body
   PhpGlobalAssign name expr -> do
-    expr' <- hoistNestedFunctions nsPrefix expr
+    expr' <- hoistNestedFunctions purity nsPrefix expr
     pure (decl { expression = PhpGlobalAssign name expr' })
   _ -> pure decl
   where
   hoistDeclBody mk args body = do
     let excluded = Set.fromFoldable (map _.name args)
-    body' <- hoistBody nsPrefix excluded false (hasLoop body) body
+    body' <- hoistBody purity nsPrefix excluded false (hasLoop body) body
     pure (decl { expression = mk body' })

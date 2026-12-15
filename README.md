@@ -130,15 +130,15 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 **Faster** than `purs` JS and hand-written imperative PHP.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg?v=2666388e">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-light.svg?v=063ef363">
-  <img alt="Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-light.svg?v=063ef363">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-dark.svg?v=f41b5ec6">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-light.svg?v=7f546a3c">
+  <img alt="Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-light.svg?v=7f546a3c">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-ratio-js-dark.svg?v=ad9cfb7d">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-ratio-js-light.svg?v=c6f6ec93">
-  <img alt="Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg?v=c6f6ec93">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-runtime-ratio-js-dark.svg?v=35528368">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-runtime-ratio-js-light.svg?v=6b84849f">
+  <img alt="Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)" src="docs/assets/bench-runtime-ratio-js-light.svg?v=6b84849f">
 </picture>
 
 <sub>Source table: [151 benchmarks](https://github.com/0x000000000000000000001/altbak.pub#php)<br>Related table: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/altbak.pub#extended-results)</sub>

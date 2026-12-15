@@ -8,6 +8,7 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 
 - [README](../README.md): overview, installation, performance summary, and idiomatic PHP 8 FFI.
 - [Quickstart](quickstart.md): install `phpurs`, run `phpurs init`, add PureScript libraries and Composer.
+- [PureScript libraries (`phpurs-*`)](libraries.md): using `phpurs-*` ports in `spago.yaml`, copy-pasteable `extraPackages` catalog, and contributor testing.
 - [CLI reference](cli.md): commands, flags, environment variables, and exit codes.
 - [Examples](../examples/README.md): runnable `hello-world`, `hello-ffi`, `composer-ffi`, and `task-list-api` projects.
 - [Migration guide](migration.md): port a JavaScript PureScript app or legacy `$exports` FFI.
@@ -20,7 +21,6 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 
 - [Writing idiomatic PHP FFI](ffi-idiomatic.md): ordinary PHP 8 functions, `Effect`, `EffectFnAff`, `Cancellation`, callbacks, and `\phpurs_*` helpers.
 - [PHP runtime ABI](ffi-contract.md): versioned runtime helpers, legacy `$exports` fragments, representations, and effects.
-- [Working on PHP libraries](libraries.md): building, formatting, and testing the sibling `phpurs-*` packages.
 - [Compiler host FFI boundaries](ffi-boundaries.md): paired `.js`/`.go` host primitives and error contracts.
 
 ## Compiler architecture & internals

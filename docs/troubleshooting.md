@@ -8,7 +8,7 @@ Common issues when installing, compiling, or running `phpurs` programs and how t
 
 **Fixes:**
 1. Verify that `<Module>.php` sits beside `<Module>.purs` (or pass `--ffi <dir>`).
-2. If the module belongs to a PureScript registry library with `.js` FFI (like `Data.Array`, `Effect.Console`, `Effect.Aff`), add the corresponding `phpurs-*` port to `workspace.extraPackages` in `spago.yaml` (see [Migration guide](migration.md)).
+2. If the module belongs to a PureScript registry library with `.js` FFI (like `Data.Array`, `Effect.Console`, `Effect.Aff`), add the corresponding `phpurs-*` port (and its transitive FFI dependencies) to `workspace.extraPackages` in `spago.yaml` (see the [Libraries guide](libraries.md) and [Migration guide](migration.md)).
 3. For PHP reserved keywords (`empty`, `match`, `list`, `array`, `fn`), annotate the PHP declaration with `#[\PhpursExport('empty')]` (see [Writing Idiomatic PHP FFI](ffi-idiomatic.md)).
 
 ## `expected N parameters, found M` (static FFI validation error)

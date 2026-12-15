@@ -10,7 +10,10 @@ Pure PureScript modules (`Data.*`, domain types, `Run`, `Halogen` server-side lo
 
 ### 2. Map JavaScript-FFI dependencies to `phpurs-*` ports
 
-Packages in the PureScript registry that ship `.js` foreign files (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `refs`, `exceptions`, `datetime`, `numbers`, `integers`, `foldable-traversable`, `simple-json`, …) require their corresponding `phpurs-*` port in `workspace.extraPackages` of your `spago.yaml`:
+Packages in the PureScript registry that ship `.js` foreign files (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `refs`, `exceptions`, `datetime`, `numbers`, `integers`, `foldable-traversable`, `simple-json`, ...) require their corresponding `phpurs-*` port in `workspace.extraPackages` of your `spago.yaml`. Pure PureScript packages (no JavaScript FFI) work directly from the PureScript Registry with no override.
+
+<!-- phpurs:libraries-migration:start -->
+Pinned revisions for `v1.3.1` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.3.1/bootstrap-sources.json) (see the [Libraries guide](libraries.md) for all 33 pinned core ports):
 
 ```yaml
 workspace:
@@ -19,16 +22,28 @@ workspace:
   extraPackages:
     prelude:
       git: https://github.com/0x000000000000000000001/phpurs-prelude.git
-      ref: master
+      ref: 7082e989ffc76af604cbd5946a9a11546daab17d
     effect:
       git: https://github.com/0x000000000000000000001/phpurs-effect.git
-      ref: master
+      ref: b6352d88fdf68ed8dc6cb8d19036345ab5287fa7
+    console:
+      git: https://github.com/0x000000000000000000001/phpurs-console.git
+      ref: 2fc9cd80aff7a6bde995db050fff7b4436143a62
+    arrays:
+      git: https://github.com/0x000000000000000000001/phpurs-arrays.git
+      ref: ea89e98e92c4b0480c364dc7342cc196aa799b17
+    strings:
+      git: https://github.com/0x000000000000000000001/phpurs-strings.git
+      ref: c7e0d311f27e1efed3085e53fc6c088cb7ddef14
     aff:
       git: https://github.com/0x000000000000000000001/phpurs-aff.git
-      ref: main
+      ref: 35270f465239944a67782a1165acb6d26b85fcda
 ```
+<!-- phpurs:libraries-migration:end -->
 
-If you maintain both JS and PHP targets in the same repository, keep a dedicated `spago.php.yaml` alongside `spago.js.yaml` (or swap symlinks) so both targets share the exact same `src/` tree. Default branch names match each upstream PureScript repository (`master` on `prelude`/`effect`, `main` on `aff`); for pinned commit hashes across all 33 public ports, see [`bootstrap-sources.json`](../bootstrap-sources.json).
+Include transitive FFI dependencies in `workspace.extraPackages` (Spago only fetches entries in your transitive `dependencies`, so you can safely paste the full block from the [Libraries guide](libraries.md)). Run `spago fetch` once to populate `.spago/` and `spago.lock` (no `spago build` needed), then compile with `phpurs --main Main`. Compiling with `--main` warns upfront (`MissingPhpFfiModule` / `MissingPhpFfiExport`, or errors with `--strict`) for any missing PHP FFI binding.
+
+If you maintain both JS and PHP targets in the same repository, keep a dedicated `spago.php.yaml` alongside `spago.js.yaml` (or swap symlinks) so both targets share the exact same `src/` tree. Default branch names match each upstream PureScript repository (`master` on `prelude`/`effect`, `main` on `aff`); pinned commit revisions live in the [Libraries guide](libraries.md) and [`bootstrap-sources.json`](../bootstrap-sources.json).
 
 ### 3. Add `.php` companions next to your own `.js` FFI files
 

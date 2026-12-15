@@ -66,13 +66,20 @@ phpurs init hello && cd hello
 phpurs --main Main && php output/Main/main.mod.php
 ```
 
-Or in an existing [Spago](https://github.com/purescript/spago) project (after `spago fetch` populates `.spago/` and `spago.lock`, or using local `path:` overrides; note that libraries using JavaScript FFI such as `prelude`, `console`, or `arrays` need their `phpurs-*` PHP port in `workspace.extraPackages`; see the [Migration guide](docs/migration.md#from-a-purescript-javascript-project)):
+Or in an existing [Spago](https://github.com/purescript/spago) project:
 
 ```bash
+spago fetch                                                          # Once, to populate .spago/ and spago.lock
 phpurs --main Main && php output/Main/main.mod.php                   # Release build (default)
 phpurs --dev --watch --main Main                                     # Fast incremental dev loop
 phpurs --main Main --bundle-only && php output/Main/main.bundle.php  # Single-file bundle
 ```
+
+### Using PureScript libraries (`phpurs-*`)
+
+- **Pure PureScript libraries** (no JavaScript FFI) work directly from the PureScript Registry with no override.
+- **Libraries with JavaScript FFI** (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `argonaut-core`, `simple-json`, `node-*`, ...) use their official `phpurs-*` PHP port under `workspace.extraPackages` in `spago.yaml`, then `spago fetch` once (or local `path:` checkouts with zero Spago).
+- Core ports (including `Aff` and `UUID`) require **zero Composer**, and `--main` warns upfront on any missing PHP FFI binding. See the **[Libraries guide](docs/libraries.md)** for the pinned ports and a copy-pasteable `extraPackages` snippet.
 
 Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-lsp)).
 
@@ -103,7 +110,7 @@ git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs && 
 <!-- phpurs:install:end -->
 
 - **Composer dependencies:** pure PureScript apps (including `Aff` and `UUID`) require zero Composer. When using PHP SDKs, manage them in a single standard root `composer.json` (`composer require ...`); generated entrypoints automatically require `vendor/autoload.php` when present, and compile-time/runtime diagnostics flag missing packages.
-- **Adding PureScript libraries (`prelude`, `effect`, `console`, …):** see the [Quickstart](docs/quickstart.md).
+- **Adding PureScript libraries (`prelude`, `effect`, `console`, `aff`, ...):** see the [Libraries guide](docs/libraries.md) and [Quickstart](docs/quickstart.md#3-add-purescript-libraries-phpurs--ports).
 - **Nix guide:** see [docs/nix.md](docs/nix.md) for development shells and `nix build`.
 
 <!-- phpurs:source-version:start -->
@@ -246,8 +253,9 @@ Your `.php` and `.js` files can live side by side next to the exact same `.purs`
 | I want to… | Read |
 | --- | --- |
 | Build my first app (zero-dep, libraries, Composer) | [Quickstart](docs/quickstart.md) · [phpurs-starter](https://github.com/0x000000000000000000001/phpurs-starter) |
+| Use PureScript libraries (`phpurs-*` ports & `extraPackages`) | [Libraries guide](docs/libraries.md) |
 | Migrate an existing JS PureScript project | [Migration guide](docs/migration.md#from-a-purescript-javascript-project) |
-| Call PHP libraries from PureScript | [PHP FFI guide](docs/ffi-idiomatic.md) · [Runtime ABI](docs/ffi-contract.md) · [Libraries](docs/libraries.md) |
+| Call PHP libraries from PureScript | [PHP FFI guide](docs/ffi-idiomatic.md) · [Runtime ABI](docs/ffi-contract.md) |
 | Browse runnable examples | [Hello World](examples/hello-world/README.md) · [Hello FFI](examples/hello-ffi/README.md) · [Composer FFI](examples/composer-ffi/README.md) · [Task list API](examples/task-list-api/README.md) ([all](examples/README.md)) |
 | Deploy to production PHP | [Deployment models](docs/deployment.md) (Amp/Revolt, PHP-FPM, FrankenPHP, OPcache JIT) |
 | Look up CLI flags, `--watch`, `--bundle`, or Nix | [CLI reference](docs/cli.md) · [Nix guide](docs/nix.md) |

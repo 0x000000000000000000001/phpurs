@@ -47,8 +47,13 @@ phpurs --main Main --bundle-only && php output/Main/main.bundle.php
 
 ## 3. Add PureScript libraries (`phpurs-*` ports)
 
-Pure PureScript packages work unmodified. Packages that contain JavaScript FFI (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, …) use their PHP ports from the `phpurs-*` repositories via `workspace.extraPackages` in `spago.yaml`:
+Pure PureScript packages (with no JavaScript FFI) work unmodified from the PureScript Registry. Packages that contain JavaScript FFI (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, ...) use their PHP ports from the `phpurs-*` repositories via `workspace.extraPackages` in `spago.yaml` (see the [Libraries guide](libraries.md) for all pinned ports and a copy-pasteable `extraPackages` snippet).
 
+### Option A: Spago workspace (recommended)
+
+Declare the pinned `phpurs-*` overrides under `workspace.extraPackages` in `spago.yaml`:
+
+<!-- phpurs:libraries-spago:start -->
 ```yaml
 package:
   name: my-app
@@ -63,24 +68,72 @@ workspace:
   extraPackages:
     prelude:
       git: https://github.com/0x000000000000000000001/phpurs-prelude.git
-      ref: master
+      ref: 7082e989ffc76af604cbd5946a9a11546daab17d
     effect:
       git: https://github.com/0x000000000000000000001/phpurs-effect.git
-      ref: master
+      ref: b6352d88fdf68ed8dc6cb8d19036345ab5287fa7
     console:
       git: https://github.com/0x000000000000000000001/phpurs-console.git
-      ref: master
+      ref: 2fc9cd80aff7a6bde995db050fff7b4436143a62
 ```
+<!-- phpurs:libraries-spago:end -->
 
-Populate `.spago/` and `spago.lock` with `spago fetch` (or point `path:` overrides to local checkouts), then build:
-
-*(Default branch names follow each upstream PureScript repository: older ports such as `prelude`, `effect`, and `console` use `master`, while newer ports such as `aff` use `main`. For reproducible builds, pin exact commit revisions from [`bootstrap-sources.json`](../bootstrap-sources.json).)*
+Populate `.spago/` and `spago.lock` once with `spago fetch` (you do **not** need `spago build` or an external `purs`), then compile and run:
 
 ```bash
+spago fetch
 phpurs --main Main && php output/Main/main.mod.php
 ```
 
-See [PHP libraries guide](libraries.md) for the full port layout and [Migration guide](migration.md) when porting an existing JavaScript PureScript project.
+*(If you prefer tracking repository heads instead of pinned commits, default branch names follow each upstream PureScript repository: older ports such as `prelude`, `effect`, and `console` use `master`, while newer ports such as `aff` use `main`.)*
+
+### Option B: Local `path:` checkouts (zero Node.js, zero Spago)
+
+Clone the pinned ports next to your project directory:
+
+<!-- phpurs:libraries-clone:start -->
+```bash
+cd ..
+git clone https://github.com/0x000000000000000000001/phpurs-prelude.git
+git -C phpurs-prelude checkout --detach 7082e989ffc76af604cbd5946a9a11546daab17d
+git clone https://github.com/0x000000000000000000001/phpurs-effect.git
+git -C phpurs-effect checkout --detach b6352d88fdf68ed8dc6cb8d19036345ab5287fa7
+git clone https://github.com/0x000000000000000000001/phpurs-console.git
+git -C phpurs-console checkout --detach 2fc9cd80aff7a6bde995db050fff7b4436143a62
+cd hello
+```
+<!-- phpurs:libraries-clone:end -->
+
+Point `workspace.extraPackages` at the local directories in `hello/spago.yaml`:
+
+```yaml
+package:
+  name: hello
+  dependencies:
+    - prelude
+    - effect
+    - console
+
+workspace:
+  extraPackages:
+    prelude:
+      path: ../phpurs-prelude
+    effect:
+      path: ../phpurs-effect
+    console:
+      path: ../phpurs-console
+```
+
+Remove `src/Main.php`, replace `src/Main.purs` with a `Prelude` + `Effect.Console.log` `main`, and compile directly without Spago:
+
+```bash
+rm -f src/Main.php
+phpurs --main Main && php output/Main/main.mod.php
+```
+
+> **Note on transitive dependencies without `spago.lock`:** `prelude`, `effect`, and `console` have no external PureScript dependencies, so cloning just those three works standalone. If you add a port that depends on pure PureScript packages (such as `maybe`, `either`, or `tuples`) without a `spago.lock`, you must also clone and list those pure dependencies under `workspace.extraPackages.*.path`. For larger dependency graphs, use Option A (`spago fetch`) so Spago resolves pure Registry packages automatically.
+
+See the [Libraries guide](libraries.md) for the full port catalog and [Migration guide](migration.md) when porting an existing JavaScript PureScript project.
 
 ## 4. Use Composer packages and `Aff` (PHP Fibers / Revolt)
 

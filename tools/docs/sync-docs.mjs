@@ -9,12 +9,110 @@ const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 const checkOnly = process.argv.includes('--check');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const sources = JSON.parse(fs.readFileSync(path.join(rootDir, 'bootstrap-sources.json'), 'utf8'));
 const ver = pkg.version;
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(ver)) {
   throw new Error(`Invalid SemVer in package.json: ${ver}`);
 }
 
 const VER_RE = '\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?';
+const REPO = 'https://github.com/0x000000000000000000001/phpurs';
+const TAG = `v${ver}`;
+const fence = (lang, lines) => '```' + lang + '\n' + lines.join('\n') + '\n```';
+
+const libraryEntries = Object.entries(sources.libraries ?? {}).sort(([a], [b]) =>
+  a.localeCompare(b),
+);
+const libPin = (name) => {
+  const pin = sources.libraries?.[name];
+  if (!pin || !/^[a-f0-9]{40}$/.test(pin.rev) || !pin.url) {
+    throw new Error(`bootstrap-sources.json: invalid library pin for ${name}`);
+  }
+  return pin;
+};
+const extraPackagesLines = (entries) => [
+  '  extraPackages:',
+  ...entries.flatMap(([name, pin]) => [
+    `    ${name}:`,
+    `      git: ${pin.url}`,
+    `      ref: ${pin.rev}`,
+  ]),
+];
+
+const QUICKSTART_SPAGO_BLOCK = [
+  '<!-- phpurs:libraries-spago:start -->',
+  fence('yaml', [
+    'package:',
+    '  name: my-app',
+    '  dependencies:',
+    '    - prelude',
+    '    - effect',
+    '    - console',
+    '',
+    'workspace:',
+    '  packageSet:',
+    '    registry: 77.10.1',
+    ...extraPackagesLines(['prelude', 'effect', 'console'].map((name) => [name, libPin(name)])),
+  ]),
+  '<!-- phpurs:libraries-spago:end -->',
+].join('\n');
+
+const QUICKSTART_CLONE_BLOCK = [
+  '<!-- phpurs:libraries-clone:start -->',
+  fence('bash', [
+    'cd ..',
+    ...['prelude', 'effect', 'console'].flatMap((name) => {
+      const pin = libPin(name);
+      return [`git clone ${pin.url}`, `git -C phpurs-${name} checkout --detach ${pin.rev}`];
+    }),
+    'cd hello',
+  ]),
+  '<!-- phpurs:libraries-clone:end -->',
+].join('\n');
+
+const MIGRATION_LIBRARIES_BLOCK = [
+  '<!-- phpurs:libraries-migration:start -->',
+  `Pinned revisions for \`${TAG}\` from [\`bootstrap-sources.json\`](${REPO}/blob/${TAG}/bootstrap-sources.json) (see the [Libraries guide](libraries.md) for all ${libraryEntries.length} pinned core ports):`,
+  '',
+  fence('yaml', [
+    'workspace:',
+    '  packageSet:',
+    '    registry: 77.10.1',
+    ...extraPackagesLines(
+      ['prelude', 'effect', 'console', 'arrays', 'strings', 'aff'].map((name) => [
+        name,
+        libPin(name),
+      ]),
+    ),
+  ]),
+  '<!-- phpurs:libraries-migration:end -->',
+].join('\n');
+
+const LIBRARIES_CATALOG_BLOCK = [
+  '<!-- phpurs:libraries-catalog:start -->',
+  `Pinned revisions for \`${TAG}\` from [\`bootstrap-sources.json\`](${REPO}/blob/${TAG}/bootstrap-sources.json) (${libraryEntries.length} core ports):`,
+  '',
+  '<details>',
+  `<summary>Copy-pasteable <code>workspace.extraPackages</code> snippet (all ${libraryEntries.length} pinned core ports)</summary>`,
+  '',
+  fence('yaml', [
+    'workspace:',
+    '  packageSet:',
+    '    registry: 77.10.1',
+    ...extraPackagesLines(libraryEntries),
+  ]),
+  '',
+  '</details>',
+  '',
+  '| Package | Repository | Pinned commit |',
+  '| --- | --- | --- |',
+  ...libraryEntries.map(([name, pin]) => {
+    const repoUrl = pin.url.replace(/\.git$/, '');
+    const repoName = repoUrl.split('/').pop();
+    return `| \`${name}\` | [${repoName}](${repoUrl}) | \`${pin.rev.slice(0, 12)}\` |`;
+  }),
+  '<!-- phpurs:libraries-catalog:end -->',
+].join('\n');
 
 const IDENTITY_BLOCK = [
   '<!-- phpurs:identity:start -->',
@@ -158,6 +256,48 @@ const rules = [
         IDENTITY_BLOCK,
         file,
         'identity block markers',
+      ),
+  },
+  {
+    file: 'docs/quickstart.md',
+    update: (s, file) => {
+      let out = replaceRequired(
+        s,
+        /<!-- phpurs:libraries-spago:start -->[\s\S]*?<!-- phpurs:libraries-spago:end -->/,
+        QUICKSTART_SPAGO_BLOCK,
+        file,
+        'quickstart libraries-spago block markers',
+      );
+      out = replaceRequired(
+        out,
+        /<!-- phpurs:libraries-clone:start -->[\s\S]*?<!-- phpurs:libraries-clone:end -->/,
+        QUICKSTART_CLONE_BLOCK,
+        file,
+        'quickstart libraries-clone block markers',
+      );
+      return out;
+    },
+  },
+  {
+    file: 'docs/migration.md',
+    update: (s, file) =>
+      replaceRequired(
+        s,
+        /<!-- phpurs:libraries-migration:start -->[\s\S]*?<!-- phpurs:libraries-migration:end -->/,
+        MIGRATION_LIBRARIES_BLOCK,
+        file,
+        'migration libraries block markers',
+      ),
+  },
+  {
+    file: 'docs/libraries.md',
+    update: (s, file) =>
+      replaceRequired(
+        s,
+        /<!-- phpurs:libraries-catalog:start -->[\s\S]*?<!-- phpurs:libraries-catalog:end -->/,
+        LIBRARIES_CATALOG_BLOCK,
+        file,
+        'libraries catalog block markers',
       ),
   },
 ];

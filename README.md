@@ -75,12 +75,6 @@ phpurs --dev --watch --main Main                                     # Fast incr
 phpurs --main Main --bundle-only && php output/Main/main.bundle.php  # Single-file bundle
 ```
 
-### Using PureScript libraries (`phpurs-*`)
-
-- **Pure PureScript libraries** (no JavaScript FFI) work directly from the PureScript Registry with no override.
-- **Libraries with JavaScript FFI** (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `argonaut-core`, `simple-json`, `node-*`, ...) use their official `phpurs-*` PHP port under `workspace.extraPackages` in `spago.yaml`, then `spago fetch` once (or local `path:` checkouts with zero Spago).
-- Core ports (including `Aff` and `UUID`) require **zero Composer**, and `--main` warns upfront on any missing PHP FFI binding. See the **[Libraries guide](docs/libraries.md)** for the pinned ports and a copy-pasteable `extraPackages` snippet.
-
 Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-lsp)).
 
 <details>
@@ -145,21 +139,41 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Compilation
 
-**Faster** than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev`, and nearly 4× faster than `purs → JS` in release.
+**Faster** than [Iris](https://github.com/purefunctor/purescript-iris) in both `--dev` and release, and over 6× faster than `purs → JS` in release (cold + 3 incremental scenarios across 2,711 modules).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg?v=7e6d6ae3">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-light.svg?v=8e8739d8">
-  <img alt="End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-light.svg?v=8e8739d8">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg?v=9983fc6f">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-light.svg?v=96939af3">
+  <img alt="End-to-end b8x compilation: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-light.svg?v=96939af3">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-ratio-js-dark.svg?v=5ffe000a">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-ratio-js-light.svg?v=ace5b8b6">
-  <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=ace5b8b6">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-ratio-js-dark.svg?v=6df2f7b2">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-ratio-js-light.svg?v=45e123a7">
+  <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=45e123a7">
 </picture>
 
-<sub>Source table: [`b8x` JS vs Go vs PHP](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)</sub>
+**Incremental rebuilds (3 single-file edits across 2,711 modules: entry literal, entry structural export, and shared utility):** over 11× faster than [Iris](https://github.com/purefunctor/purescript-iris) and 35× faster than `purs → JS` in `--dev` (and over 3× faster than Iris, ~11× faster than `purs → JS` in release).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-dark.svg?v=58176947">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-light.svg?v=0ac4a7da">
+  <img alt="Incremental b8x compilation (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-light.svg?v=0ac4a7da">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-ratio-js-dark.svg?v=52429c15">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-ratio-js-light.svg?v=999bb351">
+  <img alt="Incremental b8x compilation ratio vs purs JS (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-ratio-js-light.svg?v=999bb351">
+</picture>
+
+<sub>Source table: [`b8x` JS vs Go vs PHP vs Rust](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-vs-rust-end-to-end-compilation-2711-modules-testmain)<br>Related table: [N projects cold (vs JS host)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>
+
+## Using PureScript libraries (`phpurs-*`)
+
+- **Pure PureScript libraries** (no JavaScript FFI) work directly from the PureScript Registry with no override.
+- **Libraries with JavaScript FFI** (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `argonaut-core`, `simple-json`, `node-*`, ...) use their official `phpurs-*` PHP port under `workspace.extraPackages` in `spago.yaml`, then `spago fetch` once (or local `path:` checkouts with zero Spago).
+- Core ports (including `Aff` and `UUID`) require **zero Composer**, and `--main` warns upfront on any missing PHP FFI binding. See the **[Libraries guide](docs/libraries.md)** for the pinned ports and a copy-pasteable `extraPackages` snippet.
 
 ## Why phpurs?
 
@@ -167,7 +181,7 @@ PHP powers a huge share of web backends and existing production infrastructure, 
 
 - **Fast on PHP JIT**: faster than `purs` JS and hand-written imperative PHP across the full benchmark suite.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber scheduler (no Composer required) and automatically shares `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
-- **Fast incremental compilation and flexible deploys**: faster than [Iris](https://github.com/purefunctor/purescript-iris) in `--dev` and faster than `purs → JS` in release, with persistent early-cutoff caching, `--watch` mode, modular or single-file `--bundle-only` output, and zero-ceremony Composer integration.
+- **Fast incremental compilation and flexible deploys**: faster than [Iris](https://github.com/purefunctor/purescript-iris) in both `--dev` and release, with persistent early-cutoff caching, `--watch` mode, modular or single-file `--bundle-only` output, and zero-ceremony Composer integration.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
 - **Production-ready (`v1.3.1`)**: validated across the upstream PureScript fixture suite, codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
@@ -282,7 +296,7 @@ Your `.php` and `.js` files can live side by side next to the exact same `.purs`
 git clone https://github.com/0x000000000000000000001/phpurs.git && cd phpurs
 # git checkout <tag-or-commit>  # Optional: pin a specific version
 ./bin/setup && npm ci           # JS compiler host (bin/phpurs.js) + sibling pins
-npm run build:native            # Autonomous native binary (via gopurs + Go)
+npm run build:native            # Autonomous native binary (via purust + Rust)
 npm run check                   # Format, conventions, docs, shell, goldens, and codegen tests
 ```
 

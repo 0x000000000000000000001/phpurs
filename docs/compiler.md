@@ -1,7 +1,8 @@
 # Working on the compiler
 
-`phpurs` is written in PureScript and runs on two hosts, the native Go binary
-(`bin/phpurs-native`) and the Node.js bundle (`bin/phpurs.js`), both embedding
+`phpurs` is written in PureScript and runs on two hosts, the native binary
+(`bin/phpurs-native`, built with `purust` + Rust by default) and the Node.js
+bundle (`bin/phpurs.js`), both embedding
 `mu`, `purescript-backend-optimizer` (PBO), and typed PHP 8.4+ code generation.
 
 This page is the navigation hub for compiler internals. Detailed contracts live
@@ -27,8 +28,9 @@ Related references:
 ## Build and run
 
 ```sh
-npm run build         # build Node.js host (bin/phpurs.js)
-npm run build:native  # build native Go host (bin/phpurs-native)
+npm run build            # build Node.js host (bin/phpurs.js)
+npm run build:native     # build native Rust host (bin/phpurs-native)
+npm run build:native:go  # build alternative native Go host
 ```
 
 See [compiler hosts](development.md#compiler-hosts) for prerequisites and host

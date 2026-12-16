@@ -12,9 +12,9 @@ byte-for-byte identical PHP output:
 
 - `npm run build` compiles `src/` with the checkout's npm `purs` + Spago and
   bundles `bin/phpurs.js` (Node.js host, sequential execution).
-- `npm run build:native` compiles `mu`, PBO, and `phpurs` with `gopurs` and Go
-  into `bin/phpurs-native` (standalone native host, parallel goroutine workers,
-  with default `GOGC`/`GOMEMLIMIT` tuning in `src/Main.go`).
+- `npm run build:native` compiles `mu`, PBO, and `phpurs` with `purust` and Rust
+  into `bin/phpurs-native` (standalone native host, parallel worker threads; an
+  alternative Go host build remains available via `npm run build:native:go`).
 - The `bin/phpurs` launcher prefers `bin/phpurs-native` when present; set
   `PHPURS_JS=1` to select `bin/phpurs.js`.
 

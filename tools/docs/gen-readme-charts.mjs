@@ -90,10 +90,10 @@ const CHARTS = [
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
-      { label: 'PS → IR, mu', value: 4.16, bold: false },
-      { label: 'PS → PHP, phpurs --dev', value: 5.42, bold: true },
-      { label: 'PS → JS, iris', value: 9.8, bold: false },
-      { label: 'PS → PHP, phpurs', value: 12.22, bold: true },
+      { label: 'PS → IR, mu', value: 2.68, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 4.11, bold: true },
+      { label: 'PS → PHP, phpurs', value: 7.91, bold: true },
+      { label: 'PS → JS, iris', value: 9.79, bold: false },
       { label: 'PS → JS, purs', value: 48.21, bold: false },
     ],
   },
@@ -108,30 +108,66 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'PS → IR, mu', value: 0.09, display: '0.09x', bold: false },
-      { label: 'PS → PHP, phpurs --dev', value: 0.11, display: '0.11x', bold: true },
+      { label: 'PS → IR, mu', value: 0.06, display: '0.06x', bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.09, display: '0.09x', bold: true },
+      { label: 'PS → PHP, phpurs', value: 0.16, display: '0.16x', bold: true },
       { label: 'PS → JS, iris', value: 0.2, display: '0.20x', bold: false },
-      { label: 'PS → PHP, phpurs', value: 0.25, display: '0.25x', bold: true },
+      { label: 'PS → JS, purs', value: 1.0, display: '1.00x', bold: false },
+    ],
+  },
+  {
+    id: 'bench-b8x-inc',
+    ariaLabel:
+      'Incremental b8x compilation (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 's',
+    title: 'Incremental',
+    caption: '2,711 modules · 3 inc',
+    maxVal: 30,
+    ticks: [0, 5, 10, 15, 20, 25, 30],
+    rows: [
+      { label: 'PS → IR, mu', value: 0.35, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.63, bold: true },
+      { label: 'PS → PHP, phpurs', value: 2.04, bold: true },
+      { label: 'PS → JS, iris', value: 7.07, bold: false },
+      { label: 'PS → JS, purs', value: 22.29, bold: false },
+    ],
+  },
+  {
+    id: 'bench-b8x-inc-ratio-js',
+    ariaLabel:
+      'Incremental b8x compilation ratio vs purs JS (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 'x',
+    title: 'Ratio /JS',
+    caption: '2,711 modules · 3 inc',
+    refValue: 1,
+    refLabel: '1× JS',
+    maxVal: 1.2,
+    ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
+    rows: [
+      { label: 'PS → IR, mu', value: 0.016, display: '0.016x', bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.028, display: '0.028x', bold: true },
+      { label: 'PS → PHP, phpurs', value: 0.092, display: '0.092x', bold: true },
+      { label: 'PS → JS, iris', value: 0.32, display: '0.32x', bold: false },
       { label: 'PS → JS, purs', value: 1.0, display: '1.00x', bold: false },
     ],
   },
   {
     id: 'bench-compile',
     ariaLabel:
-      'Cold end-to-end compilation: phpurs Go native (--dev and release) vs JS host (lower is better)',
+      'Cold end-to-end compilation: phpurs Rust native (--dev and release) vs JS host (lower is better)',
     unit: 's',
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
-      { label: 'phpurs Go --dev', value: 6.35, bold: true },
-      { label: 'phpurs Go host', value: 9.74, bold: false },
-      { label: 'phpurs JS host', value: 51.23, bold: false },
+      { label: 'phpurs Rust --dev', value: 6.79, bold: true },
+      { label: 'phpurs Rust host', value: 8.54, bold: false },
+      { label: 'phpurs JS host', value: 50.22, bold: false },
     ],
   },
   {
     id: 'bench-compile-ratio-js',
     ariaLabel:
-      'Cold end-to-end compilation ratio vs JS host: phpurs Go native (--dev and release) vs JS host (lower is better)',
+      'Cold end-to-end compilation ratio vs JS host: phpurs Rust native (--dev and release) vs JS host (lower is better)',
     unit: 'x',
     title: 'Ratio /JS',
     refValue: 1,
@@ -139,8 +175,8 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs Go --dev', value: 0.12, display: '0.12x', bold: true },
-      { label: 'phpurs Go host', value: 0.19, display: '0.19x', bold: false },
+      { label: 'phpurs Rust --dev', value: 0.14, display: '0.14x', bold: true },
+      { label: 'phpurs Rust host', value: 0.17, display: '0.17x', bold: false },
       { label: 'phpurs JS host', value: 1.0, display: '1.00x', bold: false },
     ],
   },
@@ -209,6 +245,12 @@ function renderSvg(chart, mode) {
     gridLines.push(
       `  <line x1="${x.toFixed(1)}" y1="${padTop - 4}" x2="${x.toFixed(1)}" y2="${axisY}" stroke="${th.grid}" stroke-width="1"${tick > 0 ? ' stroke-dasharray="3 4"' : ''}/>`,
       `  <text x="${x.toFixed(1)}" y="${axisY + 18}" text-anchor="${anchor}" font-family="${font}" font-size="11.5" fill="${th.axisText}">${tickLabel}</text>`,
+    );
+  }
+
+  if (chart.caption) {
+    gridLines.push(
+      `  <text x="${plotLeft - 14}" y="${axisY + 18}" text-anchor="end" font-family="${font}" font-size="11" fill="${th.axisText}">${esc(chart.caption)}</text>`,
     );
   }
 

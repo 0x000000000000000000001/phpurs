@@ -10,7 +10,8 @@ the Node.js host.
 ```sh
 npm ci                 # install dependencies and build bin/phpurs.js
 npm run build          # rebuild the Node.js host (spago build + tools/build/bundle.mjs)
-npm run build:native   # build bin/phpurs-native with gopurs and Go
+npm run build:native     # build bin/phpurs-native with purust and Rust
+npm run build:native:go  # alternative native Go host via gopurs and Go
 ```
 
 - **Node.js host (`bin/phpurs.js`)**: `spago build` compiles `src/` with the
@@ -18,12 +19,10 @@ npm run build:native   # build bin/phpurs-native with gopurs and Go
   with esbuild, embedding the toolchain fingerprint and enabling the module cache.
   The Nix flake builds this host via `nix build .#default` and exposes dev tools
   via `nix develop`.
-- **Native Go host (`bin/phpurs-native`)**: `tools/build/build-native.sh` compiles
-  `mu`, PBO, and `phpurs` via `gopurs` and Go into a standalone executable with
-  parallel worker pools (`Phpurs.Build.Parallel`). It locates `gopurs` at
-  `../../gopurs/gopurs/bin/gopurs` and Go support libraries under `../../gopurs`
-  by default (override with `GOPURS_BIN`, `GOPURS_LIBRARY_ROOT`, or
-  `PHPURS_SPAGO_CACHE`; run `tools/build/build-native.sh --help` for all flags).
+- **Native host (`bin/phpurs-native`)**: `tools/build/build-native.sh` compiles
+  `mu`, PBO, and `phpurs` via `purust` and Rust into a standalone executable with
+  parallel worker pools (`Phpurs.Build.Parallel`). An alternative Go host build
+  remains available via `npm run build:native:go` (`tools/build/build-native-go.sh`).
 - Both binaries are git-ignored and rebuilt on demand.
 
 Application input mode (`--spago`, `--sources`, or `--from-corefn`) is
@@ -34,11 +33,11 @@ independent of the compiler host; see
 
 ```text
 src/
-  Main.purs, Main.{js,go}      # CLI entry point and host bindings (Go GC defaults in Main.go)
+  Main.purs, Main.{js,go,rs}   # CLI entry point and host bindings
   Main/                        # Options, Inputs, Selection, Prepare, Generate, GenerateNative, Outputs, Init, Watch
   Phpurs/
     Budget.purs                # Shared numeric safety valves (leaf)
-    Hash.purs, Hash.{js,go}    # Shared SHA-256 content fingerprints (leaf)
+    Hash.purs, Hash.{js,go,rs} # Shared SHA-256 content fingerprints (leaf)
     RuntimeNames.purs          # Canonical \phpurs_* identifiers (leaf)
     PhpAst/                    # PHP AST, Analysis, Traversal, FreeVars, Metrics, Names
     Frontend/                  # Embedded mu bridge, MuHost/{Dag,Fs,Pack,Perf}, Path, Spago{Lock,Sources,Yaml}

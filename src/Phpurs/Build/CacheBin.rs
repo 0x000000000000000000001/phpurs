@@ -1376,6 +1376,7 @@ pub fn wasHit(s: &LiveState, name: &str) -> bool {
 enum MemoState {
     Loading,
     Ready(Value),
+    Exception(Arc<purust_core::PurustExceptionError>),
     Panicked(String),
 }
 
@@ -1414,11 +1415,17 @@ pub fn getOrLoadImpl(m: &ImplMemo, key: &str, loader: Func1<(), Value>) -> Value
             match &*g {
                 MemoState::Loading => g = slot.cvar.wait(g).unwrap(),
                 MemoState::Ready(v) => return v.clone(),
+                MemoState::Exception(err) => {
+                    let err = Arc::clone(err);
+                    drop(g);
+                    std::panic::resume_unwind(Box::new(err));
+                }
                 MemoState::Panicked(msg) => panic!("{msg}"),
             }
         }
     }
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _pure = purust_core::fast_exn::PureBoundaryGuard::enter();
         loader(()).call_effect_ref()
     }));
     match res {
@@ -1428,6 +1435,12 @@ pub fn getOrLoadImpl(m: &ImplMemo, key: &str, loader: Func1<(), Value>) -> Value
             v
         }
         Err(payload) => {
+            m.slots.lock().unwrap().remove(key);
+            if let Some(err) = payload.downcast_ref::<Arc<purust_core::PurustExceptionError>>() {
+                *slot.state.lock().unwrap() = MemoState::Exception(Arc::clone(err));
+                slot.cvar.notify_all();
+                std::panic::resume_unwind(payload);
+            }
             let msg = if let Some(s) = payload.downcast_ref::<&str>() {
                 (*s).to_owned()
             } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -1435,10 +1448,9 @@ pub fn getOrLoadImpl(m: &ImplMemo, key: &str, loader: Func1<(), Value>) -> Value
             } else {
                 "getOrLoadImpl loader panicked".to_owned()
             };
-            m.slots.lock().unwrap().remove(key);
-            *slot.state.lock().unwrap() = MemoState::Panicked(msg.clone());
+            *slot.state.lock().unwrap() = MemoState::Panicked(msg);
             slot.cvar.notify_all();
-            panic!("{msg}");
+            std::panic::resume_unwind(payload);
         }
     }
 }

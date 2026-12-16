@@ -63,11 +63,10 @@ fn parallel_for<F: Fn(usize) + Sync>(n: usize, seq_threshold: usize, f: F) {
         }
         return;
     }
-    let workers = (std::thread::available_parallelism()
+    let workers = std::thread::available_parallelism()
         .map(|p| p.get())
         .unwrap_or(1)
-        * 2)
-        .min(32)
+        .min(8)
         .min(n);
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {

@@ -23,6 +23,8 @@
 It emits clean **PHP 8.4+** modules (or a single self-contained bundle), works with zero Composer for pure PureScript apps (including `Aff` and `UUID`), and integrates directly with Composer SDKs and Amp v3 / Revolt Fibers.
 Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
+![phpurs single-binary pipeline: PureScript source through phpurs into typed PHP 8.4+ modules or bundle, with zero Node.js and zero purs](docs/assets/phpurs-funnel.png)
+
 ## Try it and delete it (no global install)
 
 Install in a temporary folder without touching `~/.local/bin` or your `PATH`:

@@ -5,8 +5,11 @@ module Phpurs.Frontend.MuHost.Dag
   , parMap
   , runDag
   , sha256Hex
+  , enableBatchMode
   ) where
 
+import Prelude
+import Effect (Effect)
 import Mu.Api (DagPlan)
 
 foreign import sha256Hex :: String -> String
@@ -25,3 +28,4 @@ foreign import runDag
 
 foreign import buildDagPlan :: Array String -> Array String -> DagPlan
 foreign import computeAncestors :: Array Int -> Array Int -> Array Int -> Array Boolean
+foreign import enableBatchMode :: Effect Unit

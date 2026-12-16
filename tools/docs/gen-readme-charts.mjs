@@ -159,9 +159,9 @@ const CHARTS = [
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
     rows: [
-      { label: 'phpurs Rust --dev', value: 6.79, bold: true },
-      { label: 'phpurs Rust host', value: 8.54, bold: false },
-      { label: 'phpurs JS host', value: 50.22, bold: false },
+      { label: 'phpurs Rust --dev', value: 4.88, bold: true },
+      { label: 'phpurs Rust host', value: 5.89, bold: false },
+      { label: 'phpurs JS host', value: 47.44, bold: false },
     ],
   },
   {
@@ -175,8 +175,8 @@ const CHARTS = [
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
     rows: [
-      { label: 'phpurs Rust --dev', value: 0.14, display: '0.14x', bold: true },
-      { label: 'phpurs Rust host', value: 0.17, display: '0.17x', bold: false },
+      { label: 'phpurs Rust --dev', value: 0.1, display: '0.10x', bold: true },
+      { label: 'phpurs Rust host', value: 0.12, display: '0.12x', bold: false },
       { label: 'phpurs JS host', value: 1.0, display: '1.00x', bold: false },
     ],
   },

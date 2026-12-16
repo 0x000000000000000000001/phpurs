@@ -33,6 +33,7 @@ import Phpurs.Build.Inputs (LoadedInputs)
 import Phpurs.Build.Metrics as Metrics
 import Phpurs.Build.ModuleCache (CacheHooks, nativeCacheSupported)
 import Phpurs.Build.Profile as Profile
+import Phpurs.Frontend.MuHost.Dag as MuDag
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module)
 
 main :: Effect Unit
@@ -48,6 +49,7 @@ mainWithToolchain toolchain = run (Just toolchain) Nothing
 
 foreign import cliArgs :: Effect (Array String)
 foreign import exitFailure :: Effect Unit
+foreign import exitSuccess :: Effect Unit
 foreign import nativeHostIdentity :: Effect String
 
 resolveToolchain :: Maybe Toolchain -> Boolean -> Effect (Maybe Toolchain)
@@ -91,16 +93,18 @@ run toolchain override = do
           if options.watchMode && not options.noCache then Just <$> Ref.new Map.empty
           else pure Nothing
         let
+          isOneShotCli = not options.watchMode && isNothing override
           runBuild =
             Metrics.measureWith options.quiet "backend total" \_ ->
               Profile.withProfile options.profileBuild \profile ->
                 compile effectiveToolchain override memoryCache options profile
-        runAff_ onComplete $
+        when isOneShotCli MuDag.enableBatchMode
+        runAff_ (onComplete isOneShotCli) $
           if options.watchMode then Watch.runWatch options runBuild
           else runBuild
   where
-  onComplete = case _ of
-    Right _ -> pure unit
+  onComplete isOneShotCli = case _ of
+    Right _ -> when isOneShotCli exitSuccess
     Left err -> do
       Console.error ("[phpurs] error: " <> message err)
       exitFailure

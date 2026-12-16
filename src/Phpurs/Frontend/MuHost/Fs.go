@@ -62,9 +62,9 @@ func muFsParallelFor(n int, seqThreshold int, fn func(i int)) {
 		}
 		return
 	}
-	workers := runtime.GOMAXPROCS(0) * 2
-	if workers > 32 {
-		workers = 32
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
 	}
 	if workers > n {
 		workers = n

@@ -144,18 +144,22 @@ func muDagHeapPop(heap []int, better func(a, b int) bool) (int, []int) {
 	return top, heap
 }
 
+func EnableBatchMode() {}
+
 func muDagComputeCPWeights(n int, revOffsets []int32, revFlat []int32, priorities []int64) []int64 {
-	cpHeight := make([]int64, n)
 	cpWeight := make([]int64, n)
 	for i := n - 1; i >= 0; i-- {
-		maxH := int64(0)
+		maxW := int64(0)
 		for k := revOffsets[i]; k < revOffsets[i+1]; k++ {
-			if h := cpHeight[revFlat[k]]; h > maxH {
-				maxH = h
+			if w := cpWeight[revFlat[k]]; w > maxW {
+				maxW = w
 			}
 		}
-		cpHeight[i] = maxH + 1
-		cpWeight[i] = cpHeight[i]*10000000 + priorities[i]
+		selfW := priorities[i]
+		if selfW < 256 {
+			selfW = 256
+		}
+		cpWeight[i] = selfW + maxW
 	}
 	return cpWeight
 }

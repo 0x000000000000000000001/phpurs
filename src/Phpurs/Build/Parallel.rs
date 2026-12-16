@@ -83,6 +83,38 @@ fn push_task(tasks: &(Mutex<(VecDeque<Task>, bool)>, Condvar), t: Task) {
     cvar.notify_one();
 }
 
+fn perf_core_count() -> i64 {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sysctlbyname(
+                name: *const i8,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *const std::ffi::c_void,
+                newlen: usize,
+            ) -> i32;
+        }
+        let mut val: u32 = 0;
+        let mut len = std::mem::size_of::<u32>();
+        let rc = unsafe {
+            sysctlbyname(
+                b"hw.perflevel0.physicalcpu\0".as_ptr() as *const i8,
+                (&mut val as *mut u32).cast(),
+                &mut len,
+                std::ptr::null(),
+                0,
+            )
+        };
+        if rc == 0 && val > 0 {
+            return val as i64;
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|p| p.get() as i64)
+        .unwrap_or(1)
+}
+
 pub fn defaultJobs() -> i64 {
     if let Ok(raw) = std::env::var("PHPURS_JOBS") {
         if let Ok(n) = raw.parse::<i64>() {
@@ -91,10 +123,7 @@ pub fn defaultJobs() -> i64 {
             }
         }
     }
-    let n = std::thread::available_parallelism()
-        .map(|p| p.get() as i64)
-        .unwrap_or(1);
-    n.clamp(1, 8)
+    perf_core_count().clamp(1, 16)
 }
 
 pub fn newJobPool(jobs: i64) -> JobPool {

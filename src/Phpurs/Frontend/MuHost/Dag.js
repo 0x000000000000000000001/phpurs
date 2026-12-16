@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 
 export const sha256Hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
+export const enableBatchMode = () => {};
+
 export const parMap = (f) => (xs) => xs.map(f);
 
 export const runDag =

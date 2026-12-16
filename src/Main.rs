@@ -10,7 +10,17 @@ pub fn cliArgs() -> Vec<String> {
 }
 
 pub fn exitFailure() {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
     std::process::exit(1);
+}
+
+pub fn exitSuccess() {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::exit(0);
 }
 
 fn exe_sha256_cached(exe: &std::path::Path) -> Option<String> {

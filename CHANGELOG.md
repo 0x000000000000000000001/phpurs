@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - **Native Rust compiler host (`purust` + Cargo) as the default `phpurs-native` binary:**
   - Added full Rust host FFI bindings (`Cargo.toml`, `src/Main.rs`, `src/Phpurs/Build/*.rs`, `src/Phpurs/Frontend/MuHost/*.rs`, `src/Phpurs/Foreign/PhpScan.rs`, `src/Phpurs/Printer/Expr.rs`, `src/Phpurs/CodeGen/Pipeline.rs`, `src/Phpurs/Hash.rs`, `src/Phpurs/PhpAst/{FreeVars,Names}.rs`) and switched `tools/build/build-native.sh` (`npm run build:native`) to build `phpurs-native` via `purust` and Cargo with thin LTO, while preserving the Go host build as `npm run build:native:go` (`tools/build/build-native-go.sh`).
-  - Updated `.github/workflows/check.yml` (`native-build`) and `.github/workflows/release.yml` (`build-native` across `linux-amd64`, `linux-arm64`, `darwin-arm64`) to build, verify JS/Native byte-for-byte identity, smoke-test, and attest the Rust `phpurs-native` release binaries using pinned `purust` (`c80b5c1`) and `tools/build/fetch-native-deps.mjs --prefix purust-`.
+  - Updated `.github/workflows/check.yml` (`native-build`) and `.github/workflows/release.yml` (`build-native` across `linux-amd64`, `linux-arm64`, `darwin-arm64`) to build, verify JS/Native byte-for-byte identity, smoke-test, and attest the Rust `phpurs-native` release binaries using pinned `purust` (`52a5b9f`) and `tools/build/fetch-native-deps.mjs --prefix purust-`.
   - End-to-end `b8x` compilation (2,711 modules, cold + 3 incremental scenarios) drops to **`7.91 s`** in Release (`0.16×` vs `purs → JS`, faster than `iris` `9.79 s`) and **`4.11 s`** in `--dev` (`0.09×` vs `purs → JS`, `0.63 s` across 3 incremental rebuilds); 20-project cold compilation drops to **`5.89 s`** Release (`0.12×` vs JS host) and **`4.88 s`** `--dev` (`0.10×`).
 - **Documentation & visual updates:**
   - Overhauled `docs/libraries.md` (with synchronized pinned `phpurs-*` port table and copy-pasteable `workspace.extraPackages` snippet via `tools/docs/sync-docs.mjs`), `docs/quickstart.md`, `docs/migration.md`, and `README.md` (pipeline diagram `docs/assets/phpurs-funnel.png` and incremental `b8x` benchmark charts `docs/assets/bench-b8x-inc-*.svg`).
@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format follows
 - **One-shot CLI fast path & native host optimizations:**
   - Added cached executable SHA-256 identity lookup (`exe_sha256_cached` / `exeSha256Cached`), one-shot batch-mode DAG execution (`MuDag.enableBatchMode` + `exitSuccess`), critical-path weight scheduling (`muDagComputeCPWeights`), and tuned worker concurrency in both Rust and Go native hosts.
 - **Embedded toolchain and ecosystem pin refresh:**
-  - Updated pinned `purescript-backend-optimizer` (`b3244b2`: closure-sharing and `SemLet` floating fixes plus Rust FFI alignment), `mu` (`d75eeee`), `purust` (`c80b5c1`), `gopurs` (`1.6.0`), `altbak.pub` (`654ef88`), and `flake.lock`.
+  - Updated pinned `purescript-backend-optimizer` (`b3244b2`: closure-sharing and `SemLet` floating fixes plus Rust FFI alignment), `mu` (`d75eeee`), `purust` (`52a5b9f`), `gopurs` (`1.6.0`), `altbak.pub` (`654ef88`), and `flake.lock`.
 
 ## [1.3.1] - 2026-12-15
 

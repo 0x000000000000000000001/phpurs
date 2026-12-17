@@ -32,7 +32,7 @@ Clone the needed `phpurs-*` repositories beside your project and point `workspac
 ## Available `phpurs-*` ports
 
 <!-- phpurs:libraries-catalog:start -->
-Pinned revisions for `v1.3.1` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.3.1/bootstrap-sources.json) (33 core ports):
+Pinned revisions for `v1.4.0` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.4.0/bootstrap-sources.json) (33 core ports):
 
 <details>
 <summary>Copy-pasteable <code>workspace.extraPackages</code> snippet (all 33 pinned core ports)</summary>

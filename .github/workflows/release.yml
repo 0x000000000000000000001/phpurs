@@ -32,7 +32,7 @@ jobs:
           - target: darwin-arm64
             os: macos-15
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -63,7 +63,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: phpurs/phpurs/package-lock.json
 
@@ -83,11 +83,8 @@ jobs:
           git -C ../../mu fetch --depth 1 origin "$mu_rev"
           git -C ../../mu checkout -q FETCH_HEAD
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '^1.24.0'
-          cache: false
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Set up PHP 8.5
         uses: shivammathur/setup-php@v2
@@ -96,20 +93,19 @@ jobs:
           extensions: pdo_sqlite
           coverage: none
 
-      - name: Install pinned gopurs native binary and support libraries
+      - name: Checkout pinned purust compiler and Rust support libraries
         run: |
-          gopurs_ver=$(node -p "require('./bootstrap-sources.json').nativeHost.gopurs.version")
-          gopurs_rev=$(node -p "require('./bootstrap-sources.json').nativeHost.gopurs.rev")
-          curl -fsSL "https://raw.githubusercontent.com/0x000000000000000000001/gopurs/${gopurs_rev}/install.sh" \
-            | GOPURS_VERSION="${gopurs_ver}" GOPURS_INSTALL_DIR="$RUNNER_TEMP/bin" sh
-          mkdir -p "$RUNNER_TEMP/gopurs-src"
-          git -C "$RUNNER_TEMP/gopurs-src" init -q
-          git -C "$RUNNER_TEMP/gopurs-src" remote add origin https://github.com/0x000000000000000000001/gopurs.git
-          git -C "$RUNNER_TEMP/gopurs-src" fetch --depth 1 origin "${gopurs_rev}"
-          git -C "$RUNNER_TEMP/gopurs-src" checkout -q FETCH_HEAD
+          purust_url=$(node -p "require('./bootstrap-sources.json').nativeHost.purust.url")
+          purust_rev=$(node -p "require('./bootstrap-sources.json').nativeHost.purust.rev")
+          mkdir -p "$RUNNER_TEMP/purust-src"
+          git -C "$RUNNER_TEMP/purust-src" init -q
+          git -C "$RUNNER_TEMP/purust-src" remote add origin "${purust_url}"
+          git -C "$RUNNER_TEMP/purust-src" fetch --depth 1 origin "${purust_rev}"
+          git -C "$RUNNER_TEMP/purust-src" checkout -q FETCH_HEAD
           node tools/build/fetch-native-deps.mjs \
-            --manifest "$RUNNER_TEMP/gopurs-src/bootstrap-sources.json" \
-            --dest "$RUNNER_TEMP/gopurs-libs"
+            --manifest "$RUNNER_TEMP/purust-src/bootstrap-sources.json" \
+            --prefix purust- \
+            --dest "$RUNNER_TEMP/purust-libs"
 
       - name: Populate Spago dependencies
         run: |
@@ -121,9 +117,11 @@ jobs:
 
       - name: Build native binary (${{ matrix.target }})
         env:
-          GOPURS_BIN: ${{ runner.temp }}/bin/gopurs
-          GOPURS_LIBRARY_ROOT: ${{ runner.temp }}/gopurs-libs
-          PHPURS_GOPROXY: https://proxy.golang.org,direct
+          PURUST_BIN: ${{ runner.temp }}/purust-src/bin/purust
+          PURUST_JS: '1'
+          PURUST_LIBRARY_ROOT: ${{ runner.temp }}/purust-libs
+          PHPURS_PBO_DIR: ${{ github.workspace }}/purescript-backend-optimizer
+          PHPURS_MU_DIR: ${{ github.workspace }}/mu
         run: |
           mkdir -p dist
           asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"

@@ -7,13 +7,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HTDOCS="$(cd "$ROOT/../.." && pwd)"
 PURUST_BIN="${PURUST_BIN:-$HTDOCS/purust/purust/bin/purust}"
-if [[ -z "${PHPURS_PBO_DIR:-}" && -d "$HTDOCS/purescript-backend-optimizer-purust" ]]; then
-  PBO_DIR="$HTDOCS/purescript-backend-optimizer-purust"
+if [[ -z "${PHPURS_PBO_DIR:-}" && -d "$HTDOCS/purescript-backend-optimizer-phpurs" ]]; then
+  PBO_DIR="$HTDOCS/purescript-backend-optimizer-phpurs"
 else
   PBO_DIR="${PHPURS_PBO_DIR:-$HTDOCS/purescript-backend-optimizer}"
 fi
-if [[ -z "${PHPURS_MU_DIR:-}" && -d "$HTDOCS/mu-purust" ]]; then
-  MU_DIR="$HTDOCS/mu-purust"
+if [[ -z "${PHPURS_MU_DIR:-}" && -d "$HTDOCS/mu-phpurs" ]]; then
+  MU_DIR="$HTDOCS/mu-phpurs"
 else
   MU_DIR="${PHPURS_MU_DIR:-$HTDOCS/mu}"
 fi
@@ -47,18 +47,45 @@ while [[ $# -gt 0 ]]; do
     --keep-workspace) KEEP_WORKSPACE=1; shift ;;
     --rust-only) RUST_ONLY=1; KEEP_WORKSPACE=1; shift ;;
     --target)
-      [[ $# -ge 2 ]] || { echo "Error: --target requires a value (Rust target triple)" >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "Error: --target requires a value (platform name or Rust target triple)" >&2; exit 1; }
       TARGET="$2"; shift 2 ;;
     --output)
       [[ $# -ge 2 ]] || { echo "Error: --output requires a path" >&2; exit 1; }
       OUT_BIN="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: build-native-rust.sh [--dev] [--keep-workspace] [--rust-only] [--target <triple>] [--output <path>]"
+      echo "Usage: build-native.sh [--dev] [--keep-workspace] [--rust-only] [--target <platform|triple>] [--output <path>]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+# Accept release platform names (linux-amd64, linux-arm64, darwin-arm64) as well
+# as explicit Rust triples. Omit cargo --target when building natively on the host.
+case "$TARGET" in
+  "") ;;
+  linux-amd64)
+    if [[ "$(uname -s)" == "Linux" && ("$(uname -m)" == "x86_64" || "$(uname -m)" == "amd64") ]]; then
+      TARGET=""
+    else
+      TARGET="x86_64-unknown-linux-gnu"
+    fi
+    ;;
+  linux-arm64)
+    if [[ "$(uname -s)" == "Linux" && ("$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64") ]]; then
+      TARGET=""
+    else
+      TARGET="aarch64-unknown-linux-gnu"
+    fi
+    ;;
+  darwin-arm64)
+    if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+      TARGET=""
+    else
+      TARGET="aarch64-apple-darwin"
+    fi
+    ;;
+esac
 
 if [[ ! -x "$PURUST_BIN" ]]; then
   echo "Error: purust executable not found: $PURUST_BIN" >&2

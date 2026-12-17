@@ -7,24 +7,29 @@
     },
     "pbo": {
       "url": "https://github.com/0x000000000000000000001/purescript-backend-optimizer.git",
-      "rev": "aee8b148deaa926895aa241a9960d3a7f60b8d04"
+      "rev": "b3244b25810a4cb96c377eae5949c5d946c5518f"
     },
     "mu": {
       "url": "https://github.com/0x000000000000000000001/mu.git",
-      "rev": "943245dfe625417cea35ec344b5f386e7eb75157"
+      "rev": "d75eeee4d68ac892176700c48767be92d4be6cc2"
     }
   },
   "nativeHost": {
+    "purust": {
+      "version": "1.0.0",
+      "url": "https://github.com/0x000000000000000000001/purust.git",
+      "rev": "c80b5c14db14349071dc11c36a0c196d716ff568"
+    },
     "gopurs": {
-      "version": "1.5.0",
+      "version": "1.6.0",
       "url": "https://github.com/0x000000000000000000001/gopurs.git",
-      "rev": "6767f22dc86c67c0dd5846ee0d7d7ed16dc59053"
+      "rev": "ebd7e6f186a41750a5b3202aa0f6857cf5c1733e"
     }
   },
   "benchmark": {
     "altbak": {
       "url": "https://github.com/0x000000000000000000001/altbak.pub.git",
-      "rev": "e2ffd7849b999ca8d3d05729a36a51f382a02f02"
+      "rev": "654ef88c5abf729d65d1fc432f715541f4abfe21"
     }
   },
   "libraries": {

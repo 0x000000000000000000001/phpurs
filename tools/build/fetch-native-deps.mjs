@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Fetch the pinned Go support libraries declared in gopurs/bootstrap-sources.json
-// for clean CI builds of `phpurs-native`.
-import { execFileSync } from 'node:child_process';
+// Fetch pinned native-host support libraries declared in a purust or gopurs
+// bootstrap-sources.json manifest for clean CI builds of `phpurs-native`.
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 function parseArg(name, fallback) {
   const idx = process.argv.indexOf(name);
@@ -12,31 +15,42 @@ function parseArg(name, fallback) {
 
 const rawManifest = parseArg('--manifest', '');
 const rawDest = parseArg('--dest', '');
+const prefix = parseArg('--prefix', 'gopurs-');
+const concurrency = Math.max(1, Number(parseArg('--jobs', '8')) || 8);
+
 if (!rawManifest || !rawDest) {
   console.error(
-    'Usage: node tools/build/fetch-native-deps.mjs --manifest <bootstrap-sources.json> --dest <dir>',
+    'Usage: node tools/build/fetch-native-deps.mjs --manifest <bootstrap-sources.json> --dest <dir> [--prefix <prefix>] [--jobs <n>]',
   );
   process.exit(1);
 }
+
 const manifestPath = path.resolve(rawManifest);
 const destDir = path.resolve(rawDest);
-
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 fs.mkdirSync(destDir, { recursive: true });
 
-for (const [name, entry] of Object.entries(manifest.libraries ?? {})) {
-  const targetDir = path.join(destDir, `gopurs-${name}`);
-  if (fs.existsSync(targetDir)) continue;
+const entries = Object.entries(manifest.libraries ?? {});
+let nextIdx = 0;
+
+async function fetchOne(name, entry) {
+  const targetDir = path.join(destDir, `${prefix}${name}`);
+  if (fs.existsSync(targetDir)) return;
   fs.mkdirSync(targetDir, { recursive: true });
-  execFileSync('git', ['init', '-q'], { cwd: targetDir, stdio: 'inherit' });
-  execFileSync('git', ['remote', 'add', 'origin', entry.url], { cwd: targetDir, stdio: 'inherit' });
-  execFileSync('git', ['fetch', '--depth', '1', 'origin', entry.rev], {
-    cwd: targetDir,
-    stdio: 'inherit',
-  });
-  execFileSync('git', ['checkout', '-q', 'FETCH_HEAD'], { cwd: targetDir, stdio: 'inherit' });
+  await execFileAsync('git', ['init', '-q'], { cwd: targetDir });
+  await execFileAsync('git', ['remote', 'add', 'origin', entry.url], { cwd: targetDir });
+  await execFileAsync('git', ['fetch', '--depth', '1', 'origin', entry.rev], { cwd: targetDir });
+  await execFileAsync('git', ['checkout', '-q', 'FETCH_HEAD'], { cwd: targetDir });
 }
 
-console.log(
-  `Fetched ${Object.keys(manifest.libraries ?? {}).length} gopurs support libraries into ${destDir}`,
-);
+async function worker() {
+  while (nextIdx < entries.length) {
+    const idx = nextIdx++;
+    const [name, entry] = entries[idx];
+    await fetchOne(name, entry);
+  }
+}
+
+await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, () => worker()));
+
+console.log(`Fetched ${entries.length} ${prefix}* support libraries into ${destDir}`);

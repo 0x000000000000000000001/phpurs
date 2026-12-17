@@ -13,7 +13,7 @@ Pure PureScript modules (`Data.*`, domain types, `Run`, `Halogen` server-side lo
 Packages in the PureScript registry that ship `.js` foreign files (`prelude`, `effect`, `console`, `arrays`, `strings`, `aff`, `refs`, `exceptions`, `datetime`, `numbers`, `integers`, `foldable-traversable`, `simple-json`, ...) require their corresponding `phpurs-*` port in `workspace.extraPackages` of your `spago.yaml`. Pure PureScript packages (no JavaScript FFI) work directly from the PureScript Registry with no override.
 
 <!-- phpurs:libraries-migration:start -->
-Pinned revisions for `v1.3.1` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.3.1/bootstrap-sources.json) (see the [Libraries guide](libraries.md) for all 33 pinned core ports):
+Pinned revisions for `v1.4.0` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.4.0/bootstrap-sources.json) (see the [Libraries guide](libraries.md) for all 33 pinned core ports):
 
 ```yaml
 workspace:

@@ -1,6 +1,6 @@
-# Quality record (`v1.3.1`)
+# Quality record (`v1.4.0`)
 
-Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.3.1`.
+Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.4.0`.
 
 See [Publication scope](publication-scope.md) for SemVer `1.x` compatibility
 commitments, [Benchmark protocol](benchmark-protocol.md) for measurement rules,
@@ -13,7 +13,7 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 
 | Gate | Command | Scope |
 | --- | --- | --- |
-| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `gopurs 1.5.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
+| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `purust 1.0.0` + `gopurs 1.6.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
 | Version sync | `node tools/docs/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
 | Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports, host FFI parity, hygiene (290 modules, 0 errors, 0 warnings) |
@@ -21,7 +21,7 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | Documentation | `npm run check:docs` | All Markdown links, heading anchors, and language consistency |
 | Shell scripts | `npm run check:shell` | `bash -n` and `shellcheck -x` across `install.sh`, `bin/*`, `tools/*/*.sh` |
 | Golden corpus | `npm run test:golden` | 13 byte-for-byte PHP snapshots across 12 cases (ADT, TCO, records, arrays, branches, nullable, FFI, runtime, entrypoints, bundle) |
-| Codegen & FFI tests | `npm run test:codegen` | 335 tests across 83 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, Composer DX and FFI namespace diagnostics, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
+| Codegen & FFI tests | `npm run test:codegen` | 338 tests across 83 suites (`tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`) executing generated PHP under PHP 8.4 and PHP 8.5 (typed AST passes, property tests, module cache, `--dev`/`--release`/`--watch`/`-q`, Composer DX and FFI namespace diagnostics, idiomatic & legacy FFI, dual-ABI callback adaptation, 100-request worker-mode CAF isolation) |
 | JS == Native parity | `node tools/check/check-output-identity.mjs hosts` | Byte-for-byte identical PHP & JSON output between `bin/phpurs.js` and `bin/phpurs-native` across `hello-world`, `hello-ffi`, and `task-list-api` (Release, `--dev`, `--bundle`) |
 | HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
 | Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
@@ -57,29 +57,32 @@ covered by generalized regression tests.
 ## End-to-end compilation baseline (`b8x`, 2,711 modules)
 
 Measured end-to-end on the real production application `b8x` (2,711 modules,
-`Test.Main`, Apple M4 Pro, median of 5 measured rounds after 1 warmup, archived in
-`2026-12-13-phpurs-b8x-compilation-opt.json`, [Focus on `b8x`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-end-to-end-compilation-2711-modules-testmain)):
+`Test.Main`, Apple M4 Pro, Rust-hosted `phpurs-native` built with `purust`,
+median of 5 measured rounds after 1 warmup, archived in
+[`altbak.pub`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-vs-rust-end-to-end-compilation-2711-modules-testmain)):
 
 | Scenario | `purs → JS` | `iris → JS` | `phpurs` (Release) | `phpurs` (`--dev`) |
 | --- | ---: | ---: | ---: | ---: |
-| Cold (fresh `output/`) | `25.92 s` | `2.72 s` | `9.62 s` (`0.37×`) | **`4.59 s`** (`0.18×`) |
-| Inc 1-file (entry literal) | `1.13 s` | `2.39 s` | `0.30 s` (`0.26×`) | **`0.27 s`** (`0.24×`) |
-| Inc 1-file (entry export) | `1.14 s` | `2.33 s` | `0.29 s` (`0.26×`) | **`0.26 s`** (`0.23×`) |
-| Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `2.00 s` (`0.10×`) | **`0.30 s`** (`0.02×`) |
-| **Total** | **`48.21 s`** | **`9.80 s`** | **`12.22 s` (`0.25×`)** | **`5.42 s` (`0.11×`)** |
+| Cold (fresh `output/`) | `25.92 s` | `2.72 s` | `5.87 s` (`0.23×`) | **`3.48 s`** (`0.13×`) |
+| Inc 1-file (entry literal) | `1.13 s` | `2.39 s` | `0.22 s` (`0.20×`) | **`0.20 s`** (`0.18×`) |
+| Inc 1-file (entry export) | `1.14 s` | `2.33 s` | `0.22 s` (`0.19×`) | **`0.20 s`** (`0.18×`) |
+| Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `1.60 s` (`0.08×`) | **`0.23 s`** (`0.01×`) |
+| **Total** | **`48.21 s`** | **`9.79 s`** | **`7.91 s` (`0.16×`)** | **`4.11 s` (`0.09×`)** |
 
-## Cold compilation baseline (`altbak.pub`, 21 projects)
+## Cold compilation baseline (`altbak.pub`, 20 projects)
 
 Measured end-to-end (`mu` frontend + PBO + PHP codegen + emit, `--no-cache`,
-fresh `output/` per run, median of 3 interleaved rounds after 1 warmup, **2,283
-emitted files verified byte-exact** between JS host and Native Go host),
-archived in [`2026-12-09-phpurs-compile-opt.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-compile-opt.json):
+fresh `output/` per run, median of 3 interleaved rounds after 1 warmup,
+verified byte-exact between JS host and native hosts),
+archived in [`2026-12-16-to-php.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-16-to-php.json):
 
-| Host / Profile | 19 `phpurs-*` libs total | All 21 projects total (`+ App + AppAll`) | Median `Q₂/JS` | Geometric mean `G/JS` |
-| --- | --- | --- | --- | --- |
-| `phpurs` JS host (Node.js V8) | `43.96 s` | `51.23 s` | `1.00×` | `1.00×` |
-| `phpurs` Native Go host (Release) | `8.30 s` (`0.19×`) | `9.74 s` (`0.19×`) | **`0.19×`** | **`0.19×`** |
-| `phpurs` Native Go host (`--dev`) | **`5.35 s`** (`0.12×`) | **`6.35 s`** (`0.12×`) | **`0.15×`** | **`0.14×`** |
+| Host / Profile | 19 `phpurs-*` libs total | All 20 projects total (`+ AppStable`) | Median `Q₂/JS` | Geometric mean `G/JS` |
+| --- | --- | --- | ---: | ---: |
+| `phpurs` JS host (Node.js V8) | `40.68 s` | `47.44 s` | `1.00×` | `1.00×` |
+| `phpurs` Native Go host (Release) | `6.97 s` (`0.17×`) | `8.12 s` (`0.17×`) | `0.16×` | `0.16×` |
+| `phpurs` Native Go host (`--dev`) | `5.18 s` (`0.13×`) | `5.90 s` (`0.12×`) | `0.12×` | `0.12×` |
+| `phpurs` Native Rust host (Release) | **`5.18 s`** (`0.13×`) | **`5.89 s`** (`0.12×`) | **`0.11×`** | **`0.12×`** |
+| `phpurs` Native Rust host (`--dev`) | **`4.32 s`** (`0.11×`) | **`4.88 s`** (`0.10×`) | **`0.10×`** | **`0.10×`** |
 
 ## Real-world validation
 

@@ -26,9 +26,9 @@ following checks on the exact tagged commit:
    - `npm run check:shell` (`bash -n` + `shellcheck -x`)
    - `npm run build` (`spago build` + `bin/phpurs.js` bundle)
    - `npm run test:golden` (13 byte-for-byte PHP snapshots)
-   - `npm run test:codegen` (335 tests across 83 suites under PHP 8.4 and PHP 8.5)
+   - `npm run test:codegen` (338 tests across 83 suites under PHP 8.4 and PHP 8.5)
 3. **Native host & cross-host parity**
-   - Build `bin/phpurs-native` using the pinned `gopurs` release from
+   - Build `bin/phpurs-native` (Rust) using the pinned `purust` revision from
      `bootstrap-sources.json`.
    - Verify byte-for-byte JS == Native output identity (`tools/check/check-output-identity.mjs hosts`)
      on `examples/hello-world`, `examples/hello-ffi`, and `examples/task-list-api`
@@ -60,7 +60,7 @@ following checks on the exact tagged commit:
    - `linux-amd64` (`ubuntu-24.04`)
    - `linux-arm64` (`ubuntu-24.04-arm`)
    - `darwin-arm64` (`macos-15`)
-   Each target builds its native binary from pinned `gopurs`, runs
+   Each target builds its Rust native binary from pinned `purust`, runs
    `tools/test/release-smoke.mjs` and `examples/task-list-api/test.mjs` (plus
    `tools/check/check-output-identity.mjs hosts` on `linux-amd64` and
    `darwin-arm64`; `linux-arm64` skips the npm JS-host comparison because npm

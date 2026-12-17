@@ -28,12 +28,12 @@
     # Keep these source dependencies aligned with tools/check/toolchain.json.
     # Their local Spago paths are replaced with store paths in the sandbox.
     pbo = {
-      url = "github:0x000000000000000000001/purescript-backend-optimizer/aee8b148deaa926895aa241a9960d3a7f60b8d04";
+      url = "github:0x000000000000000000001/purescript-backend-optimizer/b3244b25810a4cb96c377eae5949c5d946c5518f";
       flake = false;
     };
 
     mu = {
-      url = "github:0x000000000000000000001/mu/943245dfe625417cea35ec344b5f386e7eb75157";
+      url = "github:0x000000000000000000001/mu/d75eeee4d68ac892176700c48767be92d4be6cc2";
       flake = false;
     };
 
@@ -69,7 +69,7 @@
         let
           pkgs = nixpkgsFor.${system};
           purs = pursFor pkgs;
-          version = "1.3.1";
+          version = "1.4.0";
 
           phpurs = pkgs.mkSpagoDerivation {
             pname = "phpurs";
@@ -165,7 +165,7 @@
           # Exercise CLI flags (--version, --help) and a missing typed CoreFn input.
           smoke = pkgs.runCommand "phpurs-smoke" { } ''
             ${self.packages.${system}.default}/bin/phpurs --version > version.log
-            grep -q 'phpurs 1.3.1' version.log
+            grep -q 'phpurs 1.4.0' version.log
             ${self.packages.${system}.default}/bin/phpurs --help > help.log
             grep -q 'Usage:' help.log
             if ${self.packages.${system}.default}/bin/phpurs --from-corefn --output missing-corefn 2> err.log; then

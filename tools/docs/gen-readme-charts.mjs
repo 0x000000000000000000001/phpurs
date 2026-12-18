@@ -89,6 +89,8 @@ const CHARTS = [
     unit: 's',
     maxVal: 60,
     ticks: [0, 10, 20, 30, 40, 50, 60],
+    caption: '2,711 mod. · cold + 3 inc',
+    plotLeft: 200,
     rows: [
       { label: 'PS → IR, mu', value: 2.68, bold: false },
       { label: 'PS → PHP, phpurs --dev', value: 4.11, bold: true },
@@ -107,6 +109,8 @@ const CHARTS = [
     refLabel: '1× JS',
     maxVal: 1.2,
     ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
+    caption: '2,711 mod. · cold + 3 inc',
+    plotLeft: 200,
     rows: [
       { label: 'PS → IR, mu', value: 0.06, display: '0.06x', bold: false },
       { label: 'PS → PHP, phpurs --dev', value: 0.09, display: '0.09x', bold: true },
@@ -116,39 +120,57 @@ const CHARTS = [
     ],
   },
   {
-    id: 'bench-b8x-inc',
+    id: 'bench-b8x-inc-literal',
     ariaLabel:
-      'Incremental b8x compilation (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+      'Incremental b8x compilation (entry literal edit in Test.Main across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
     unit: 's',
-    title: 'Incremental',
-    caption: '2,711 modules · 3 inc',
-    maxVal: 30,
-    ticks: [0, 5, 10, 15, 20, 25, 30],
+    title: 'Inc: entry literal',
+    caption: 'Test.Main (2,711 mod.)',
+    maxVal: 3,
+    ticks: [0, 0.5, 1, 1.5, 2, 2.5, 3],
+    plotLeft: 200,
     rows: [
-      { label: 'PS → IR, mu', value: 0.35, bold: false },
-      { label: 'PS → PHP, phpurs --dev', value: 0.63, bold: true },
-      { label: 'PS → PHP, phpurs', value: 2.04, bold: true },
-      { label: 'PS → JS, iris', value: 7.07, bold: false },
-      { label: 'PS → JS, purs', value: 22.29, bold: false },
+      { label: 'PS → IR, mu', value: 0.12, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.2, bold: true },
+      { label: 'PS → PHP, phpurs', value: 0.22, bold: true },
+      { label: 'PS → JS, purs', value: 1.13, bold: false },
+      { label: 'PS → JS, iris', value: 2.39, bold: false },
     ],
   },
   {
-    id: 'bench-b8x-inc-ratio-js',
+    id: 'bench-b8x-inc-structural',
     ariaLabel:
-      'Incremental b8x compilation ratio vs purs JS (3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
-    unit: 'x',
-    title: 'Ratio /JS',
-    caption: '2,711 modules · 3 inc',
-    refValue: 1,
-    refLabel: '1× JS',
-    maxVal: 1.2,
-    ticks: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2],
+      'Incremental b8x compilation (entry structural export edit in Test.Main across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 's',
+    title: 'Inc: entry structural',
+    caption: 'Test.Main (2,711 mod.)',
+    maxVal: 3,
+    ticks: [0, 0.5, 1, 1.5, 2, 2.5, 3],
+    plotLeft: 200,
     rows: [
-      { label: 'PS → IR, mu', value: 0.016, display: '0.016x', bold: false },
-      { label: 'PS → PHP, phpurs --dev', value: 0.028, display: '0.028x', bold: true },
-      { label: 'PS → PHP, phpurs', value: 0.092, display: '0.092x', bold: true },
-      { label: 'PS → JS, iris', value: 0.32, display: '0.32x', bold: false },
-      { label: 'PS → JS, purs', value: 1.0, display: '1.00x', bold: false },
+      { label: 'PS → IR, mu', value: 0.12, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.2, bold: true },
+      { label: 'PS → PHP, phpurs', value: 0.22, bold: true },
+      { label: 'PS → JS, purs', value: 1.14, bold: false },
+      { label: 'PS → JS, iris', value: 2.33, bold: false },
+    ],
+  },
+  {
+    id: 'bench-b8x-inc-shared',
+    ariaLabel:
+      'Incremental b8x compilation (shared utility edit in Util.Json.String across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)',
+    unit: 's',
+    title: 'Inc: shared utility',
+    caption: 'Util.Json.String (2,711 mod.)',
+    maxVal: 25,
+    ticks: [0, 5, 10, 15, 20, 25],
+    plotLeft: 200,
+    rows: [
+      { label: 'PS → IR, mu', value: 0.11, bold: false },
+      { label: 'PS → PHP, phpurs --dev', value: 0.23, bold: true },
+      { label: 'PS → PHP, phpurs', value: 1.6, bold: true },
+      { label: 'PS → JS, iris', value: 2.35, bold: false },
+      { label: 'PS → JS, purs', value: 20.02, bold: false },
     ],
   },
   {
@@ -213,8 +235,8 @@ function renderSvg(chart, mode) {
   const padBottom = 38;
   const rowPitch = 40;
   const barHeight = 24;
-  const plotLeft = 176;
-  const plotWidth = 656;
+  const plotLeft = chart.plotLeft ?? 176;
+  const plotWidth = width - plotLeft - 28;
   const rowsHeight = coloredRows.length * rowPitch;
   const height = padTop + rowsHeight + padBottom;
   const axisY = padTop + rowsHeight + 4;

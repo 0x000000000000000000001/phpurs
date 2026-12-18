@@ -141,7 +141,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Compilation
 
-**Faster** than [Iris](https://github.com/purefunctor/purescript-iris) in both `--dev` and release, and over 6× faster than `purs → JS` in release (cold + 3 incremental scenarios across 2,711 modules).
+**Faster** than [Iris](https://github.com/purefunctor/purescript-iris) and `purs → JS` in both `--dev` and release (cold + incremental rebuilds on `b8x`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-dark.svg?v=9983fc6f">
@@ -155,7 +155,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
   <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=45e123a7">
 </picture>
 
-**Incremental rebuilds (3 single-file edits across 2,711 modules: entry literal, entry structural export, and shared utility):** over 11× faster than [Iris](https://github.com/purefunctor/purescript-iris) and 35× faster than `purs → JS` in `--dev` (and over 3× faster than Iris, ~11× faster than `purs → JS` in release).
+**Incremental rebuilds:** **far faster** than both [Iris](https://github.com/purefunctor/purescript-iris) and `purs → JS` in `--dev` and release.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-dark.svg?v=58176947">

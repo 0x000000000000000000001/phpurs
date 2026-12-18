@@ -16,7 +16,7 @@ A golden case is an ESM module exporting:
 
 Cases import the compiled backend from `output/`: run `npm run build` before
 `npm run test:golden` on a fresh checkout. The corpus depends on neither PHP,
-the TAST compiler fork, nor Spago; it compares only the generator output.
+external PureScript tools, nor Spago; it compares only the generator output.
 
 Rules:
 

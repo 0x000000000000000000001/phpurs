@@ -13,7 +13,7 @@ measurements and optimization studies live under [`audit/`](../audit/README.md).
 - [Examples](../examples/README.md): runnable `hello-world`, `hello-ffi`, `composer-ffi`, and `task-list-api` projects.
 - [Migration guide](migration.md): port a JavaScript PureScript app or legacy `$exports` FFI.
 - [Deployment models](deployment.md): Amp/Revolt async workers, PHP-FPM, FrankenPHP worker mode, and OPcache JIT.
-- [Nix guide](nix.md): reproducible flake build, development shell, and `purs-tast` notes.
+- [Nix guide](nix.md): reproducible flake build and development shell.
 - [Limitations](limitations.md): PHP runtime requirements, JIT, memory limits, and FFI boundaries.
 - [Troubleshooting](troubleshooting.md): common errors and fixes.
 

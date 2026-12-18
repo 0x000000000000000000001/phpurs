@@ -70,8 +70,7 @@
     "test:passing": "node tools/test/run-passing.mjs",
     "test:libraries": "node tools/test/run-library-tests.mjs",
     "test:bench-guard": "node tools/test/ci-benchmark-guard.mjs",
-    "check:identity": "node tools/check/check-output-identity.mjs",
-    "test:tast-smoke": "node tests/tast/smoke.mjs"
+    "check:identity": "node tools/check/check-output-identity.mjs"
   },
   "devDependencies": {
     "@prettier/plugin-php": "0.25.0",

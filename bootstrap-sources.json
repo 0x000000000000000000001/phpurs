@@ -1,17 +1,13 @@
 {
   "schema": 1,
   "compiler": {
-    "pursTast": {
-      "url": "https://github.com/0x000000000000000000001/purescript.git",
-      "rev": "105f5752b39cc0f6c99a40064295338bf57ad223"
-    },
     "pbo": {
       "url": "https://github.com/0x000000000000000000001/purescript-backend-optimizer.git",
       "rev": "b3244b25810a4cb96c377eae5949c5d946c5518f"
     },
     "mu": {
       "url": "https://github.com/0x000000000000000000001/mu.git",
-      "rev": "d75eeee4d68ac892176700c48767be92d4be6cc2"
+      "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3"
     }
   },
   "nativeHost": {

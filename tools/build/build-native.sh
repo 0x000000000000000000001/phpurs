@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autonomous Rust native build for phpurs = mu + pbo + phpurs.
-# ZERO Node.js, ZERO purs TAST fork, ZERO iris, ZERO spago CLI.
+# ZERO Node.js, ZERO external purs, ZERO spago CLI.
 # Requires only purust (native binary) and cargo/rustc.
 set -euo pipefail
 

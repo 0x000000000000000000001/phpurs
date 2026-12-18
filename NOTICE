@@ -12,7 +12,8 @@ components:
 - mu (PureScript typed CoreFn micro-compiler), MIT.
   Copyright (c) 2026 phpurs / gopurs contributors.
 
-- The PureScript compiler fork (used by optional Nix/TAST builds), BSD-3-Clause.
+- The PureScript compiler (used to build the JavaScript compiler host),
+  BSD-3-Clause.
   Copyright (c) 2013-17 Phil Freeman, (c) 2014-2017 Gary Burgess, and other
   contributors.
 

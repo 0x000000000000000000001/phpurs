@@ -82,7 +82,7 @@ The following are not `1.x` compatibility commitments:
   `.purmeta/`, and `output/.phpurs-outputs.json`.
 - `--profile-build` JSON schema and `[phpurs]` timing/diagnostic formatting on
   stderr (human-readable observability, not a stable API).
-- The `tcorefn` / TAST schema exported by the optional `purs` fork when using
+- The `tcorefn` / TAST schema emitted by `mu` (`--emit-tcorefn`) and consumed by
   `--from-corefn`.
 - Optimizer heuristics, rewrite budgets, and benchmark timings.
 - The `phpurs-*` library ports are separate repositories pinned in

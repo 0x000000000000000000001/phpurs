@@ -29,11 +29,11 @@ orthogonal to the host:
 | `phpurs --main Main` | Uses existing TAST files when present; otherwise invokes `mu` when `spago.yaml` is found, or loads existing TAST without a workspace. |
 
 `--spago` and `--sources` take precedence over `--from-corefn`. `--spago-test`
-includes test sources, and `--emit-tcorefn` writes TAST files produced by `mu`.
-When using `--from-corefn`, files must come from the TAST-capable `purs` fork
-(carrying `dataDecls`, `classDecls`, and `typeTable`); upstream untyped CoreFn is
-ignored. Keep `node_modules/.bin` off an application's `PATH` when invoking the
-TAST fork so the host build's upstream `purs` is not picked up by mistake.
+includes test sources, and `--emit-tcorefn` writes typed CoreFn files produced
+by `mu`. When using `--from-corefn`, files must carry typed CoreFn declarations
+(`dataDecls`, `classDecls`, and `typeTable`), such as those written by
+`phpurs --emit-tcorefn`; upstream untyped `corefn.json` files from stock `purs`
+are ignored automatically.
 
 See [development.md](../development.md) for local PBO/mu checkouts and host build
 prerequisites.

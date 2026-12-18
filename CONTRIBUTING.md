@@ -30,9 +30,7 @@ npm run check           # format, conventions, source-map, docs, shell, build, g
 checkouts without touching existing ones.
 
 Both hosts compile applications directly from PureScript source via embedded
-`mu`. Using `--from-corefn`, `./bin/test`, or `npm run test:tast-smoke`
-additionally requires the TAST-capable `purs` fork (pass `PHPURS_TAST_PURS` to
-locate it; see [tests](docs/development.md#tests)).
+`mu` (no external `purs` fork required; see [tests](docs/development.md#tests)).
 
 ## Repository layout
 
@@ -46,8 +44,8 @@ locate it; see [tests](docs/development.md#tests)).
 - `tests/codegen/{tast,codegen,phppass,printer,cli,ffi}/`: six compiler-layer
   test families plus shared `fixtures/`.
 - `tests/golden/`: byte-for-byte printed PHP snapshots.
-- `tests/passing/`, `tests/runner/`, and `tests/tast/`: PureScript language
-  fixtures, pinned passing runner manifest, and TAST fork integration smoke tests.
+- `tests/passing/` and `tests/runner/`: PureScript language fixtures and pinned
+  passing runner manifest.
 - `docs/`: user, architecture, and maintainer documentation (`docs/decisions/`
   holds ADRs).
 - [`tools/`](tools/README.md): `build/`, `check/`, `docs/`, and `test/` scripts.

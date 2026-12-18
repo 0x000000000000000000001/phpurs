@@ -87,8 +87,6 @@ All `.mjs` scripts here and under `examples/` are formatted as part of
   error markers, balanced delimiters).
 - `npm run test:coverage`: runs `c8` over `output/Phpurs.*` with text and JSON
   summaries (non-blocking in CI; 70% statement target on core modules).
-- `npm run test:tast-smoke`: compiles and executes a smoke fixture against the
-  TAST fork and sibling `phpurs-*` packages, skipping cleanly when absent.
 
 ## Pass and Lowering Contracts
 

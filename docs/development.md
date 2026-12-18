@@ -57,7 +57,6 @@ tests/
   golden/                      # Byte-for-byte printed PHP snapshots
   passing/                     # Upstream PureScript passing fixtures
   runner/                      # Pinned Spago manifest for passing fixtures and bin/test
-  tast/                        # TAST compiler-fork smoke test
 ```
 
 See [`tools/README.md`](../tools/README.md) and
@@ -126,7 +125,6 @@ npm run check  # format:check, conventions, source-map, docs, shell, build, gold
 | `npm run test:smoke` | End-to-end release smoke (`--version`, `install.sh`, `phpurs init`, idiomatic FFI, examples). |
 | `npm run check:identity` | Byte-for-byte JS vs native host output comparison (`hosts`, `snapshot`, `compare`). |
 | `npm run test:coverage` | `c8` statement coverage over `output/Phpurs.*`. |
-| `npm run test:tast-smoke` | Real language fixture against the TAST `purs` fork (`PHPURS_TAST_PURS`). |
 
 Run a single codegen test file directly:
 
@@ -144,7 +142,7 @@ to run them against the native binary. Correctness tests disable CLI OPcache.
 See [`tests/codegen/README.md`](../tests/codegen/README.md) and
 [`tests/golden/README.md`](../tests/golden/README.md).
 
-Legacy shell runners for TAST-fork fixtures and sibling packages:
+Legacy shell runners for pre-generated typed CoreFn fixtures and sibling packages:
 
 ```sh
 ./bin/test FunctionFFIBoundary   # targeted fixture against existing bundle

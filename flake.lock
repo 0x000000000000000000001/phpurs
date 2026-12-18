@@ -77,17 +77,17 @@
     "mu": {
       "flake": false,
       "locked": {
-        "lastModified": 1797465978,
-        "narHash": "sha256-pVLJ6f8DaYYUVZCN2CKKvz/urXHiFuwR+qb+Mf0Eicw=",
+        "lastModified": 1797469793,
+        "narHash": "sha256-Yf7NzNTgIoxZj0+gKy1FLqokZs5Bhx3rT+LNDEFYifk=",
         "owner": "0x000000000000000000001",
         "repo": "mu",
-        "rev": "d75eeee4d68ac892176700c48767be92d4be6cc2",
+        "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3",
         "type": "github"
       },
       "original": {
         "owner": "0x000000000000000000001",
         "repo": "mu",
-        "rev": "d75eeee4d68ac892176700c48767be92d4be6cc2",
+        "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3",
         "type": "github"
       }
     },
@@ -145,23 +145,6 @@
         "type": "github"
       }
     },
-    "purs-tast": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1791442624,
-        "narHash": "sha256-v/OKFy1IRZ7PYiTX7QWQD0Ag53LlEKxK5Pjw0+Dsn6c=",
-        "owner": "0x000000000000000000001",
-        "repo": "purescript",
-        "rev": "105f5752b39cc0f6c99a40064295338bf57ad223",
-        "type": "github"
-      },
-      "original": {
-        "owner": "0x000000000000000000001",
-        "repo": "purescript",
-        "rev": "105f5752b39cc0f6c99a40064295338bf57ad223",
-        "type": "github"
-      }
-    },
     "registry": {
       "flake": false,
       "locked": {
@@ -201,8 +184,7 @@
         "mu": "mu",
         "nixpkgs": "nixpkgs",
         "pbo": "pbo",
-        "purescript-overlay": "purescript-overlay",
-        "purs-tast": "purs-tast"
+        "purescript-overlay": "purescript-overlay"
       }
     }
   },

@@ -18,7 +18,7 @@ for argument in "$@"; do
     -c|--clean) CLEAN=1 ;;
     -h|--help)
       printf 'Usage: bin/test [-c|--clean]\n\n'
-      printf 'Build this library with the TAST compiler and run Test.Main in PHP.\n'
+      printf 'Build this library with typed CoreFn and run Test.Main in PHP.\n'
       printf '%s\n' '--clean also rebuilds the phpurs compiler.'
       exit 0
       ;;

@@ -8,6 +8,8 @@ if (!file) {
 }
 const input = JSON.parse(fs.readFileSync(file, 'utf8'));
 if (!Array.isArray(input.dataDecls) || !Array.isArray(input.classDecls)) {
-  console.error(`Test inputs lack TAST declarations: ${file}. Put the TAST-capable purs on PATH.`);
+  console.error(
+    `Test inputs lack TAST declarations: ${file}. Emit typed CoreFn with phpurs --emit-tcorefn.`,
+  );
   process.exitCode = 1;
 }

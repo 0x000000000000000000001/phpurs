@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autonomous Go native build for phpurs = mu + pbo + phpurs.
-# ZERO Node.js, ZERO purs TAST fork, ZERO iris, ZERO spago CLI.
+# ZERO Node.js, ZERO external purs, ZERO spago CLI.
 # Requires only gopurs (native binary) and Go.
 set -euo pipefail
 

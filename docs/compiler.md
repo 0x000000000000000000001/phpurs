@@ -57,7 +57,6 @@ Focused validation commands:
 | `npm run test:bench-guard` | `altbak.pub` benchmark oracle, profile, and performance guardrail. |
 | `npm run test:smoke` | End-to-end release smoke (`--version`, `init`, idiomatic FFI, examples). |
 | `npm run check:identity` | Byte-for-byte parity between `bin/phpurs.js` and `bin/phpurs-native`. |
-| `npm run test:tast-smoke` | TAST fork integration smoke test (requires `purs-tast`). |
 
 See [`tests/codegen/README.md`](../tests/codegen/README.md) and
 [`tests/golden/README.md`](../tests/golden/README.md) for test families, shared

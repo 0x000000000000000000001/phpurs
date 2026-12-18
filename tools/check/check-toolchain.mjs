@@ -55,12 +55,6 @@ for (const [name, dependency] of Object.entries(config)) {
     errors.push(`bootstrap-sources.json must pin compiler.${name} to ${dependency.revision}`);
   }
 }
-const pursTastLocked = flakeLock.nodes['purs-tast']?.locked?.rev;
-if (pursTastLocked && bootstrap.compiler?.pursTast?.rev !== pursTastLocked) {
-  errors.push(
-    `bootstrap-sources.json compiler.pursTast.rev must match flake.lock (${pursTastLocked})`,
-  );
-}
 let checkedLibs = 0;
 for (const [repo, ciRef] of ciRevisions.entries()) {
   const match = /^0x000000000000000000001\/phpurs-([a-z0-9-]+)$/.exec(repo);

@@ -93,7 +93,7 @@ SOFTWARE.
 
 ## PureScript compiler & core library packages
 
-- **PureScript compiler fork (optional TAST / Nix builds):** BSD-3-Clause.
+- **PureScript compiler (used to build the JavaScript compiler host):** BSD-3-Clause.
   Copyright (c) 2013-2017 Phil Freeman, (c) 2014-2017 Gary Burgess, and
   contributors (<https://github.com/purescript/purescript>).
 - **Core PureScript packages** (`prelude`, `arrays`, `bifunctors`, `console`,

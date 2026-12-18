@@ -33,18 +33,12 @@
     };
 
     mu = {
-      url = "github:0x000000000000000000001/mu/d75eeee4d68ac892176700c48767be92d4be6cc2";
-      flake = false;
-    };
-
-    # TAST compiler fork (same revision as gopurs): emits typed CoreFn for phpurs.
-    purs-tast = {
-      url = "github:0x000000000000000000001/purescript/105f5752b39cc0f6c99a40064295338bf57ad223";
+      url = "github:0x000000000000000000001/mu/aa584465324b0d7268fc8fdc19f56514bc3923c3";
       flake = false;
     };
   };
 
-  outputs = { self, nixpkgs, pbo, mu, purs-tast, ... }@inputs:
+  outputs = { self, nixpkgs, pbo, mu, ... }@inputs:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
 
@@ -55,9 +49,6 @@
           inherit system;
           overlays = builtins.attrValues self.overlays;
         });
-
-      # The backend consumes typed CoreFn: use the TAST fork, not upstream.
-      pursFor = pkgs: import ./nix/purs-tast.nix { inherit pkgs; src = purs-tast; };
     in
     {
       overlays = {
@@ -68,7 +59,6 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgsFor.${system};
-          purs = pursFor pkgs;
           version = "1.4.0";
 
           phpurs = pkgs.mkSpagoDerivation {
@@ -84,9 +74,9 @@
                 --replace-fail '../../mu' '${mu}'
             '';
 
-            # Building the compiler host itself only requires stock purs 0.15.16
-            # (prebuilt binary via purescript-overlay), avoiding a GHC build of
-            # purs-tast on `nix run` / `nix build`.
+            # Building the JS compiler host uses stock purs 0.15.16 (prebuilt
+            # binary via purescript-overlay); at runtime phpurs compiles
+            # PureScript sources directly via its embedded mu frontend.
             nativeBuildInputs = [
               pkgs.purs-bin.purs-0_15_16
               pkgs.spago-unstable
@@ -138,7 +128,6 @@
         in
         {
           inherit phpurs;
-          purs-tast = purs;
           default = phpurs;
         });
 
@@ -180,21 +169,20 @@
       devShells = forAllSystems (system:
         let
           pkgs = nixpkgsFor.${system};
-          purs = pursFor pkgs;
         in
         {
           default = pkgs.mkShell {
             name = "phpurs";
             packages = [
-              # PureScript toolchain
-              purs
+              # PureScript toolchain (stock purs 0.15.16 for building the JS
+              # host and IDE support; phpurs itself embeds mu)
+              pkgs.purs-bin.purs-0_15_16
               pkgs.spago-unstable
               pkgs.purs-tidy
               pkgs.purescript-language-server
 
-              # Bundling and running the compiler itself. Full nodejs here on
-              # purpose: bin/test invokes `npm run build`, which nodejs-slim
-              # does not provide.
+              # Bundling and running the compiler host. Full nodejs is included
+              # so npm scripts (`npm run build`, `npm run check`) work directly.
               pkgs.esbuild
               pkgs.nodejs
 

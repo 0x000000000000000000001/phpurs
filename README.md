@@ -155,24 +155,18 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
   <img alt="End-to-end b8x compilation ratio vs purs JS: PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-ratio-js-light.svg?v=073a5cfd">
 </picture>
 
-**Incremental rebuilds** (single-file edits): **far faster** than both [Iris](https://github.com/purefunctor/purescript-iris) and `purs → JS` across all three scenarios.
+**Incremental rebuilds (combined total of 3 single-file edit scenarios: entry literal, entry structural export, and shared utility):** **far faster** than both [Iris](https://github.com/purefunctor/purescript-iris) and `purs → JS` in `--dev` and release.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-literal-dark.svg?v=39c7b9cd">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-literal-light.svg?v=b92ace92">
-  <img alt="Incremental b8x compilation (entry literal edit in Test.Main across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-literal-light.svg?v=b92ace92">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-dark.svg?v=f616bc53">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-light.svg?v=b4febef6">
+  <img alt="Incremental b8x compilation (combined total of 3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-light.svg?v=b4febef6">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-structural-dark.svg?v=0e81e9b6">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-structural-light.svg?v=97cb964e">
-  <img alt="Incremental b8x compilation (entry structural export edit in Test.Main across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-structural-light.svg?v=97cb964e">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-shared-dark.svg?v=0ca4c102">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-shared-light.svg?v=471b98da">
-  <img alt="Incremental b8x compilation (shared utility edit in Util.Json.String across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-shared-light.svg?v=471b98da">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-b8x-inc-ratio-js-dark.svg?v=52fadd28">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-b8x-inc-ratio-js-light.svg?v=211999f1">
+  <img alt="Incremental b8x compilation ratio vs purs JS (combined total of 3 single-file edits across 2,711 modules): PS to IR (mu), PHP (phpurs), and JS (iris, purs) (lower is better)" src="docs/assets/bench-b8x-inc-ratio-js-light.svg?v=211999f1">
 </picture>
 
 <sub>Source table: [`b8x` JS vs Go vs PHP vs Rust](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-vs-rust-end-to-end-compilation-2711-modules-testmain)<br>Related table: [N projects cold (vs JS host)](https://github.com/0x000000000000000000001/altbak.pub#-to-php)</sub>

@@ -23,7 +23,7 @@
 It emits clean **PHP 8.4+** modules (or a single self-contained bundle), works with zero Composer for pure PureScript apps (including `Aff` and `UUID`), and integrates directly with Composer SDKs and Amp v3 / Revolt Fibers.
 Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
-> Runtime and compile-time performance are under continuous improvement. If your codebase hits a corner case or an unexpected slowdown, please [open an issue](https://github.com/0x000000000000000000001/phpurs/issues) with a minimal repro.
+> Runtime and compile-time performance are under continuous improvement. If your codebase hits a corner case or an unexpected slowdown, please [open an issue](https://github.com/0x000000000000000000001/phpurs/issues) with a minimal repro. Quick-and-dirty issues or repros written by AI are welcome: what matters most is getting feedback to keep improving the compiler.
 
 ![phpurs single-binary pipeline: PureScript source through phpurs into typed PHP 8.4+ modules or bundle, with zero Node.js and zero purs](docs/assets/phpurs-funnel.png)
 

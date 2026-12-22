@@ -13,12 +13,16 @@
 </p>
 
 <p align="center">
+  Written in PureScript · Compiled to a native binary by <a href="https://github.com/0x000000000000000000001/purust"><code>purust</code></a>
+</p>
+
+<p align="center">
   <strong>Zero Node.js · Zero <a href="https://github.com/purescript/purescript"><code>purs</code></a> · Just PHP 8.4+</strong>
 </p>
 
 ---
 
-`phpurs` is an **autonomous native binary** embedding the [mu](https://github.com/0x000000000000000000001/mu) micro-compiler,
+`phpurs` is an **autonomous native binary** (compiled to Rust by [purust](https://github.com/0x000000000000000000001/purust)) embedding the [mu](https://github.com/0x000000000000000000001/mu) micro-compiler,
 [`purescript-backend-optimizer`](https://github.com/aristanetworks/purescript-backend-optimizer), and typed PHP 8 codegen.
 It emits clean **PHP 8.4+** modules (or a single self-contained bundle), works with zero Composer for pure PureScript apps (including `Aff` and `UUID`), and integrates directly with Composer SDKs and Amp v3 / Revolt Fibers.
 Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.

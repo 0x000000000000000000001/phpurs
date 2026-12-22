@@ -7,7 +7,7 @@ import subprocess
 
 root = Path(__file__).resolve().parent
 backend = root.parents[2]
-worktree = backend.parents[1]/'altbak.pub-phpurs'
+worktree = backend.parents[1]/'polypurs-phpurs'
 active = worktree/'run/bak/php/output'
 source = (active/'Test.LazyEvaluation/index.php').read_text()
 digest = hashlib.sha256(source.encode()).hexdigest()

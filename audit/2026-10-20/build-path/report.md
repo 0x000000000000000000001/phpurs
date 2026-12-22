@@ -16,5 +16,5 @@ le chemin npm, avec l’identité et le cache normaux.
 `./bin/php/run -c` passe : rebuild, 14 benchmarks validés, total **64,01 ms**.
 Aucun fichier source PHPurs n’a été modifié.
 
-La modification est dans le worktree benchmark `altbak.pub-phpurs`, pas dans
+La modification est dans le worktree benchmark `polypurs-phpurs`, pas dans
 `phpurs/phpurs`.

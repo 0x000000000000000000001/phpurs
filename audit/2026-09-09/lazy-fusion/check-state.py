@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 root=Path(__file__).resolve().parent
-active=root.parents[2].parents[1]/'altbak.pub-phpurs/run/bak/php/output'
+active=root.parents[2].parents[1]/'polypurs-phpurs/run/bak/php/output'
 baseline=root/'raw/baseline/output'
 fused=root/'raw/fused/output'
 mods=sorted(p.parent.name for p in baseline.glob('*/index.php'))

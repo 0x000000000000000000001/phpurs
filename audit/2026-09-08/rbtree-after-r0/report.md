@@ -8,7 +8,7 @@ Charge inchangée : 100 000 insertions décroissantes, arbre persistant de Chris
 
 PHP 8.5.4, OPcache CLI, JIT 1255, buffer 128 Mio ; Xdebug absent des mesures de performance. Les variantes ont un cache OPcache séparé et `file_update_protection=0` pour les copies nouvellement écrites. Elles sont exécutées séquentiellement, puis dans l'ordre inverse. La machine est partagée. Les journaux conservent le statut JIT, la mémoire et le GC.
 
-Le [README historique d'altbak.pub](../../../../../altbak.pub-phpurs/README.md) donne **269,606 ms pour RBTree** et **381,610 ms au total**. La référence locale reste un peu plus lente. Les chiffres de la variante passent sous ces références, mais ils ne décrivent pas encore le backend livré.
+Le [README historique de polypurs](../../../../../polypurs-phpurs/README.md) donne **269,606 ms pour RBTree** et **381,610 ms au total**. La référence locale reste un peu plus lente. Les chiffres de la variante passent sous ces références, mais ils ne décrivent pas encore le backend livré.
 
 ## Profil actuel
 

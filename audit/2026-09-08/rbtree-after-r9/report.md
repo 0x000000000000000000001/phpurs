@@ -60,7 +60,7 @@ La difficulté suivante est de prouver où cette représentation peut rester int
 
 ## Références et limites
 
-Le [README actualisé d'altbak.pub](../../../../../altbak.pub-phpurs/README.md) indique **247,881 ms pour RBTree et 316,45 ms au total**, d'après le dernier relevé utilisateur. L'ancienne référence, conservée dans les bilans R0/R9, était de 269,606 ms et 381,61 ms. Les pourcentages annoncés ici utilisent les témoins contemporains, pas l'écart avec un relevé historique isolé.
+Le [README actualisé de polypurs](../../../../../polypurs-phpurs/README.md) indique **247,881 ms pour RBTree et 316,45 ms au total**, d'après le dernier relevé utilisateur. L'ancienne référence, conservée dans les bilans R0/R9, était de 269,606 ms et 381,61 ms. Les pourcentages annoncés ici utilisent les témoins contemporains, pas l'écart avec un relevé historique isolé.
 
 La référence **PHP natif optimisé** du README est de **123,096 ms pour RBTree et 200,45 ms au total**. Notre copie se rapproche donc de cette référence, sans l'atteindre ni avoir remesuré le natif pendant cette expérience. Attention à la colonne native de style fonctionnel : son `RBTreeFFI.php` effectue des insertions croissantes puis des recherches, tandis que ce benchmark et `RBTreeFFICheatcode.php` font des insertions décroissantes puis une profondeur. Cette colonne ne permet pas d'attribuer un écart à la seule génération de code pour une charge identique.
 

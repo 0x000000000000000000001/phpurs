@@ -78,7 +78,7 @@ instrumées n'y sont pas conservées (régénérables par les scripts).
 ## Borne sous les conditions réelles (JIT 1255)
 
 Le protocole du banc active OPcache CLI, JIT 1255 et un buffer de 128 MiB
-(`altbak.pub-phpurs/bin/php/driver.py`). Re-mesure ABBA (8 processus, meilleur
+(`polypurs-phpurs/bin/php/driver.py`). Re-mesure ABBA (8 processus, meilleur
 et médiane sur 10 appels chauds) :
 
 | Variante | min (ms) | médianes des runs |

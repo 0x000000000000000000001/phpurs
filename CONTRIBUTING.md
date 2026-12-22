@@ -93,4 +93,4 @@ Both hosts compile applications directly from PureScript source via embedded
 - Ensure `npm run check` passes cleanly (`0` convention violations, `0` doc
   errors/warnings, green goldens and codegen tests).
 - Performance claims must follow [`docs/benchmark-protocol.md`](docs/benchmark-protocol.md)
-  and be compared against the baselines in `altbak.pub/README.md`.
+  and be compared against the baselines in `polypurs/README.md`.

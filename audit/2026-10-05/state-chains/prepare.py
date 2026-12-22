@@ -11,7 +11,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 WORKSPACE = REPO.parents[1]
-BENCH = WORKSPACE / 'altbak.pub-phpurs/run/bak/php/modes/pure'
+BENCH = WORKSPACE / 'polypurs-phpurs/run/bak/php/modes/pure'
 MODULE = 'Test.StateMonad/index.php'
 
 
@@ -28,7 +28,7 @@ def php_manifest(directory):
 
 
 def load_driver():
-    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'altbak.pub-phpurs/bin/php/driver.py')
+    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'polypurs-phpurs/bin/php/driver.py')
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
     return driver
@@ -113,7 +113,7 @@ def main():
         save(artifacts / (name + '-php.json'), current)
     state = {'heads': {name: subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=directory, text=True).strip()
                        for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'),
-                                               ('bench', WORKSPACE / 'altbak.pub-phpurs')]},
+                                               ('bench', WORKSPACE / 'polypurs-phpurs')]},
              'modules': len(corefn), 'regeneratedFilesIdentical': len(regenerated), 'variants': variants,
              'publicDefinitionsSHA256': hashlib.sha256(source[:begin].encode()).hexdigest(),
              'standaloneCLI': digest(REPO / 'bin/phpurs.js'), 'sourceFiles': len(sources),

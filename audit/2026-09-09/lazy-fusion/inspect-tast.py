@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-source = root.parents[2].parents[1]/'altbak.pub-phpurs/run/bak/php/output/Test.LazyEvaluation/corefn.json'
+source = root.parents[2].parents[1]/'polypurs-phpurs/run/bak/php/output/Test.LazyEvaluation/corefn.json'
 module = json.loads(source.read_text())
 table = module['typeTable']
 mn = module['moduleName']

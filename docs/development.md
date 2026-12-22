@@ -121,7 +121,7 @@ npm run check  # format:check, conventions, source-map, docs, shell, build, gold
 | `npm run test:golden` | Byte-for-byte printed PHP snapshots (`npm run golden:update` to refresh). |
 | `npm run test:passing` | Autonomous zero-`purs` runner over `tests/passing/*.purs` (Release/`--dev`, JIT, sharding). |
 | `npm run test:libraries` | Sibling `phpurs-*` library suites in modular and bundle modes. |
-| `npm run test:bench-guard` | Two-layer `altbak.pub` `AppWip` (with `AppAll` fallback) CI guardrail (143/143 oracles, profile & perf caps). |
+| `npm run test:bench-guard` | Two-layer `polypurs` `AppWip` (with `AppAll` fallback) CI guardrail (143/143 oracles, profile & perf caps). |
 | `npm run test:smoke` | End-to-end release smoke (`--version`, `install.sh`, `phpurs init`, idiomatic FFI, examples). |
 | `npm run check:identity` | Byte-for-byte JS vs native host output comparison (`hosts`, `snapshot`, `compare`). |
 | `npm run test:coverage` | `c8` statement coverage over `output/Phpurs.*`. |
@@ -165,7 +165,7 @@ All blocking CI verification jobs live in `.github/workflows/check.yml`:
 - `passing-fixtures`: 4 parallel shards executing all 319 active passing fixtures
   in Release modular + bundle + JIT and `--dev`.
 - `library-tests`: executes all 11 sibling `phpurs-*` library suites.
-- `benchmark-guard`: runs the 2-layer `altbak.pub` oracle, profile, sentinel, and
+- `benchmark-guard`: runs the 2-layer `polypurs` oracle, profile, sentinel, and
   performance guardrail.
 - `nix`: runs `nix flake check` and `nix build`.
 
@@ -174,15 +174,15 @@ Tagged release builds across Linux amd64/arm64 and macOS arm64 live in
 
 ## Benchmarks
 
-Benchmark harnesses and published baselines live in `altbak.pub`:
+Benchmark harnesses and published baselines live in `polypurs`:
 
 ```sh
-cd ../../altbak.pub
+cd ../../polypurs
 bin/php/run -c          # rebuild + benchmark suite
 bin/php/run --run-only  # rerun on existing output
 ```
 
-Always compare measurements against the baselines in `altbak.pub/README.md` using
+Always compare measurements against the baselines in `polypurs/README.md` using
 the [benchmark protocol](benchmark-protocol.md), and validate performance
 guardrails with `npm run test:bench-guard`.
 

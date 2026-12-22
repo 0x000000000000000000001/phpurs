@@ -8,7 +8,7 @@ Le test PureScript reste inchangé : 1 000 chaînes de profondeur 1 000, constru
 
 Le runner appelle l'action générée et conserve le protocole de `Bench.purs` : trois échauffements, dix mesures, minimum. Les temps excluent le build et Composer. PHP 8.5.4, OPcache CLI, JIT 1255 avec buffer 128 Mio, Xdebug absent des mesures de performance. Les copies diagnostiques utilisent `opcache.file_update_protection=0` pour éviter un faux écart sur les fichiers fraîchement écrits. Deux séries de variantes sont exécutées dans des ordres inverses. La machine est partagée ; les fourchettes observées ne sont pas des intervalles statistiques.
 
-La première mesure isolée donne **91,870 ms**, proche des **~91,955 ms** du [README historique d'altbak.pub](../../../../../altbak.pub-phpurs/README.md). Les séries suivantes fluctuent selon l'état de la machine ; les chiffres complets sont dans [ablation-results.json](ablation-results.json), les journaux voisins et le tableau généré [measurements.md](measurements.md).
+La première mesure isolée donne **91,870 ms**, proche des **~91,955 ms** du [README historique de polypurs](../../../../../polypurs-phpurs/README.md). Les séries suivantes fluctuent selon l'état de la machine ; les chiffres complets sont dans [ablation-results.json](ablation-results.json), les journaux voisins et le tableau généré [measurements.md](measurements.md).
 
 ## Profil
 

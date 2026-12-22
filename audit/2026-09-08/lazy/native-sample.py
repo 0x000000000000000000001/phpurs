@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 root = pathlib.Path(__file__).resolve().parent
-output = pathlib.Path("/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output")
+output = pathlib.Path("/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output")
 label = sys.argv[1] if len(sys.argv) > 1 else 'native'
 if label != 'native':
     output = root / 'raw' / label

@@ -25,7 +25,7 @@ def main():
     spec.loader.exec_module(driver)
     # CoreFn uses ../../../../../../phpurs/... for sibling-library FFI. Preserve
     # the original workspace depth, including its sibling link, in this copy.
-    suffix = Path('altbak.pub-phpurs/run/bak/php/modes/pure')
+    suffix = Path('polypurs-phpurs/run/bak/php/modes/pure')
     assert source.parts[-6:] == suffix.parts
     tree = artifacts / 'tree'
     work = tree / suffix

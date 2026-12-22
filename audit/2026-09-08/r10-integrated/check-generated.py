@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parent
 backend = root.parents[2]
 a = root/'raw/baseline/output'
 b = root/'raw/integrated/output'
-active = backend.parents[1]/'altbak.pub-phpurs/run/bak/php/output'
+active = backend.parents[1]/'polypurs-phpurs/run/bak/php/output'
 mods = sorted(p.parent.name for p in a.glob('*/index.php'))
 changed = [m for m in mods if (a/m/'index.php').read_bytes() != (b/m/'index.php').read_bytes()]
 active_diff = [m for m in mods if (active/m/'index.php').read_bytes() != (b/m/'index.php').read_bytes()]

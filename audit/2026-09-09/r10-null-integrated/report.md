@@ -1,6 +1,6 @@
 # Représentation nullable privée : intégration R10
 
-La transformation est activée dans PHPurs. `altbak.pub-phpurs/bin/php/run -c` réussit et les sorties actives correspondent au générateur intégré. Dans les comparaisons alternées, **RBTree passe de 177–179 à 146–148 ms**, le **total de 196–199 à 166–168 ms**, soit **15,39–15,71 % de temps total en moins**. Le pic mémoire réservé passe de **34 à 26 MiB**.
+La transformation est activée dans PHPurs. `polypurs-phpurs/bin/php/run -c` réussit et les sorties actives correspondent au générateur intégré. Dans les comparaisons alternées, **RBTree passe de 177–179 à 146–148 ms**, le **total de 196–199 à 166–168 ms**, soit **15,39–15,71 % de temps total en moins**. Le pic mémoire réservé passe de **34 à 26 MiB**.
 
 ## Mesures après régénération
 
@@ -20,7 +20,7 @@ La préparation garde le dossier de travail et les `modulePath` TAST de la compi
 
 La commande complète `bin/php/run -c` donne un premier total de **155,68 ms** ; elle valide la reconstruction. Les pourcentages ci-dessus utilisent les témoins contemporains et ne sélectionnent pas ce run plus rapide. Le [prototype sur copies](../r10-null/report.md) donnait 157–159 ms contre 190–193 ms dans ses propres conditions ; ces mesures restent distinctes de l'intégration.
 
-Le README principal d'`altbak.pub` donne **188,94 ms / RBTree 169,936 ms** ; celui du worktree gardait **196,11 ms / 176,562 ms**. Le worktree est actualisé avec le second run intégré, en conservant les références précédentes. La dernière colonne native, indiquée WIP dans le README principal, reste une référence historique : **RBTree 123,096 ms / total 200,45 ms**. Aucun natif n'est remesuré ici. Le RBTree intégré reste environ **19–20 %** au-dessus de ce repère historique ; comparer les totaux seuls ne permet pas de conclure à une supériorité générale.
+Le README principal de `polypurs` donne **188,94 ms / RBTree 169,936 ms** ; celui du worktree gardait **196,11 ms / 176,562 ms**. Le worktree est actualisé avec le second run intégré, en conservant les références précédentes. La dernière colonne native, indiquée WIP dans le README principal, reste une référence historique : **RBTree 123,096 ms / total 200,45 ms**. Aucun natif n'est remesuré ici. Le RBTree intégré reste environ **19–20 %** au-dessus de ce repère historique ; comparer les totaux seuls ne permet pas de conclure à une supériorité générale.
 
 ## Preuve et génération
 
@@ -65,7 +65,7 @@ Voir [counts.json](counts.json). L'algorithme persistant, les 100 000 insertions
 
 ## Reproduction
 
-Après `bin/php/run -c` dans `altbak.pub-phpurs`, depuis le checkout PHPurs :
+Après `bin/php/run -c` dans `polypurs-phpurs`, depuis le checkout PHPurs :
 
 ```sh
 node tests/codegen/nullable-constructors.mjs

@@ -12,7 +12,7 @@ Mesures prises par le `Bench.purs` existant : trois échauffements, dix passages
 | Après reconstruction complète | 287,907 | 407,670 |
 | Confirmation 1 | 296,565 | 417,580 |
 | Confirmation 2 | 287,723 | 411,046 |
-| README historique d'altbak.pub | ~269,606 | ~381,610 |
+| README historique de polypurs | ~269,606 | ~381,610 |
 
 Cela représente environ **57–59 % de temps en moins sur RBTree** et **49–50 % sur la somme**, par rapport à l'exécution avant R0 de cette session. La machine est partagée : ces fourchettes décrivent les relevés, pas un intervalle statistique. Le profil précédent donnait aussi 644,6–677,4 ms pour le code original et 282,6–283,5 ms pour le renommage diagnostique. Les résultats restent proches de cette expérience.
 
@@ -39,14 +39,14 @@ Le TAST est conservé dans le pipeline ; cette première réduction de variables
 - `node tests/codegen/branch-slots.mjs` : cinq scénarios exécutent réellement le PHP produit par le générateur. Ils couvrent les opérandes frères, les branches terminales, une branche non terminale, un contexte TCO et un binding actif. Le cas `let 11` moins `let 22` doit retourner −11 ; une réutilisation naïve retourne 0.
 - Huit fixtures passent avec le compilateur TAST : BranchBindingSlots, RecursiveDictionaryInitialization, DeepCase, ShadowedRename, ShadowedTCOLet, TCOCase, TCOMutRec et CaseMultipleExpressions. Voir [fixtures.json](fixtures.json).
 - La nouvelle fixture vérifie les valeurs après jonction, les closures conservées de deux branches, une closure récursive et une boucle accumulant d'anciennes captures. Le PHP conservé dans `raw/BranchBindingSlots.php` montre le slot capturé par valeur et le nom récursif capturé séparément par référence.
-- `bin/php/run -c` réussit dans altbak.pub-phpurs ; les 14 sorties correspondent à la référence sur les trois exécutions après changement.
+- `bin/php/run -c` réussit dans polypurs-phpurs ; les 14 sorties correspondent à la référence sur les trois exécutions après changement.
 - Revue ciblée des portées/captures et `git diff --check` sans problème relevé.
 
 Le runner habituel `bin/test` exige le checkout absent `phpurs-math`. Les huit fixtures ont donc été exécutées dans un projet isolé avec leurs seules dépendances nécessaires ; aucune n'importe Math. [run-fixtures.py](run-fixtures.py) prépare et reproduit cette validation. Le runner général reste inchangé et la suite complète n'a pas été exécutée.
 
 ## Ajustement du script de reconstruction
 
-Dans le worktree altbak.pub-phpurs, `bin/php/run -c` sélectionne explicitement le compilateur standard installé dans `run/bak/js/node_modules/purescript/purs.bin` pour reconstruire PHPurs en JavaScript. Un sous-shell temporaire place ce compilateur et le Spago local en tête de PATH, puis exécute les deux étapes build/bundle. Le dossier temporaire est nettoyé sans remplacer les traps du processus parent. Après cette étape, le script sélectionne le fork TAST pour les programmes destinés à PHP.
+Dans le worktree polypurs-phpurs, `bin/php/run -c` sélectionne explicitement le compilateur standard installé dans `run/bak/js/node_modules/purescript/purs.bin` pour reconstruire PHPurs en JavaScript. Un sous-shell temporaire place ce compilateur et le Spago local en tête de PATH, puis exécute les deux étapes build/bundle. Le dossier temporaire est nettoyé sans remplacer les traps du processus parent. Après cette étape, le script sélectionne le fork TAST pour les programmes destinés à PHP.
 
 Le simple déplacement de l'export PATH après `npm run build` ne suffisait pas : le terminal utilisateur plaçait déjà `~/.local/bin/purs` (fork) en tête. L'erreur `EscapedSkolem` dans `Foreign.Object` a été reproduite dans cet environnement. Préfixer PATH avant npm seul n'est pas non plus une garantie, puisque npm préfixe ses propres dossiers `.bin`.
 

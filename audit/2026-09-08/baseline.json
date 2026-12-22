@@ -17,7 +17,7 @@
   "node": "v24.8.0",
   "compiler": "0.15.16 [development build; commit: 59b80f2a183647c6d4e99f06b5658ff550f1cb68 DIRTY]",
   "repositories": {
-    "altbak.pub-phpurs": {
+    "polypurs-phpurs": {
       "head": "f447b5c73c1170e8ee586a12ed6ae27f9f621905",
       "branch": "edge-phpurs"
     },
@@ -118,7 +118,7 @@
     "-d",
     "opcache.enable_cli=1",
     "-d",
-    "opcache.file_cache=/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/opcache",
+    "opcache.file_cache=/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/opcache",
     "-d",
     "opcache.jit_buffer_size=128M",
     "-d",

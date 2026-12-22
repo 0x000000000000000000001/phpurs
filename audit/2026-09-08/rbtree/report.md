@@ -74,4 +74,4 @@ Origine dans le générateur : `src/Phpurs/CodeGen.purs`, `Let` lignes 377–402
 
 Depuis ce dossier : `python3 ablate.py` reproduit les comparaisons séquentielles et leurs vérifications. `python3 native-sample.py` profile le code original ; `python3 native-sample.py reuse-binders` profile la variante après sa création. L'échantillonnage macOS nécessite de pouvoir examiner le seul processus enfant lancé par le script.
 
-Le PHP original d'altbak.pub-phpurs est inchangé et son empreinte correspond au snapshot. Aucun changement de performance n'a été appliqué à PHPurs ou PBO pendant ce profilage. Le backlog `todo.md` place désormais ce chantier en R0.
+Le PHP original de polypurs-phpurs est inchangé et son empreinte correspond au snapshot. Aucun changement de performance n'a été appliqué à PHPurs ou PBO pendant ce profilage. Le backlog `todo.md` place désormais ce chantier en R0.

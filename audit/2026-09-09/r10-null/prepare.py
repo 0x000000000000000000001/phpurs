@@ -7,7 +7,7 @@ import subprocess
 
 root = Path(__file__).resolve().parent
 backend = root.parents[2]
-worktree = backend.parents[1] / 'altbak.pub-phpurs'
+worktree = backend.parents[1] / 'polypurs-phpurs'
 active = worktree / 'run/bak/php/output'
 source = (active / 'Test.RBTree/index.php').read_text()
 assert hashlib.sha256(source.encode()).hexdigest() == '58d6145d3a0e15fc99792555bab37e73079591ce53dafe1226294a321c74fcc9', 'Review the patch against the new generated output first'

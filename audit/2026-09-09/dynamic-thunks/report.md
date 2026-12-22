@@ -1,6 +1,6 @@
 # R14 : Fusion des thunks à profondeur dynamique
 
-Le 9 septembre 2026. Extension intégrée dans `src/Phpurs/ThunkFusion.purs`, validée avec `altbak.pub-phpurs/bin/php/run -c`.
+Le 9 septembre 2026. Extension intégrée dans `src/Phpurs/ThunkFusion.purs`, validée avec `polypurs-phpurs/bin/php/run -c`.
 
 ## Changement
 
@@ -31,7 +31,7 @@ Les **302 fichiers PHP sont identiques octet par octet** entre les deux versions
 
 Les quatre exécutions ABBA de la suite donnent des totaux de 126,114 / 123,607 / 123,281 / 123,185 ms, avec les 14 résultats corrects. Puis la commande complète `bin/php/run -c` termine avec le code 0 et un total de **120,61 ms**, Lazy à **796 µs**.
 
-La référence officielle du README principal d'altbak.pub est **119,69 ms** au total, **785 µs** pour Lazy. La dernière colonne native donne respectivement **200,45 ms** et **368 µs**. Ces chiffres concernent le corpus historique, pas le nouveau diagnostic à profondeur dynamique. La variation du total est du bruit de mesure et ne constitue pas un gain attribuable à R14.
+La référence officielle du README principal de polypurs est **119,69 ms** au total, **785 µs** pour Lazy. La dernière colonne native donne respectivement **200,45 ms** et **368 µs**. Ces chiffres concernent le corpus historique, pas le nouveau diagnostic à profondeur dynamique. La variation du total est du bruit de mesure et ne constitue pas un gain attribuable à R14.
 
 ## Validations
 

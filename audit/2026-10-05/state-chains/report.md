@@ -8,7 +8,7 @@ dans le compilateur reste une étape distincte.
 
 ## Programme et transformations
 
-Le programme étudié est `altbak.pub-phpurs/src/Test/StateMonad.purs` :
+Le programme étudié est `polypurs-phpurs/src/Test/StateMonad.purs` :
 
 ```purescript
 newtype State s a = State (s -> { val :: a, state :: s })
@@ -190,7 +190,7 @@ python3 audit/2026-10-05/state-chains/summarize.py --artifacts "$ARTIFACTS"
 ```
 
 Préparation attendue : modules JS du compilateur construits et workspace
-`altbak.pub-phpurs/run/bak/php/modes/pure` généré avec ses dépendances Composer
+`polypurs-phpurs/run/bak/php/modes/pure` généré avec ses dépendances Composer
 verrouillées. Toute différence de PHP entre le témoin régénéré et les sorties
 actives interrompt la préparation. La forme des corps optimisés est également
 vérifiée avant de retenir ce diagnostic.

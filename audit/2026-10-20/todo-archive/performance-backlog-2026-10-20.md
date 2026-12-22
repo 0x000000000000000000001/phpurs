@@ -6,14 +6,14 @@ Audit du 8 septembre 2026. Ce fichier est le nouveau backlog de performance ; au
 
 | Dépôt | Dossier depuis htdocs | Branche de travail | Tronc |
 | --- | --- | --- | --- |
-| Benchmarks | altbak.pub-phpurs | edge-phpurs | edge |
+| Benchmarks | polypurs-phpurs | edge-phpurs | edge |
 | PBO | purescript-backend-optimizer-phpurs | edge-phpurs | edge |
 | Backend PHP | phpurs/phpurs, checkout existant | main | main |
 
-Les deux worktrees sont des worktrees Git ordinaires persistants. Ils peuvent rester en place après rebase/merge. Les checkouts principaux de PBO et altbak.pub ne sont pas utilisés pour ce chantier.
+Les deux worktrees sont des worktrees Git ordinaires persistants. Ils peuvent rester en place après rebase/merge. Les checkouts principaux de PBO et polypurs ne sont pas utilisés pour ce chantier.
 
 - PHPurs pointe désormais vers ../../purescript-backend-optimizer-phpurs dans spago.yaml et spago.lock.
-- altbak.pub-phpurs conserve les dépendances PHP dans ../phpurs et son backend dans ../phpurs/phpurs/bin/phpurs.
+- polypurs-phpurs conserve les dépendances PHP dans ../phpurs et son backend dans ../phpurs/phpurs/bin/phpurs.
 - Le node_modules des outils a été copié dans le worktree ; Composer et les sorties de compilation sont locaux au worktree. Le cache OPcache est run/bak/php/opcache, ignoré par Git.
 - bin/php/run -c sélectionne explicitement le compilateur standard local pour reconstruire l'outil JavaScript PHPurs, puis le fork TAST pour le programme PHP. Validation faite avec ~/.local/bin/purs en tête du PATH appelant ; voir le bilan R0.
 - Les paquets phpurs-* et le compilateur purs restent partagés, conformément au périmètre choisi. Isoler un paquet avant d'y ouvrir un chantier concurrent.
@@ -21,7 +21,7 @@ Les deux worktrees sont des worktrees Git ordinaires persistants. Ils peuvent re
 
 Commande de validation de l'espace :
 
-    cd /Users/0x1/Documents/htdocs/altbak.pub-phpurs
+    cd /Users/0x1/Documents/htdocs/polypurs-phpurs
     bin/php/run -c
 
 ## Référence et limites des mesures
@@ -59,7 +59,7 @@ Priorité : dégrossir avec les gros gains démontrés, puis refaire le classeme
 
 17. **Profil RBTree après R4** : 54,61 ms ABBA / 55,20 ms campagne ; 100k insertions, 2 283 976 appels `ins`, 499 934 nœuds `T` privés, 0 `balance`. L’échantillonnage natif montre allocation/destruction d’objets ; GC désactivé est neutre (+0,06 %). Un prototype mutable autonome est **plus lent** (98,99 ms) et n’est pas retenu. Ne pas ouvrir la représentation privée sans prototype CodeGen mesurable ([bilan](audit/2026-10-20/rbtree-profile/report.md)).
 
-Le TAST v3 est une donnée de départ : ann.type, dataDecls, classDecls et TypeApp portent les types et leurs instanciations. PHPurs exploite déjà dataDecls et certains types primitifs. Mobiliser ces informations pour les signatures, appels et représentations quand une expérience montre un gain important ; un audit général du TAST ne bloque pas R0. Comparer aussi les mesures aux baselines historiques du README d'altbak.pub.
+Le TAST v3 est une donnée de départ : ann.type, dataDecls, classDecls et TypeApp portent les types et leurs instanciations. PHPurs exploite déjà dataDecls et certains types primitifs. Mobiliser ces informations pour les signatures, appels et représentations quand une expérience montre un gain important ; un audit général du TAST ne bloque pas R0. Comparer aussi les mesures aux baselines historiques du README de polypurs.
 
 Les chronos actuels sont déjà pris dans l'exécution de Bench.purs : ils conviennent aux comparaisons runtime. Les enrichissements M0 sont facultatifs et ne bloquent pas R0. Prendre les régressions M1 pertinentes avant chaque optimisation, sans imposer tout M1 comme préalable.
 
@@ -341,9 +341,9 @@ Référence officielle actuelle : README principal, Church 8,794 ms, RBTree 107,
 - [x] Ajouter deux cas de régression : une entrée en application nue ouvre la région à deux workers ; une application nue renvoyant l'ADT public reste refusée. Les neuf suites AST passent.
 - [x] Vérifier que le PHP généré ne change que pour `Test.RBTree/index.php` en mode compilé ; les modes FFI sont identiques octet pour octet à la campagne du 20 septembre.
 - [x] Mesurer trois processus validés par mode, mêmes sources, mêmes paramètres JIT/OPcache : total compilé 121,52 ms (RBTree 108,947 ms) contre 262,81 ms publiés ; FFI 1064,43 ms contre 1057,50 ms et FFI impératif 202,55 ms contre 204,82 ms, code inchangé. La variation FFI est celle des petits noyaux décrite par la méthodologie.
-- [x] Consigner les campagnes (`altbak.pub/var/benchmark/php-{pure,ffi,fficc}-20260924`), les empreintes d'outillage, puis republier la table PHP du README avec le ratio /C.
+- [x] Consigner les campagnes (`polypurs/var/benchmark/php-{pure,ffi,fficc}-20260924`), les empreintes d'outillage, puis republier la table PHP du README avec le ratio /C.
 
-Validation : 14 résultats par processus, médiane par ligne sur trois processus, total = somme des médianes. Le coût de compilation reste borné par les mêmes budgets et refus. Voir [le bilan de campagne](../../altbak.pub/docs/benchmark-results/2026-09-24-php-enum-regions.md).
+Validation : 14 résultats par processus, médiane par ligne sur trois processus, total = somme des médianes. Le coût de compilation reste borné par les mêmes budgets et refus. Voir [le bilan de campagne](../../polypurs/docs/benchmark-results/2026-09-24-php-enum-regions.md).
 
 ## R16 (P1): Supprimer le tag des constructeurs privés
 
@@ -357,7 +357,7 @@ Validation : 14 résultats par processus, médiane par ligne sur trois processus
 - [x] Vérifier que seul `Test.RBTree/index.php` change parmi les modules à constructeurs privés ; les builds FFI compilent aussi `Test.RBTree`, mais leurs entrées passent par `Test.RBTreeFFI`/`AppFFI` et aucun module exécuté par ces programmes n'est touché.
 - [x] Republier la colonne compilée depuis la campagne `php-pure-20260924d` (116,59 ms affichés) et conserver les colonnes FFI après vérification ABBA, la variation observée relevant de la fenêtre de charge et non du retrait du tag.
 
-Validation : quatorze résultats dans les deux variantes, aucun accès `tag` généré, préfixe public inchangé, coût de compilation inchangé. Voir [le bilan](audit/2026-09-24/private-tag/report.md) et [la note de campagne](../../altbak.pub/docs/benchmark-results/2026-09-24-php-private-tag.md).
+Validation : quatorze résultats dans les deux variantes, aucun accès `tag` généré, préfixe public inchangé, coût de compilation inchangé. Voir [le bilan](audit/2026-09-24/private-tag/report.md) et [la note de campagne](../../polypurs/docs/benchmark-results/2026-09-24-php-private-tag.md).
 
 ## B1 (P1 build): Réutiliser une compilation PHP inchangée
 

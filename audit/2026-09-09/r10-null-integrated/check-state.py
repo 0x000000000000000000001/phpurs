@@ -5,7 +5,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 backend = root.parents[2]
-active = backend.parents[1]/'altbak.pub-phpurs/run/bak/php/output'
+active = backend.parents[1]/'polypurs-phpurs/run/bak/php/output'
 old = json.loads((root.parent/'r10-null/inputs.json').read_text())['php_files']
 def hashes(output):
     return {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()

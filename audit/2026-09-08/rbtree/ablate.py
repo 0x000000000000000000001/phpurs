@@ -6,7 +6,7 @@ import re
 import subprocess
 
 root = pathlib.Path(__file__).resolve().parent
-original = pathlib.Path('/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output')
+original = pathlib.Path('/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output')
 source = (root / 'generated-RBTree.php').read_text()
 
 def change_function(text, name, transform):

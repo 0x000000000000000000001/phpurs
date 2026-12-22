@@ -9,7 +9,7 @@ import subprocess
 root = Path(__file__).resolve().parent
 baseline = root / 'raw/baseline'
 source = (root / 'generated-RBTree.php').read_text()
-active = Path('/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output')
+active = Path('/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output')
 expected = json.loads((root/'inputs.json').read_text())['modules']
 actual = {str(p.relative_to(active)): hashlib.sha256(p.read_bytes()).hexdigest()
           for p in sorted(active.rglob('index.php'))}

@@ -5,19 +5,19 @@ official reference campaigns are measured, and how CI guardrails protect against
 regressions without flaking on shared runners.
 
 Official baselines live in
-[`altbak.pub`](https://github.com/0x000000000000000000001/altbak.pub#php).
-Every optimization motivated by `altbak.pub` must be a **general,
+[`polypurs`](https://github.com/0x000000000000000000001/polypurs#php).
+Every optimization motivated by `polypurs` must be a **general,
 semantics-preserving pass** backed by generalized regression tests, never a
 narrow pattern match tailored to a single benchmark.
 
 ## Two distinct measurements
 
-- **Application runtime (`altbak.pub` PHP suite, 151 benchmarks):** execution
+- **Application runtime (`polypurs` PHP suite, 151 benchmarks):** execution
   time of generated PHP 8.5 code under Zend OPcache JIT (`opcache.jit=1254`,
   `opcache.jit_buffer_size=128M`), measured by the benchmark harness's own
   calibrated batch loop (`best of 10` per process, median across 3 independent
   processes).
-- **End-to-end cold compilation (`altbak.pub` `#### ... to PHP`, 21 projects):**
+- **End-to-end cold compilation (`polypurs` `#### ... to PHP`, 21 projects):**
   wall-clock and internal `[phpurs] backend total` time (including the embedded
   `mu` frontend, PBO optimization, PHP codegen, and file emission) from a clean
   `output/` directory with `--no-cache`.
@@ -26,7 +26,7 @@ Do not conflate compilation speed with application runtime speed.
 
 ## Reference measurement conditions (Apple M4 Pro)
 
-Published tables in `altbak.pub` and [`README.md`](../README.md) are measured on
+Published tables in `polypurs` and [`README.md`](../README.md) are measured on
 an idle **Apple M4 Pro** (10 performance cores + 4 efficiency cores, macOS
 arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1254`) and Node.js 24 (V8).
 
@@ -44,13 +44,13 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1254`) and Node.js 24 (V8).
    exact sum of per-benchmark medians; ratios (`/C`, `/JS`) and summary
    statistics (`μ`, `Q₂`, `Q₄`, `G`) are computed over matched benchmark sets.
 5. Archive raw per-process samples and toolchain metadata in
-   `altbak.pub/docs/benchmark-results/*.json` (latest full 151-benchmark baseline:
-   [`2026-12-13-phpurs-full151.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-13-phpurs-full151.json)).
+   `polypurs/docs/benchmark-results/*.json` (latest full 151-benchmark baseline:
+   [`2026-12-13-phpurs-full151.json`](https://github.com/0x000000000000000000001/polypurs/blob/main/docs/benchmark-results/2026-12-13-phpurs-full151.json)).
 
 ### Compilation campaign protocol
 
 1. Run `bin/php/compile_bench.py --rounds 3` across 21 representative projects
-   (`altbak.pub` `App`, `AppAll`, and 19 `phpurs-*` libraries).
+   (`polypurs` `App`, `AppAll`, and 19 `phpurs-*` libraries).
 2. Remove `output/`, `.phpurs-cache`, and `.mu-cache` before every run and pass
    `--no-cache`.
 3. Run 1 warmup per host (`js`, `native`, `native-dev`), verify **byte-for-byte
@@ -59,14 +59,14 @@ arm64) running PHP 8.5.4 NTS with Zend OPcache JIT (`1254`) and Node.js 24 (V8).
    `[native, dev, js]`, `[dev, js, native]`).
 4. Report per-project medians (both wall-clock and `[phpurs] backend total`) and
    archive raw samples in
-   [`2026-12-09-phpurs-compile-opt.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-09-phpurs-compile-opt.json).
+   [`2026-12-09-phpurs-compile-opt.json`](https://github.com/0x000000000000000000001/polypurs/blob/main/docs/benchmark-results/2026-12-09-phpurs-compile-opt.json).
 
 ## CI benchmark & compile-time guardrails
 
 Shared GitHub Actions runners exhibit too much background CPU variance for tight
 microbenchmark assertions (`±5%` would flake constantly). Instead, CI runs a
 two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
-`altbak.pub` revision recorded in [`bootstrap-sources.json`](../bootstrap-sources.json):
+`polypurs` revision recorded in [`bootstrap-sources.json`](../bootstrap-sources.json):
 
 - **Layer 1 (Deterministic invariants, 0% timing noise, blocking):**
   - Clean zero-`purs` compilation of `AppWip` (with `AppAll` legacy fallback;
@@ -79,7 +79,7 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
     `Control_Monad_Rec_Class_Loop` allocations in `Test.STRefWrite10000`, and
     `php -l` syntax checks).
   - Exact oracle validation for all **148 / 148** benchmarks via
-    `altbak.pub/bin/benchmark/validate.py`.
+    `polypurs/bin/benchmark/validate.py`.
 - **Layer 2 (Runner-calibrated anti-explosion caps, blocking):**
   - Calibrates the runner with a deterministic pure PHP JIT loop (`M4 Pro`
     reference `26.1 ms`, clamped `scale ∈ [1.0, 4.0]`).
@@ -96,9 +96,9 @@ two-layer guardrail (`tools/test/ci-benchmark-guard.mjs`) against the pinned
 ## Reproducing locally
 
 ```bash
-# Run the exact CI guardrail locally against a sibling altbak.pub checkout
+# Run the exact CI guardrail locally against a sibling polypurs checkout
 node tools/test/ci-benchmark-guard.mjs \
   --bin bin/phpurs-native \
-  --altbak ../../altbak.pub \
+  --polypurs ../../polypurs \
   --lib-root ..
 ```

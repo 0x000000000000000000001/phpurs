@@ -11,7 +11,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 WORKSPACE = REPO.parents[1]
-BENCH = WORKSPACE / 'altbak.pub-phpurs/run/bak/php/modes/pure'
+BENCH = WORKSPACE / 'polypurs-phpurs/run/bak/php/modes/pure'
 MODULE = 'Test.ListOps/index.php'
 
 
@@ -28,7 +28,7 @@ def php_manifest(directory):
 
 
 def load_driver():
-    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'altbak.pub-phpurs/bin/php/driver.py')
+    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'polypurs-phpurs/bin/php/driver.py')
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
     return driver
@@ -104,7 +104,7 @@ def main():
     result = {'artifacts': str(artifacts), 'modules': len(corefn), 'changed': changed, 'variants': variants,
               'publicDefinitionsSHA256': hashlib.sha256(before.split(marker)[0].encode()).hexdigest(),
               'controlMatched': bool(args.control), 'heads': {name: subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=directory, text=True).strip()
-                for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'altbak.pub-phpurs')]}}
+                for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'polypurs-phpurs')]}}
     save(artifacts / 'preparation.json', result)
     print(json.dumps(result, indent=2))
 

@@ -60,7 +60,7 @@ Les **1 000 conversions de racines conservent l'essentiel du gain**. Éviter ces
 
 RBTree, pourtant identique par SHA-256, prend davantage de temps dans les processus des variantes. La cause n'est pas isolée par cette expérience : charge de la machine et effets du chargement/JIT restent des possibilités. On ne soustrait donc pas artificiellement son écart pour annoncer 310 ms. Le résultat complet observé des variantes est bien **321–326 ms**.
 
-Le [README historique d'altbak.pub](../../../../../altbak.pub-phpurs/README.md) donne **91,955 ms pour LazyEvaluation et 381,61 ms au total**. La copie avec conversion de racine est environ **15–16 % sous ce total historique** ; la comparaison contrôlée avec le témoin actuel est celle utilisée pour attribuer le gain à l'expérience.
+Le [README historique de polypurs](../../../../../polypurs-phpurs/README.md) donne **91,955 ms pour LazyEvaluation et 381,61 ms au total**. La copie avec conversion de racine est environ **15–16 % sous ce total historique** ; la comparaison contrôlée avec le témoin actuel est celle utilisée pour attribuer le gain à l'expérience.
 
 Le pic PHP alloué reste à **4 MiB** en isolation et **42 MiB** sur la suite complète. Le module passe de **13 817 à 14 097 octets** avec conversion de racine (+280 octets). Ces métriques ne montrent pas de gain mémoire à leur granularité actuelle.
 
@@ -83,4 +83,4 @@ python3 audit/2026-09-08/r8-root/count.py
 python3 audit/2026-09-08/r8-root/measure.py
 ```
 
-`prepare.py` conserve son premier snapshot pour que les relances portent sur les mêmes fichiers. Les grosses copies restent dans `raw/`, ignoré par Git. Les empreintes des variantes sont dans [variants.json](variants.json). Le contrôle final constate les **302 fichiers PHP actifs identiques** au snapshot initial ; les empreintes des modules figurent dans [active-state.json](active-state.json). Aucun rebuild actif, commit ni merge n'a été effectué pendant cette expérience. Les changements préexistants du worktree altbak.pub ont été laissés en place.
+`prepare.py` conserve son premier snapshot pour que les relances portent sur les mêmes fichiers. Les grosses copies restent dans `raw/`, ignoré par Git. Les empreintes des variantes sont dans [variants.json](variants.json). Le contrôle final constate les **302 fichiers PHP actifs identiques** au snapshot initial ; les empreintes des modules figurent dans [active-state.json](active-state.json). Aucun rebuild actif, commit ni merge n'a été effectué pendant cette expérience. Les changements préexistants du worktree polypurs ont été laissés en place.

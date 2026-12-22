@@ -114,7 +114,7 @@ manifest = {name: row['sha256'] for name, row in sorted(captured.items())}
 assert hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest() == preparation['inputManifestSHA256']
 for file, row in captured.items():
     assert digest(artifacts / 'snapshot' / file) == digest(artifacts / 'work' / file) == row['sha256']
-driver_path = WORKSPACE / 'altbak.pub-phpurs/bin/php/driver.py'
+driver_path = WORKSPACE / 'polypurs-phpurs/bin/php/driver.py'
 spec = importlib.util.spec_from_file_location('php_driver', driver_path)
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)

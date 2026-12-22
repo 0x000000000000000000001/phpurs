@@ -5,7 +5,7 @@ import pathlib
 
 root = pathlib.Path(__file__).resolve().parent
 backend = root.parents[2]
-worktree = backend.parents[1] / 'altbak.pub-phpurs'
+worktree = backend.parents[1] / 'polypurs-phpurs'
 
 def walk(node):
     if isinstance(node, dict):

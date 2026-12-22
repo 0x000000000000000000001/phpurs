@@ -10,7 +10,7 @@ pas une passe intégrée au compilateur.
 ## Inventaire réel des sites
 
 Les sources étudiées sont `Test.ListOps`, `Test.ArrayOps` et `Test.Primes` du
-worktree `altbak.pub-phpurs`. Leurs sorties sont capturées après PBO par
+worktree `polypurs-phpurs`. Leurs sorties sont capturées après PBO par
 [`capture.mjs`](capture.mjs), pendant une régénération normale. Les **306 modules**
 redonnent exactement les **307 fichiers PHP** actifs.
 

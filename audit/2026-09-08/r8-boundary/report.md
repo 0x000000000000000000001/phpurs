@@ -60,4 +60,4 @@ php -d opcache.enable_cli=0 audit/2026-09-08/r8-boundary/probe.php
 python3 audit/2026-09-08/r8-boundary/inspect-tast.py
 ```
 
-Le runner isolé sélectionne le fork TAST du worktree altbak.pub et les paquets frères nécessaires, dont `phpurs-foreign`. Il vérifie la présence de `typeTable`/`dataDecls` et exécute les mêmes assertions en PHP et JavaScript. [fixtures.json](fixtures.json) conserve les résultats ; le journal de compilation est adjacent. Les sources de la fixture sont dans `tests/passing`, utilisables aussi par le runner habituel lorsque ses dépendances seront toutes présentes.
+Le runner isolé sélectionne le fork TAST du worktree polypurs et les paquets frères nécessaires, dont `phpurs-foreign`. Il vérifie la présence de `typeTable`/`dataDecls` et exécute les mêmes assertions en PHP et JavaScript. [fixtures.json](fixtures.json) conserve les résultats ; le journal de compilation est adjacent. Les sources de la fixture sont dans `tests/passing`, utilisables aussi par le runner habituel lorsque ses dépendances seront toutes présentes.

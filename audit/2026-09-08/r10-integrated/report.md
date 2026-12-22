@@ -1,6 +1,6 @@
 # R10 intégré : couleurs scalaires dans les régions fermées
 
-La passe est intégrée au générateur PHPurs. `altbak.pub-phpurs/bin/php/run -c` passe et les 301 modules produits correspondent exactement à ceux du contrôle régénéré avec la version finale. La comparaison avec R10 désactivé retrouve le SHA256 RBTree antérieur à cette étape. Seul `Test.RBTree` change dans cette suite de benchmarks.
+La passe est intégrée au générateur PHPurs. `polypurs-phpurs/bin/php/run -c` passe et les 301 modules produits correspondent exactement à ceux du contrôle régénéré avec la version finale. La comparaison avec R10 désactivé retrouve le SHA256 RBTree antérieur à cette étape. Seul `Test.RBTree` change dans cette suite de benchmarks.
 
 ## Résultats
 
@@ -14,7 +14,7 @@ Deux processus par variante, dans l'ordre sans/avec puis avec/sans. PHP 8.5.4, J
 
 Par paire : **23,35–24,54 % de temps total en moins**, **28,61–30,25 % sur RBTree**. Le run complet lancé par `bin/php/run -c` donne 233,82 ms ; les conclusions ci-dessus utilisent les comparaisons contrôlées répétées. Détails dans [rbtree-full-results.json](rbtree-full-results.json).
 
-Le README officiel d'altbak.pub-phpurs conserve le relevé utilisateur de **316,45 ms**, dont **247,881 ms** pour RBTree. Les témoins actuels sont proches de ce relevé. Le natif optimisé historique est à **200,45 ms** au total et **123,096 ms** pour RBTree : la version finale reste environ 1,21 fois plus lente au total et 1,43–1,44 fois sur RBTree. Ce sont des repères historiques, pas des mesures natives contemporaines. Le RBTree natif de style fonctionnel effectue une autre charge ; son ratio n'est pas utilisé ici.
+Le README officiel de polypurs-phpurs conserve le relevé utilisateur de **316,45 ms**, dont **247,881 ms** pour RBTree. Les témoins actuels sont proches de ce relevé. Le natif optimisé historique est à **200,45 ms** au total et **123,096 ms** pour RBTree : la version finale reste environ 1,21 fois plus lente au total et 1,43–1,44 fois sur RBTree. Ce sont des repères historiques, pas des mesures natives contemporaines. Le RBTree natif de style fonctionnel effectue une autre charge ; son ratio n'est pas utilisé ici.
 
 ## Transformation et frontières
 
@@ -54,7 +54,7 @@ Le fichier RBTree passe de **69 913 à 126 203 octets** (+56 290) à cause des c
 
 ## Reproduire
 
-Depuis le checkout PHPurs, après `altbak.pub-phpurs/bin/php/run -c` :
+Depuis le checkout PHPurs, après `polypurs-phpurs/bin/php/run -c` :
 
 ```sh
 node tests/codegen/enum-regions.mjs

@@ -44,7 +44,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`run-passing.mjs`](test/run-passing.mjs) | `npm run test:passing` | Autonomous zero-`purs` runner for `tests/passing/*.purs` with `.mu-cache` warming, parallel workers, JIT, `--dev`, and CI sharding. |
 | [`passing-fixtures.mjs`](test/passing-fixtures.mjs) | Imported | Fixture exclusion maps, shard selection, runner workspace setup, and process helpers for `run-passing.mjs`. |
 | [`run-library-tests.mjs`](test/run-library-tests.mjs) | `npm run test:libraries` | Compile and execute sibling `phpurs-*` library test suites in modular and bundle modes. |
-| [`ci-benchmark-guard.mjs`](test/ci-benchmark-guard.mjs) | `npm run test:bench-guard` | Two-layer `altbak.pub` `AppWip` (with `AppAll` fallback) CI guardrail (143/143 oracles, `--profile-build` invariants, codegen sentinels, and calibrated compile/runtime caps). |
+| [`ci-benchmark-guard.mjs`](test/ci-benchmark-guard.mjs) | `npm run test:bench-guard` | Two-layer `polypurs` `AppWip` (with `AppAll` fallback) CI guardrail (143/143 oracles, `--profile-build` invariants, codegen sentinels, and calibrated compile/runtime caps). |
 | [`bench-guard-config.mjs`](test/bench-guard-config.mjs) | Imported | Thresholds, CLI parsing, baseline loading, sentinel checks, and Markdown summary formatting for `ci-benchmark-guard.mjs`. |
 | [`release-smoke.mjs`](test/release-smoke.mjs) | `npm run test:smoke` | End-to-end smoke check covering `--version`, `--help`, `install.sh --from-file`, `phpurs init`, idiomatic FFI, and examples. |
 | [`fetch-phpurs-libs.mjs`](test/fetch-phpurs-libs.mjs) | CI / manual | Parallel shallow-fetch of pinned sibling `phpurs-*` repositories declared in [`bootstrap-sources.json`](../bootstrap-sources.json). |

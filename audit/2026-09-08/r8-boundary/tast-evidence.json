@@ -1496,7 +1496,7 @@
     "type_app_count": 97
   },
   "lazy": {
-    "file": "/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output/Test.LazyEvaluation/corefn.json",
+    "file": "/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output/Test.LazyEvaluation/corefn.json",
     "sha256": "26fe16b045440ea0418c3d9c58a136bd0faf76eada8945b8668399304a715f04",
     "exports": [
       "Lazy",

@@ -127,7 +127,7 @@ def main():
               'compilers': compilers, 'sourceFilesVerified': len(sources), 'workloads': workloads,
               'phpFlags': FLAGS, 'order': order, 'suite': suite,
               'heads': {name: subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=directory, text=True).strip()
-                        for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'altbak.pub-phpurs')]}}
+                        for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'polypurs-phpurs')]}}
     save(artifacts / 'results.json', result)
     print(json.dumps(result, indent=2))
 

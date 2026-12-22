@@ -40,7 +40,7 @@ following checks on the exact tagged commit:
      Release modular + bundle + PHP 8.5 JIT and `--dev` modular (4 CI shards).
    - Pass all 11 sibling `phpurs-*` library test suites
      (`tools/test/run-library-tests.mjs --jit`).
-   - Pass the 2-layer `altbak.pub` benchmark & compile-time guardrails
+   - Pass the 2-layer `polypurs` benchmark & compile-time guardrails
      (`tools/test/ci-benchmark-guard.mjs`, 148/148 exact oracles).
    - Pass blocking `nix flake check`, `nix build`, and `nix develop`.
 

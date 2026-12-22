@@ -78,7 +78,7 @@ def main():
             assert value == baseline_workloads[module], (variant, module, value)
             workloads.append({'variant': variant, 'module': module, **value})
     before = digest(REPO / 'bin/phpurs.js')
-    rebuilt = run('clean-benchmark', ['bin/php/run', '-c'], WORKSPACE / 'altbak.pub-phpurs')
+    rebuilt = run('clean-benchmark', ['bin/php/run', '-c'], WORKSPACE / 'polypurs-phpurs')
     driver = load_driver()
     benchmark = driver.validate_output(rebuilt.stdout, 'pure', None, None)
     assert benchmark['values_validated'] and len(benchmark['values']) == 14

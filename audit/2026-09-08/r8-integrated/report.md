@@ -1,6 +1,6 @@
 # R8 : Captures compactes intégrées aux boucles éligibles
 
-**La première transformation générique est intégrée dans PHPurs et le PHP actif a été régénéré.** LazyEvaluation prend **49,540–49,886 ms dans les quatorze benchmarks**, contre **104,907–105,704 ms** lorsque cette seule passe est désactivée. Le total mesuré est **327,679–331,761 ms**, contre **372,677–399,379 ms** pour le témoin. `altbak.pub-phpurs/bin/php/run -c` passe également, avec un relevé ponctuel de **327,37 ms**.
+**La première transformation générique est intégrée dans PHPurs et le PHP actif a été régénéré.** LazyEvaluation prend **49,540–49,886 ms dans les quatorze benchmarks**, contre **104,907–105,704 ms** lorsque cette seule passe est désactivée. Le total mesuré est **327,679–331,761 ms**, contre **372,677–399,379 ms** pour le témoin. `polypurs-phpurs/bin/php/run -c` passe également, avec un relevé ponctuel de **327,37 ms**.
 
 Les quatorze résultats sont exacts, R9 est conservé, et le PHP actif correspond par empreinte à la variante intégrée de la comparaison. Aucun nom de benchmark n'intervient dans le critère du compilateur. Il ne s'agit plus de la réécriture diagnostique du PHP de buildThunks.
 
@@ -57,13 +57,13 @@ Les chronos utilisent `Bench.purs` : trois échauffements, minimum de dix passag
 
 Le gain stable sur LazyEvaluation est d'environ **55–56 ms dans la suite complète**, soit environ **53 % de temps en moins**. Le total dépend aussi des variations de RBTree, dont le PHP est pourtant identique ; le témoin du premier ordre est particulièrement lent. On conserve les totaux observés sans attribuer tout leur écart à la passe.
 
-Le [README historique d'altbak.pub](../../../../../altbak.pub-phpurs/README.md) donne **91,955 ms pour LazyEvaluation et 381,61 ms au total**. Le code intégré se situe environ **46 % sous cette référence Lazy** et **13–14 % sous son total**. Le relevé ponctuel du script actif, 327,37 ms, n'est pas utilisé seul pour calculer un pourcentage.
+Le [README historique de polypurs](../../../../../polypurs-phpurs/README.md) donne **91,955 ms pour LazyEvaluation et 381,61 ms au total**. Le code intégré se situe environ **46 % sous cette référence Lazy** et **13–14 % sous son total**. Le relevé ponctuel du script actif, 327,37 ms, n'est pas utilisé seul pour calculer un pourcentage.
 
 Le module LazyEvaluation grossit de **313 octets** (13 817 → 14 130). Le pic PHP alloué reste à **42 MiB** pour la suite complète. Ce changement accélère le stockage des captures et leur destruction ; il ne supprime pas les nœuds ni les invocations de la charge.
 
 ## Reproduction
 
-Depuis la racine PHPurs, après `bin/php/run -c` dans altbak.pub-phpurs :
+Depuis la racine PHPurs, après `bin/php/run -c` dans polypurs-phpurs :
 
 ```sh
 node tests/codegen/compact-loops.mjs

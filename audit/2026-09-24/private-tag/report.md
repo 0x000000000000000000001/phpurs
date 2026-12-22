@@ -85,7 +85,7 @@ FFI sont conservées après vérification ABBA : l'ancien build publié et le
 nouveau mesurent la même chose sous la fenêtre courante, et l'ancien build y
 donne lui aussi 211,9–215,3 ms contre 202,55 ms publiés, ce qui identifie la
 fenêtre chargée plutôt qu'une régression. Voir
-`altbak.pub/docs/benchmark-results/2026-09-24-php-private-tag.md`.
+`polypurs/docs/benchmark-results/2026-09-24-php-private-tag.md`.
 
 ## Reproduction
 

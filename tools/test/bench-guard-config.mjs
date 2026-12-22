@@ -60,11 +60,11 @@ export const runCmd = (cmd, args, opts = {}) => {
 export const parseArgs = (argv, rootDir) => {
   const defaultNative = path.join(rootDir, 'bin/phpurs-native');
   const defaultJs = path.join(rootDir, 'bin/phpurs.js');
-  const worktreeAltbak = path.resolve(rootDir, '../../altbak.pub-phpurs');
-  const mainAltbak = path.resolve(rootDir, '../../altbak.pub');
+  const worktreePolypurs = path.resolve(rootDir, '../../polypurs-phpurs');
+  const mainPolypurs = path.resolve(rootDir, '../../polypurs');
   const opts = {
     bin: fs.existsSync(defaultNative) ? defaultNative : defaultJs,
-    altbak: fs.existsSync(worktreeAltbak) ? worktreeAltbak : mainAltbak,
+    polypurs: fs.existsSync(worktreePolypurs) ? worktreePolypurs : mainPolypurs,
     baseline: null,
     libRoot: path.resolve(rootDir, '..'),
     summaryFile: process.env.GITHUB_STEP_SUMMARY || null,
@@ -80,14 +80,14 @@ export const parseArgs = (argv, rootDir) => {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--bin') opts.bin = path.resolve(argv[++i]);
-    else if (a === '--altbak') opts.altbak = path.resolve(argv[++i]);
+    else if (a === '--polypurs') opts.polypurs = path.resolve(argv[++i]);
     else if (a === '--baseline') opts.baseline = path.resolve(argv[++i]);
     else if (a === '--lib-root') opts.libRoot = path.resolve(argv[++i]);
     else if (a === '--summary-file') opts.summaryFile = path.resolve(argv[++i]);
     else if (a === '--json') opts.jsonOut = path.resolve(argv[++i]);
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--altbak <dir>] [--baseline <file>] [--lib-root <dir>] [--summary-file <md>] [--json <file>]',
+        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--polypurs <dir>] [--baseline <file>] [--lib-root <dir>] [--summary-file <md>] [--json <file>]',
       );
       process.exit(0);
     } else {
@@ -102,9 +102,9 @@ export const canonicalLabel = (label) =>
     .replace(/\s*\([^)]*\)\s*:?\s*$/, '')
     .replace(/:$/, '');
 
-const resolveBaselinePath = (altbakDir, explicitBaseline) => {
+const resolveBaselinePath = (polypursDir, explicitBaseline) => {
   if (explicitBaseline) return explicitBaseline;
-  const resultsDir = path.join(altbakDir, 'docs/benchmark-results');
+  const resultsDir = path.join(polypursDir, 'docs/benchmark-results');
   if (fs.existsSync(resultsDir)) {
     const candidates = fs
       .readdirSync(resultsDir)
@@ -117,8 +117,8 @@ const resolveBaselinePath = (altbakDir, explicitBaseline) => {
   throw new Error(`No phpurs full baseline JSON found under ${resultsDir}; pass --baseline <file>`);
 };
 
-export const loadBaseline = (altbakDir, explicitBaseline = null) => {
-  const baselinePath = resolveBaselinePath(altbakDir, explicitBaseline);
+export const loadBaseline = (polypursDir, explicitBaseline = null) => {
+  const baselinePath = resolveBaselinePath(polypursDir, explicitBaseline);
   const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
   const pure = (data.suite || data.core_library)['php-pure'];
   const rawLabels = pure.library ? [...pure.labels, ...pure.library.labels] : [...pure.labels];
@@ -313,7 +313,7 @@ export const formatSummaryMarkdown = (ctx) => {
   const nExtra = baseline.wipLibLabels.length;
   const pct = (actual, base) => `${(actual / (base * cal.scale)).toFixed(2)}×`;
   return [
-    `## phpurs CI Benchmark & Compile Guardrails (\`altbak.pub\` ${nTotal}/${nTotal})`,
+    `## phpurs CI Benchmark & Compile Guardrails (\`polypurs\` ${nTotal}/${nTotal})`,
     '',
     `- **Status:** ${failures.length === 0 ? '✅ PASS' : `❌ FAIL (${failures.length} violation(s))`}`,
     `- **Binary:** \`${path.basename(opts.bin)}\` · **Runner scale:** \`${cal.scale.toFixed(2)}×\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,

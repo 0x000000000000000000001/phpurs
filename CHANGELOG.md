@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format follows
 - **One-shot CLI fast path & native host optimizations:**
   - Added cached executable SHA-256 identity lookup (`exe_sha256_cached` / `exeSha256Cached`), one-shot batch-mode DAG execution (`MuDag.enableBatchMode` + `exitSuccess`), critical-path weight scheduling (`muDagComputeCPWeights`), and tuned worker concurrency in both Rust and Go native hosts.
 - **Embedded toolchain and ecosystem pin refresh:**
-  - Updated pinned `purescript-backend-optimizer` (`b3244b2`: closure-sharing and `SemLet` floating fixes plus Rust FFI alignment), `mu` (`d75eeee`), `purust` (`52a5b9f`), `gopurs` (`1.6.0`), `altbak.pub` (`654ef88`), and `flake.lock`.
+  - Updated pinned `purescript-backend-optimizer` (`b3244b2`: closure-sharing and `SemLet` floating fixes plus Rust FFI alignment), `mu` (`d75eeee`), `purust` (`52a5b9f`), `gopurs` (`1.6.0`), `polypurs` (`654ef88`), and `flake.lock`.
 
 ## [1.3.1] - 2026-12-15
 
@@ -34,7 +34,7 @@ All notable changes to this project are documented here. The format follows
 
 - **Embedded toolchain and ecosystem pin refresh:**
   - Updated pinned `purescript-backend-optimizer` (`aee8b14`: lexical shadowing preservation in `Monomorphize`, pending rewrite dependency preservation, curried `Func` unification, Dev-profile `ExternDict` heuristics, capture propagation, and `TypeLam`/HOF inlining) and `mu` (`943245d`: `Prim.Int.{ToString,Add,Mul,Compare}` constraints, generalized `Reflectable`/`Row.Union`/WTF-8 handling, and right-hand duplicate-label order in `Prim.Row.Union`).
-  - Updated pinned `gopurs` native host to `1.5.0`, refreshed `altbak.pub` and `flake.lock`, and pinned 29 newly migrated idiomatic PHP 8 `phpurs-*` libraries (including `declare(strict_types=1);`, module namespaces, `#[\PhpursExport]`, Euclidean `JS.BigInt` `biDiv`/`biMod`, and clean `Node.FS.Async` arity).
+  - Updated pinned `gopurs` native host to `1.5.0`, refreshed `polypurs` and `flake.lock`, and pinned 29 newly migrated idiomatic PHP 8 `phpurs-*` libraries (including `declare(strict_types=1);`, module namespaces, `#[\PhpursExport]`, Euclidean `JS.BigInt` `biDiv`/`biMod`, and clean `Node.FS.Async` arity).
   - Simplified native Go host FFI in `src/Phpurs/Build/Parallel.go` (`ParMapEffectImpl`).
 
 ### Fixed
@@ -48,7 +48,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **New general TAST and PHP-AST optimization passes (`151/151 Stable` on `altbak.pub`):**
+- **New general TAST and PHP-AST optimization passes (`151/151 Stable` on `polypurs`):**
   - Added `Phpurs.TastPass.StaticSpec` (static specialization and non-recursive/recursive HOF specialization), `Phpurs.TastPass.Simplify.ChurchBranch` (multi-consumer Church-encoded branch fusion with escaping fallback), `Phpurs.TastPass.Simplify.RecordBuilder` (zero-copy record builder fusion), and `Phpurs.PhpPass.TcoRecordOpt.CloneScalarize` (cloned record scalarization in TCO loops), along with general loop/effect improvements across `CountedEndoFusion`, `StateFusion`, `BranchClean`, and `EffectLoops`.
   - Promoted all 5 `2000`-scale benchmarks (`optics/profunctor-lens-2000`, `mtl/tagless-appm-2000`, `rowtolist/record-codec-2000`, `variant/open-dispatch-2000`, `fold/existential-stream-2000`) to `Stable`: **`234.32 ms`** total across all **151/151** benchmarks (**`0.69×` vs `purs` JS**, `G/JS = 0.37×`, `9.36×` vs C `-O3`, `μ/C = 69.47×`, `Q₄/C = 525.29×`, `1.45×` faster than `purs` JS and `1.41×` faster than hand-written imperative PHP).
 
@@ -58,7 +58,7 @@ All notable changes to this project are documented here. The format follows
   - Eliminated quadratic complexity in PHP printing (`localExactInfo`, 20.6× faster `print`), output reachability (`Selection.reachableFrom`, 28× faster `finalize`), `PhpPass` AST traversals (`anyLocalChild`/`allLocalChild`/`foldlLocalChildren`, leaf-preserving `mapChildren`, conditional `BranchClean` second pass), `TastPass` scope unwrapping, PBO (`hasLocalRecFast`, shrink-or-chunk threshold, monomorphic `TypeSubstitution`), and native v2 cache serialization (single-pass `encodeAndHashImpls`, consolidated `meta-index-v4.bin` with compaction threshold, `disk-stat-v1.bin` stat cache, parallel FFI reads and lazy namespace scanning).
   - End-to-end `b8x` compilation (cold + 3 incremental scenarios): **`12.22 s`** in Release (`0.25×` vs `purs → JS`, `0.29-0.30 s` 1-file entry edits, `2.00 s` shared-utility edit) and **`5.42 s`** in `--dev` (`0.11×` vs `purs → JS`, `0.26-0.27 s` 1-file entry edits, `0.30 s` shared-utility edit).
 - **Pinned toolchain and ecosystem refresh:**
-  - Updated pinned `purescript-backend-optimizer`, `mu` (arbitrary-precision type-level `Int`, `Reflectable` instances, WTF-8 surrogates), `gopurs 1.4.0`, `altbak.pub`, `flake.lock`, and all 33 public `phpurs-*` libraries (each with clean FFI and GitHub Actions CI).
+  - Updated pinned `purescript-backend-optimizer`, `mu` (arbitrary-precision type-level `Int`, `Reflectable` instances, WTF-8 surrogates), `gopurs 1.4.0`, `polypurs`, `flake.lock`, and all 33 public `phpurs-*` libraries (each with clean FFI and GitHub Actions CI).
   - Dropped legacy `purs-backend-es` leftovers and synchronized all README charts and compiler documentation.
 
 ### Fixed
@@ -142,7 +142,7 @@ All notable changes to this project are documented here. The format follows
   - Integrates with `--strict` (fails the build on uncensored FFI warnings) and `--censor-codes` while preserving demand-driven runtime semantics by default.
 - **Friendly missing-project guidance:** running `phpurs` in a directory without `spago.yaml`, `--sources`, or pre-generated `output/` now points directly to `phpurs init <dir>` and `phpurs --help`.
 - **General optimization pipeline (`Waves 13-25`, `146/146 Stable`):**
-  - **Runtime (`altbak.pub`, PHP 8.5 JIT):** `215.60 ms` total (`0.67× /JS`, `G/JS = 0.46×`, `8.73× /C`, `1.48×` faster than hand-written imperative PHP and `10.2×` faster than hand-written FP PHP across all 146 benchmarks).
+  - **Runtime (`polypurs`, PHP 8.5 JIT):** `215.60 ms` total (`0.67× /JS`, `G/JS = 0.46×`, `8.73× /C`, `1.48×` faster than hand-written imperative PHP and `10.2×` faster than hand-written FP PHP across all 146 benchmarks).
   - **Native compilation speed:** 5x to 9x faster cold native compilation via linear PHP printing, String/STArray intrinsics, and compiler pipeline cleanup.
 
 ### Changed
@@ -167,10 +167,10 @@ First production-ready `1.0.0` release of `phpurs` under Semantic Versioning 2.0
 - **Full qualification & CI benchmark guardrails:**
   - Autonomous zero-`purs` passing-fixtures runner (`tools/run-passing.mjs`, **319/319** active fixtures across Release modular + bundle + JIT and `--dev`, sharded across 4 CI jobs).
   - Byte-for-byte JS host == Native Go host output identity verifier (`tools/check-output-identity.mjs`) wired into CI and multi-OS release gates.
-  - Pinned toolchain & library manifest (`bootstrap-sources.json` pinning `purs-tast`, `pbo`, `mu`, `gopurs 1.3.0`, `altbak.pub`, and 33 public `phpurs-*` libraries), parallel fetcher (`tools/fetch-phpurs-libs.mjs`), and sibling library test runner (`tools/run-library-tests.mjs`, 11/11 suites).
-  - Two-layer CI benchmark & compile-time guardrail (`tools/ci-benchmark-guard.mjs`) running `altbak.pub` `AppAll` (**143/143** exact oracles, `--profile-build` deterministic invariants, structural codegen sentinels, and runner-calibrated compile/runtime anti-explosion ceilings with GitHub Step Summaries).
+  - Pinned toolchain & library manifest (`bootstrap-sources.json` pinning `purs-tast`, `pbo`, `mu`, `gopurs 1.3.0`, `polypurs`, and 33 public `phpurs-*` libraries), parallel fetcher (`tools/fetch-phpurs-libs.mjs`), and sibling library test runner (`tools/run-library-tests.mjs`, 11/11 suites).
+  - Two-layer CI benchmark & compile-time guardrail (`tools/ci-benchmark-guard.mjs`) running `polypurs` `AppAll` (**143/143** exact oracles, `--profile-build` deterministic invariants, structural codegen sentinels, and runner-calibrated compile/runtime anti-explosion ceilings with GitHub Step Summaries).
   - `1.0` governance & reproducibility docs (`docs/publication-scope.md`, `docs/release.md`, `docs/benchmark-protocol.md`, `docs/nix.md`) and version-sync checker (`tools/sync-docs.mjs`).
-- **Full `146/146` benchmark coverage & cold compilation benchmarks (`altbak.pub`):**
+- **Full `146/146` benchmark coverage & cold compilation benchmarks (`polypurs`):**
   - Published **106/106 Stable (`191.18 ms`, `0.76× /JS`, `G/JS = 0.93×`, `8.19× /C`, `1.70×` faster than hand-written imperative PHP)** + **40/40 WIP macros (`226.67 ms`)** = **146/146 validated (`417.85 ms`, `1.30× /JS`)**.
   - Published 12-project cold end-to-end compilation benchmarks (`phpurs` JS vs Native Go Release vs Native Go `--dev`: `0.50×` median /JS in Release, `0.44×` median /JS in `--dev`, 1,075 emitted files verified byte-exact).
 

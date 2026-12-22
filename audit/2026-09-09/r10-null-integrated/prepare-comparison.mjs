@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 const audit = path.dirname(fileURLToPath(import.meta.url));
 const backend = path.resolve(audit, '../../..');
-const worktree = path.resolve(backend, '../../altbak.pub-phpurs');
+const worktree = path.resolve(backend, '../../polypurs-phpurs');
 const source = path.join(worktree, 'run/bak/php/output');
 const control = path.join(audit, 'raw/baseline');
 const integrated = path.join(audit, 'raw/integrated');

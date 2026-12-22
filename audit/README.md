@@ -22,7 +22,7 @@ Le backlog de performance complet est archivé dans
 | --- | --- | --- |
 | [LazyEvaluation : coût des captures et limite FFI](2026-09-08/lazy/report.md) | Intégré | Le profil identifie l'allocation et la destruction des closures capturantes comme première piste. Une représentation par objet invocable divise pre… |
 | [R0 : réutilisation des variables terminales de branches](2026-09-08/r0/report.md) | Intégré | La première optimisation est intégrée à PHPurs. Le PHP de `balance` passe de **249 à 33 variables distinctes**. Une comparaison avec le snapshot av… |
-| [R10 intégré : couleurs scalaires dans les régions fermées](2026-09-08/r10-integrated/report.md) | Intégré | La passe est intégrée au générateur PHPurs. `altbak.pub-phpurs/bin/php/run -c` passe et les 301 modules produits correspondent exactement à ceux du… |
+| [R10 intégré : couleurs scalaires dans les régions fermées](2026-09-08/r10-integrated/report.md) | Intégré | La passe est intégrée au générateur PHPurs. `polypurs-phpurs/bin/php/run -c` passe et les 301 modules produits correspondent exactement à ceux du… |
 | [R8 : Contrat des fonctions aux frontières FFI](2026-09-08/r8-boundary/report.md) | Intégré | La fixture `tests/passing/FunctionFFIBoundary` passe en **PHP 8.5.4 et en JavaScript** avec le compilateur actuel. Elle conserve une même fonction… |
 | [R8 : Captures compactes intégrées aux boucles éligibles](2026-09-08/r8-integrated/report.md) | Intégré | **La première transformation générique est intégrée dans PHPurs et le PHP actif a été régénéré.** LazyEvaluation prend **49,540–49,886 ms dans les… |
 | [R8 : Conversion de la racine à la sortie de buildThunks](2026-09-08/r8-root/report.md) | Intégré | **L'expérience conserve le gain des captures compactes et le contrat public testé. Elle n'est pas encore intégrée au compilateur.** Sur la copie PH… |
@@ -36,12 +36,12 @@ Le backlog de performance complet est archivé dans
 
 | Rapport | Statut | Sujet |
 | --- | --- | --- |
-| [Nettoyage des copies internes : intégration et mesures](2026-09-09/copy-cleanup/report.md) | Intégré | La passe `Phpurs.CopyCleanup` est intégrée après l’inlining terminal et l’abaissement nullable. `altbak.pub-phpurs/bin/php/run -c` réussit. Le back… |
-| [R14 : Fusion des thunks à profondeur dynamique](2026-09-09/dynamic-thunks/report.md) | Intégré | Le 9 septembre 2026. Extension intégrée dans `src/Phpurs/ThunkFusion.purs`, validée avec `altbak.pub-phpurs/bin/php/run -c`. |
+| [Nettoyage des copies internes : intégration et mesures](2026-09-09/copy-cleanup/report.md) | Intégré | La passe `Phpurs.CopyCleanup` est intégrée après l’inlining terminal et l’abaissement nullable. `polypurs-phpurs/bin/php/run -c` réussit. Le back… |
+| [R14 : Fusion des thunks à profondeur dynamique](2026-09-09/dynamic-thunks/report.md) | Intégré | Le 9 septembre 2026. Extension intégrée dans `src/Phpurs/ThunkFusion.purs`, validée avec `polypurs-phpurs/bin/php/run -c`. |
 | [R13 : réutiliser les applications partielles internes](2026-09-09/partial-bindings/report.md) | Intégré | La passe `Phpurs.PartialBindings` est intégrée au générateur, avant la fusion des thunks et les régions ADT. Sur le point d'entrée normal de la sui… |
 | [RBTree : arbre vide nullable et tests de nullité](2026-09-09/r10-null/report.md) | Intégré | Le prototype sur copies ramène **RBTree de 171–173 à 138–140 ms** et le **total de 190–193 à 157–159 ms**, soit **16,67–18,30 % de temps total en m… |
-| [Représentation nullable privée : intégration R10](2026-09-09/r10-null-integrated/report.md) | Intégré | La transformation est activée dans PHPurs. `altbak.pub-phpurs/bin/php/run -c` réussit et les sorties actives correspondent au générateur intégré. D… |
-| [R11 : fusion des chaînes immédiatement forcées, intégrée](2026-09-09/r11-integrated/report.md) | Intégré | La passe `Phpurs.ThunkFusion` transforme le TAST optimisé avant TCO et génération PHP. Elle est activée dans le générateur normal ; `altbak.pub-php… |
+| [Représentation nullable privée : intégration R10](2026-09-09/r10-null-integrated/report.md) | Intégré | La transformation est activée dans PHPurs. `polypurs-phpurs/bin/php/run -c` réussit et les sorties actives correspondent au générateur intégré. D… |
+| [R11 : fusion des chaînes immédiatement forcées, intégrée](2026-09-09/r11-integrated/report.md) | Intégré | La passe `Phpurs.ThunkFusion` transforme le TAST optimisé avant TCO et génération PHP. Elle est activée dans le générateur normal ; `polypurs-php… |
 | [Lazy Evaluation : prototype de fusion construction/évaluation](2026-09-09/lazy-fusion/report.md) | Mesuré / historique | Le prototype isolé supprime la matérialisation de la chaîne immédiatement forcée. **Il n'est pas intégré au générateur.** Les 301 modules PHP actif… |
 
 ## 2026-09-24

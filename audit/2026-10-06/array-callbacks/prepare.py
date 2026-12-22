@@ -76,7 +76,7 @@ def main():
     save(artifacts / 'active-php.json', active_php)
     result = {'artifacts': str(artifacts), 'modules': len(corefn), 'variants': variants, 'controlMatched': bool(args.control),
               'heads': {name: subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=directory, text=True).strip()
-                for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'altbak.pub-phpurs')]}}
+                for name, directory in [('phpurs', REPO), ('pbo', WORKSPACE / 'purescript-backend-optimizer-phpurs'), ('bench', WORKSPACE / 'polypurs-phpurs')]}}
     save(artifacts / 'preparation.json', result)
     print(json.dumps(result, indent=2))
 

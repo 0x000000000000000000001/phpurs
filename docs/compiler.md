@@ -54,7 +54,7 @@ Focused validation commands:
 | `npm run test:golden` | Byte-for-byte printed PHP snapshots (`tests/golden/`). |
 | `npm run test:passing` | Autonomous PureScript passing fixtures (Release and `--dev`, modular and bundle). |
 | `npm run test:libraries` | Sibling `phpurs-*` library test suites. |
-| `npm run test:bench-guard` | `altbak.pub` benchmark oracle, profile, and performance guardrail. |
+| `npm run test:bench-guard` | `polypurs` benchmark oracle, profile, and performance guardrail. |
 | `npm run test:smoke` | End-to-end release smoke (`--version`, `init`, idiomatic FFI, examples). |
 | `npm run check:identity` | Byte-for-byte parity between `bin/phpurs.js` and `bin/phpurs-native`. |
 
@@ -78,5 +78,5 @@ For behavior or optimization changes:
   update `tests/golden/expected/` intentionally when printed output changes, and
   verify JS == Native host parity (`node tools/check/check-output-identity.mjs hosts`).
 - Measure runtime and compilation impact against the published baselines in
-  `altbak.pub/README.md` (see [benchmark protocol](benchmark-protocol.md) and
+  `polypurs/README.md` (see [benchmark protocol](benchmark-protocol.md) and
   the [rebuild measurement protocol](../audit/2026-10-01/build-scenarios/report.md)).

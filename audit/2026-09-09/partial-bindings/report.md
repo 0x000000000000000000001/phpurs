@@ -30,7 +30,7 @@ Bornes : 512 nœuds par producteur, 8 192 par déclaration parcourue, profondeur
 
 ## Preuves par l'exécution
 
-- `bin/php/run -c` dans **altbak.pub-phpurs** termine avec code 0 et les 14 résultats attendus ; total de ce run **123,08 ms**, distinct du protocole comparatif ci-dessous. Le compilateur hôte garde ses 23 avertissements antérieurs ; la nouvelle passe n'en ajoute pas. Le programme TAST compile sans erreur ni avertissement.
+- `bin/php/run -c` dans **polypurs-phpurs** termine avec code 0 et les 14 résultats attendus ; total de ce run **123,08 ms**, distinct du protocole comparatif ci-dessous. Le compilateur hôte garde ses 23 avertissements antérieurs ; la nouvelle passe n'en ajoute pas. Le programme TAST compile sans erreur ni avertissement.
 - Neuf suites AST passent, dont `tests/codegen/partial-bindings.mjs` : provenance, refus, captures, annotations, limites, collisions, idempotence, code PHP sans globals privés, comptes des callbacks, réutilisation, exceptions et observation de pile sur le chemin public.
 - Dix-sept fixtures compilées avec le fork TAST passent en PHP et JavaScript, avec les mêmes sorties. `PartialBindings` force l'appel de son consommateur via une valeur opaque afin de vérifier le chemin privé effectivement exécuté. Le runner isolé utilise les paquets frères installés ; le runner général `bin/test`, qui exige le paquet absent `phpurs-math`, n'est pas présenté comme validé.
 - Le graphe PHP intégré passe 42 cas de validation : n = 0, 1, 2, 3, 5, 7, 10 ; graines −11, 0, 17 ; public et privé. Vérification de n⁵ invocations, absence d'appel précoce du callback, anciennes closures réutilisables, callback alternatif et applications saturées.
@@ -60,7 +60,7 @@ Les témoins sont régénérés à partir du même TAST frais, mêmes chemins so
 
 Le premier harnais réutilisé de l'audit RBTree chargeait ce module avant `App/main.mod.php`. Dans ce contexte différent, RBTree ralentissait de 7–10 ms et masquait le gain Church, malgré son code inchangé. Les résultats sont conservés dans `preclean-full-results.json` et `preload-full-results.json`. Les essais d'ordre (`order-results.json`) confirment que les chiffres dépendent du contexte de chargement/exécution. Le mécanisme exact côté moteur/JIT n'a pas été établi ; il ne faut pas attribuer cette variation à une modification de RBTree, ni masquer les séries défavorables. La passe garde un gain Church important, et le gain global reste plus modeste et sensible aux variations de RBTree.
 
-Référence officielle du README principal d'altbak.pub au moment de ce bilan : **Church 8,794 ms**, **RBTree 107,566 ms**, **total 126,41 ms**. Les témoins contemporains sont donc un peu plus lents que ce relevé historique. Le dernier natif affiche Church **0,105 ms** et total **200,45 ms**. Son Church utilise une boucle arithmétique de `limit * 10000` incréments, tandis que PureScript compose des fonctions pour `limit⁵` applications : la charge coïncide à la valeur configurée 10, mais les algorithmes diffèrent. Aucun nouveau chrono natif n'est annoncé.
+Référence officielle du README principal de polypurs au moment de ce bilan : **Church 8,794 ms**, **RBTree 107,566 ms**, **total 126,41 ms**. Les témoins contemporains sont donc un peu plus lents que ce relevé historique. Le dernier natif affiche Church **0,105 ms** et total **200,45 ms**. Son Church utilise une boucle arithmétique de `limit * 10000` incréments, tandis que PureScript compose des fonctions pour `limit⁵` applications : la charge coïncide à la valeur configurée 10, mais les algorithmes diffèrent. Aucun nouveau chrono natif n'est annoncé.
 
 Les README des benchmarks restent inchangés. Le prototype antérieur sur PHP modifié à la main (dont la variante qui déplaçait aussi les compositions) est distinct de cette intégration.
 
@@ -78,6 +78,6 @@ python3 audit/2026-09-09/partial-bindings/counts.py
 php audit/2026-09-09/partial-bindings/validate.php audit/2026-09-09/partial-bindings/raw/integrated/output
 ```
 
-Faire la reconstruction propre via `altbak.pub-phpurs/bin/php/run -c` avant la régénération comparative. Les dossiers `raw/` sont ignorés par Git. Les mesures se font sans compilation ni autre benchmark lancé en parallèle.
+Faire la reconstruction propre via `polypurs-phpurs/bin/php/run -c` avant la régénération comparative. Les dossiers `raw/` sont ignorés par Git. Les mesures se font sans compilation ni autre benchmark lancé en parallèle.
 
 Prochaine micro-étape possible : évaluer séparément la réutilisation des compositions prouvées. Leurs 2 030 bindings résiduels sont maintenant mesurables, mais le gain total potentiel est inférieur à celui de cette étape ; RBTree reste dominant.

@@ -288,7 +288,7 @@ Unrecognized sources conservatively use ordinary FFI calls.
 For a refactor, run `php -l`, the relevant direct FFI regression, and the
 package/consumer suite. Compare observable results and failures before and
 after when restructuring stateful or asynchronous code. Performance claims
-need the official baselines in `altbak.pub/README.md`.
+need the official baselines in `polypurs/README.md`.
 
 ## Runtime ABI
 

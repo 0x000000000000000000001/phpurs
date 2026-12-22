@@ -8,7 +8,7 @@ import subprocess
 
 REPO = Path(__file__).resolve().parents[3]
 WORKSPACE = REPO.parents[1]
-BENCH_SUFFIX = Path('altbak.pub-phpurs/run/bak/php/modes/pure')
+BENCH_SUFFIX = Path('polypurs-phpurs/run/bak/php/modes/pure')
 
 
 def digest(path):

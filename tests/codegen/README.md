@@ -19,7 +19,7 @@ node --test tests/codegen/ffi/missing-ffi.mjs
 ```
 
 These suites verify the PHP code generator, optimization passes, printer, CLI
-driver, and FFI boundaries. Performance benchmarks live in `altbak.pub`, and
+driver, and FFI boundaries. Performance benchmarks live in `polypurs`, and
 imported PureScript compiler passing fixtures run through `npm run test:passing`.
 
 ## Families

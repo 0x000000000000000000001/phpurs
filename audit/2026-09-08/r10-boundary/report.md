@@ -57,7 +57,7 @@ Les trois singletons publics initiaux sont exclus, contrairement au comptage pr�
 
 Protocole inchangé de `Bench.purs` : échauffement global, trois échauffements par test et meilleur de dix. PHP 8.5.4, OPcache CLI, JIT 1255/128 MiB, processus frais sans cache de fichiers OPcache ni Xdebug. Les deux ordres s'exécutent successivement ; compteurs et contrôles structurels sont séparés des chronos. Voir [rbtree-full-results.json](rbtree-full-results.json).
 
-Le [README actuel](../../../../../altbak.pub-phpurs/README.md) donne **316,45 ms au total et 247,881 ms pour RBTree**. La référence PHP natif optimisé reste **200,45 ms et 123,096 ms**, non remesurée ici. Les précédents 223–227 ms incluaient aussi l'arbre vide nullable et une substitution globale ; ce n'est pas la mesure de cette étape.
+Le [README actuel](../../../../../polypurs-phpurs/README.md) donne **316,45 ms au total et 247,881 ms pour RBTree**. La référence PHP natif optimisé reste **200,45 ms et 123,096 ms**, non remesurée ici. Les précédents 223–227 ms incluaient aussi l'arbre vide nullable et une substitution globale ; ce n'est pas la mesure de cette étape.
 
 ## État et suite
 
@@ -72,7 +72,7 @@ python3 audit/2026-09-08/r10-boundary/run-fixtures.py
 python3 audit/2026-09-08/r10-boundary/check-regions.py
 python3 audit/2026-09-08/r10-boundary/prototype.py
 python3 audit/2026-09-08/r10-boundary/probe.py
-python3 audit/2026-09-08/r10-boundary/expression-regions.py ../../altbak.pub-phpurs/run/bak/php/output/Test.RBTree/corefn.json > audit/2026-09-08/r10-boundary/rbtree-regions.json
+python3 audit/2026-09-08/r10-boundary/expression-regions.py ../../polypurs-phpurs/run/bak/php/output/Test.RBTree/corefn.json > audit/2026-09-08/r10-boundary/rbtree-regions.json
 python3 audit/2026-09-08/r10-boundary/rbtree-prototype.py
 python3 audit/2026-09-08/r10-boundary/measure-rbtree.py full
 python3 audit/2026-09-08/r10-boundary/check-rbtree.py

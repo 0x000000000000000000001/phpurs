@@ -3,7 +3,7 @@ import path from 'node:path';
 import {build} from 'esbuild';
 import {spawnSync} from 'node:child_process';
 const backend=process.cwd(), root=path.join(backend,'audit/2026-09-09/partial-bindings');
-const worktree=path.resolve(backend,'../../altbak.pub-phpurs');
+const worktree=path.resolve(backend,'../../polypurs-phpurs');
 await fs.cp(path.join(worktree,'run/bak/php/output'),path.join(root,'raw/input'),{recursive:true});
 const outfile=path.join(root,'raw/inspect.mjs');
 await build({stdin:{contents:"import {main} from './output/Main/index.js';main();",resolveDir:backend},outfile,bundle:true,platform:'node',format:'esm',banner:{js:"import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);"},plugins:[{name:'dump-typed-input',setup(b){b.onLoad({filter:/Phpurs\.CodeGen\/index\.js$/},async a=>{

@@ -431,21 +431,21 @@ jobs:
             ~/.cache/spago
           key: spago-bench-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/bootstrap-sources.json') }}
 
-      - name: Fetch pinned altbak.pub and phpurs-* libraries
+      - name: Fetch pinned polypurs and phpurs-* libraries
         run: |
           chmod +x bin/phpurs-native
           npm ci --ignore-scripts
-          altbak_url="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.url")"
-          altbak_rev="$(node -p "require('./bootstrap-sources.json').benchmark.altbak.rev")"
-          mkdir -p ../../altbak.pub
-          git -C ../../altbak.pub init -q
-          git -C ../../altbak.pub remote add origin "$altbak_url"
-          git -C ../../altbak.pub fetch --depth 1 origin "$altbak_rev"
-          git -C ../../altbak.pub checkout -q FETCH_HEAD
+          polypurs_url="$(node -p "require('./bootstrap-sources.json').benchmark.polypurs.url")"
+          polypurs_rev="$(node -p "require('./bootstrap-sources.json').benchmark.polypurs.rev")"
+          mkdir -p ../../polypurs
+          git -C ../../polypurs init -q
+          git -C ../../polypurs remote add origin "$polypurs_url"
+          git -C ../../polypurs fetch --depth 1 origin "$polypurs_rev"
+          git -C ../../polypurs checkout -q FETCH_HEAD
           node tools/test/fetch-phpurs-libs.mjs --dest ..
 
-      - name: Run altbak.pub compile & runtime guardrails (143/143 oracles)
-        run: node tools/test/ci-benchmark-guard.mjs --bin bin/phpurs-native --altbak ../../altbak.pub --lib-root .. --json bench-guard.json
+      - name: Run polypurs compile & runtime guardrails (143/143 oracles)
+        run: node tools/test/ci-benchmark-guard.mjs --bin bin/phpurs-native --polypurs ../../polypurs --lib-root .. --json bench-guard.json
 
       - name: Upload benchmark guardrail report
         if: always()

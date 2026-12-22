@@ -24,7 +24,7 @@ La suppression des objets vides et de leurs tests de classe économise ici **16�
 
 Par paire, RBTree gagne **18,49–20,22 %**, le total **16,67–18,30 %**. Les 14 résultats attendus passent à chaque run. L'essentiel de la baisse totale correspond à RBTree ; les autres modules ne changent pas. Voir [full-results.json](full-results.json) et les quatre journaux complets.
 
-Le README officiel du checkout principal `altbak.pub` donne actuellement **169,936 ms pour RBTree / 188,94 ms au total**. Le README du worktree garde le relevé R11 précédent, **176,562 / 196,11 ms**. Les témoins contemporains sont cohérents avec cet intervalle ; les pourcentages utilisent les paires contemporaines.
+Le README officiel du checkout principal `polypurs` donne actuellement **169,936 ms pour RBTree / 188,94 ms au total**. Le README du worktree garde le relevé R11 précédent, **176,562 / 196,11 ms**. Les témoins contemporains sont cohérents avec cet intervalle ; les pourcentages utilisent les paires contemporaines.
 
 La dernière colonne native historique indique **123,096 ms pour RBTree / 200,45 ms au total**. Le prototype reste environ **12–13 % plus lent que le RBTree natif**, avec un écart de **15–16 ms**. Aucun nouveau run natif n'est effectué ici. Un total compilé inférieur au total natif historique ne prouve pas une supériorité générale : les écarts diffèrent fortement selon le benchmark.
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Two-layer CI benchmark & compile-time guardrail powered by pinned altbak.pub.
+// Two-layer CI benchmark & compile-time guardrail powered by pinned polypurs.
 //
 // Layer 1 (deterministic, zero timing noise, blocking):
-//   - Zero-purs compilation of altbak.pub full suite (AppWip, or legacy AppAll; 143 benchmarks) in Release and --dev
+//   - Zero-purs compilation of polypurs full suite (AppWip, or legacy AppAll; 143 benchmarks) in Release and --dev
 //   - --profile-build JSON integrity: status === "completed", 0 failed/cancelled spans,
 //     0 rewrite-limit warnings in stderr, >= 200 emitted modules
 //   - Structural codegen sentinels on hot emitted modules (TCO loop, Data.Ord dual-ABI
 //     phpurs_adapt_fn arity, state/thunk fusion, zero `php -l` syntax errors)
-//   - 100% exact oracle validation across all 143 benchmarks via altbak.pub/bin/benchmark/validate.py
+//   - 100% exact oracle validation across all 143 benchmarks via polypurs/bin/benchmark/validate.py
 //
 // Layer 2 (runner-calibrated anti-explosion caps, blocking):
 //   - Pure PHP JIT micro-calibration loop (M4 Pro reference = 26.1 ms)
@@ -69,18 +69,18 @@ echo json_encode(['cal_ms' => round($best, 3), 'checksum' => $res]);
   return { calMs: parsed.cal_ms, rawScale, scale };
 };
 
-const prepareWorkspace = (altbakDir, libRoot) => {
-  const isUnified = fs.existsSync(path.join(altbakDir, 'bin/benchmark/cases.json'));
-  const hasLegacyAppAll = fs.existsSync(path.join(altbakDir, 'src/AppAll.purs'));
+const prepareWorkspace = (polypursDir, libRoot) => {
+  const isUnified = fs.existsSync(path.join(polypursDir, 'bin/benchmark/cases.json'));
+  const hasLegacyAppAll = fs.existsSync(path.join(polypursDir, 'src/AppAll.purs'));
   if (!isUnified && !hasLegacyAppAll) {
     throw new Error(
-      `Invalid --altbak checkout (missing bin/benchmark/cases.json and src/AppAll.purs): ${altbakDir}`,
+      `Invalid --polypurs checkout (missing bin/benchmark/cases.json and src/AppAll.purs): ${polypursDir}`,
     );
   }
   const entryModule = isUnified ? 'AppWip' : 'AppAll';
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'phpurs-bench-guard-'));
   const srcOut = path.join(work, 'src');
-  fs.cpSync(path.join(altbakDir, 'src'), srcOut, {
+  fs.cpSync(path.join(polypursDir, 'src'), srcOut, {
     recursive: true,
     filter: (p) => {
       const base = path.basename(p);
@@ -96,31 +96,31 @@ const prepareWorkspace = (altbakDir, libRoot) => {
   if (isUnified) {
     const genScript = `
 import pathlib, sys
-sys.path.insert(0, ${JSON.stringify(path.join(altbakDir, 'bin/benchmark'))})
+sys.path.insert(0, ${JSON.stringify(path.join(polypursDir, 'bin/benchmark'))})
 from status_suite import generate_suite_module, suite_plan
 plan = suite_plan('php', include_wip=True, mode='pure')
 pathlib.Path(${JSON.stringify(path.join(srcOut, 'AppWip.purs'))}).write_text(
     generate_suite_module(plan['cases'], module_name='AppWip', mode='pure')
 )
 `;
-    const genRes = runCmd('python3', ['-B', '-c', genScript], { cwd: altbakDir, timeout: 30000 });
+    const genRes = runCmd('python3', ['-B', '-c', genScript], { cwd: polypursDir, timeout: 30000 });
     if (genRes.status !== 0) {
       throw new Error(`Failed to generate AppWip.purs:\n${genRes.stderr || genRes.stdout}`);
     }
   }
 
   // Build spago.yaml pointing phpurs-* extraPackages to libRoot and adding library deps.
-  const yamlTemplate = fs.readFileSync(path.join(altbakDir, 'run/bak/php/spago.php.yaml'), 'utf8');
+  const yamlTemplate = fs.readFileSync(path.join(polypursDir, 'run/bak/php/spago.php.yaml'), 'utf8');
   let yaml = yamlTemplate.replace(/^(\s*path:\s*)"([^"\n]+)"/gm, (_m, prefix, rel) => {
     const base = path.basename(rel);
     if (base.startsWith('phpurs-')) {
       return `${prefix}${JSON.stringify(path.join(libRoot, base))}`;
     }
-    return `${prefix}${JSON.stringify(path.resolve(altbakDir, rel))}`;
+    return `${prefix}${JSON.stringify(path.resolve(polypursDir, rel))}`;
   });
   yaml = yaml.replace(
     /^(\s*cmd:\s*)"([^"\n]+)"/gm,
-    (_m, prefix, rel) => `${prefix}${JSON.stringify(path.resolve(altbakDir, rel))}`,
+    (_m, prefix, rel) => `${prefix}${JSON.stringify(path.resolve(polypursDir, rel))}`,
   );
   const depMatch = yaml.match(/^  dependencies:\n((?:    - [^\n]+\n)*)/m);
   if (!depMatch) throw new Error('Cannot find package dependencies in spago.php.yaml');
@@ -134,9 +134,9 @@ pathlib.Path(${JSON.stringify(path.join(srcOut, 'AppWip.purs'))}).write_text(
     yaml.slice(depMatch.index + depMatch[0].length);
   fs.writeFileSync(path.join(work, 'spago.yaml'), yaml);
 
-  // Reuse cached .spago + spago.lock from altbak if present locally; otherwise run `spago fetch`.
+  // Reuse cached .spago + spago.lock from polypurs if present locally; otherwise run `spago fetch`.
   const cachedDir = ['pure-wip-included', 'stable', 'pure-stable']
-    .map((name) => path.join(altbakDir, 'run/bak/php/modes', name))
+    .map((name) => path.join(polypursDir, 'run/bak/php/modes', name))
     .find(
       (dir) =>
         fs.existsSync(path.join(dir, '.spago')) && fs.existsSync(path.join(dir, 'spago.lock')),
@@ -235,7 +235,7 @@ const evaluateRuntimeGuardrails = (validated, baseline, cal, opts, failures) => 
   };
 };
 
-const runAndValidateBenchmarks = (work, altbakDir, entryModule, isUnified) => {
+const runAndValidateBenchmarks = (work, polypursDir, entryModule, isUnified) => {
   const opcacheDir = path.join(work, 'opcache');
   fs.mkdirSync(opcacheDir, { recursive: true });
   const execRes = runCmd(
@@ -259,7 +259,7 @@ const runAndValidateBenchmarks = (work, altbakDir, entryModule, isUnified) => {
     : "validate_output(data, 'pure', include_library=True)";
   const valScript = `
 import json, sys
-sys.path.insert(0, ${JSON.stringify(path.join(altbakDir, 'bin/benchmark'))})
+sys.path.insert(0, ${JSON.stringify(path.join(polypursDir, 'bin/benchmark'))})
 from validate import validate_output
 data = sys.stdin.read()
 res = ${validateCall}
@@ -279,10 +279,10 @@ const main = () => {
   const opts = parseArgs(process.argv.slice(2), rootDir);
   if (!fs.existsSync(opts.bin)) throw new Error(`Missing phpurs binary: ${opts.bin}`);
   if (
-    !fs.existsSync(path.join(opts.altbak, 'bin/benchmark/cases.json')) &&
-    !fs.existsSync(path.join(opts.altbak, 'src/AppAll.purs'))
+    !fs.existsSync(path.join(opts.polypurs, 'bin/benchmark/cases.json')) &&
+    !fs.existsSync(path.join(opts.polypurs, 'src/AppAll.purs'))
   ) {
-    throw new Error(`Invalid --altbak checkout: ${opts.altbak}`);
+    throw new Error(`Invalid --polypurs checkout: ${opts.polypurs}`);
   }
 
   const failures = [];
@@ -292,8 +292,8 @@ const main = () => {
     `Runner calibration: ${cal.calMs.toFixed(1)} ms (M4 Pro ref ${M4_PRO_CAL_MS} ms, scale=${cal.scale.toFixed(2)}x)`,
   );
 
-  const baseline = loadBaseline(opts.altbak, opts.baseline);
-  const { work, entryModule, isUnified } = prepareWorkspace(opts.altbak, opts.libRoot);
+  const baseline = loadBaseline(opts.polypurs, opts.baseline);
+  const { work, entryModule, isUnified } = prepareWorkspace(opts.polypurs, opts.libRoot);
 
   try {
     const isJsBin = opts.bin.endsWith('.js');
@@ -335,7 +335,7 @@ const main = () => {
       if (!s.ok) failures.push(`Layer 1 sentinel: ${s.name} (${s.detail})`);
     }
 
-    const validated = runAndValidateBenchmarks(work, opts.altbak, entryModule, isUnified);
+    const validated = runAndValidateBenchmarks(work, opts.polypurs, entryModule, isUnified);
     const { runtime, caps } = evaluateRuntimeGuardrails(validated, baseline, cal, opts, failures);
 
     const summaryMd = formatSummaryMarkdown({

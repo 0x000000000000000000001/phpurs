@@ -1,6 +1,6 @@
 # Nettoyage des copies internes : intégration et mesures
 
-La passe `Phpurs.CopyCleanup` est intégrée après l’inlining terminal et l’abaissement nullable. `altbak.pub-phpurs/bin/php/run -c` réussit. Le backend ne contient aucune règle nommant RBTree.
+La passe `Phpurs.CopyCleanup` est intégrée après l’inlining terminal et l’abaissement nullable. `polypurs-phpurs/bin/php/run -c` réussit. Le backend ne contient aucune règle nommant RBTree.
 
 ## Résultat mesuré
 
@@ -15,7 +15,7 @@ Comparaison après reconstruction complète, à TAST et environnement identiques
 
 Gains appariés sur le total : **20.60 %** et **21.07 %**, soit **33.456–35.522 ms** économisées. RBTree baisse de 23.33–23.69 %. Les 14 résultats sont identiques ; le pic mémoire reste à 26 MiB.
 
-La référence officielle du README d’altbak.pub reste **158,97 ms**, dont **140,005 ms** pour RBTree. La dernière colonne native donne historiquement **123,096 ms** pour RBTree. Les nouvelles mesures passent sous cette référence historique, mais le natif n’a pas été remesuré dans cette série. Le run isolé de `bin/php/run -c` donne 126,87 ms ; les pourcentages ci-dessus proviennent exclusivement de la comparaison ABBA.
+La référence officielle du README de polypurs reste **158,97 ms**, dont **140,005 ms** pour RBTree. La dernière colonne native donne historiquement **123,096 ms** pour RBTree. Les nouvelles mesures passent sous cette référence historique, mais le natif n’a pas été remesuré dans cette série. Le run isolé de `bin/php/run -c` donne 126,87 ms ; les pourcentages ci-dessus proviennent exclusivement de la comparaison ABBA.
 
 Le prototype manuel donnait total 126–129 ms contre 152–153 ms (15,7–17,1 %). Ses résultats sont conservés séparément dans `prototype-*-results.json` et ne sont pas attribués à l’intégration.
 

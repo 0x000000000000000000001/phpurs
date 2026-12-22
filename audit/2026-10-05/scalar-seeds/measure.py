@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 WORKSPACE = REPO.parents[1]
 RUNNER = REPO / 'tests/runner'
-BENCH = WORKSPACE / 'altbak.pub-phpurs/run/bak/php/modes/pure'
+BENCH = WORKSPACE / 'polypurs-phpurs/run/bak/php/modes/pure'
 FLAGS = ['-d', 'xdebug.mode=off', '-d', 'opcache.enable_cli=1',
          '-d', 'opcache.file_cache=', '-d', 'opcache.file_update_protection=0',
          '-d', 'opcache.jit_buffer_size=128M', '-d', 'opcache.jit=1255']
@@ -50,7 +50,7 @@ def main():
     for variant in ['baseline', 'integrated']:
         assert digest(artifacts / (variant + '.cjs')) == compilers[variant]['sha256']
     results = {'compilers': compilers, 'phpFlags': FLAGS, 'builds': {}, 'comparisons': {}, 'kernel': [], 'suite': []}
-    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'altbak.pub-phpurs/bin/php/driver.py')
+    spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'polypurs-phpurs/bin/php/driver.py')
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
     # The normal runner owns this scratch source directory.

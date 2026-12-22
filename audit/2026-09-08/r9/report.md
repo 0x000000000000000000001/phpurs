@@ -2,7 +2,7 @@
 
 Le backend régénère désormais un PHP qui supprime les deux appels terminaux de `ins` à `balance`, sans traitement spécifique à RBTree. Les 14 résultats restent exacts. Le total passe de **399,670–409,605 ms à 355,170–358,711 ms** dans une comparaison contrôlée, soit **11,1–12,4 % de temps en moins**. RBTree passe de **285,328–292,116 ms à 239,411–240,267 ms** (16,1–17,8 % de moins).
 
-Les changements sont dans le checkout PHPurs existant ; aucun commit ni merge n'a été effectué pour cette étape. Les checkouts principaux de PBO et altbak.pub n'ont pas été modifiés.
+Les changements sont dans le checkout PHPurs existant ; aucun commit ni merge n'a été effectué pour cette étape. Les checkouts principaux de PBO et polypurs n'ont pas été modifiés.
 
 ## Transformation
 
@@ -34,9 +34,9 @@ Les chronos sont ceux de `Bench.purs` : trois échauffements puis minimum de dix
 | 2 | Passe intégrée | 240,267 ms | 358,711 ms |
 | 2 | Passe désactivée | 292,116 ms | 409,605 ms |
 
-Le README historique d'altbak.pub donne **269,606 ms pour RBTree et 381,61 ms au total**. Les résultats intégrés sont donc environ **10,9–11,2 % sous cette référence RBTree** et **6,0–6,9 % sous son total**. La comparaison contrôlée ci-dessus isole mieux le changement que la référence historique ; la charge des autres processus de la machine peut varier.
+Le README historique de polypurs donne **269,606 ms pour RBTree et 381,61 ms au total**. Les résultats intégrés sont donc environ **10,9–11,2 % sous cette référence RBTree** et **6,0–6,9 % sous son total**. La comparaison contrôlée ci-dessus isole mieux le changement que la référence historique ; la charge des autres processus de la machine peut varier.
 
-`altbak.pub-phpurs/bin/php/run -c` passe également avec le backend reconstruit, les quatorze sorties et un total ponctuel de **350,76 ms**. Cette valeur isolée n'est pas retenue pour annoncer le pourcentage de gain.
+`polypurs-phpurs/bin/php/run -c` passe également avec le backend reconstruit, les quatorze sorties et un total ponctuel de **350,76 ms**. Cette valeur isolée n'est pas retenue pour annoncer le pourcentage de gain.
 
 Données : [révisions et empreintes des sources](source-state.json), [full-results.json](full-results.json), [journaux du build](integrated-build.log), [tailles](sizes.json).
 
@@ -65,7 +65,7 @@ Le module RBTree grossit de **42 830 à 69 913 octets** (+27 083 octets, environ
 
 R9 est intégré pour ce périmètre. Élargir aux cibles typées, aux fonctions non feuilles ou aux appels non terminaux demanderait des preuves et mesures distinctes. LazyEvaluation reste vers 98–100 ms ici ; R8 conserve le potentiel de gain suivant, avec sa fixture de frontière FFI comme première étape. Les 2,58 millions de constructions de T restent un autre coût important, mais leur suppression requiert une preuve d'absence d'alias supplémentaire.
 
-Reproduction depuis la racine PHPurs, après `bin/php/run -c` dans le worktree altbak.pub :
+Reproduction depuis la racine PHPurs, après `bin/php/run -c` dans le worktree polypurs :
 
 ```sh
 node tests/codegen/tail-inline.mjs

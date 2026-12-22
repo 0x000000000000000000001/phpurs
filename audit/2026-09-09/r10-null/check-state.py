@@ -5,7 +5,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 backend = root.parents[2]
-active = backend.parents[1]/'altbak.pub-phpurs/run/bak/php/output'
+active = backend.parents[1]/'polypurs-phpurs/run/bak/php/output'
 inputs = json.loads((root/'inputs.json').read_text())
 actual = {str(p.relative_to(active)): hashlib.sha256(p.read_bytes()).hexdigest()
           for p in sorted(active.rglob('*.php'))}

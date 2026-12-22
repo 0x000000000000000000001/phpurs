@@ -1,7 +1,7 @@
 """Isolated PHP variants; use the existing Bench.purs timing policy."""
 import json, pathlib, re, subprocess
 root = pathlib.Path(__file__).resolve().parent
-original = pathlib.Path('/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output')
+original = pathlib.Path('/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output')
 source = (root / 'generated-LazyEvaluation.php').read_text()
 pattern = r'function\(\$v2_2\)( use \(\$v1_1\))? \{\n  \$__num = \\func_num_args\(\);\n  \$__res = ([^\n]+);\n  goto __end;;\n  __end:\n  return \$__num > 1 \? \$__res\(.*?\) : \$__res;\n}'
 def plain(m): return 'function($v2_2)' + (m[1] or '') + ' { return ' + m[2] + '; }'

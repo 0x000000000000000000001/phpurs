@@ -15,7 +15,7 @@ PHP 8.5.4, JIT 1255, tampon 128 MiB, Xdebug absent, aucun cache de fichiers OPca
 
 Le total baisse de **19,50–19,87 %** dans ces paires. Lazy économise environ **46,6–46,7 ms** ; quelques millisecondes du delta total viennent des variations des autres tests, dont RBTree, dont le code reste identique. Les 14 sorties sont exactes à chaque run. Résultats : [bench-results.json](bench-results.json), [full-results.json](full-results.json).
 
-Le README actuel du checkout principal `altbak.pub` donne **237,07 ms** au total et **44,911 ms** pour Lazy. Le témoin contemporain est un peu plus lent ; les pourcentages ci-dessus utilisent les paires contemporaines. La dernière colonne donne **0,368 ms** pour Lazy natif optimisé et **200,45 ms** au total. La fusion atteint le même ordre de grandeur que cette boucle native ; le total natif est historique, sans nouvelle comparaison native complète ici. Le README du worktree `altbak.pub-phpurs` garde un relevé antérieur, **316,45 ms / 50,331 ms**. Aucun de ces README n'est modifié par le prototype.
+Le README actuel du checkout principal `polypurs` donne **237,07 ms** au total et **44,911 ms** pour Lazy. Le témoin contemporain est un peu plus lent ; les pourcentages ci-dessus utilisent les paires contemporaines. La dernière colonne donne **0,368 ms** pour Lazy natif optimisé et **200,45 ms** au total. La fusion atteint le même ordre de grandeur que cette boucle native ; le total natif est historique, sans nouvelle comparaison native complète ici. Le README du worktree `polypurs-phpurs` garde un relevé antérieur, **316,45 ms / 50,331 ms**. Aucun de ces README n'est modifié par le prototype.
 
 ## Transformation exacte
 

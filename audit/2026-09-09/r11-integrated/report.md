@@ -1,6 +1,6 @@
 # R11 : fusion des chaînes immédiatement forcées, intégrée
 
-La passe `Phpurs.ThunkFusion` transforme le TAST optimisé avant TCO et génération PHP. Elle est activée dans le générateur normal ; `altbak.pub-phpurs/bin/php/run -c` réussit et les sorties actives contiennent le worker scalaire. Aucun nom de benchmark, profondeur particulière ou résultat final n'est codé dans la passe.
+La passe `Phpurs.ThunkFusion` transforme le TAST optimisé avant TCO et génération PHP. Elle est activée dans le générateur normal ; `polypurs-phpurs/bin/php/run -c` réussit et les sorties actives contiennent le worker scalaire. Aucun nom de benchmark, profondeur particulière ou résultat final n'est codé dans la passe.
 
 ## Mesures après régénération
 
@@ -15,7 +15,7 @@ PHP 8.5.4, JIT 1255 actif, tampon 128 MiB, Xdebug absent, cache de fichiers OPca
 
 Lazy accélère de **56,9 à 59,6 fois** et économise **45,9 à 46,3 ms**. Le total baisse de **17,85 à 17,93 %** dans les paires contemporaines. Les variations de RBTree, dont le PHP reste identique, réduisent ici le delta total par rapport au gain propre à Lazy. Les 14 résultats sont vérifiés dans chaque run. Voir [full-results.json](full-results.json) et les journaux voisins.
 
-Le premier `bin/php/run -c` donne 191,20 ms au total et 0,801 ms pour Lazy ; il valide la commande, mais les pourcentages utilisent les paires ci-dessus. La baseline officielle du README principal `altbak.pub` reste **237,07 ms / Lazy 44,911 ms**. Le README du worktree reprend le second run intégré, avec la provenance et l'ancienne référence.
+Le premier `bin/php/run -c` donne 191,20 ms au total et 0,801 ms pour Lazy ; il valide la commande, mais les pourcentages utilisent les paires ci-dessus. La baseline officielle du README principal `polypurs` reste **237,07 ms / Lazy 44,911 ms**. Le README du worktree reprend le second run intégré, avec la provenance et l'ancienne référence.
 
 La dernière colonne du README donne historiquement **0,368 ms** pour Lazy natif optimisé et **200,45 ms** au total. Lazy compilé reste donc environ **2,1 à 2,3 fois** plus lent que cette référence native, qui utilise une boucle d'incréments. Aucun nouveau run natif n'est fait ici : la proximité des totaux ne prouve pas une parité générale des backends.
 

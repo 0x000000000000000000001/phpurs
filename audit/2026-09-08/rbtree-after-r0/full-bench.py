@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 root = pathlib.Path(__file__).resolve().parent
-original = pathlib.Path('/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output')
+original = pathlib.Path('/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output')
 variants = ['baseline', 'inline-balance']
 expected = ['7', '55', '202950', '100000', '20000', '125', '100000',
             '21536', '22', '10000000', '1200', '1000000', '202950', '5']

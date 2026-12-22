@@ -20,7 +20,7 @@ config += 'workspace:\n  packageSet:\n    registry: 77.10.1\n  extraPackages:\n'
 config += ''.join(f'    {package}:\n      path: "{root.parent / ("phpurs-" + package)}"\n' for package in packages)
 (project / 'spago.yaml').write_text(config)
 environment = dict(os.environ)
-environment['PATH'] = str(root.parents[1] / 'altbak.pub-phpurs/run/bak/js/node_modules/.bin') + os.pathsep + environment['PATH']
+environment['PATH'] = str(root.parents[1] / 'polypurs-phpurs/run/bak/js/node_modules/.bin') + os.pathsep + environment['PATH']
 # Never reuse standard CoreFn produced by a different purs binary.
 shutil.rmtree(project / 'output', ignore_errors=True)
 names = ['CompactClosureLoops', 'FunctionFFIBoundary', 'TerminalInlining', 'UnaryCallableCaptures', 'BranchBindingSlots', 'RecursiveDictionaryInitialization', 'DeepCase', 'ShadowedRename', 'ShadowedTCOLet', 'TCOCase', 'TCOMutRec', 'CaseMultipleExpressions']

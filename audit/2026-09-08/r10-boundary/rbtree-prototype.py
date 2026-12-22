@@ -8,7 +8,7 @@ import subprocess
 from regions import Regions
 
 root = Path(__file__).resolve().parent
-active = Path('/Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/php/output')
+active = Path('/Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/php/output')
 module = json.loads((active/'Test.RBTree/corefn.json').read_text())
 analyzer = Regions(module)
 regions = json.loads((root/'rbtree-regions.json').read_text())

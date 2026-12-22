@@ -55,7 +55,7 @@ def main():
     if args.project == 'bench':
         if not (cwd / 'vendor').exists():
             shutil.copytree(artifacts / 'bench-vendor', cwd / 'vendor', symlinks=True)
-        spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'altbak.pub-phpurs/bin/php/driver.py')
+        spec = importlib.util.spec_from_file_location('php_driver', WORKSPACE / 'polypurs-phpurs/bin/php/driver.py')
         driver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(driver)
         expected_vendor = driver.vendor_artifacts(cwd)

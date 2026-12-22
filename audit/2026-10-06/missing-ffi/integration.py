@@ -63,7 +63,7 @@ def main():
     assert digest(Path(frozen['compilers']['after']['file'])) == before
     if not args.completed_logs:
         assert digest(REPO / 'bin/phpurs.js') == before
-    rebuilt = run('clean-benchmark', ['bin/php/run', '-c'], WORKSPACE / 'altbak.pub-phpurs')
+    rebuilt = run('clean-benchmark', ['bin/php/run', '-c'], WORKSPACE / 'polypurs-phpurs')
     after_rebuild = digest(REPO / 'bin/phpurs.js')
     driver = helpers.load_driver()
     benchmark = driver.validate_output(rebuilt, 'pure', None, None)

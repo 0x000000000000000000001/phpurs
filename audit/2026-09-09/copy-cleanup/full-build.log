@@ -1,5 +1,5 @@
 === Rebuilding phpurs backend ===
-Host compiler: /Users/0x1/Documents/htdocs/altbak.pub-phpurs/run/bak/js/node_modules/purescript/purs.bin (0.15.16)
+Host compiler: /Users/0x1/Documents/htdocs/polypurs-phpurs/run/bak/js/node_modules/purescript/purs.bin (0.15.16)
 Reading Spago workspace configuration...
 
 ✓ Selecting package to build: phpurs

@@ -8,7 +8,7 @@ import subprocess
 
 root = pathlib.Path(__file__).resolve().parent
 backend = root.parents[2]
-original = backend.parents[1] / 'altbak.pub-phpurs/run/bak/php/output'
+original = backend.parents[1] / 'polypurs-phpurs/run/bak/php/output'
 snapshot = root / 'raw/snapshot'
 if not snapshot.exists():
     shutil.copytree(original, snapshot)

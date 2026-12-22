@@ -108,7 +108,7 @@ aucun gain runtime de la nouvelle reconnaissance.
 - `ImmediateThunkFusion` vérifie notamment le seed opaque évalué une seule fois,
   le scalaire courant d'une boucle TCO, les appels répétés d'une closure conservée
   et sa représentation à la frontière FFI.
-- `altbak.pub-phpurs/bin/php/run` reconstruit le programme complet et valide ses
+- `polypurs-phpurs/bin/php/run` reconstruit le programme complet et valide ses
   14 valeurs avec le CLI distribué ; Composer réutilise ses dépendances vérifiées.
 - [`count.py`](count.py) vérifie le travail réellement exécuté et l'identité du
   constructeur public ; [`summarize.py`](summarize.py) revalide les empreintes

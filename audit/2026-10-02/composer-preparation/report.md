@@ -32,7 +32,7 @@ Le bundle garde son SHA-256
 
 ## Dernier point B3
 
-Le checkout `altbak.pub-phpurs` utilisait déjà `composer install` et proposait
+Le checkout `polypurs-phpurs` utilisait déjà `composer install` et proposait
 `--build-only`/`--run-only`. La modification porte sur `bin/php/driver.py` et le
 petit `bin/php/composer-state.php` :
 
@@ -57,7 +57,7 @@ dates de `vendor`. Une altération réinstalle le répertoire de dépendances du
 workspace isolé : `install` seul ne répare pas tous les fichiers de paquets
 modifiés. Le lock du dépôt demeure inchangé. La procédure de renouvellement
 explicite du lock figure dans
-[`docs/benchmark-methodology.md`](../../../../../altbak.pub-phpurs/docs/benchmark-methodology.md#php-dependency-preparation).
+[`docs/benchmark-methodology.md`](../../../../../polypurs-phpurs/docs/benchmark-methodology.md#php-dependency-preparation).
 
 ## Contrôles
 

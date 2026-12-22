@@ -13,7 +13,7 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 
 | Gate | Command | Scope |
 | --- | --- | --- |
-| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `purust 1.0.0` + `gopurs 1.6.0` + `altbak.pub` + 33 `phpurs-*` libs), and `flake.lock` |
+| Toolchain & manifest pin | `npm run check:toolchain` | Cross-checks `tools/check/toolchain.json`, `bootstrap-sources.json` (compiler + `purust 1.0.0` + `gopurs 1.6.0` + `polypurs` + 33 `phpurs-*` libs), and `flake.lock` |
 | Version sync | `node tools/docs/sync-docs.mjs --check` | Verifies `package.json`, `src/Main/Options.purs`, `flake.nix`, `install.sh`, `README.md`, `docs/quality.md`, `docs/publication-scope.md` match |
 | Formatting | `npm run format:check` | `purs-tidy` across all PureScript sources + `prettier` across JS/MJS/JSON/YAML |
 | Architecture & conventions | `npm run check:conventions` | Layer boundaries, module/function size limits, clean imports, host FFI parity, hygiene (290 modules, 0 errors, 0 warnings) |
@@ -26,13 +26,13 @@ Every commit on `main` and every pull request runs the full blocking CI matrix
 | HTTP + SQLite e2e app | `node examples/task-list-api/test.mjs` | Full CRUD HTTP JSON API + SQLite WAL persistence + graceful `SIGTERM` shutdown across modular JIT, bundle-only JIT, and `--dev` |
 | Passing fixtures corpus | `npm run test:passing` | **319 / 319** active PureScript compiler passing fixtures executed in Release modular + bundle + PHP 8.5 JIT and `--dev` (4 parallel CI shards, zero `purs`) |
 | Sibling library suites | `npm run test:libraries` | **11 / 11** `phpurs-*` test suites (`console`, `enums`, `partial`, `record`, `refs`, `st`, `strings-extra`, `unfoldable`, `unsafe-coerce`, `nullable`, `simple-json`) in modular + bundle + JIT |
-| Benchmark & compile guardrails | `npm run test:bench-guard` | 2-layer CI guardrail on pinned `altbak.pub` `AppWip` (with `AppAll` fallback: **148 / 148** exact oracles, `--profile-build` invariants, structural codegen sentinels, calibrated compile & runtime anti-explosion caps) |
+| Benchmark & compile guardrails | `npm run test:bench-guard` | 2-layer CI guardrail on pinned `polypurs` `AppWip` (with `AppAll` fallback: **148 / 148** exact oracles, `--profile-build` invariants, structural codegen sentinels, calibrated compile & runtime anti-explosion caps) |
 | Nix reproducibility | `nix flake check` / `nix build` | Blocking flake check, package build, and devShell on Linux CI |
 | Multi-OS release smoke | `npm run test:smoke` | Native binaries on `linux-amd64`, `linux-arm64`, `darwin-arm64` + `install.sh --from-file` + SHA-256 + GitHub build provenance attestations |
 
-## Runtime benchmark baseline (`altbak.pub`, 151/151 Stable)
+## Runtime benchmark baseline (`polypurs`, 151/151 Stable)
 
-Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `altbak.pub` (`2026-12-13-phpurs-full151.json`, [PHP table](https://github.com/0x000000000000000000001/altbak.pub#php)):
+Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node 24 / V8), 3-process validated medians across all 3 PHP columns (`phpurs`, `PHP FFI (FP)`, `PHP FFI (imp.)`), archived in `polypurs` (`2026-12-13-phpurs-full151.json`, [PHP table](https://github.com/0x000000000000000000001/polypurs#php)):
 
 | Group | Coverage | `phpurs` | `PHP FFI (FP)` | `PHP FFI (imp.)` | `phpurs` vs `purs` JS | `phpurs` vs C (`-O3`) |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -59,7 +59,7 @@ covered by generalized regression tests.
 Measured end-to-end on the real production application `b8x` (2,711 modules,
 `Test.Main`, Apple M4 Pro, Rust-hosted `phpurs-native` built with `purust`,
 median of 5 measured rounds after 1 warmup, archived in
-[`altbak.pub`](https://github.com/0x000000000000000000001/altbak.pub#focus-on-b8x-js-vs-go-vs-php-vs-rust-end-to-end-compilation-2711-modules-testmain)):
+[`polypurs`](https://github.com/0x000000000000000000001/polypurs#focus-on-b8x-js-vs-go-vs-php-vs-rust-end-to-end-compilation-2711-modules-testmain)):
 
 | Scenario | `purs → JS` | `iris → JS` | `phpurs` (Release) | `phpurs` (`--dev`) |
 | --- | ---: | ---: | ---: | ---: |
@@ -69,12 +69,12 @@ median of 5 measured rounds after 1 warmup, archived in
 | Inc 1-file (shared utility) | `20.02 s` | `2.35 s` | `1.60 s` (`0.08×`) | **`0.23 s`** (`0.01×`) |
 | **Total** | **`48.21 s`** | **`9.79 s`** | **`7.91 s` (`0.16×`)** | **`4.11 s` (`0.09×`)** |
 
-## Cold compilation baseline (`altbak.pub`, 20 projects)
+## Cold compilation baseline (`polypurs`, 20 projects)
 
 Measured end-to-end (`mu` frontend + PBO + PHP codegen + emit, `--no-cache`,
 fresh `output/` per run, median of 3 interleaved rounds after 1 warmup,
 verified byte-exact between JS host and native hosts),
-archived in [`2026-12-16-to-php.json`](https://github.com/0x000000000000000000001/altbak.pub/blob/main/docs/benchmark-results/2026-12-16-to-php.json):
+archived in [`2026-12-16-to-php.json`](https://github.com/0x000000000000000000001/polypurs/blob/main/docs/benchmark-results/2026-12-16-to-php.json):
 
 | Host / Profile | 19 `phpurs-*` libs total | All 20 projects total (`+ AppStable`) | Median `Q₂/JS` | Geometric mean `G/JS` |
 | --- | --- | --- | ---: | ---: |

@@ -26,6 +26,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`check-output-identity.mjs`](check/check-output-identity.mjs) | `npm run check:identity` | Compare emitted PHP trees, SHA-256 manifests, or byte-for-byte JS vs native host outputs (`snapshot`, `compare`, `diff`, `hosts`). |
 | [`check-commit-msg.mjs`](check/check-commit-msg.mjs) | `npm run check:commit` | Validate Conventional Commits format for PR titles and commit messages. |
 | [`check-tast.mjs`](check/check-tast.mjs) | Used by `bin/test*` | Verify a `corefn.json` file contains TAST `dataDecls` and `classDecls` before invoking the backend. |
+| [`private-corpus-gate.mjs`](check/private-corpus-gate.mjs) | CI / release | Dispatch, await, or verify the confidential private-corpus commit status gate. |
 | [`conventions-baseline.json`](check/conventions-baseline.json) | Data | Authoritative maintainability debt baseline read by `check-conventions.mjs`. |
 | [`toolchain.json`](check/toolchain.json) | Data | Pinned local paths and Git revisions for `purescript-backend-optimizer` and `mu`. |
 
@@ -47,6 +48,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 | [`ci-benchmark-guard.mjs`](test/ci-benchmark-guard.mjs) | `npm run test:bench-guard` | Two-layer `polypurs` `AppWip` (with `AppAll` fallback) CI guardrail (143/143 oracles, `--profile-build` invariants, codegen sentinels, and calibrated compile/runtime caps). |
 | [`bench-guard-config.mjs`](test/bench-guard-config.mjs) | Imported | Thresholds, CLI parsing, baseline loading, sentinel checks, and Markdown summary formatting for `ci-benchmark-guard.mjs`. |
 | [`release-smoke.mjs`](test/release-smoke.mjs) | `npm run test:smoke` | End-to-end smoke check covering `--version`, `--help`, `install.sh --from-file`, `phpurs init`, idiomatic FFI, and examples. |
+| [`self-compile-corpus.mjs`](test/self-compile-corpus.mjs) | CI / manual | Compile the full compiler workspace (`mu + PBO + phpurs`) in Release and `--dev` modes and verify every emitted PHP file with `php -l`. |
 | [`fetch-phpurs-libs.mjs`](test/fetch-phpurs-libs.mjs) | CI / manual | Parallel shallow-fetch of pinned sibling `phpurs-*` repositories declared in [`bootstrap-sources.json`](../bootstrap-sources.json). |
 | [`spago-helper.mjs`](test/spago-helper.mjs) | Imported | Shared `spago fetch` and `.purs-version-shim` helper used by the passing, library, and benchmark runners. |
 | [`format-packages.mjs`](test/format-packages.mjs) | `npm run format:packages` / `format:packages:check` | Format or check maintained PHP FFI and test files across sibling `phpurs-*` checkouts. |

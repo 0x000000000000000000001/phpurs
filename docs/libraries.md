@@ -32,10 +32,10 @@ Clone the needed `phpurs-*` repositories beside your project and point `workspac
 ## Available `phpurs-*` ports
 
 <!-- phpurs:libraries-catalog:start -->
-Pinned revisions for `v1.4.0` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.4.0/bootstrap-sources.json) (33 core ports):
+Pinned revisions for `v1.4.1` from [`bootstrap-sources.json`](https://github.com/0x000000000000000000001/phpurs/blob/v1.4.1/bootstrap-sources.json) (51 core ports):
 
 <details>
-<summary>Copy-pasteable <code>workspace.extraPackages</code> snippet (all 33 pinned core ports)</summary>
+<summary>Copy-pasteable <code>workspace.extraPackages</code> snippet (all 51 pinned core ports)</summary>
 
 ```yaml
 workspace:
@@ -57,6 +57,9 @@ workspace:
     avar:
       git: https://github.com/0x000000000000000000001/phpurs-avar.git
       ref: 89381e55bc61bf05865e390ea9f0e84e854763b7
+    catenable-lists:
+      git: https://github.com/0x000000000000000000001/phpurs-catenable-lists.git
+      ref: 00ee3f9611d4aed6ebcb821b0c833a5ef4f55b21
     console:
       git: https://github.com/0x000000000000000000001/phpurs-console.git
       ref: 2fc9cd80aff7a6bde995db050fff7b4436143a62
@@ -81,18 +84,57 @@ workspace:
     foreign-object:
       git: https://github.com/0x000000000000000000001/phpurs-foreign-object.git
       ref: 0a0c00eaa367f6e719238ce1b72f038809b39080
+    free:
+      git: https://github.com/0x000000000000000000001/phpurs-free.git
+      ref: b20a050a9ae9d928aa672950b1b345db1ea16343
     functions:
       git: https://github.com/0x000000000000000000001/phpurs-functions.git
       ref: ee0acef45081aae40581e6e251dcd0983b58233a
     integers:
       git: https://github.com/0x000000000000000000001/phpurs-integers.git
       ref: 19da11794ef1c30151e0065d8c6354318e408793
+    js-bigints:
+      git: https://github.com/0x000000000000000000001/phpurs-js-bigints.git
+      ref: 4bb00a332d16338c70771cd7655b85112ac534b6
+    js-promise:
+      git: https://github.com/0x000000000000000000001/phpurs-js-promise.git
+      ref: 1b7237c3cbce38cfb1fbb31423709d85d09c7112
+    js-promise-aff:
+      git: https://github.com/0x000000000000000000001/phpurs-js-promise-aff.git
+      ref: 9617bd4e14494ebc8d72a062e0d27d38c0a14ecf
+    js-uri:
+      git: https://github.com/0x000000000000000000001/phpurs-js-uri.git
+      ref: 8e3768e3d0e9829068391bfe15e61af77440cd85
     lazy:
       git: https://github.com/0x000000000000000000001/phpurs-lazy.git
       ref: 18f99c27d55302448908c435acf2c5932c264a56
     math:
       git: https://github.com/0x000000000000000000001/phpurs-math.git
       ref: 9dd8598577eb958039476dc4942ab4f4e7e15665
+    node-buffer:
+      git: https://github.com/0x000000000000000000001/phpurs-node-buffer.git
+      ref: 5b5c88725b9519dafce02279d45ffaf98bf52ad6
+    node-event-emitter:
+      git: https://github.com/0x000000000000000000001/phpurs-node-event-emitter.git
+      ref: 01397ff2f149b42171977a433d9e537828e4972e
+    node-fs:
+      git: https://github.com/0x000000000000000000001/phpurs-node-fs.git
+      ref: 317cad7245b0e9e633030d97a05c38c4b13ae7a7
+    node-http:
+      git: https://github.com/0x000000000000000000001/phpurs-node-http.git
+      ref: 64be2c03e9506c17a122f5025300d509ed4b97ce
+    node-net:
+      git: https://github.com/0x000000000000000000001/phpurs-node-net.git
+      ref: 605cfbacbb6123c4f1f8ea9f047b00edecbfad00
+    node-path:
+      git: https://github.com/0x000000000000000000001/phpurs-node-path.git
+      ref: 2be7bcd6ac80ced23864ee7500374944094a8724
+    node-process:
+      git: https://github.com/0x000000000000000000001/phpurs-node-process.git
+      ref: 4f7e382310242ae2d266853aab0c4b7b650f43ee
+    node-streams:
+      git: https://github.com/0x000000000000000000001/phpurs-node-streams.git
+      ref: 398ba1acfc39dff593f37c08ab66e0cd24a109fc
     now:
       git: https://github.com/0x000000000000000000001/phpurs-now.git
       ref: 0bfebc85115ffa6a39257c1aa725ce1508ce79ba
@@ -120,9 +162,15 @@ workspace:
     refs:
       git: https://github.com/0x000000000000000000001/phpurs-refs.git
       ref: 1166744cc82747cfc2980287908bffcfd4d00b34
+    run:
+      git: https://github.com/0x000000000000000000001/phpurs-run.git
+      ref: 7aadf5d267889e87ea5f5c4deaed3b8a9ab8399d
     simple-json:
       git: https://github.com/0x000000000000000000001/phpurs-simple-json.git
       ref: c9f01bf63134a87fbd4155dbb723afa54cef3a89
+    spec:
+      git: https://github.com/0x000000000000000000001/phpurs-spec.git
+      ref: c45110be121b66d7919e4864c4e463e1500e23e6
     st:
       git: https://github.com/0x000000000000000000001/phpurs-st.git
       ref: 81ea7c2b98a5177ace7522d641b364ddc73c7919
@@ -138,9 +186,15 @@ workspace:
     unsafe-coerce:
       git: https://github.com/0x000000000000000000001/phpurs-unsafe-coerce.git
       ref: 51e92a565b8c3091cfdbe51692e79a702d7baf54
+    uuid:
+      git: https://github.com/0x000000000000000000001/phpurs-uuid.git
+      ref: 4cc7d67f70c7d7059ab489cfdfbf58b7af538ec4
     variant:
       git: https://github.com/0x000000000000000000001/phpurs-variant.git
       ref: 885a9debcf8e0f801a8366da4cd608320c626ff5
+    yoga-json:
+      git: https://github.com/0x000000000000000000001/phpurs-yoga-json.git
+      ref: a92ede4360953c5376e831894dcd4b46dc3cf1c8
 ```
 
 </details>
@@ -152,6 +206,7 @@ workspace:
 | `arrays` | [phpurs-arrays](https://github.com/0x000000000000000000001/phpurs-arrays) | `ea89e98e92c4` |
 | `assert` | [phpurs-assert](https://github.com/0x000000000000000000001/phpurs-assert) | `07b6aad27da1` |
 | `avar` | [phpurs-avar](https://github.com/0x000000000000000000001/phpurs-avar) | `89381e55bc61` |
+| `catenable-lists` | [phpurs-catenable-lists](https://github.com/0x000000000000000000001/phpurs-catenable-lists) | `00ee3f9611d4` |
 | `console` | [phpurs-console](https://github.com/0x000000000000000000001/phpurs-console) | `2fc9cd80aff7` |
 | `datetime` | [phpurs-datetime](https://github.com/0x000000000000000000001/phpurs-datetime) | `f1ea4f251d22` |
 | `effect` | [phpurs-effect](https://github.com/0x000000000000000000001/phpurs-effect) | `b6352d88fdf6` |
@@ -160,10 +215,23 @@ workspace:
 | `foldable-traversable` | [phpurs-foldable-traversable](https://github.com/0x000000000000000000001/phpurs-foldable-traversable) | `5dbc3dd8874c` |
 | `foreign` | [phpurs-foreign](https://github.com/0x000000000000000000001/phpurs-foreign) | `6f01ea222c16` |
 | `foreign-object` | [phpurs-foreign-object](https://github.com/0x000000000000000000001/phpurs-foreign-object) | `0a0c00eaa367` |
+| `free` | [phpurs-free](https://github.com/0x000000000000000000001/phpurs-free) | `b20a050a9ae9` |
 | `functions` | [phpurs-functions](https://github.com/0x000000000000000000001/phpurs-functions) | `ee0acef45081` |
 | `integers` | [phpurs-integers](https://github.com/0x000000000000000000001/phpurs-integers) | `19da11794ef1` |
+| `js-bigints` | [phpurs-js-bigints](https://github.com/0x000000000000000000001/phpurs-js-bigints) | `4bb00a332d16` |
+| `js-promise` | [phpurs-js-promise](https://github.com/0x000000000000000000001/phpurs-js-promise) | `1b7237c3cbce` |
+| `js-promise-aff` | [phpurs-js-promise-aff](https://github.com/0x000000000000000000001/phpurs-js-promise-aff) | `9617bd4e1449` |
+| `js-uri` | [phpurs-js-uri](https://github.com/0x000000000000000000001/phpurs-js-uri) | `8e3768e3d0e9` |
 | `lazy` | [phpurs-lazy](https://github.com/0x000000000000000000001/phpurs-lazy) | `18f99c27d553` |
 | `math` | [phpurs-math](https://github.com/0x000000000000000000001/phpurs-math) | `9dd8598577eb` |
+| `node-buffer` | [phpurs-node-buffer](https://github.com/0x000000000000000000001/phpurs-node-buffer) | `5b5c88725b95` |
+| `node-event-emitter` | [phpurs-node-event-emitter](https://github.com/0x000000000000000000001/phpurs-node-event-emitter) | `01397ff2f149` |
+| `node-fs` | [phpurs-node-fs](https://github.com/0x000000000000000000001/phpurs-node-fs) | `317cad7245b0` |
+| `node-http` | [phpurs-node-http](https://github.com/0x000000000000000000001/phpurs-node-http) | `64be2c03e950` |
+| `node-net` | [phpurs-node-net](https://github.com/0x000000000000000000001/phpurs-node-net) | `605cfbacbb61` |
+| `node-path` | [phpurs-node-path](https://github.com/0x000000000000000000001/phpurs-node-path) | `2be7bcd6ac80` |
+| `node-process` | [phpurs-node-process](https://github.com/0x000000000000000000001/phpurs-node-process) | `4f7e38231024` |
+| `node-streams` | [phpurs-node-streams](https://github.com/0x000000000000000000001/phpurs-node-streams) | `398ba1acfc39` |
 | `now` | [phpurs-now](https://github.com/0x000000000000000000001/phpurs-now) | `0bfebc85115f` |
 | `nullable` | [phpurs-nullable](https://github.com/0x000000000000000000001/phpurs-nullable) | `d61ddb940715` |
 | `numbers` | [phpurs-numbers](https://github.com/0x000000000000000000001/phpurs-numbers) | `fe81e43b6c27` |
@@ -173,13 +241,17 @@ workspace:
 | `random` | [phpurs-random](https://github.com/0x000000000000000000001/phpurs-random) | `425047037691` |
 | `record` | [phpurs-record](https://github.com/0x000000000000000000001/phpurs-record) | `e2c55813717a` |
 | `refs` | [phpurs-refs](https://github.com/0x000000000000000000001/phpurs-refs) | `1166744cc827` |
+| `run` | [phpurs-run](https://github.com/0x000000000000000000001/phpurs-run) | `7aadf5d26788` |
 | `simple-json` | [phpurs-simple-json](https://github.com/0x000000000000000000001/phpurs-simple-json) | `c9f01bf63134` |
+| `spec` | [phpurs-spec](https://github.com/0x000000000000000000001/phpurs-spec) | `c45110be121b` |
 | `st` | [phpurs-st](https://github.com/0x000000000000000000001/phpurs-st) | `81ea7c2b98a5` |
 | `strings` | [phpurs-strings](https://github.com/0x000000000000000000001/phpurs-strings) | `c7e0d311f27e` |
 | `strings-extra` | [phpurs-strings-extra](https://github.com/0x000000000000000000001/phpurs-strings-extra) | `d072792c1c34` |
 | `unfoldable` | [phpurs-unfoldable](https://github.com/0x000000000000000000001/phpurs-unfoldable) | `39530677256f` |
 | `unsafe-coerce` | [phpurs-unsafe-coerce](https://github.com/0x000000000000000000001/phpurs-unsafe-coerce) | `51e92a565b8c` |
+| `uuid` | [phpurs-uuid](https://github.com/0x000000000000000000001/phpurs-uuid) | `4cc7d67f70c7` |
 | `variant` | [phpurs-variant](https://github.com/0x000000000000000000001/phpurs-variant) | `885a9debcf8e` |
+| `yoga-json` | [phpurs-yoga-json](https://github.com/0x000000000000000000001/phpurs-yoga-json) | `a92ede436095` |
 <!-- phpurs:libraries-catalog:end -->
 
 Additional ecosystem ports (`catenable-lists`, `free`, `js-bigints`, `js-date`, `js-promise`, `js-promise-aff`, `js-uri`, `node-buffer`, `node-event-emitter`, `node-fs`, `node-http`, `node-net`, `node-path`, `node-process`, `node-streams`, `quickcheck`, `run`, `spec`, `uuid`, `yoga-json`) are also published under `https://github.com/0x000000000000000000001/phpurs-<name>`. Default branch names follow each upstream PureScript repository (`master` for older core packages such as `prelude`, `effect`, `console`; `main` for newer packages such as `aff`).

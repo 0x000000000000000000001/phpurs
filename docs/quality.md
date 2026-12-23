@@ -1,6 +1,6 @@
-# Quality record (`v1.4.0`)
+# Quality record (`v1.4.1`)
 
-Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.4.0`.
+Verification evidence, benchmark baseline, and test coverage for `phpurs` `v1.4.1`.
 
 See [Publication scope](publication-scope.md) for SemVer `1.x` compatibility
 commitments, [Benchmark protocol](benchmark-protocol.md) for measurement rules,

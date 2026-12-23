@@ -33,14 +33,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/purescript-backend-optimizer
-          ref: b3244b25810a4cb96c377eae5949c5d946c5518f
+          ref: a9956e7987bdddc73ec11586b6e8ceca64e4f273
           path: purescript-backend-optimizer
 
       - name: Checkout pinned mu compiler
         uses: actions/checkout@v4
         with:
           repository: 0x000000000000000000001/mu
-          ref: aa584465324b0d7268fc8fdc19f56514bc3923c3
+          ref: 478463ad9b3d5702130b385620ed957a28073a28
           path: mu
 
       - name: Checkout phpurs-prelude
@@ -276,6 +276,9 @@ jobs:
           npm run test:smoke -- --bin bin/phpurs-native
           node examples/task-list-api/test.mjs --bin bin/phpurs-native
 
+      - name: Stress-test self-compilation corpus (Release + --dev, php -l)
+        run: node tools/test/self-compile-corpus.mjs --bin bin/phpurs-native
+
       - name: Upload phpurs-native artifact
         uses: actions/upload-artifact@v4
         with:
@@ -454,6 +457,38 @@ jobs:
           name: benchmark-guard-report
           path: phpurs/phpurs/bench-guard.json
           retention-days: 7
+
+  private-corpus-gate:
+    needs: native-build
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRIVATE_CORPUS_TOKEN: ${{ secrets.PRIVATE_CORPUS_TOKEN }}
+      PRIVATE_CORPUS_REPO: ${{ secrets.PRIVATE_CORPUS_REPO }}
+      REQUIRE_PRIVATE_CORPUS: ${{ vars.REQUIRE_PRIVATE_CORPUS }}
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Dispatch and await sanitized private corpus validation
+        run: >-
+          node tools/check/private-corpus-gate.mjs
+          --mode dispatch
+          --backend phpurs
+          --sha "${{ github.event.pull_request.head.sha || github.sha }}"
+          --artifact phpurs-native-linux-amd64
+          --asset-pattern phpurs-native
 
   nix:
     runs-on: ubuntu-latest

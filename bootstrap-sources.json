@@ -3,11 +3,11 @@
   "compiler": {
     "pbo": {
       "url": "https://github.com/0x000000000000000000001/purescript-backend-optimizer.git",
-      "rev": "b3244b25810a4cb96c377eae5949c5d946c5518f"
+      "rev": "a9956e7987bdddc73ec11586b6e8ceca64e4f273"
     },
     "mu": {
       "url": "https://github.com/0x000000000000000000001/mu.git",
-      "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3"
+      "rev": "478463ad9b3d5702130b385620ed957a28073a28"
     }
   },
   "nativeHost": {
@@ -49,6 +49,10 @@
       "url": "https://github.com/0x000000000000000000001/phpurs-avar.git",
       "rev": "89381e55bc61bf05865e390ea9f0e84e854763b7"
     },
+    "catenable-lists": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-catenable-lists.git",
+      "rev": "00ee3f9611d4aed6ebcb821b0c833a5ef4f55b21"
+    },
     "console": {
       "url": "https://github.com/0x000000000000000000001/phpurs-console.git",
       "rev": "2fc9cd80aff7a6bde995db050fff7b4436143a62"
@@ -81,6 +85,10 @@
       "url": "https://github.com/0x000000000000000000001/phpurs-foreign-object.git",
       "rev": "0a0c00eaa367f6e719238ce1b72f038809b39080"
     },
+    "free": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-free.git",
+      "rev": "b20a050a9ae9d928aa672950b1b345db1ea16343"
+    },
     "functions": {
       "url": "https://github.com/0x000000000000000000001/phpurs-functions.git",
       "rev": "ee0acef45081aae40581e6e251dcd0983b58233a"
@@ -89,6 +97,22 @@
       "url": "https://github.com/0x000000000000000000001/phpurs-integers.git",
       "rev": "19da11794ef1c30151e0065d8c6354318e408793"
     },
+    "js-bigints": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-js-bigints.git",
+      "rev": "4bb00a332d16338c70771cd7655b85112ac534b6"
+    },
+    "js-promise": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-js-promise.git",
+      "rev": "1b7237c3cbce38cfb1fbb31423709d85d09c7112"
+    },
+    "js-promise-aff": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-js-promise-aff.git",
+      "rev": "9617bd4e14494ebc8d72a062e0d27d38c0a14ecf"
+    },
+    "js-uri": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-js-uri.git",
+      "rev": "8e3768e3d0e9829068391bfe15e61af77440cd85"
+    },
     "lazy": {
       "url": "https://github.com/0x000000000000000000001/phpurs-lazy.git",
       "rev": "18f99c27d55302448908c435acf2c5932c264a56"
@@ -96,6 +120,38 @@
     "math": {
       "url": "https://github.com/0x000000000000000000001/phpurs-math.git",
       "rev": "9dd8598577eb958039476dc4942ab4f4e7e15665"
+    },
+    "node-buffer": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-buffer.git",
+      "rev": "5b5c88725b9519dafce02279d45ffaf98bf52ad6"
+    },
+    "node-event-emitter": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-event-emitter.git",
+      "rev": "01397ff2f149b42171977a433d9e537828e4972e"
+    },
+    "node-fs": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-fs.git",
+      "rev": "317cad7245b0e9e633030d97a05c38c4b13ae7a7"
+    },
+    "node-http": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-http.git",
+      "rev": "64be2c03e9506c17a122f5025300d509ed4b97ce"
+    },
+    "node-net": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-net.git",
+      "rev": "605cfbacbb6123c4f1f8ea9f047b00edecbfad00"
+    },
+    "node-path": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-path.git",
+      "rev": "2be7bcd6ac80ced23864ee7500374944094a8724"
+    },
+    "node-process": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-process.git",
+      "rev": "4f7e382310242ae2d266853aab0c4b7b650f43ee"
+    },
+    "node-streams": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-node-streams.git",
+      "rev": "398ba1acfc39dff593f37c08ab66e0cd24a109fc"
     },
     "now": {
       "url": "https://github.com/0x000000000000000000001/phpurs-now.git",
@@ -133,9 +189,17 @@
       "url": "https://github.com/0x000000000000000000001/phpurs-refs.git",
       "rev": "1166744cc82747cfc2980287908bffcfd4d00b34"
     },
+    "run": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-run.git",
+      "rev": "7aadf5d267889e87ea5f5c4deaed3b8a9ab8399d"
+    },
     "simple-json": {
       "url": "https://github.com/0x000000000000000000001/phpurs-simple-json.git",
       "rev": "c9f01bf63134a87fbd4155dbb723afa54cef3a89"
+    },
+    "spec": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-spec.git",
+      "rev": "c45110be121b66d7919e4864c4e463e1500e23e6"
     },
     "st": {
       "url": "https://github.com/0x000000000000000000001/phpurs-st.git",
@@ -157,9 +221,17 @@
       "url": "https://github.com/0x000000000000000000001/phpurs-unsafe-coerce.git",
       "rev": "51e92a565b8c3091cfdbe51692e79a702d7baf54"
     },
+    "uuid": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-uuid.git",
+      "rev": "4cc7d67f70c7d7059ab489cfdfbf58b7af538ec4"
+    },
     "variant": {
       "url": "https://github.com/0x000000000000000000001/phpurs-variant.git",
       "rev": "885a9debcf8e0f801a8366da4cd608320c626ff5"
+    },
+    "yoga-json": {
+      "url": "https://github.com/0x000000000000000000001/phpurs-yoga-json.git",
+      "rev": "a92ede4360953c5376e831894dcd4b46dc3cf1c8"
     }
   }
 }

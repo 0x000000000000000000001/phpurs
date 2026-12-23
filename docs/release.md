@@ -35,6 +35,9 @@ following checks on the exact tagged commit:
      in Release, `--dev`, and `--bundle` modes.
    - Pass `npm run test:smoke` and `node examples/task-list-api/test.mjs` on both
      `bin/phpurs.js` and `bin/phpurs-native`.
+   - Pass the public self-compilation corpus stress test
+     (`node tools/test/self-compile-corpus.mjs --bin bin/phpurs-native`, Release
+     and `--dev`, verifying all emitted PHP files with `php -l`).
 4. **Language & ecosystem qualification**
    - Pass all 319 active `tests/passing/` fixtures (`tools/test/run-passing.mjs`) in
      Release modular + bundle + PHP 8.5 JIT and `--dev` modular (4 CI shards).
@@ -42,13 +45,17 @@ following checks on the exact tagged commit:
      (`tools/test/run-library-tests.mjs --jit`).
    - Pass the 2-layer `polypurs` benchmark & compile-time guardrails
      (`tools/test/ci-benchmark-guard.mjs`, 148/148 exact oracles).
+   - Pass the sanitized `private-corpus-gate` commit status check
+     (`private-corpus/phpurs`, dispatched in `check.yml` and `release.yml`,
+     verified in `publish.yml`).
    - Pass blocking `nix flake check`, `nix build`, and `nix develop`.
 
 ## Cutting a GitHub Release
 
 1. Ensure the target commit on `main` has a **100% green** `check` workflow run
    across all jobs (`check 8.4`, `check 8.5`, `native-build`,
-   `passing-fixtures (1..4)`, `library-tests`, `benchmark-guard`, `nix`).
+   `passing-fixtures (1..4)`, `library-tests`, `benchmark-guard`,
+   `private-corpus-gate`, `nix`).
 2. Create and push an annotated tag:
 
    ```bash
@@ -68,7 +75,10 @@ following checks on the exact tagged commit:
    signs GitHub build provenance attestations (`actions/attest-build-provenance`),
    and uploads artifacts to the `publish-draft` job. On `linux-amd64`, the job
    also packs and attests `phpurs-X.Y.Z.tgz` + `phpurs-X.Y.Z-npm-SHA256SUMS` for
-   npm publication. `publish-draft` creates a **draft** GitHub Release
+   npm publication. On `linux-amd64`, the job also runs
+   `tools/test/self-compile-corpus.mjs`. The `private-corpus-gate` job then
+   dispatches and awaits the sanitized `private-corpus/phpurs` commit status
+   before `publish-draft` creates a **draft** GitHub Release
    (`gh release create --draft`).
 
 4. Review the draft GitHub Release assets, checksums, and generated notes, then
@@ -111,7 +121,8 @@ gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
 The workflow:
 1. Downloads the reviewed draft GitHub Release assets and verifies GitHub build
    provenance attestations (`gh attestation verify`) and `SHA256SUMS` for all
-   three native targets and `phpurs-X.Y.Z.tgz`.
+   three native targets and `phpurs-X.Y.Z.tgz`, plus the sanitized
+   `private-corpus/phpurs` commit status (`tools/check/private-corpus-gate.mjs --mode verify`).
 2. Publishes `phpurs-X.Y.Z.tgz` to npm with `--provenance --access public`
    (`latest` for stable versions, `next` for `-rc.N` pre-releases) using Node 24
    (npm 11+) and GitHub Actions OIDC.

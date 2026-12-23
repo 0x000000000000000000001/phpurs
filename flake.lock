@@ -77,17 +77,17 @@
     "mu": {
       "flake": false,
       "locked": {
-        "lastModified": 1797469793,
-        "narHash": "sha256-Yf7NzNTgIoxZj0+gKy1FLqokZs5Bhx3rT+LNDEFYifk=",
+        "lastModified": 1797983517,
+        "narHash": "sha256-jC5OcjUAopA+0XffBqYiKZcRljeNyhYg4+sU2NpJChE=",
         "owner": "0x000000000000000000001",
         "repo": "mu",
-        "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3",
+        "rev": "478463ad9b3d5702130b385620ed957a28073a28",
         "type": "github"
       },
       "original": {
         "owner": "0x000000000000000000001",
         "repo": "mu",
-        "rev": "aa584465324b0d7268fc8fdc19f56514bc3923c3",
+        "rev": "478463ad9b3d5702130b385620ed957a28073a28",
         "type": "github"
       }
     },
@@ -110,17 +110,17 @@
     "pbo": {
       "flake": false,
       "locked": {
-        "lastModified": 1797465902,
-        "narHash": "sha256-b3f4GNZL8POmf2JAg+0c6piAdOlh1s65+TxQCKLMQ6E=",
+        "lastModified": 1797989879,
+        "narHash": "sha256-l0kVeAbMXnQ92jbr8loJAJN9OCjbGTK0v0udHffoGSE=",
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "b3244b25810a4cb96c377eae5949c5d946c5518f",
+        "rev": "a9956e7987bdddc73ec11586b6e8ceca64e4f273",
         "type": "github"
       },
       "original": {
         "owner": "0x000000000000000000001",
         "repo": "purescript-backend-optimizer",
-        "rev": "b3244b25810a4cb96c377eae5949c5d946c5518f",
+        "rev": "a9956e7987bdddc73ec11586b6e8ceca64e4f273",
         "type": "github"
       }
     },

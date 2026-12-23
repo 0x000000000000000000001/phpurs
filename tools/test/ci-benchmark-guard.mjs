@@ -110,7 +110,10 @@ pathlib.Path(${JSON.stringify(path.join(srcOut, 'AppWip.purs'))}).write_text(
   }
 
   // Build spago.yaml pointing phpurs-* extraPackages to libRoot and adding library deps.
-  const yamlTemplate = fs.readFileSync(path.join(polypursDir, 'run/bak/php/spago.php.yaml'), 'utf8');
+  const yamlTemplate = fs.readFileSync(
+    path.join(polypursDir, 'run/bak/php/spago.php.yaml'),
+    'utf8',
+  );
   let yaml = yamlTemplate.replace(/^(\s*path:\s*)"([^"\n]+)"/gm, (_m, prefix, rel) => {
     const base = path.basename(rel);
     if (base.startsWith('phpurs-')) {

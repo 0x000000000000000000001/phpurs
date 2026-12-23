@@ -161,12 +161,15 @@ All blocking CI verification jobs live in `.github/workflows/check.yml`:
   source map, docs, version sync, shell scripts, toolchain pins, PR commit title,
   Node.js build, golden snapshots, codegen tests, and non-blocking `c8` coverage.
 - `native-build`: builds `bin/phpurs-native`, verifies JS == Native byte-exact
-  output parity, and runs release smoke and `examples/task-list-api/test.mjs`.
+  output parity, and runs release smoke, `examples/task-list-api/test.mjs`, and
+  `tools/test/self-compile-corpus.mjs`.
 - `passing-fixtures`: 4 parallel shards executing all 319 active passing fixtures
   in Release modular + bundle + JIT and `--dev`.
 - `library-tests`: executes all 11 sibling `phpurs-*` library suites.
 - `benchmark-guard`: runs the 2-layer `polypurs` oracle, profile, sentinel, and
   performance guardrail.
+- `private-corpus-gate`: dispatches and awaits the sanitized
+  `private-corpus/phpurs` commit status gate.
 - `nix`: runs `nix flake check` and `nix build`.
 
 Tagged release builds across Linux amd64/arm64 and macOS arm64 live in

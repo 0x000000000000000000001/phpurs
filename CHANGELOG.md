@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.1] - 2026-12-23
+
+### Added
+
+- **Public large-corpus self-compilation stress test and sanitized CI release gate:**
+  - Added `tools/test/self-compile-corpus.mjs` to compile the full `mu + PBO + phpurs` compiler workspace in both Release and `--dev` modes (~602 emitted PHP files) and syntax-check every file with `php -l`; wired into `.github/workflows/check.yml` (`native-build`) and `.github/workflows/release.yml` (`build-native` on `linux-amd64`).
+  - Added `tools/check/private-corpus-gate.mjs` and its unit suite (`tests/codegen/cli/private-corpus-gate.mjs`) to dispatch, await, and verify the sanitized `private-corpus/phpurs` commit status in `.github/workflows/check.yml`, `.github/workflows/release.yml` (gating `publish-draft`), and `.github/workflows/publish.yml`.
+- **Expanded pinned `phpurs-*` library catalog (`51` ports):**
+  - Pinned 18 additional public `phpurs-*` ports (`catenable-lists`, `free`, `js-bigints`, `js-promise`, `js-promise-aff`, `js-uri`, `node-buffer`, `node-event-emitter`, `node-fs`, `node-http`, `node-net`, `node-path`, `node-process`, `node-streams`, `run`, `spec`, `uuid`, `yoga-json`) in `bootstrap-sources.json` and synchronized `docs/libraries.md` and `docs/migration.md`.
+
+### Changed
+
+- **Embedded `mu` and `purescript-backend-optimizer` refresh:**
+  - Updated pinned `mu` (`d75eeee` -> `478463a`: freshening quantified type variables on local explicit signatures, alpha-renaming local binders shadowing top-level declarations, IEEE-754 negative-zero preservation in `parseNumber`/`ToJson`/CSE, avoiding double dictionary wrapping on local constrained bindings, preserving `Prim` magic constraints / local monomorphism / Rank-N `monoScheme`, and canonical `reExports` sorting).
+  - Updated pinned `purescript-backend-optimizer` (`b3244b2` -> `a9956e7`: pre-finalizing proven restored headers for parallel scheduling and `Semantics` fixes) along with `tools/check/toolchain.json`, `flake.nix`, and `flake.lock`.
+- **Autonomous Nix flake cleanup (removed obsolete `purs-tast` fork):**
+  - Removed the legacy Haskell `purs-tast` input, `nix/purs-tast.nix`, `nix/purs-tast-package.nix`, `nix/patches/foundation-divisible-domain.patch`, and `tests/tast/smoke.mjs`. Both `nix build` and `nix develop` now use prebuilt upstream `purs 0.15.16` strictly for building the JS host and LSP, while `phpurs` compiles PureScript autonomously via embedded `mu`.
+
 ## [1.4.0] - 2026-12-17
 
 ### Added

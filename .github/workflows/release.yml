@@ -141,6 +141,12 @@ jobs:
           node tools/test/release-smoke.mjs --bin "dist/${asset}"
           node examples/task-list-api/test.mjs --bin "dist/${asset}"
 
+      - name: Stress-test self-compilation corpus (Release + --dev, php -l)
+        if: matrix.target == 'linux-amd64'
+        run: |
+          asset="phpurs-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          node tools/test/self-compile-corpus.mjs --bin "dist/${asset}"
+
       - name: Verify JS == Native byte-for-byte identity (${{ matrix.target }})
         if: matrix.target != 'linux-arm64'
         run: |
@@ -185,8 +191,38 @@ jobs:
           name: release-${{ matrix.target }}
           path: phpurs/phpurs/dist/*
 
-  publish-draft:
+  private-corpus-gate:
     needs: build-native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRIVATE_CORPUS_TOKEN: ${{ secrets.PRIVATE_CORPUS_TOKEN }}
+      PRIVATE_CORPUS_REPO: ${{ secrets.PRIVATE_CORPUS_REPO }}
+      REQUIRE_PRIVATE_CORPUS: ${{ vars.REQUIRE_PRIVATE_CORPUS }}
+    steps:
+      - name: Checkout phpurs
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Dispatch and await sanitized private corpus validation
+        run: >-
+          node tools/check/private-corpus-gate.mjs
+          --mode dispatch
+          --backend phpurs
+          --artifact release-linux-amd64
+          --asset-pattern 'phpurs-*-linux-amd64'
+
+  publish-draft:
+    needs: [build-native, private-corpus-gate]
     if: github.event_name == 'push' || inputs.publish_github_release == true
     runs-on: ubuntu-latest
     permissions:

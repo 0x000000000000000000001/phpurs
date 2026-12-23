@@ -27,6 +27,7 @@ jobs:
       contents: write
       id-token: write
       attestations: read
+      statuses: read
     env:
       RELEASE_TAG: ${{ inputs.tag }}
       ALREADY_PUBLISHED: ${{ inputs.already_published }}
@@ -85,6 +86,13 @@ jobs:
             --source-digest "$commit" \
             --deny-self-hosted-runners
           (cd "$RUNNER_TEMP/candidate" && sha256sum -c "$npm_sums")
+
+      - name: Verify sanitized private corpus status for the release commit
+        env:
+          PRIVATE_CORPUS_TOKEN: ${{ secrets.PRIVATE_CORPUS_TOKEN }}
+          PRIVATE_CORPUS_REPO: ${{ secrets.PRIVATE_CORPUS_REPO }}
+          REQUIRE_PRIVATE_CORPUS: ${{ vars.REQUIRE_PRIVATE_CORPUS }}
+        run: node tools/check/private-corpus-gate.mjs --mode verify --backend phpurs --sha "$(git rev-parse HEAD)"
 
       - name: Publish reviewed tarball to npm via OIDC Trusted Publishing
         if: inputs.already_published != true

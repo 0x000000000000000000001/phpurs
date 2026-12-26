@@ -175,9 +175,59 @@ $mk = fn($a, $b) => (object)["value0" => $a, "value1" => $b];
 if (\\Demo\\majDemo_cmpmajPair__phpurs_exact($mk(1, "a"), $mk(1, "b")) !== -1) throw new Exception("lt");
 if (\\Demo\\majDemo_cmpmajPair__phpurs_exact($mk(1, "b"), $mk(1, "b")) !== 0) throw new Exception("eq");
 if (\\Demo\\majDemo_cmpmajPair__phpurs_exact($mk(2, "a"), $mk(1, "z")) !== 1) throw new Exception("gt");
+if (\\Demo\\majDemo_cmpmajPair__phpurs_exact($mk(1, "01"), $mk(1, "1")) !== -1) throw new Exception("numeric str lt");
+if (\\Demo\\majDemo_cmpmajPair__phpurs_exact($mk(1, "10"), $mk(1, "2")) !== -1) throw new Exception("numeric str 10 vs 2");
 if (\\Demo\\majDemo_minmajInt__phpurs_exact(7, 3) !== 3) throw new Exception("min1");
 if (\\Demo\\majDemo_minmajInt__phpurs_exact(3, 3) !== 3) throw new Exception("min2");
 if (\\Demo\\majDemo_minmajInt__phpurs_exact(2, 9) !== 2) throw new Exception("min3");
+// IEEE-754 NaN comparisons must hit GT arm (never Failed pattern match):
+if (!\\is_nan(\\Demo\\majDemo_minmajNum__phpurs_exact(-\\INF, \\NAN))) throw new Exception("minNum -Inf NaN");
+if (\\Demo\\majDemo_minmajNum__phpurs_exact(\\NAN, -\\INF) !== -\\INF) throw new Exception("minNum NaN -Inf");
+if (!\\is_nan(\\Demo\\majDemo_minmajNum__phpurs_exact(\\NAN, \\NAN))) throw new Exception("minNum NaN NaN");
+if (\\Demo\\majDemo_minmajNum__phpurs_exact(1.0, 2.0) !== 1.0) throw new Exception("minNum 1 2");
+if (\\Demo\\majDemo_minmajNum__phpurs_exact(-0.0, 0.0) !== -0.0) throw new Exception("minNum -0 0");
+`,
+    orderingStub,
+  );
+});
+
+test('Simplify.OrdDeforest: direct isTag GT on ordNumber matches NaN without pattern-match crash', () => {
+  const isNumGt = abs(
+    [0, 1],
+    isTag('GT', 'Data.Ordering', ordImpl('ordNumberImpl', loc(0), loc(1))),
+  );
+  const cmpNum3 = abs(
+    [0, 1],
+    let_(
+      2,
+      ordImpl('ordNumberImpl', loc(0), loc(1)),
+      branch(
+        [
+          [isTag('LT', 'Data.Ordering', loc(2, 'o')), lit(-1)],
+          [isTag('EQ', 'Data.Ordering', loc(2, 'o')), lit(0)],
+          [isTag('GT', 'Data.Ordering', loc(2, 'o')), lit(1)],
+        ],
+        fail('Failed pattern match'),
+      ),
+      'o',
+    ),
+  );
+  const php = render([nonRec('isNumGt', isNumGt), nonRec('cmpNum3', cmpNum3)]);
+  runPhpWithStubs(
+    php,
+    `
+$vals = [-\\INF, -1.0, -0.0, 0.0, 1.0, \\INF, \\NAN];
+foreach ($vals as $x) {
+  foreach ($vals as $y) {
+    $expected = ($x < $y) ? -1 : ($x === $y ? 0 : 1);
+    if (\\Demo\\majDemo_cmpmajNum3__phpurs_exact($x, $y) !== $expected) {
+      throw new \\Exception("cmpNum3 mismatch for $x vs $y");
+    }
+    if (\\Demo\\majDemo_ismajNummajGt__phpurs_exact($x, $y) !== ($expected === 1)) {
+      throw new \\Exception("isNumGt mismatch for $x vs $y");
+    }
+  }
+}
 `,
     orderingStub,
   );
@@ -244,6 +294,14 @@ $c = (object)['a' => 2, 'b' => 'alpha'];
 if (\\Demo\\majDemo_cmpmajTotal__phpurs_exact($a, $b) !== -1) { exit(1); }
 if (\\Demo\\majDemo_cmpmajTotal__phpurs_exact($c, $a) !== 1) { exit(1); }
 if (\\Demo\\majDemo_cmpmajTotal__phpurs_exact($a, $a) !== 0) { exit(1); }
+$nNan = (object)['a' => \\NAN, 'b' => 1];
+$nInf = (object)['a' => -\\INF, 'b' => 1];
+$nOne = (object)['a' => 1.0, 'b' => 2];
+if (\\Demo\\majDemo_cmpmajNum__phpurs_exact($nInf, $nNan) !== 1) { exit(2); }
+if (\\Demo\\majDemo_cmpmajNum__phpurs_exact($nNan, $nInf) !== 1) { exit(3); }
+if (\\Demo\\majDemo_cmpmajNum__phpurs_exact($nNan, $nNan) !== 1) { exit(4); }
+if (\\Demo\\majDemo_cmpmajNum__phpurs_exact($nInf, $nOne) !== -1) { exit(5); }
+if (\\Demo\\majDemo_cmpmajNum__phpurs_exact($nOne, $nOne) !== 0) { exit(6); }
 `,
     orderingStub,
   );

@@ -55,7 +55,7 @@ import Phpurs.TastPass.Simplify.Inline
   )
 import Phpurs.TastPass.Simplify.JoinPoint (tryInlineJoinPointLet)
 import Phpurs.TastPass.Simplify.Lazy (tryFuseLazyLet)
-import Phpurs.TastPass.Simplify.OrdDeforest (matchOrdImpl, ordTagOf, tryDeforestOrdLet)
+import Phpurs.TastPass.Simplify.OrdDeforest (tryDeforestOrdLet, tryDeforestOrdTag)
 import Phpurs.TastPass.Simplify.ParametricCurry (tryParametricHandlerCurry)
 import Phpurs.TastPass.Simplify.PartialHof (collectLocalHofs, trySpecializeTopApp)
 import Phpurs.TastPass.Simplify.RecordBuilder (tryFoldRecordBuilderCall)
@@ -155,10 +155,7 @@ step ctx fuel expr@(NeutralExpr syntax) = case syntax of
   EffectBind ident lvl val body -> stepEffectBind ctx fuel expr ident lvl val body
   Branch pairs def -> stepBranch ctx fuel expr pairs def
   PrimOp (Op1 (OpIsTag tag) arg) ->
-    case ordTagOf tag, matchOrdImpl arg of
-      Just cmpOp, Just { op, left, right } ->
-        NeutralExpr (PrimOp (Op2 (op cmpOp) left right))
-      _, _ -> expr
+    maybe expr identity (tryDeforestOrdTag tag arg)
   PrimOp (Op2 (OpIntOrd cmpOp) left right) ->
     maybe expr identity (simplifyStringLenZeroCmp cmpOp left right)
   PrimOp (Op2 op left right) ->

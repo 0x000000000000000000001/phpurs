@@ -3,9 +3,8 @@
 -- | comparisons. Preserves `Number` non-totality (`NaN` violates trichotomy,
 -- | so exhaustive 3-arm collapsing only fires when both comparisons are total).
 module Phpurs.TastPass.Simplify.OrdDeforest
-  ( matchOrdImpl
-  , ordTagOf
-  , tryDeforestOrdLet
+  ( tryDeforestOrdLet
+  , tryDeforestOrdTag
   ) where
 
 import Prelude
@@ -50,11 +49,31 @@ data OrdTag = OrdLT | OrdEQ | OrdGT
 
 derive instance Eq OrdTag
 
-ordTagOp :: OrdTag -> BackendOperatorOrd
-ordTagOp = case _ of
-  OrdLT -> OpLt
-  OrdEQ -> OpEq
-  OrdGT -> OpGt
+-- | Translate an `Ordering` tag test on a primitive comparison into a boolean
+-- | primitive expression. For non-total `Number` comparisons (`ordNumberImpl`),
+-- | `GT` is the fallback arm (`!(a < b) && !(a === b)`), which equals `!(a <= b)`
+-- | in IEEE-754 and therefore matches `NaN` identically to `ordNumberImpl`.
+ordTagExpr
+  :: (BackendOperatorOrd -> BackendOperator2)
+  -> Boolean
+  -> OrdTag
+  -> NeutralExpr
+  -> NeutralExpr
+  -> NeutralExpr
+ordTagExpr op total tag left right = case tag of
+  OrdLT -> NeutralExpr (PrimOp (Op2 (op OpLt) left right))
+  OrdEQ -> NeutralExpr (PrimOp (Op2 (op OpEq) left right))
+  OrdGT ->
+    if total then NeutralExpr (PrimOp (Op2 (op OpGt) left right))
+    else NeutralExpr (PrimOp (Op1 OpBooleanNot (NeutralExpr (PrimOp (Op2 (op OpLte) left right)))))
+
+-- | Deforest a standalone `OpIsTag Data.Ordering.{LT,EQ,GT} (ord<T>Impl ...)`
+-- | expression, preserving IEEE-754 `NaN` fallback semantics for `Number`.
+tryDeforestOrdTag :: Qualified Ident -> NeutralExpr -> Maybe NeutralExpr
+tryDeforestOrdTag tag arg = do
+  ordTag <- matchOrdTag tag
+  ord <- matchOrdImpl arg
+  Just (ordTagExpr ord.op ord.total ordTag ord.left ord.right)
 
 -- | Deforest `let c = ord<T>Impl LT EQ GT a b in ...` when `c` is only inspected
 -- | via `OpIsTag Data.Ordering.{LT,EQ,GT}`, or chained in a 2-level lexicographical
@@ -64,19 +83,19 @@ tryDeforestOrdLet lvl val body = do
   ord1 <- matchOrdImpl val
   if not (hasFreeLevel lvl body) then Nothing
   else if allUsesAreOrdTag lvl body then
-    Just (emitSingleOrdDeforest lvl ord1.op ord1.left ord1.right body)
+    Just (emitSingleOrdDeforest lvl ord1 body)
   else
     tryDeforestLexOrd lvl ord1 body
 
 emitSingleOrdDeforest
   :: Level
-  -> (BackendOperatorOrd -> BackendOperator2)
+  -> OrdMatch
   -> NeutralExpr
   -> NeutralExpr
-  -> NeutralExpr
-  -> NeutralExpr
-emitSingleOrdDeforest lvl op left right body =
+emitSingleOrdDeforest lvl ord1 body =
   let
+    left = ord1.left
+    right = ord1.right
     nextLvl = max (maxLevel body) (max (maxLevel left) (maxLevel right)) + 1
     leftAtomic = isAtomicSafe left body
     rightAtomic = isAtomicSafe right body
@@ -84,7 +103,7 @@ emitSingleOrdDeforest lvl op left right body =
     rLvl = Level (nextLvl + 1)
     aExpr = if leftAtomic then left else NeutralExpr (Local Nothing lLvl)
     bExpr = if rightAtomic then right else NeutralExpr (Local Nothing rLvl)
-    rewritten = replaceOrdTags lvl op aExpr bExpr body
+    rewritten = replaceOrdTags lvl ord1.op ord1.total aExpr bExpr body
     withRight =
       if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl right rewritten)
   in
@@ -131,7 +150,9 @@ emitLexOrdDeforest lvl2 ord1 ord2 body inner =
     a1 = if leftAtomic then ord1.left else NeutralExpr (Local Nothing lLvl)
     b1 = if rightAtomic then ord1.right else NeutralExpr (Local Nothing rLvl)
     targetInner = if ord1.total && ord2.total then dropExhaustiveOrdArm lvl2 inner else inner
-    rewritten = replaceLexOrdTags lvl2 ord1.op a1 b1 ord2.op ord2.left ord2.right targetInner
+    rewritten = replaceLexOrdTags lvl2 ord1.op ord1.total a1 b1 ord2.op ord2.total ord2.left
+      ord2.right
+      targetInner
     withRight =
       if rightAtomic then rewritten else NeutralExpr (Let Nothing rLvl ord1.right rewritten)
   in
@@ -160,22 +181,26 @@ dropExhaustiveOrdArm target = go
 replaceLexOrdTags
   :: Level
   -> (BackendOperatorOrd -> BackendOperator2)
+  -> Boolean
   -> NeutralExpr
   -> NeutralExpr
   -> (BackendOperatorOrd -> BackendOperator2)
+  -> Boolean
   -> NeutralExpr
   -> NeutralExpr
   -> NeutralExpr
   -> NeutralExpr
-replaceLexOrdTags target op1 a1 b1 op2 a2 b2 = go
+replaceLexOrdTags target op1 total1 a1 b1 op2 total2 a2 b2 = go
   where
-  cmp1 o = NeutralExpr (PrimOp (Op2 (op1 o) a1 b1))
-  cmp2 o = NeutralExpr (PrimOp (Op2 (op2 o) a2 b2))
-  bothEq = NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OpEq) (cmp2 OpEq)))
-  lexSide o =
+  cmp1 tag = ordTagExpr op1 total1 tag a1 b1
+  cmp2 tag = ordTagExpr op2 total2 tag a2 b2
+  bothEq = NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OrdEQ) (cmp2 OrdEQ)))
+  lexSide tag =
     NeutralExpr
       ( PrimOp
-          (Op2 OpBooleanOr (cmp1 o) (NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OpEq) (cmp2 o)))))
+          ( Op2 OpBooleanOr (cmp1 tag)
+              (NeutralExpr (PrimOp (Op2 OpBooleanAnd (cmp1 OrdEQ) (cmp2 tag))))
+          )
       )
   go (NeutralExpr syntax) = case syntax of
     PrimOp (Op1 (OpIsTag tag) arg)
@@ -183,8 +208,8 @@ replaceLexOrdTags target op1 a1 b1 op2 a2 b2 = go
       , Local _ l <- peel arg
       , l == target -> case ordTag of
           OrdEQ -> bothEq
-          OrdLT -> lexSide OpLt
-          OrdGT -> lexSide OpGt
+          OrdLT -> lexSide OrdLT
+          OrdGT -> lexSide OrdGT
     other -> mapNonShadowed target go other
 
 matchOrdImpl :: NeutralExpr -> Maybe OrdMatch
@@ -235,9 +260,6 @@ matchOrdTag = case _ of
   Qualified (Just (ModuleName "Data.Ordering")) (Ident "EQ") -> Just OrdEQ
   _ -> Nothing
 
-ordTagOf :: Qualified Ident -> Maybe BackendOperatorOrd
-ordTagOf = map ordTagOp <<< matchOrdTag
-
 allUsesAreOrdTag :: Level -> NeutralExpr -> Boolean
 allUsesAreOrdTag target = go
   where
@@ -252,18 +274,19 @@ allUsesAreOrdTag target = go
 replaceOrdTags
   :: Level
   -> (BackendOperatorOrd -> BackendOperator2)
+  -> Boolean
   -> NeutralExpr
   -> NeutralExpr
   -> NeutralExpr
   -> NeutralExpr
-replaceOrdTags target op left right = go
+replaceOrdTags target op total left right = go
   where
   go (NeutralExpr syntax) = case syntax of
     PrimOp (Op1 (OpIsTag tag) arg)
-      | Just cmpOp <- ordTagOf tag
+      | Just ordTag <- matchOrdTag tag
       , Local _ l <- peel arg
       , l == target ->
-          NeutralExpr (PrimOp (Op2 (op cmpOp) left right))
+          ordTagExpr op total ordTag left right
     other -> mapNonShadowed target go other
 
 isPureRepeatable :: NeutralExpr -> Boolean

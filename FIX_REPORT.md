@@ -92,44 +92,45 @@
 ---
 
 ### 1.5 [P1] Unicode `String.Common.trim`, `EntryPoint` `setExitCode`, and Deferring `showStringImpl`/`showCharImpl`/`Data.Number.pow` to FFI (`RC-P13..RC-P16`)
-- **Commit:** `288dd12` (`fix(codegen): fix trim Unicode whitespace, EntryPoint setExitCode, and defer show/pow to FFI`)
+- **Commits:** `288dd12` (`fix(codegen): fix trim Unicode whitespace, EntryPoint setExitCode, and defer show/pow to FFI`) + `9605acf`
 - **Root causes & fixes:**
-  1. `src/Phpurs/CodeGen/Intrinsics/Strings.purs`: `Data.String.Common.trim` previously lowered to PHP `\trim` (ASCII-only, missing `\x0b`, `\x0c`, U+00A0, U+FEFF, U+2000..U+200A, U+2028/2029, U+3000, etc.). Replaced with a byte-level PCRE2 regex matching all 25 ECMAScript `WhiteSpace` + `LineTerminator` code points (verified 0 mismatches across all 65,536 BMP code points against Node.js while preserving NUL bytes and WTF-8 lone surrogates).
+  1. `src/Phpurs/CodeGen/Intrinsics/Strings.purs`: `Data.String.Common.trim` previously lowered to PHP `\trim` (ASCII-only, missing `\x0b`, `\x0c`, U+00A0, U+FEFF, U+2000..U+200A, U+2028/2029, U+3000, etc.). Replaced with a byte-level PCRE2 regex matching all 25 ECMAScript `WhiteSpace` + `LineTerminator` code points (verified 0 mismatches across all 65,536 BMP code points against Node.js while preserving NUL bytes and WTF-8 lone surrogates). Hardened with possessive quantifiers (`++`) to prevent PCRE2 JIT stack exhaustion (`PREG_JIT_STACKLIMIT_ERROR`, which made `\preg_replace` return `null` on runs of >=7,000 whitespace characters), `(*SKIP)(*FAIL)` so interior whitespace runs scan in linear O(n) time instead of O(n^2) (verified at <1 ms on 1M-space and 1.2 MB mixed-Unicode interior runs with both `pcre.jit=1` and `pcre.jit=0`), and `/D` (`PCRE_DOLLAR_ENDONLY`).
   2. `src/Phpurs/CodeGen/Intrinsics/Primitives.purs`: Removed broken inline lowerings of `showStringImpl` (`\json_encode`), `showCharImpl` (`"'" . $c . "'"`), and `Data.Number.pow` (`\pow`, which emits PHP 8.5 deprecation notices on `pow(-0.0, -1.0)` and mismatches `Math.pow` on `NaN`/`±Inf`), delegating cleanly to FFI.
-  3. `src/Phpurs/Printer/EntryPoint.purs`: After running `main()` and draining the event loop, check `\Node\Process\getExitCodeImpl()` (when defined) and call `exit($__phpursExit)` so `Node.Process.setExitCode` controls the process exit status.
-- **Regression tests:** `tests/codegen/codegen/string-intrinsics.mjs`, `tests/codegen/ffi/runtime-preamble.mjs`, and golden expectations.
+  3. `src/Phpurs/Printer/EntryPoint.purs`: After running `main()` and draining the event loop, check `\Node\Process\getExitCodeImpl()` (when defined) and call `exit($__phpursExit)` so `Node.Process.setExitCode` controls the process exit status. In `printExceptionHandler`, set `$GLOBALS['__phpurs_fatal_exit'] = true;` before `exit(1);` so `Node\Process`'s shutdown handler never overwrites an abnormal exit status `1` with a pending `setExitCode 0` or `setExitCode 7` on uncaught exceptions.
+- **Regression tests:** `tests/codegen/codegen/string-intrinsics.mjs` (including 20k/100k ASCII and Unicode whitespace runs with `pcre.jit=1` and `pcre.jit=0`), `tests/codegen/ffi/runtime-preamble.mjs` (including `setExitCode 0`/`7` + uncaught exception, caught exception, explicit `exitImpl`, and `abort`), and golden expectations.
 
 ---
 
 ### 1.6 Optimizer & Callback Parity with Int32 Wraparound and Patched FFI Contracts
-- **Commit:** `0f94e85` (`fix(opt): preserve Int32 wraparound and Euclidean mod in ScalarInduction and callbacks`)
+- **Commits:** `0f94e85` (`fix(opt): preserve Int32 wraparound and Euclidean mod in ScalarInduction and callbacks`) + `9605acf`
 - **Changes:**
-  - `src/Phpurs/PhpPass/ScalarInduction/{Analyze,Emit}.purs`: Recognize 32-bit wrapped induction steps (`(($i +/- 1) << 32) >> 32`), wrapped accumulators, Euclidean `((($i % m) + m) % m)`, and power-of-2 bitmasks `($i & (m - 1))`, with signed 32-bit range guards on `iv`, `bound`, `ivFinal`, and filtered initial accumulators plus final `($res << 32) >> 32` wrap on wrapped rules.
+  - `src/Phpurs/PhpPass/ScalarInduction/{Analyze,Emit}.purs`: Recognize 32-bit wrapped induction steps (`(($i +/- 1) << 32) >> 32`), wrapped accumulators, Euclidean `((($i % m) + m) % m)`, and power-of-2 bitmasks `($i & (m - 1))` (with `mask < top` guard), with signed 32-bit range guards on `iv`, `bound`, `ivFinal`, and filtered initial accumulators plus final `($res << 32) >> 32` wrap on wrapped rules.
+  - **Compile-time Int32 overflow fix in `ScalarInduction/Analyze.purs`:** `simplifyAdd` and `simplifySub` previously constant-folded `(PhpInt x, PhpInt y)` with PureScript's 32-bit wrapping `+`/`-`. On wrapped Int32 loops with unreachable boundary exits (`i > 2147483647` step +1, or `i < -2147483648` step -1), `ivFinal` wrapped at compile time to `-2147483648` / `2147483647`, bypassing `inInt32Range` and miscompiling diverging loops into immediate bogus returns (`3` / `4`). Both helpers now fold `PhpInt` literals only when `Int.fromNumber (Int.toNumber x +/- Int.toNumber y)` fits in signed 32-bit range `[-2147483648, 2147483647]`; otherwise they emit `PhpBinOp "+"` / `"-"` (`$__si_ivf_0 = (2147483647 + 1)` / `(-2147483648 - 1)`) so PHP evaluates the exact 64-bit value (`2147483648` / `-2147483649`) and `inInt32Range` rejects the closed form.
   - `src/Phpurs/CodeGen/Intrinsics/Common.purs` (`lowerIntAdd`) and `src/Phpurs/TastPass/ArrayCallbacks.purs`: Guard the inline `Data.Semiring.intAdd` fast path to signed 32-bit results (`\is_int($res) && $res >= -2147483648 && $res <= 2147483647`), delegating out-of-range results to `Data\Semiring\intAdd`. This keeps the 99.9999% hot path shift-free and preserves exact semantic parity with both unpatched and patched `phpurs-prelude`.
   - `src/Phpurs/Foreign/NativeCallbacks.purs` and `src/Phpurs/Foreign/Traversals.purs`: Add the SHA-256 hashes of the patched `Semiring.php` and `Array.php` alongside the existing v1.4.1 hashes so specialization stays active both before and after sibling patches are applied.
-  - Added `ScalarInduction Int32 wrapped arithmetic` regression test in `tests/codegen/phppass/scalar-induction.mjs` and updated codegen tests (`generic-deforest.mjs`, `tco-direct.mjs`, `unary-operators.mjs`, `thunk-fusion.mjs`, `callback-specialization.mjs`, `array-callbacks.mjs`, `intrinsics-and-printer.mjs`).
+  - Added `ScalarInduction Int32 wrapped arithmetic` and `ScalarInduction Int32 compile-time overflow` regression tests in `tests/codegen/phppass/scalar-induction.mjs` and updated codegen tests (`generic-deforest.mjs`, `tco-direct.mjs`, `unary-operators.mjs`, `thunk-fusion.mjs`, `callback-specialization.mjs`, `array-callbacks.mjs`, `intrinsics-and-printer.mjs`).
 
 ---
 
 ## 2. Sibling FFI Package Patches (`patches/*.patch`)
 
-- **Commit:** `8e45b5a` (`chore(patches): add verified sibling phpurs-* FFI patches`)
+- **Commits:** `8e45b5a` (`chore(patches): add verified sibling phpurs-* FFI patches`) + `9605acf`
 - All 6 patches were developed and verified empirically in `/tmp` against fresh copies of `/Users/0x1/Documents/htdocs/phpurs/phpurs-*` (never editing any sibling repo in-place). Every patch passes `git apply --check`, `git apply`, and `php -l`.
 
 | Patch File | Target Repo | Fixes Covered |
 | --- | --- | --- |
-| `patches/phpurs-prelude.patch` | `phpurs-prelude` | `Data/Ord.php` (`ordStringImpl` via `\strcmp`, `RC-P1`/`RC-P8`); `Data/Semiring.php` (`$intAdd` 32-bit wrap, `RC-P3`); `Data/Show.php` (PureScript `showStringImpl` with UTF-8 + lone-surrogate U+FFFD normalization, `RC-P15`; shortest-dtoa ECMA-262 `showNumberImpl` independent of PHP `precision=14`, `RC-P16` / `purs-toml` Section 1.3; exact `showCharImpl` escaping, `output-mismatch-5ba6573d`) |
+| `patches/phpurs-prelude.patch` | `phpurs-prelude` | `Data/Ord.php` (`ordStringImpl` via `\strcmp`, `RC-P1`/`RC-P8`); `Data/Semiring.php` (`$intAdd` 32-bit wrap, `RC-P3`); `Data/Show.php` (PureScript `showStringImpl` with UTF-8 + lone-surrogate U+FFFD normalization, `RC-P15`; shortest-dtoa ECMA-262 `showNumberImpl` independent of PHP `precision=14`, `RC-P16` / `purs-toml` Section 1.3; exact `showCharImpl` escaping branching on `\strlen($c) === 1` without `\mb_ord` and normalizing 3-byte WTF-8 lone surrogates `0xED 0xA0..0xBF 0x80..0xBF` to `U+FFFD`, verified 0 mismatches across all 65,536 BMP code points vs Node.js, `output-mismatch-5ba6573d`) |
 | `patches/phpurs-integers.patch` | `phpurs-integers` | `Data/Int.php`: `fromNumberImpl` signed 32-bit bounds `[-2147483648, 2147483647]` (`RC-P10` / `purs-symfony-yaml` Section 1.2); `quot`/`rem` zero-divisor `0` + Int32 wrap (`RC-P4`/`RC-P5`); `pow` exact `Math.pow(x, y) | 0` without PHP 8.5 deprecation (`RC-P9`) |
 | `patches/phpurs-arrays.patch` | `phpurs-arrays` | `Data/Array.php`: `sliceImpl` clamping negative `$s`/`$e` indices against `count($l)` (`RC-P11`) |
 | `patches/phpurs-numbers.patch` | `phpurs-numbers` | `Data/Number.php`: `pow` matching ECMAScript `Math.pow` on `-0.0`, `NaN`, and `±Inf` without PHP 8.5 deprecation notice (`RC-P13`) |
-| `patches/phpurs-strings.patch` | `phpurs-strings` | `Data/String/Common.php`: `$trim` matching all 25 ECMAScript `WhiteSpace` + `LineTerminator` code points (`RC-P14`) |
-| `patches/phpurs-node-process.patch` | `phpurs-node-process` | `Node/Process.php`: guarded `register_shutdown_function` exit-code handler for `setExitCodeImpl` |
+| `patches/phpurs-strings.patch` | `phpurs-strings` | `Data/String/Common.php`: `$trim` matching all 25 ECMAScript `WhiteSpace` + `LineTerminator` code points with possessive quantifiers (`++`), linear-time `(*SKIP)(*FAIL)`, and `/D` (`RC-P14`) |
+| `patches/phpurs-node-process.patch` | `phpurs-node-process` | `Node/Process.php`: guarded `register_shutdown_function` exit-code handler for `setExitCodeImpl` that respects `$GLOBALS['__phpurs_fatal_exit']`, `explicitExitState()` (including `abortImpl`, `exitProcess`, `exitImpl`), and `\error_get_last()` |
 
 ---
 
 ## 3. End-to-End Verification Matrix
 
-All builds and tests used the worktree's own compiled bundle built into `/tmp/phpurs-worktree.js` (`--no-cache`) with `CARGO_BUILD_JOBS=2 GOMAXPROCS=2 RAYON_NUM_THREADS=2`.
+All builds and tests used the worktree's own compiled bundle built into `/tmp/phpurs-after.js` (`--no-cache`) with `CARGO_BUILD_JOBS=2 GOMAXPROCS=2 RAYON_NUM_THREADS=2`.
 
 | Suite / Target | Result | Details |
 | --- | --- | --- |
@@ -140,17 +141,17 @@ All builds and tests used the worktree's own compiled bundle built into `/tmp/ph
 | `tools/check/check-docs.mjs --strict` + `sync-docs.mjs --check` | PASS | 59 docs checked: 0 errors, 0 warnings; 9 files synchronized |
 | `tools/check/check-shell.sh` | PASS | 9 shell scripts checked |
 | `tests/golden/run.mjs` | PASS | 13 files across 12 cases match |
-| Full `test:codegen` suite (all 6 dirs) | PASS | **344 passed, 0 failed**, 4 platform-skipped |
-| `array-callbacks.mjs` + `callback-specialization.mjs` (unpatched AND patched FFI) | PASS | **6/6 PASS** against unpatched FFI and **6/6 PASS** against patched FFI |
-| `purs-diff-fuzz/findings/phpurs/*` (`--release`, unpatched FFI) | PASS (compiler) | **14/24 PASS** (all 12 compiler-side fixtures + `trim` + `div`/`mod`/`fdiv`; remaining 8 are sibling FFI patches + 2 non-`phpurs` exclusions) |
+| Full `test:codegen` suite (unpatched FFI, all 6 dirs) | PASS | **347 passed, 0 failed**, 4 platform-skipped |
+| Full `test:codegen` suite (patched FFI, all 6 dirs) | PASS | **347 passed, 0 failed**, 4 platform-skipped |
+| Adversarial repro 1: `ScalarInduction` `i > 2147483647` / `i < -2147483648` | PASS | Emits `(2147483647 + 1)` / `(-2147483648 - 1)`, rejects closed form, diverges matching `purs` JS; terminating boundary loops match JS `[2,2,3,3,3]` |
+| Adversarial repro 2: `Data.String.Common.trim` >=10k-1M whitespace runs | PASS | Direct + higher-order `map SC.trim` match JS `[10002,1,10002,1]`; 65,536/65,536 BMP exact parity; <1 ms on 1M-space and 1.2 MB mixed-Unicode interior runs (`pcre.jit=1` and `pcre.jit=0`) |
+| Adversarial repro 3: `showCharImpl` lone surrogates (`0xD800`..`0xDFFF`) | PASS | Byte-for-byte identical stdout hex (`27efbfbd27`) vs Node.js; 0 mismatches across all 65,536 BMP code points |
+| Adversarial repro 4: `Node.Process.setExitCode 0`/`7` + uncaught exception / `abort` / `exit'` / caught exception | PASS | Uncaught exception exits `1` after `setExitCode 0` or `7`; normal return exits `7`; `exit' 3` exits `3`; `abort` exits `1`; caught exception exits `7` |
 | `purs-diff-fuzz/findings/phpurs/*` (`--release`, with `patches/*`) | PASS | **22/22 PASS** (2 non-`phpurs` exclusions documented below) |
-| `purs-diff-fuzz/findings/phpurs/*` (`--dev`, with `patches/*`) | PASS | **22/22 PASS** (2 non-`phpurs` exclusions documented below) |
 | `purs-cmark --release` | PASS | `PARITY spec=652/652 gfm=69/69 extra=19/19 hash=260f532-cbc299` |
 | `purs-deflate --release` | PASS | `PASS=215 FAIL=0 DIGEST=5a02fc5c` |
 | `purs-toml --release` (patched FFI, default PHP `precision=14`) | PASS | `94 / 94` unit + `925 / 925` toml-test (`output_sha256_prefix=b339e2bb843d9513`, byte-for-byte identical to official `purs` JS) |
-| `purs-toml --release` (unpatched FFI, `php -d precision=-1`) | PASS | `94 / 94` unit + `925 / 925` toml-test |
 | `purs-symfony-yaml --release` (patched FFI, default PHP `precision=14`) | PASS | `534 / 534` unit + `124 / 124` oracle differential suite |
-| `Node.Process.setExitCode 2` (`--release`, with `patches/*`) | PASS | Exit status `2`, stdout `"exiting with 2"` |
 
 ---
 

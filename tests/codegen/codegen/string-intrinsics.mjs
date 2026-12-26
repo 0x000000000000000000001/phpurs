@@ -176,6 +176,9 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
     'repFirstMiss' => ($GLOBALS['Demo_repFirst'])("zz")("X")("ab1ab2ab"),
     'joinW' => ($GLOBALS['Demo_joinW'])(",")(["a", "b", "c"]),
     'trimS' => ($GLOBALS['Demo_trimS'])("  hi\\t\\n "),
+    'trimUnicode' => ($GLOBALS['Demo_trimS'])("\\u{00A0}\\u{FEFF}\\fhi\\u{2003}\\u{2028}"),
+    'trimNulHex' => \\bin2hex(($GLOBALS['Demo_trimS'])("\\x00hi\\x00")),
+    'trimSurrHex' => \\bin2hex(($GLOBALS['Demo_trimS'])(" \\u{FEFF}\\xed\\xa0\\x80\\u{00A0} ")),
     'lowerS' => ($GLOBALS['Demo_lowerS'])("ÉÀABC"),
     'upperS' => ($GLOBALS['Demo_upperS'])("éàabc"),
     'rxOnce' => ($GLOBALS['Demo_rxReplace'])($rxOnce)("X")("hello1 world2"),
@@ -220,6 +223,9 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
   assert.equal(out.repFirstMiss, 'ab1ab2ab');
   assert.equal(out.joinW, 'a,b,c');
   assert.equal(out.trimS, 'hi');
+  assert.equal(out.trimUnicode, 'hi');
+  assert.equal(out.trimNulHex, '00686900');
+  assert.equal(out.trimSurrHex, 'eda080');
   assert.equal(out.lowerS, 'éàabc');
   assert.equal(out.upperS, 'ÉÀABC');
   assert.equal(out.rxOnce, 'X world2');

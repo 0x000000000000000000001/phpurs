@@ -189,3 +189,32 @@ test('runtime preamble: emits selective runtime require and data classes only wh
   assert.match(dataPhp, /class Phpurs_Data0/);
   assert.match(dataPhp, /class Phpurs_Data12/);
 });
+
+test('entry point: honors Node.Process.getExitCodeImpl on normal return', async () => {
+  const { Nothing } = await import('../../../output/Data.Maybe/index.js');
+  const { printBundleEntryPoint } =
+    await import('../../../output/Phpurs.Printer.EntryPoint/index.js');
+  const entry = printBundleEntryPoint({
+    mainModule: 'Demo',
+    outputDir: 'output',
+    cwd: '/tmp',
+    autoloadPath: Nothing.value,
+    arities: emptyMap,
+  });
+  const script = `<?php
+namespace Node\\Process {
+  function getExitCodeImpl(): ?int { return 7; }
+}
+namespace {
+  $GLOBALS['Demo_main'] = function () { echo "ran\\n"; };
+}
+${entry}
+`;
+  const run = spawnSync('php', ['-d', 'opcache.enable_cli=0'], {
+    input: script,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(run.status, 7, run.stdout + run.stderr);
+  assert.equal(run.stdout, 'ran\n');
+});

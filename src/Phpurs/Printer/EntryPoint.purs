@@ -192,3 +192,5 @@ printMainCall { mainModule, arities } =
       <> "();\n"
       <> "if (class_exists('\\\\Revolt\\\\EventLoop')) { \\Revolt\\EventLoop::run(); }\n"
       <> "elseif (class_exists('\\\\PhpursEventLoop', false)) { \\PhpursEventLoop::run(); }\n"
+      <>
+        "if (function_exists('\\\\Node\\\\Process\\\\getExitCodeImpl') && ($__phpursExit = \\Node\\Process\\getExitCodeImpl()) !== null) { exit($__phpursExit); }\n"

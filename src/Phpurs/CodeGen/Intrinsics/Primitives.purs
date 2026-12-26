@@ -189,24 +189,6 @@ translateShowIntrinsic translate ctx nextId fnName args
         in
           Just
             { stmts: resArg.stmts, expr: PhpUnaryOp "(string)" resArg.expr, nextId: resArg.nextId }
-      "showStringImpl", [ arg ] ->
-        let
-          resArg = translateValue translate ctx nextId arg
-        in
-          Just
-            { stmts: resArg.stmts
-            , expr: PhpNamedCall "\\json_encode" [ resArg.expr ]
-            , nextId: resArg.nextId
-            }
-      "showCharImpl", [ arg ] ->
-        let
-          resArg = translateValue translate ctx nextId arg
-        in
-          Just
-            { stmts: resArg.stmts
-            , expr: PhpBinOp "." (PhpBinOp "." (PhpString "'") resArg.expr) (PhpString "'")
-            , nextId: resArg.nextId
-            }
       _, _ -> Nothing
 
 translateNonEmptyArrayIntrinsic
@@ -309,6 +291,5 @@ unaryNumberBuiltin = case _ of
 binaryNumberBuiltin :: String -> Maybe String
 binaryNumberBuiltin = case _ of
   "atan2" -> Just "\\atan2"
-  "pow" -> Just "\\pow"
   "remainder" -> Just "\\fmod"
   _ -> Nothing

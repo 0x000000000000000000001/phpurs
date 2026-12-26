@@ -68,7 +68,10 @@ translateCommonIntrinsic translate ctx nextId fnName args = case fnName, args of
         , nextId: resXs.nextId
         }
   "trim", [ sArg ] ->
-    Just (lowerUnaryString translate ctx nextId sArg (\s -> PhpNamedCall "\\trim" [ s ]))
+    Just
+      ( lowerUnaryString translate ctx nextId sArg
+          (\s -> PhpNamedCall "\\preg_replace" [ ecmascriptTrimPattern, PhpString "", s ])
+      )
   "toLower", [ sArg ] ->
     Just
       ( lowerUnaryString translate ctx nextId sArg
@@ -255,3 +258,10 @@ tryTranslateSplitLength translate ctx nextId expr
 -- | Raw 1-byte PHP literal `"\xed"`, the WTF-8 lead byte of isolated surrogates.
 surrogateLeadByte :: PhpExpr
 surrogateLeadByte = PhpRaw "\"\\xed\""
+
+-- | Byte-level PCRE2 pattern matching all 25 ECMAScript `WhiteSpace` and
+-- | `LineTerminator` code points (excluding NUL and safe on WTF-8 surrogates).
+ecmascriptTrimPattern :: PhpExpr
+ecmascriptTrimPattern =
+  PhpRaw
+    "'/^(?:[\\x09-\\x0D\\x20]|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)+|(?:[\\x09-\\x0D\\x20]|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)+$/'"

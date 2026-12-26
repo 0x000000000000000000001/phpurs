@@ -20,4 +20,5 @@ set_exception_handler(function($e) use (&$__phpursAutoload) {
 $GLOBALS['Demo_main']();
 if (class_exists('\\Revolt\\EventLoop')) { \Revolt\EventLoop::run(); }
 elseif (class_exists('\\PhpursEventLoop', false)) { \PhpursEventLoop::run(); }
+if (function_exists('\\Node\\Process\\getExitCodeImpl') && ($__phpursExit = \Node\Process\getExitCodeImpl()) !== null) { exit($__phpursExit); }
 }

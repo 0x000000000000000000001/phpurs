@@ -11,6 +11,7 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (foldl)
+import Data.Int.Bits ((.&.))
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
@@ -161,12 +162,13 @@ isInvariantScalar modified = case _ of
 
 matchStepAndExit :: String -> PhpExpr -> String -> PhpExpr -> Maybe ExitSpec
 matchStepAndExit iv bound op rhs = case matchUnitStep iv rhs of
-  Just (-1) -> case op of
+  Just { step: -1, wrapped } -> case op of
     o | o == "===" || o == "<=" ->
       Just
         ( ExitSpec
             { iv
             , step: -1
+            , ivWrapped: wrapped
             , bound
             , condGuard: PhpBinOp ">" (PhpVar iv) bound
             , tripExpr: simplifySub (PhpVar iv) bound
@@ -179,6 +181,7 @@ matchStepAndExit iv bound op rhs = case matchUnitStep iv rhs of
         ( ExitSpec
             { iv
             , step: -1
+            , ivWrapped: wrapped
             , bound
             , condGuard: PhpBinOp ">=" (PhpVar iv) bound
             , tripExpr: simplifyAdd (simplifySub (PhpVar iv) bound) (PhpInt 1)
@@ -187,12 +190,13 @@ matchStepAndExit iv bound op rhs = case matchUnitStep iv rhs of
             }
         )
     _ -> Nothing
-  Just 1 -> case op of
+  Just { step: 1, wrapped } -> case op of
     o | o == "===" || o == ">=" ->
       Just
         ( ExitSpec
             { iv
             , step: 1
+            , ivWrapped: wrapped
             , bound
             , condGuard: PhpBinOp "<" (PhpVar iv) bound
             , tripExpr: simplifySub bound (PhpVar iv)
@@ -205,6 +209,7 @@ matchStepAndExit iv bound op rhs = case matchUnitStep iv rhs of
         ( ExitSpec
             { iv
             , step: 1
+            , ivWrapped: wrapped
             , bound
             , condGuard: PhpBinOp "<=" (PhpVar iv) bound
             , tripExpr: simplifyAdd (simplifySub bound (PhpVar iv)) (PhpInt 1)
@@ -215,8 +220,23 @@ matchStepAndExit iv bound op rhs = case matchUnitStep iv rhs of
     _ -> Nothing
   _ -> Nothing
 
-matchUnitStep :: String -> PhpExpr -> Maybe Int
-matchUnitStep iv = case _ of
+unwrapInt32 :: PhpExpr -> Maybe PhpExpr
+unwrapInt32 = case _ of
+  PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> Just inner
+  _ -> Nothing
+
+peelInt32 :: PhpExpr -> PhpExpr
+peelInt32 expr = case unwrapInt32 expr of
+  Just inner -> peelInt32 inner
+  Nothing -> expr
+
+matchUnitStep :: String -> PhpExpr -> Maybe { step :: Int, wrapped :: Boolean }
+matchUnitStep iv rhs = case unwrapInt32 rhs of
+  Just inner -> map (\s -> { step: s, wrapped: true }) (matchRawUnitStep iv inner)
+  Nothing -> map (\s -> { step: s, wrapped: false }) (matchRawUnitStep iv rhs)
+
+matchRawUnitStep :: String -> PhpExpr -> Maybe Int
+matchRawUnitStep iv = case _ of
   PhpBinOp "+" (PhpVar v) (PhpInt 1) | v == iv -> Just 1
   PhpBinOp "+" (PhpInt 1) (PhpVar v) | v == iv -> Just 1
   PhpBinOp "-" (PhpVar v) (PhpInt 1) | v == iv -> Just (-1)
@@ -229,49 +249,88 @@ classifyLiveVars (ExitSpec spec) modified liveSet stepMap =
   foldl
     ( \mbAcc v -> do
         acc <- mbAcc
-        rule <- classifyOne spec.iv modified stepMap v
+        rule <- classifyOne spec.iv spec.ivWrapped modified stepMap v
         Just (A.snoc acc rule)
     )
     (Just [])
     (A.filter (\v -> v /= spec.iv) (Set.toUnfoldable liveSet :: Array String))
 
-classifyOne :: String -> Set String -> Map String PhpExpr -> String -> Maybe VarRule
-classifyOne iv modified stepMap v = do
+classifyOne :: String -> Boolean -> Set String -> Map String PhpExpr -> String -> Maybe VarRule
+classifyOne iv ivWrapped modified stepMap v = do
   rhs <- Map.lookup v stepMap
-  case rhs of
-    PhpBinOp "+" (PhpVar v') delta | v' == v && isInvariantScalar modified delta ->
-      Just (LinearAdd v delta)
-    PhpBinOp "+" delta (PhpVar v') | v' == v && isInvariantScalar modified delta ->
-      Just (LinearAdd v delta)
-    PhpBinOp "-" (PhpVar v') delta | v' == v && isInvariantScalar modified delta ->
-      Just (LinearSub v delta)
-    PhpBinOp "+" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v true)
-    PhpBinOp "+" (PhpVar iv') (PhpVar v') | v' == v && iv' == iv -> Just (ArithSeries v true)
-    PhpBinOp "-" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v false)
-    PhpTernary cond thenE (PhpVar v') | v' == v -> case matchModEq iv cond of
-      Just { modulus, residue } -> case thenE of
-        PhpBinOp "+" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
-          Just (FilteredSeries v true modulus residue)
-        PhpBinOp "+" (PhpVar iv') (PhpVar v2) | v2 == v && iv' == iv ->
-          Just (FilteredSeries v true modulus residue)
-        PhpBinOp "-" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
-          Just (FilteredSeries v false modulus residue)
-        _ -> Nothing
-      Nothing -> Nothing
-    _ ->
-      let
-        deps = Set.intersection modified (allMentionedVars [ rhs ])
-      in
-        if isPureScalarExpr rhs && Set.subset deps (Set.singleton iv) then Just (LastWrite v rhs)
-        else Nothing
+  case matchLinearOrSeries iv modified v rhs of
+    Just rule -> Just rule
+    Nothing -> case rhs of
+      PhpTernary cond thenE (PhpVar v') | v' == v -> case matchModEq iv ivWrapped cond of
+        Just { modulus, residue } -> matchFilteredSeries iv v modulus residue thenE
+        Nothing -> Nothing
+      _ ->
+        let
+          deps = Set.intersection modified (allMentionedVars [ rhs ])
+        in
+          if isPureScalarExpr rhs && Set.subset deps (Set.singleton iv) then Just (LastWrite v rhs)
+          else Nothing
 
-matchModEq :: String -> PhpExpr -> Maybe { modulus :: Int, residue :: Int }
-matchModEq iv = case _ of
-  PhpBinOp "===" (PhpBinOp "%" (PhpVar v) (PhpInt m)) (PhpInt r)
-    | v == iv && m > 0 && r >= 0 && r < m -> Just { modulus: m, residue: r }
-  PhpBinOp "===" (PhpInt r) (PhpBinOp "%" (PhpVar v) (PhpInt m))
-    | v == iv && m > 0 && r >= 0 && r < m -> Just { modulus: m, residue: r }
+matchLinearOrSeries :: String -> Set String -> String -> PhpExpr -> Maybe VarRule
+matchLinearOrSeries iv modified v rhs = case unwrapInt32 rhs of
+  Just inner -> matchRawLinearOrSeries iv modified v true inner
+  Nothing -> matchRawLinearOrSeries iv modified v false rhs
+
+matchRawLinearOrSeries :: String -> Set String -> String -> Boolean -> PhpExpr -> Maybe VarRule
+matchRawLinearOrSeries iv modified v wrapped = case _ of
+  PhpBinOp "+" (PhpVar v') delta | v' == v && isInvariantScalar modified delta ->
+    Just (LinearAdd v delta wrapped)
+  PhpBinOp "+" delta (PhpVar v') | v' == v && isInvariantScalar modified delta ->
+    Just (LinearAdd v delta wrapped)
+  PhpBinOp "-" (PhpVar v') delta | v' == v && isInvariantScalar modified delta ->
+    Just (LinearSub v delta wrapped)
+  PhpBinOp "+" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v true wrapped)
+  PhpBinOp "+" (PhpVar iv') (PhpVar v') | v' == v && iv' == iv -> Just (ArithSeries v true wrapped)
+  PhpBinOp "-" (PhpVar v') (PhpVar iv') | v' == v && iv' == iv -> Just (ArithSeries v false wrapped)
   _ -> Nothing
+
+matchFilteredSeries :: String -> String -> Int -> Int -> PhpExpr -> Maybe VarRule
+matchFilteredSeries iv v modulus residue thenE = case unwrapInt32 thenE of
+  Just inner -> matchRaw true inner
+  Nothing -> matchRaw false thenE
+  where
+  matchRaw wrapped = case _ of
+    PhpBinOp "+" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
+      Just (FilteredSeries v true modulus residue wrapped)
+    PhpBinOp "+" (PhpVar iv') (PhpVar v2) | v2 == v && iv' == iv ->
+      Just (FilteredSeries v true modulus residue wrapped)
+    PhpBinOp "-" (PhpVar v2) (PhpVar iv') | v2 == v && iv' == iv ->
+      Just (FilteredSeries v false modulus residue wrapped)
+    _ -> Nothing
+
+matchModEq :: String -> Boolean -> PhpExpr -> Maybe { modulus :: Int, residue :: Int }
+matchModEq iv ivWrapped = case _ of
+  PhpBinOp "===" lhs (PhpInt r) -> matchModResidue iv ivWrapped lhs r
+  PhpBinOp "===" (PhpInt r) rhs -> matchModResidue iv ivWrapped rhs r
+  _ -> Nothing
+
+matchModResidue :: String -> Boolean -> PhpExpr -> Int -> Maybe { modulus :: Int, residue :: Int }
+matchModResidue iv ivWrapped expr r = case matchModDivisor iv ivWrapped expr of
+  Just m | m > 0 && r >= 0 && r < m -> Just { modulus: m, residue: r }
+  _ -> Nothing
+
+matchModDivisor :: String -> Boolean -> PhpExpr -> Maybe Int
+matchModDivisor iv ivWrapped = case _ of
+  PhpBinOp "%" lhs (PhpInt m)
+    | m > 0 -> case peel lhs of
+        PhpVar v | v == iv -> Just m
+        PhpBinOp "+" (PhpBinOp "%" inner (PhpInt m1)) (PhpInt m2)
+          | m1 == m && m2 == m -> case peel inner of
+              PhpVar v | v == iv -> Just m
+              _ -> Nothing
+        _ -> Nothing
+  PhpBinOp "&" lhs (PhpInt mask)
+    | mask > 0 && ((mask + 1) .&. mask) == 0 -> case peel lhs of
+        PhpVar v | v == iv -> Just (mask + 1)
+        _ -> Nothing
+  _ -> Nothing
+  where
+  peel = if ivWrapped then peelInt32 else identity
 
 simplifyAdd :: PhpExpr -> PhpExpr -> PhpExpr
 simplifyAdd a b = case a, b of

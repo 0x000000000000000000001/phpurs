@@ -109,6 +109,12 @@ lowerIntAdd translate ctx nextId aArg bArg =
           bothInt = PhpBinOp "&&"
             (PhpNamedCall "\\is_int" [ ra.ref ])
             (PhpNamedCall "\\is_int" [ rb.ref ])
+          inInt32 = PhpBinOp "&&"
+            (PhpNamedCall "\\is_int" [ PhpVar resVar ])
+            ( PhpBinOp "&&"
+                (PhpBinOp ">=" (PhpVar resVar) (PhpInt bottom))
+                (PhpBinOp "<=" (PhpVar resVar) (PhpInt top))
+            )
           fallback = PhpNamedCall (exactGlobalFn "Data.Semiring" "intAdd") [ ra.ref, rb.ref ]
         in
           Just
@@ -116,11 +122,7 @@ lowerIntAdd translate ctx nextId aArg bArg =
                 <>
                   [ PhpIf bothInt [ PhpAssign resVar (PhpBinOp "+" ra.ref rb.ref) ]
                       [ PhpAssign resVar PhpNull ]
-                  , PhpIf (PhpNamedCall "\\is_int" [ PhpVar resVar ])
-                      [ PhpAssign resVar
-                          (PhpBinOp ">>" (PhpBinOp "<<" (PhpVar resVar) (PhpInt 32)) (PhpInt 32))
-                      ]
-                      [ PhpAssign resVar fallback ]
+                  , PhpIf (PhpUnaryOp "!" inInt32) [ PhpAssign resVar fallback ] []
                   ]
             , expr: PhpVar resVar
             , nextId: rb.nextId + 1

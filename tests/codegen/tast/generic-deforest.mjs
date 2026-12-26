@@ -161,6 +161,7 @@ namespace Data\\Show {
       return '"' . str_replace(['\\\\', '"'], ['\\\\\\\\', '\\"'], $s) . '"';
     }
   }
+  $GLOBALS['Data_Show_showStringImpl'] ??= static fn($s) => majData_majShow_showmajStringmajImpl__phpurs_exact($s);
 }
 `;
   runPhpWithStubs(
@@ -177,7 +178,7 @@ if (\\Demo\\majDemo_eqmajItem($o1, $o1) !== true || \\Demo\\majDemo_eqmajItem($o
 if (\\Demo\\majDemo_eqmajItem($p1, $p2) !== false || \\Demo\\majDemo_eqmajItem($p1, $p1) !== true) throw new \\Exception('eq Pair');
 if (\\Demo\\majDemo_cmpmajItem($e, $o1) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp Empty < One');
 if (\\Demo\\majDemo_cmpmajItem($o2, $p1) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp One < Pair');
-if (\\Demo\\majDemo_cmpmajItem($p1, $p2) !== \\Data\\Ordering\\Data_Ordering_GT::$instance) throw new \\Exception('cmp Pair numeric-string 01 vs 1');
+if (\\Demo\\majDemo_cmpmajItem($p1, $p2) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp Pair numeric-string 01 vs 1');
 if (\\Demo\\majDemo_cmpmajItem($p2, $p1) !== \\Data\\Ordering\\Data_Ordering_GT::$instance) throw new \\Exception('cmp Pair numeric-string 1 vs 01');
 if (\\Demo\\majDemo_cmpmajItem($p1, $p1) !== \\Data\\Ordering\\Data_Ordering_EQ::$instance) throw new \\Exception('cmp Pair EQ');
 if (\\Demo\\majDemo_cmpmajItem(new \\Demo\\Demo_Pair(7, 'a'), new \\Demo\\Demo_Pair(7, 'b')) !== \\Data\\Ordering\\Data_Ordering_LT::$instance) throw new \\Exception('cmp Pair a < b');

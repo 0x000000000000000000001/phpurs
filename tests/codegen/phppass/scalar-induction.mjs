@@ -228,3 +228,90 @@ test('Pipeline: BranchClean -> PropPromote -> ScalarInduction collapses STRef mo
   );
   assert.equal(out, '[5,5,6,6,1000005,1000005]');
 });
+
+test('ScalarInduction Int32 wrapped arithmetic: wraparound, Euclidean mod, bitmask mod, and boundary fallbacks', () => {
+  const wrap32 = (e) => bin('>>', bin('<<', e, int(32)), int(32));
+  const euclidMod = (x, m) => bin('%', bin('+', bin('%', x, int(m)), int(m)), int(m));
+
+  const wrappedSum = privFn(
+    'wrapped_sum',
+    ['i', 'hi', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('>', v('i'), v('hi')), [ret(new Ast.PhpArray([v('acc'), v('i')]))]),
+      assign('acc', wrap32(bin('+', v('acc'), v('i')))),
+      assign('i', wrap32(bin('+', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const euclidFilt = privFn(
+    'euclid_filt',
+    ['lo', 'hi', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('<', v('hi'), v('lo')), [ret(v('acc'))]),
+      if_(bin('===', euclidMod(v('hi'), 5), int(3)), [
+        assign('acc', wrap32(bin('+', v('acc'), v('hi')))),
+        assign('hi', wrap32(bin('-', v('hi'), int(1)))),
+        goto_('tco_loop_0'),
+      ]),
+      assign('hi', wrap32(bin('-', v('hi'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const maskFilt = privFn(
+    'mask_filt',
+    ['i', 'hi', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('>=', v('i'), v('hi')), [ret(v('acc'))]),
+      if_(bin('===', bin('&', v('i'), int(3)), int(1)), [
+        assign('acc', wrap32(bin('+', v('acc'), v('i')))),
+        assign('i', wrap32(bin('+', v('i'), int(1)))),
+        goto_('tco_loop_0'),
+      ]),
+      assign('i', wrap32(bin('+', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const decls = [wrappedSum, euclidFilt, maskFilt];
+  const orig = makePhpFile('WrapOrig', decls);
+  const opt = ScalarInduction.optimize(makePhpFile('WrapOpt', decls));
+  const phpOpt = printPhp(opt);
+
+  assert.match(phpOpt, /\$__si_k_0/);
+  assert.match(phpOpt, /__si_f0_fst_0/);
+  assert.match(phpOpt, /<< 32\) >> 32/);
+
+  const out = execPhpWithRuntime(
+    `${printPhp(orig)}\n${phpOpt.replace(/^<\?php\s*/m, '')}`,
+    `
+    $cases = [
+      ['wrapped_sum', [1, 100000, 0]],
+      ['wrapped_sum', [1, 100, 2147483640]],
+      ['wrapped_sum', [0, 0, -2147483648]],
+      ['wrapped_sum', [5, 3, 10]],
+      ['euclid_filt', [0, 100000, 0]],
+      ['euclid_filt', [0, 100, 2147483640]],
+      ['euclid_filt', [1, 2, 2147483648]],
+      ['euclid_filt', [-10, 15, 0]],
+      ['mask_filt', [0, 100000, 0]],
+      ['mask_filt', [0, 64, 2147483640]],
+      ['mask_filt', [2, 3, 2147483648]],
+      ['mask_filt', [-8, 12, 0]],
+    ];
+    foreach ($cases as [$fn, $args]) {
+      $a = ("\\\\WrapOrig\\\\$fn")(...$args);
+      $b = ("\\\\WrapOpt\\\\$fn")(...$args);
+      if ($a !== $b) {
+        fwrite(STDERR, "Mismatch for $fn(" . json_encode($args) . "): orig=" . json_encode($a) . " opt=" . json_encode($b) . "\\n");
+        exit(1);
+      }
+    }
+    echo "WRAP32_PARITY_OK";`,
+  );
+  assert.equal(out, 'WRAP32_PARITY_OK');
+});

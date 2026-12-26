@@ -58,8 +58,8 @@ test('tco direct: stages computed cross-dependencies before register writes', ()
   const computedStmts = translateExpr(context(true))(0)(analyze([])(computed)).stmts.map(
     printExpr(empty),
   );
-  assert.match(computedStmts[0], /^\$__tco_0 = \(\$y_1 \+ 1\)$/);
-  assert.match(computedStmts[1], /^\$__tco_1 = \(\$x_0 \+ \$y_1\)$/);
+  assert.match(computedStmts[0], /^\$__tco_0 = \(\(\(\$y_1 \+ 1\) << 32\) >> 32\)$/);
+  assert.match(computedStmts[1], /^\$__tco_1 = \(\(\(\$x_0 \+ \$y_1\) << 32\) >> 32\)$/);
   assert.equal(computedStmts[2], '$x_0 = $__tco_0');
   assert.equal(computedStmts[3], '$y_1 = $__tco_1');
 });

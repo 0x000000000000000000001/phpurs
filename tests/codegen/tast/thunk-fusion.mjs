@@ -528,7 +528,7 @@ foreach ([-31,0,11,2147483647] as $value) {
     $expected=\\Demo\\majDemo_build($depth,fn($u)=>$value,null);
     if(serialize($actual)!==serialize($expected)) throw new \\Exception('captured parity');
   }
-  if(\\Demo\\majDemo_staticcapture(0,$value)!==$value+17) throw new \\Exception('static captured parity');
+  if(\\Demo\\majDemo_staticcapture(0,$value)!==(($value+17)<<32)>>32) throw new \\Exception('static captured parity');
   $GLOBALS['expectedSeed']=$value;
   $caught=false;
   try { \\Demo\\majDemo_capture(-7,$value); }

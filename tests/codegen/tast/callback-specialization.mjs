@@ -581,9 +581,11 @@ foreach ([fn($acc)=>throw $same, fn($acc,$item=null)=>\\func_num_args()>=2?(thro
   $caught=false; try { majDemo_fold($throwing,0,listOf([1])); } catch (\\RuntimeException $e) { $caught=true; if($e!==$same) throw new \\Exception('exception identity'); }
   if (!$caught) throw new \\Exception('exception swallowed');
 }
-// The raw primitive would return float; the existing native wrapper must fail.
-$overflow=outcome(fn()=>majDemo_entry(null,listOf([PHP_INT_MAX,1])));
-if ($overflow[0]!=='TypeError' || !str_contains($overflow[1],'majDemo_add__phpurs_exact(): Return value')) throw new \\Exception('native return check lost');
+// Signed 32-bit Int addition wraps cleanly and matches the unspecialized native wrapper.
+$wrap32=outcome(fn()=>majDemo_entry(null,listOf([2147483647,1])));
+if ($wrap32!==['value',serialize(-2147483648)]) throw new \\Exception('int32 wrap parity lost: '.serialize($wrap32));
+$badType=outcome(fn()=>majDemo_entry(null,listOf(['invalid'])));
+if ($badType[0]!=='TypeError' || $badType!==outcome(fn()=>majDemo_fold($GLOBALS['Demo_add'],0,listOf(['invalid'])))) throw new \\Exception('native type error parity lost');
 `,
   );
   run(
@@ -603,7 +605,7 @@ if (majDemo_entry([1,2,3],null)!==6 || $calls!==1 || majDemo_entry([4],null)!==4
       render(mod(consume(v(name), lit(initial)), fold(), native(name, op))),
       helpers +
         `
-  foreach ([[],[1,2,3],[-3,0,7],[PHP_INT_MAX,2],[PHP_INT_MIN,2]] as $values) {
+  foreach ([[],[1,2,3],[-3,0,7],[2147483647,2],[-2147483648,2],[2147483647,-2147483648]] as $values) {
     $list=listOf($values);
     if (outcome(fn()=>majDemo_fold($GLOBALS['Demo_${name}'],${initial},$list))!==outcome(fn()=>majDemo_entry(null,$list))) throw new \\Exception('native operation parity');
   }`,

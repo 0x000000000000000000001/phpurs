@@ -349,7 +349,7 @@ test('array callbacks: generated PHP preserves dense, sparse, fallback, and over
 function outcome($f) { try { return ['value',serialize($f())]; } catch (\\Throwable $e) { return [get_class($e),$e->getMessage()]; } }
 $add=$GLOBALS['Data_Semiring_intAdd']; $mul=$GLOBALS['Data_Semiring_intMul'];
 $fold=$GLOBALS['Data_Foldable_foldlArray']; $filter=$GLOBALS['Data_Array_filterImpl'];
-$even=fn($x)=>($x%2)===0;
+$even=fn($x)=>($x&1)===0;
 foreach ([[],[1],[1,2,3],[-7,-4,0,3,6],range(-100,100),[PHP_INT_MAX,1],[PHP_INT_MIN,-1],[PHP_INT_MAX,PHP_INT_MAX],[PHP_INT_MIN,PHP_INT_MIN],[PHP_INT_MAX,1,-1],[1.0,2],['2',3],[true,null],['invalid'],[(object)[]]] as $xs) {
   $before=serialize($xs);
   if (outcome(fn()=>$fold($add,0,$xs))!==outcome(fn()=>majDemo_entry($xs))) throw new \\Exception('addition parity');
@@ -393,7 +393,10 @@ if(majDemo_entry($object)!==$expected || $object->events!==$events || $events!==
 $calls=0;$GLOBALS['Demo_make']=function($value)use(&$calls){++$calls;return $value;};
 if(majDemo_once([1,2,3])!==6 || $calls!==1 || majDemo_oncemajFilter([1,2,4])!==[2,4] || $calls!==2)throw new \\Exception('input evaluated once');
 $overflow=outcome(fn()=>majDemo_entry([PHP_INT_MAX,1]));
-if($overflow[0]!=='TypeError' || !str_contains($overflow[1],'majData_majSemiring_intmajAdd') || !str_contains($overflow[1],'Return value'))throw new \\Exception('overflow check');
+$overflowBase=outcome(fn()=>$fold($add,0,[PHP_INT_MAX,1]));
+if($overflow!==$overflowBase)throw new \\Exception('overflow parity');
+if($overflow[0]==='TypeError' && (!str_contains($overflow[1],'majData_majSemiring_intmajAdd') || !str_contains($overflow[1],'Return value')))throw new \\Exception('overflow check');
+if(outcome(fn()=>majDemo_entry([2147483647,1]))!==outcome(fn()=>$fold($add,0,[2147483647,1])))throw new \\Exception('int32 overflow parity');
 echo "Done\\n";
 `;
   for (const [name, code] of [

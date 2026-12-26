@@ -166,7 +166,14 @@ foldLoopStep target arr
       [ PhpAssign "__v" (PhpArrayIndex arr (PhpVar "i"))
       , PhpIf (PhpNamedCall "\\is_int" [ PhpVar "__v" ])
           [ PhpAssign "__n" (PhpBinOp "+" (PhpVar "acc") (PhpVar "__v"))
-          , PhpIf (PhpNamedCall "\\is_int" [ PhpVar "__n" ])
+          , PhpIf
+              ( PhpBinOp "&&"
+                  (PhpNamedCall "\\is_int" [ PhpVar "__n" ])
+                  ( PhpBinOp "&&"
+                      (PhpBinOp ">=" (PhpVar "__n") (PhpInt bottom))
+                      (PhpBinOp "<=" (PhpVar "__n") (PhpInt top))
+                  )
+              )
               [ PhpAssign "acc" (PhpVar "__n")
               , PhpAssign "i" (PhpBinOp "+" (PhpVar "i") (PhpInt 1))
               , PhpContinue

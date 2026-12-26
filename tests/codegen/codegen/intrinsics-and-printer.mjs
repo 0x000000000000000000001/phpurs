@@ -408,7 +408,9 @@ test('Intrinsics: bounded bitmask/imul omits int32 shifts and Semiring.intAdd em
 
   const semiringStub = `
 namespace Data\\Semiring {
-  function majData_majSemiring_intmajAdd__phpurs_exact(int $a, $b): int { return $a + $b; }
+  function majData_majSemiring_intmajAdd__phpurs_exact(int $a, $b): int {
+    return \\is_int($a + $b) ? (($a + $b) << 32) >> 32 : $a + $b;
+  }
 }
 `;
   runPhpWithStubs(
@@ -416,7 +418,7 @@ namespace Data\\Semiring {
     `
 if (\\Demo\\majDemo_maskmajAndmajMul(0x10ff) !== 25500) throw new \\Exception('maskAndMul');
 if (\\Demo\\majDemo_fastmajAdd(10, 32) !== 42) throw new \\Exception('fastAdd');
-if (\\Demo\\majDemo_fastmajAdd(2147483647, 1) !== -2147483648) throw new \\Exception('fastAdd int32 wrap');
+if (\\Demo\\majDemo_fastmajAdd(2147483647, 1) !== -2147483648) throw new \\Exception('fastAdd int32 wrap fallback');
 $threw = false;
 try { \\Demo\\majDemo_fastmajAdd(PHP_INT_MAX, 1); } catch (\\TypeError $e) { $threw = true; }
 if (!$threw) throw new \\Exception('fastAdd overflow fallback');

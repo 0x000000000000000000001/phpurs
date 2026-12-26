@@ -218,3 +218,105 @@ ${entry}
   assert.equal(run.status, 7, run.stdout + run.stderr);
   assert.equal(run.stdout, 'ran\n');
 });
+
+test('entry point: uncaught exception exits 1 even after Node.Process.setExitCode', async () => {
+  const { Nothing } = await import('../../../output/Data.Maybe/index.js');
+  const { printBundleEntryPoint } =
+    await import('../../../output/Phpurs.Printer.EntryPoint/index.js');
+  const entry = printBundleEntryPoint({
+    mainModule: 'Demo',
+    outputDir: 'output',
+    cwd: '/tmp',
+    autoloadPath: Nothing.value,
+    arities: emptyMap,
+  });
+  assert.match(entry, /\$GLOBALS\['__phpurs_fatal_exit'\] = true;\s*exit\(1\);/);
+
+  const processStub = `
+namespace Node\\Process {
+  function explicitExitState(?bool $next = null): bool {
+    static $explicit = false;
+    if ($next !== null) { $explicit = $next; }
+    return $explicit;
+  }
+  function exitCodeState(?int $next = null, bool $update = false): ?int {
+    static $exitCode = null;
+    if ($update) { $exitCode = $next; }
+    return $exitCode;
+  }
+  function abortImpl(): \\Closure {
+    return static function (): never { explicitExitState(true); exit(1); };
+  }
+  function exitImpl(int $code): never {
+    explicitExitState(true);
+    exit($code);
+  }
+  function setExitCodeImpl(int $code): void {
+    static $registered = false;
+    exitCodeState($code, true);
+    if (!$registered) {
+      $registered = true;
+      \\register_shutdown_function(static function (): void {
+        if (empty($GLOBALS['__phpurs_fatal_exit']) && !explicitExitState() && \\error_get_last() === null) {
+          $pending = exitCodeState();
+          if ($pending !== null) { exit($pending); }
+        }
+      });
+    }
+  }
+  function getExitCodeImpl(): ?int { return exitCodeState(); }
+}
+`;
+
+  const cases = [
+    {
+      name: 'setExitCode 0 + uncaught exception exits 1',
+      body: '\\Node\\Process\\setExitCodeImpl(0); throw new \\RuntimeException("boom");',
+      expectedStatus: 1,
+      expectFatal: true,
+    },
+    {
+      name: 'setExitCode 7 + uncaught exception exits 1',
+      body: '\\Node\\Process\\setExitCodeImpl(7); throw new \\RuntimeException("boom");',
+      expectedStatus: 1,
+      expectFatal: true,
+    },
+    {
+      name: 'setExitCode 0 + normal return exits 0',
+      body: '\\Node\\Process\\setExitCodeImpl(0);',
+      expectedStatus: 0,
+      expectFatal: false,
+    },
+    {
+      name: 'setExitCode 7 + caught exception + normal return exits 7',
+      body: '\\Node\\Process\\setExitCodeImpl(7); try { throw new \\RuntimeException("ok"); } catch (\\Throwable $e) {}',
+      expectedStatus: 7,
+      expectFatal: false,
+    },
+    {
+      name: 'setExitCode 7 + exitImpl(3) exits 3',
+      body: '\\Node\\Process\\setExitCodeImpl(7); \\Node\\Process\\exitImpl(3);',
+      expectedStatus: 3,
+      expectFatal: false,
+    },
+    {
+      name: 'setExitCode 0 + abort exits 1',
+      body: '\\Node\\Process\\setExitCodeImpl(0); (\\Node\\Process\\abortImpl())();',
+      expectedStatus: 1,
+      expectFatal: false,
+    },
+  ];
+
+  for (const c of cases) {
+    const script = `<?php\n${processStub}\nnamespace {\n  $GLOBALS['Demo_main'] = function () { ${c.body} };\n}\n${entry}\n`;
+    const run = spawnSync('php', ['-d', 'opcache.enable_cli=0'], {
+      input: script,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.equal(run.status, c.expectedStatus, `${c.name}: ${run.stdout}${run.stderr}`);
+    if (c.expectFatal) {
+      assert.match(run.stdout, /FATAL: boom/, c.name);
+    }
+  }
+});

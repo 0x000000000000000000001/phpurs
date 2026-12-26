@@ -175,6 +175,7 @@ printExceptionHandler =
     <> "    }\n"
     <> "  }\n"
     <> "  echo $e->getTraceAsString() . \"\\n\";\n"
+    <> "  $GLOBALS['__phpurs_fatal_exit'] = true;\n"
     <> "  exit(1);\n"
     <> "});\n"
 

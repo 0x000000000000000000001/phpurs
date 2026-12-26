@@ -3,12 +3,13 @@
 // - FilteredSeries closed form for mod m === r with edge-case and overflow fallback parity
 // - End-to-end BranchClean -> PropPromote -> ScalarInduction STRef loop collapse.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import * as BranchClean from '../../../output/Phpurs.PhpPass.BranchClean/index.js';
 import { buildClosedAdtMap } from '../../../output/Phpurs.PhpPass.BranchClean.TcoTemps/index.js';
 import * as PropPromote from '../../../output/Phpurs.PhpPass.PropPromote/index.js';
 import * as ScalarInduction from '../../../output/Phpurs.PhpPass.ScalarInduction/index.js';
-import { execPhpWithRuntime } from '../fixtures/runtime.mjs';
+import { execPhpWithRuntime, withRuntime } from '../fixtures/runtime.mjs';
 import {
   Ast,
   v,
@@ -314,4 +315,144 @@ test('ScalarInduction Int32 wrapped arithmetic: wraparound, Euclidean mod, bitma
     echo "WRAP32_PARITY_OK";`,
   );
   assert.equal(out, 'WRAP32_PARITY_OK');
+});
+
+test('ScalarInduction Int32 compile-time overflow: simplifyAdd/simplifySub avoid 32-bit wrap and reject unreachable exits', () => {
+  const wrap32 = (e) => bin('>>', bin('<<', e, int(32)), int(32));
+  const INT32_MAX = 2147483647;
+  const INT32_MIN = -2147483648;
+
+  const loopMax = privFn(
+    'loop_max',
+    ['i', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('>', v('i'), int(INT32_MAX)), [ret(v('acc'))]),
+      assign('acc', wrap32(bin('+', v('acc'), int(1)))),
+      assign('i', wrap32(bin('+', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const loopMin = privFn(
+    'loop_min',
+    ['i', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('<', v('i'), int(INT32_MIN)), [ret(v('acc'))]),
+      assign('acc', wrap32(bin('+', v('acc'), int(1)))),
+      assign('i', wrap32(bin('-', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const loopMaxSafe = privFn(
+    'loop_max_safe',
+    ['i', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('>', v('i'), int(INT32_MAX - 1)), [ret(new Ast.PhpArray([v('acc'), v('i')]))]),
+      assign('acc', wrap32(bin('+', v('acc'), int(1)))),
+      assign('i', wrap32(bin('+', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const loopMinSafe = privFn(
+    'loop_min_safe',
+    ['i', 'acc'],
+    [
+      label('tco_loop_0'),
+      if_(bin('<', v('i'), int(INT32_MIN + 1)), [ret(new Ast.PhpArray([v('acc'), v('i')]))]),
+      assign('acc', wrap32(bin('+', v('acc'), int(1)))),
+      assign('i', wrap32(bin('-', v('i'), int(1)))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const rawDownMax = privFn(
+    'raw_down_max',
+    ['i'],
+    [
+      assign('last', int(0)),
+      label('tco_loop_0'),
+      if_(bin('<=', v('i'), int(INT32_MAX)), [ret(new Ast.PhpArray([v('last'), v('i')]))]),
+      assign('last', v('i')),
+      assign('i', bin('-', v('i'), int(1))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const rawUpMin = privFn(
+    'raw_up_min',
+    ['i'],
+    [
+      assign('last', int(0)),
+      label('tco_loop_0'),
+      if_(bin('>=', v('i'), int(INT32_MIN)), [ret(new Ast.PhpArray([v('last'), v('i')]))]),
+      assign('last', v('i')),
+      assign('i', bin('+', v('i'), int(1))),
+      goto_('tco_loop_0'),
+    ],
+  );
+
+  const optMax = printPhp(ScalarInduction.optimize(makePhpFile('OvMax', [loopMax])));
+  assert.match(optMax, /\$__si_ivf_0 = \(2147483647 \+ 1\)/);
+  assert.doesNotMatch(optMax, /\$__si_ivf_0 = -2147483648/);
+
+  const optMin = printPhp(ScalarInduction.optimize(makePhpFile('OvMin', [loopMin])));
+  assert.match(optMin, /\$__si_ivf_0 = \(-2147483648 - 1\)/);
+  assert.doesNotMatch(optMin, /\$__si_ivf_0 = 2147483647/);
+
+  // Non-terminating wrapped boundary loops must NOT short-circuit to a bogus return.
+  for (const [php, call] of [
+    [optMax, '\\OvMax\\loop_max(2147483645, 0);'],
+    [optMin, '\\OvMin\\loop_min(-2147483645, 0);'],
+  ]) {
+    const res = spawnSync('php', ['-d', 'xdebug.mode=off', '-d', 'opcache.enable_cli=0'], {
+      input: `${withRuntime(php)}\nnamespace {\necho ${call}\n}\n`,
+      encoding: 'utf8',
+      timeout: 250,
+    });
+    assert.equal(
+      res.error?.code,
+      'ETIMEDOUT',
+      `expected divergence, got status=${res.status} out=${res.stdout}`,
+    );
+  }
+
+  // Terminating boundary wrapped loops and 64-bit unwrapped loops preserve exact parity.
+  const termDecls = [loopMaxSafe, loopMinSafe, rawDownMax, rawUpMin];
+  const termOrig = makePhpFile('BoundOrig', termDecls);
+  const termOpt = ScalarInduction.optimize(makePhpFile('BoundOpt', termDecls));
+  const phpTermOpt = printPhp(termOpt);
+  assert.match(phpTermOpt, /\$__si_ivf_0 = 2147483647/);
+  assert.match(phpTermOpt, /\$__si_ivf_0 = -2147483648/);
+  assert.match(phpTermOpt, /\$__si_ivl_0 = \(2147483647 \+ 1\)/);
+  assert.match(phpTermOpt, /\$__si_ivl_0 = \(-2147483648 - 1\)/);
+
+  const out = execPhpWithRuntime(
+    `${printPhp(termOrig)}\n${phpTermOpt.replace(/^<\?php\s*/m, '')}`,
+    `
+    $cases = [
+      ['loop_max_safe', [2147483645, 0]],
+      ['loop_max_safe', [2147483647, 10]],
+      ['loop_min_safe', [-2147483645, 0]],
+      ['loop_min_safe', [-2147483648, 10]],
+      ['raw_down_max', [2147483650]],
+      ['raw_down_max', [2147483647]],
+      ['raw_up_min', [-2147483651]],
+      ['raw_up_min', [-2147483648]],
+    ];
+    foreach ($cases as [$fn, $args]) {
+      $a = ("\\\\BoundOrig\\\\$fn")(...$args);
+      $b = ("\\\\BoundOpt\\\\$fn")(...$args);
+      if ($a !== $b) {
+        fwrite(STDERR, "Mismatch for $fn(" . json_encode($args) . "): orig=" . json_encode($a) . " opt=" . json_encode($b) . "\\n");
+        exit(1);
+      }
+    }
+    echo "BOUND_PARITY_OK";`,
+  );
+  assert.equal(out, 'BOUND_PARITY_OK');
 });

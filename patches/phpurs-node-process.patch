@@ -1,5 +1,5 @@
 diff --git a/src/Node/Process.php b/src/Node/Process.php
-index 4f4ed07..3e03b1a 100644
+index 4f4ed07..c8e7075 100644
 --- a/src/Node/Process.php
 +++ b/src/Node/Process.php
 @@ -8,6 +8,15 @@ const channelRefImpl = null;
@@ -18,7 +18,15 @@ index 4f4ed07..3e03b1a 100644
  function exitCodeState(?int $next = null, bool $update = false): ?int
  {
      static $exitCode = null;
-@@ -129,17 +138,31 @@ function execPath(): string
+@@ -34,6 +43,7 @@ function process(): \stdClass
+ function abortImpl(): \Closure
+ {
+     return static function (): never {
++        explicitExitState(true);
+         exit(1);
+     };
+ }
+@@ -129,17 +139,31 @@ function execPath(): string
  #[\PhpursExport('exit')]
  function exitProcess(): never
  {
@@ -39,7 +47,7 @@ index 4f4ed07..3e03b1a 100644
 +    if (!$registered) {
 +        $registered = true;
 +        \register_shutdown_function(static function (): void {
-+            if (!explicitExitState() && \error_get_last() === null) {
++            if (empty($GLOBALS['__phpurs_fatal_exit']) && !explicitExitState() && \error_get_last() === null) {
 +                $pending = exitCodeState();
 +                if ($pending !== null) {
 +                    exit($pending);

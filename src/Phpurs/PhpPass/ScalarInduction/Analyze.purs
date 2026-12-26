@@ -11,6 +11,7 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (foldl)
+import Data.Int as Int
 import Data.Int.Bits ((.&.))
 import Data.Map (Map)
 import Data.Map as Map
@@ -325,7 +326,7 @@ matchModDivisor iv ivWrapped = case _ of
               _ -> Nothing
         _ -> Nothing
   PhpBinOp "&" lhs (PhpInt mask)
-    | mask > 0 && ((mask + 1) .&. mask) == 0 -> case peel lhs of
+    | mask > 0 && mask < top && ((mask + 1) .&. mask) == 0 -> case peel lhs of
         PhpVar v | v == iv -> Just (mask + 1)
         _ -> Nothing
   _ -> Nothing
@@ -334,13 +335,13 @@ matchModDivisor iv ivWrapped = case _ of
 
 simplifyAdd :: PhpExpr -> PhpExpr -> PhpExpr
 simplifyAdd a b = case a, b of
-  PhpInt x, PhpInt y -> PhpInt (x + y)
   PhpInt 0, x -> x
   x, PhpInt 0 -> x
+  PhpInt x, PhpInt y | Just s <- Int.fromNumber (Int.toNumber x + Int.toNumber y) -> PhpInt s
   _, _ -> PhpBinOp "+" a b
 
 simplifySub :: PhpExpr -> PhpExpr -> PhpExpr
 simplifySub a b = case a, b of
-  PhpInt x, PhpInt y -> PhpInt (x - y)
   x, PhpInt 0 -> x
+  PhpInt x, PhpInt y | Just d <- Int.fromNumber (Int.toNumber x - Int.toNumber y) -> PhpInt d
   _, _ -> PhpBinOp "-" a b

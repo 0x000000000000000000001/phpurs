@@ -231,3 +231,70 @@ test('CodeGen.Intrinsics.Strings: CodePoints, Common, Regex.replace, and length(
   assert.equal(out.rxOnce, 'X world2');
   assert.equal(out.rxAll, 'X X');
 });
+
+test('CodeGen.Intrinsics.Strings: Data.String.Common.trim handles large ASCII and Unicode whitespace runs', () => {
+  const php = render([fn('trimS', [strTy], strTy, app(v('trim', 'Data.String.Common'), [loc(0)]))]);
+  assert.match(php, /\+\+/, 'trim regex uses possessive quantifiers to avoid PCRE2 JIT overflow');
+  assert.match(
+    php,
+    /\(\*SKIP\)\(\*FAIL\)/,
+    'trim regex skips interior whitespace runs in linear time',
+  );
+  assert.match(php, /\/D'/, 'trim regex uses PCRE_DOLLAR_ENDONLY (/D)');
+
+  const harness = `
+  $fn = $GLOBALS['Demo_trimS'];
+  $results = [];
+  foreach ([1, 0] as $jit) {
+    \\ini_set('pcre.jit', (string) $jit);
+    $leadAscii = $fn(\\str_repeat(' ', 20000) . 'x');
+    $trailAscii = $fn('x' . \\str_repeat(' ', 20000));
+    $midAscii = $fn('a' . \\str_repeat(' ', 20000) . 'b');
+    $onlyAscii = $fn(\\str_repeat(' ', 20000));
+    $leadNbsp = $fn(\\str_repeat("\\xC2\\xA0", 20000) . 'x');
+    $trailNbsp = $fn('x' . \\str_repeat("\\xC2\\xA0", 20000));
+    $midNbsp = $fn('a' . \\str_repeat("\\xC2\\xA0", 20000) . 'b');
+    $midMixed = $fn('a' . \\str_repeat(" \\xC2\\xA0\\xE2\\x80\\x80\\xE3\\x80\\x80\\xEF\\xBB\\xBF", 10000) . 'b');
+    $nlTrail = $fn("a\\n");
+    $nlMid = $fn("a\\nb\\n");
+    $nlLongTrail = $fn('a' . \\str_repeat(' ', 10000) . "\\n");
+    $nlLongMid = $fn('a' . \\str_repeat(' ', 10000) . "\\nb");
+    $results["jit_$jit"] = [
+      'leadAscii' => $leadAscii,
+      'trailAscii' => $trailAscii,
+      'midAsciiLen' => \\is_string($midAscii) ? \\strlen($midAscii) : -1,
+      'midAsciiEnds' => \\is_string($midAscii) ? $midAscii[0] . $midAscii[-1] : '',
+      'onlyAscii' => $onlyAscii,
+      'leadNbsp' => $leadNbsp,
+      'trailNbsp' => $trailNbsp,
+      'midNbspLen' => \\is_string($midNbsp) ? \\strlen($midNbsp) : -1,
+      'midMixedLen' => \\is_string($midMixed) ? \\strlen($midMixed) : -1,
+      'nlTrail' => $nlTrail,
+      'nlMid' => $nlMid,
+      'nlLongTrail' => $nlLongTrail,
+      'nlLongMidLen' => \\is_string($nlLongMid) ? \\strlen($nlLongMid) : -1,
+      'lastErr' => \\preg_last_error(),
+    ];
+  }
+  echo \\json_encode($results);
+`;
+
+  const out = JSON.parse(execPhpWithRuntime(php, harness));
+  for (const key of ['jit_1', 'jit_0']) {
+    const r = out[key];
+    assert.equal(r.leadAscii, 'x', key);
+    assert.equal(r.trailAscii, 'x', key);
+    assert.equal(r.midAsciiLen, 20002, key);
+    assert.equal(r.midAsciiEnds, 'ab', key);
+    assert.equal(r.onlyAscii, '', key);
+    assert.equal(r.leadNbsp, 'x', key);
+    assert.equal(r.trailNbsp, 'x', key);
+    assert.equal(r.midNbspLen, 40002, key);
+    assert.equal(r.midMixedLen, 120002, key);
+    assert.equal(r.nlTrail, 'a', key);
+    assert.equal(r.nlMid, 'a\nb', key);
+    assert.equal(r.nlLongTrail, 'a', key);
+    assert.equal(r.nlLongMidLen, 10003, key);
+    assert.equal(r.lastErr, 0, key);
+  }
+});

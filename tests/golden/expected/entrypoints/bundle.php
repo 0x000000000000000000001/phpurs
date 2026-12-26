@@ -15,6 +15,7 @@ set_exception_handler(function($e) use (&$__phpursAutoload) {
     }
   }
   echo $e->getTraceAsString() . "\n";
+  $GLOBALS['__phpurs_fatal_exit'] = true;
   exit(1);
 });
 $GLOBALS['Demo_main']();

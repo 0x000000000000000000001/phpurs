@@ -261,7 +261,10 @@ surrogateLeadByte = PhpRaw "\"\\xed\""
 
 -- | Byte-level PCRE2 pattern matching all 25 ECMAScript `WhiteSpace` and
 -- | `LineTerminator` code points (excluding NUL and safe on WTF-8 surrogates).
+-- | Uses possessive quantifiers (`++`) to avoid PCRE2 JIT stack exhaustion on
+-- | long whitespace runs, `(*SKIP)(*FAIL)` so interior whitespace runs scan in
+-- | linear time, and `/D` so `$` matches only at end-of-string.
 ecmascriptTrimPattern :: PhpExpr
 ecmascriptTrimPattern =
   PhpRaw
-    "'/^(?:[\\x09-\\x0D\\x20]|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)+|(?:[\\x09-\\x0D\\x20]|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)+$/'"
+    "'/^(?:[\\x09-\\x0D\\x20]++|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)++|(?:[\\x09-\\x0D\\x20]++|\\xC2\\xA0|\\xE1\\x9A\\x80|\\xE2\\x80[\\x80-\\x8A\\xA8\\xA9\\xAF]|\\xE2\\x81\\x9F|\\xE3\\x80\\x80|\\xEF\\xBB\\xBF)++(?:$|(*SKIP)(*FAIL))/D'"

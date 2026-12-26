@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  T,
   Just,
   Tuple,
   v,
@@ -195,6 +196,198 @@ if ($r() !== 18) throw new \\Exception('runAll');
 // mutA(4, 0): step=3 -> mutB(3, 4) -> mutA(2, 5): step=1 -> self-TCO mutA(1, 105): step=0 -> mutB(0, 106) -> 106.
 $m = \\Demo\\majDemo_mutmajA(4, 0);
 if ($m() !== 106) throw new \\Exception('mutA=' . $m());
+`,
+  );
+});
+
+test('EffectDirect + StArrayHoist.Fold: preserves outer-live branch-slot writes for STArray.peek and literal arms', () => {
+  // Helper 1 (purs-cmark pattern): STArray.peek with FlaggedMaybe branch writing
+  // an outer-live branch slot (`$__ed_0___tN = $__ed_0___st_v_1`) in the Just arm.
+  const getNode = new Tuple(
+    'getNode',
+    abs(
+      [0, 1],
+      new S.EffectDefer(
+        new S.EffectBind(
+          new Just('m'),
+          2,
+          new S.UncurriedEffectApp(v('peekImpl', 'Data.Array.ST'), [
+            v('Just', 'Data.Maybe'),
+            v('Nothing', 'Data.Maybe'),
+            loc(1),
+            new S.Accessor(loc(0), new S.GetProp('nodes')),
+          ]),
+          new S.Branch(
+            [
+              new S.Pair(
+                new S.PrimOp(
+                  new S.Op1(
+                    new S.OpIsTag(new T.Qualified(new Just('Data.Maybe'), 'Just')),
+                    loc(2, 'm'),
+                  ),
+                ),
+                new S.EffectPure(
+                  new S.Accessor(
+                    loc(2, 'm'),
+                    new S.GetCtorField(
+                      new T.Qualified(new Just('Data.Maybe'), 'Just'),
+                      T.SumType.value,
+                      'Maybe',
+                      'Just',
+                      'value0',
+                      0,
+                    ),
+                  ),
+                ),
+              ),
+              new S.Pair(
+                new S.PrimOp(
+                  new S.Op1(
+                    new S.OpIsTag(new T.Qualified(new Just('Data.Maybe'), 'Nothing')),
+                    loc(2, 'm'),
+                  ),
+                ),
+                new S.EffectPure(
+                  new S.Lit(
+                    new T.LitRecord([
+                      new T.Prop('x', lit(-1)),
+                      new T.Prop('next', lit(-1)),
+                      new T.Prop('tag', new S.Lit(new T.LitString('none'))),
+                    ]),
+                  ),
+                ),
+              ),
+            ],
+            new S.Fail('Failed pattern match'),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // TCO worker inlining getNode (Record + String payload).
+  const walkNodes = new Tuple(
+    'walkNodes',
+    abs(
+      [0, 1, 2],
+      new S.EffectDefer(
+        new S.EffectBind(
+          new Just('n'),
+          3,
+          app(v('getNode'), [loc(0), loc(1)]),
+          new S.Branch(
+            [
+              new S.Pair(
+                eqInt(new S.Accessor(loc(3, 'n'), new S.GetProp('next')), lit(-1)),
+                new S.EffectPure(add(loc(2), new S.Accessor(loc(3, 'n'), new S.GetProp('x')))),
+              ),
+            ],
+            app(v('walkNodes'), [
+              loc(0),
+              new S.Accessor(loc(3, 'n'), new S.GetProp('next')),
+              add(loc(2), new S.Accessor(loc(3, 'n'), new S.GetProp('x'))),
+            ]),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // Helper 2 (purs-deflate pattern): non-tail branch assigning scalar literals
+  // (Int, Number, String, Boolean) into `$__ed_*___tN` slots before goto.
+  const writeFlag = new Tuple(
+    'writeFlag',
+    abs(
+      [0, 1, 2],
+      new S.EffectDefer(
+        new S.EffectBind(
+          new Just('r'),
+          3,
+          new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+            new S.Branch([new S.Pair(loc(1), lit(1))], lit(0)),
+            loc(0),
+          ]),
+          new S.EffectBind(
+            new Just('s'),
+            4,
+            new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+              new S.Branch(
+                [new S.Pair(loc(1), new S.Lit(new T.LitString('yes')))],
+                new S.Lit(new T.LitString('no')),
+              ),
+              loc(0),
+            ]),
+            new S.EffectBind(
+              new Just('f'),
+              5,
+              new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+                new S.Branch(
+                  [new S.Pair(loc(1), new S.Lit(new T.LitNumber(1.5)))],
+                  new S.Lit(new T.LitNumber(-0.5)),
+                ),
+                loc(0),
+              ]),
+              new S.EffectPure(loc(2)),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // Caller inlining writeFlag in both `if` branch and fallthrough with constant true and dynamic flag.
+  const writeAll = new Tuple(
+    'writeAll',
+    abs(
+      [0, 1, 2],
+      new S.EffectDefer(
+        new S.Branch(
+          [
+            new S.Pair(
+              eqInt(loc(2), lit(0)),
+              app(v('writeFlag'), [loc(0), new S.Lit(new T.LitBoolean(true)), lit(10)]),
+            ),
+          ],
+          app(v('writeFlag'), [loc(0), loc(1), loc(2)]),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [getNode] },
+    { recursive: true, bindings: [walkNodes] },
+    { recursive: false, bindings: [writeFlag] },
+    { recursive: false, bindings: [writeAll] },
+  ]);
+
+  runPhp(
+    php,
+    `
+$nodes = (object)['value' => [
+  (object)['x' => 10, 'next' => 1, 'tag' => 'a'],
+  (object)['x' => 32, 'next' => -1, 'tag' => 'b'],
+]];
+$w = (\\Demo\\majDemo_walkmajNodes((object)['nodes' => $nodes], 0, 0))();
+if ($w !== 42) throw new \\Exception('walkNodes=' . var_export($w, true));
+$miss = (\\Demo\\majDemo_walkmajNodes((object)['nodes' => $nodes], 99, 5))();
+if ($miss !== 4) throw new \\Exception('walkNodes miss=' . var_export($miss, true));
+
+$logA = (object)['value' => []];
+$ra = (\\Demo\\majDemo_writemajAll($logA, false, 0))();
+if ($ra !== 10 || $logA->value !== [1, 'yes', 1.5]) {
+  throw new \\Exception('writeAll const true: ' . json_encode([$ra, $logA->value]));
+}
+$logB = (object)['value' => []];
+$rb = (\\Demo\\majDemo_writemajAll($logB, true, 7))();
+if ($rb !== 7 || $logB->value !== [1, 'yes', 1.5]) {
+  throw new \\Exception('writeAll dyn true: ' . json_encode([$rb, $logB->value]));
+}
+$logC = (object)['value' => []];
+$rc = (\\Demo\\majDemo_writemajAll($logC, false, 7))();
+if ($rc !== 7 || $logC->value !== [0, 'no', -0.5]) {
+  throw new \\Exception('writeAll dyn false: ' . json_encode([$rc, $logC->value]));
+}
 `,
   );
 });

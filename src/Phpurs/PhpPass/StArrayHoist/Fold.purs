@@ -11,7 +11,7 @@ import Data.Array as A
 import Data.Foldable (any, foldl)
 import Data.List (List(..))
 import Data.List as List
-import Data.Maybe (Maybe(..), isJust)
+import Data.Maybe (Maybe(..), fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.String as String
@@ -75,19 +75,47 @@ isPureScalarExpr = case _ of
   PhpTernary c t e -> isPureScalarExpr c && isPureScalarExpr t && isPureScalarExpr e
   _ -> false
 
+type OuterScope =
+  { vars :: Set String
+  , raws :: Array String
+  }
+
+emptyScope :: OuterScope
+emptyScope = { vars: Set.empty, raws: [] }
+
+mergeScope :: OuterScope -> OuterScope -> OuterScope
+mergeScope a b = { vars: Set.union a.vars b.vars, raws: a.raws <> b.raws }
+
+stmtScope :: Array PhpExpr -> OuterScope
+stmtScope stmts = { vars: allMentionedVars stmts, raws: collectRaws stmts }
+
+collectRaws :: Array PhpExpr -> Array String
+collectRaws = foldl go []
+  where
+  go acc = case _ of
+    PhpRaw s -> A.snoc acc s
+    other -> foldlLocalChildren go acc other
+
+inScope :: String -> OuterScope -> Boolean
+inScope name scope =
+  Set.member name scope.vars
+    || any (String.contains (Pattern ("$" <> safeName name))) scope.raws
+
 -- | Simplify null-coalescing ternaries and forward single-use or alias temps.
 foldStmts :: Array PhpExpr -> Array PhpExpr
-foldStmts stmts = forwardTemps (map normalizeExpr stmts)
+foldStmts = foldBlock emptyScope
 
-normalizeExpr :: PhpExpr -> PhpExpr
-normalizeExpr expr = case mapChildren normalizeExpr expr of
-  PhpFunction caps args ret body -> PhpFunction caps args ret (forwardTemps body)
-  PhpCompactFunction caps args ret body -> PhpCompactFunction caps args ret (forwardTemps body)
-  PhpIf cond t e -> PhpIf cond (forwardTemps t) (forwardTemps e)
-  PhpWhile cond body -> PhpWhile cond (forwardTemps body)
-  PhpTryCatch tryB errVar catchB -> PhpTryCatch (forwardTemps tryB) errVar (forwardTemps catchB)
-  PhpSwitch subj cases mbDef ->
-    PhpSwitch subj (map (\c -> c { stmts = forwardTemps c.stmts }) cases) (map forwardTemps mbDef)
+foldBlock :: OuterScope -> Array PhpExpr -> Array PhpExpr
+foldBlock outer stmts =
+  let
+    forwarded = forwardTemps outer (map normalizeScalarExpr stmts)
+  in
+    foldNestedBlocks outer forwarded
+
+-- | Normalize pure expression-level null-coalescing ternaries without entering
+-- | nested statement forwarding (handled top-down with liveness in `foldBlock`).
+normalizeScalarExpr :: PhpExpr -> PhpExpr
+normalizeScalarExpr expr = case mapChildren normalizeScalarExpr expr of
   PhpTernary (PhpBinOp "===" (PhpVar v1) PhpNull) def (PhpVar v2) | v1 == v2 ->
     PhpBinOp "??" (PhpVar v1) def
   PhpTernary (PhpBinOp "!==" (PhpVar v1) PhpNull) (PhpVar v2) def | v1 == v2 ->
@@ -103,22 +131,149 @@ hasTempCopyAssign = A.any case _ of
   PhpAssign tmp _ -> isTempCopyVar tmp
   _ -> false
 
-forwardTemps :: Array PhpExpr -> Array PhpExpr
-forwardTemps stmts
+forwardTemps :: OuterScope -> Array PhpExpr -> Array PhpExpr
+forwardTemps outer stmts
   | not (hasTempCopyAssign stmts) = stmts
-  | otherwise = A.fromFoldable (List.reverse (go Nil 0 stmts))
+  | otherwise = A.fromFoldable (List.reverse (go emptyScope Nil 0 stmts))
       where
-      go acc i cur = case A.index cur i of
+      go beforeScope acc i cur = case A.index cur i of
         Nothing -> acc
         Just head -> case head of
-          PhpAssign tmp _ | isTempCopyVar tmp ->
-            let
-              tail = A.drop (i + 1) cur
-            in
-              case tryFoldHead head tail of
-                Just tail' -> go acc 0 tail'
-                Nothing -> go (Cons head acc) (i + 1) cur
-          _ -> go (Cons head acc) (i + 1) cur
+          PhpAssign tmp rhs
+            | isTempCopyVar tmp
+            , not (inScope tmp outer)
+            , not (inScope tmp beforeScope)
+            , not (mentionsVar tmp rhs) ->
+                let
+                  tail = A.drop (i + 1) cur
+                in
+                  case tryFoldHead head tail of
+                    Just tail' -> go beforeScope acc 0 tail'
+                    Nothing -> go (mergeScope beforeScope (stmtScope [ head ])) (Cons head acc)
+                      (i + 1)
+                      cur
+          _ -> go (mergeScope beforeScope (stmtScope [ head ])) (Cons head acc) (i + 1) cur
+
+foldNestedBlocks :: OuterScope -> Array PhpExpr -> Array PhpExpr
+foldNestedBlocks outer stmts
+  | not (A.any hasNestedBlock stmts) = stmts
+  | otherwise =
+      let
+        scopes = map (\s -> stmtScope [ s ]) stmts
+        pref = exclusivePrefixScopes scopes
+        suff = exclusiveSuffixScopes scopes
+      in
+        A.mapWithIndex
+          ( \i stmt ->
+              if hasNestedBlock stmt then
+                let
+                  sib = mergeScope outer
+                    ( mergeScope
+                        (fromMaybe emptyScope (A.index pref i))
+                        (fromMaybe emptyScope (A.index suff i))
+                    )
+                in
+                  foldStmtNested sib stmt
+              else stmt
+          )
+          stmts
+
+exclusivePrefixScopes :: Array OuterScope -> Array OuterScope
+exclusivePrefixScopes scopes =
+  ( foldl (\acc s -> { out: A.snoc acc.out acc.cur, cur: mergeScope acc.cur s })
+      { out: [], cur: emptyScope }
+      scopes
+  ).out
+
+exclusiveSuffixScopes :: Array OuterScope -> Array OuterScope
+exclusiveSuffixScopes scopes =
+  A.reverse (exclusivePrefixScopes (A.reverse scopes))
+
+hasNestedBlock :: PhpExpr -> Boolean
+hasNestedBlock = case _ of
+  PhpIf _ _ _ -> true
+  PhpWhile _ _ -> true
+  PhpTryCatch _ _ _ -> true
+  PhpSwitch _ _ _ -> true
+  PhpFunction _ _ _ _ -> true
+  PhpCompactFunction _ _ _ _ -> true
+  other -> anyLocalChild hasNestedBlock other
+
+closureOuterScope :: Array String -> Array { name :: String, type_ :: String } -> OuterScope
+closureOuterScope caps args =
+  { vars: Set.fromFoldable (map stripRef caps <> map _.name args), raws: [] }
+
+foldClosuresInExpr :: PhpExpr -> PhpExpr
+foldClosuresInExpr = case _ of
+  PhpFunction caps args ret body ->
+    PhpFunction caps args ret (foldBlock (closureOuterScope caps args) body)
+  PhpCompactFunction caps args ret body ->
+    PhpCompactFunction caps args ret (foldBlock (closureOuterScope caps args) body)
+  other -> mapChildren foldClosuresInExpr other
+
+foldStmtNested :: OuterScope -> PhpExpr -> PhpExpr
+foldStmtNested sib = case _ of
+  PhpIf cond t e ->
+    let
+      condSc = stmtScope [ cond ]
+      tSc = stmtScope t
+      eSc = stmtScope e
+      t' = foldBlock (mergeScope sib (mergeScope condSc eSc)) t
+      e' = foldBlock (mergeScope sib (mergeScope condSc tSc)) e
+    in
+      PhpIf (foldClosuresInExpr cond) t' e'
+  PhpWhile cond body ->
+    let
+      condSc = stmtScope [ cond ]
+    in
+      PhpWhile (foldClosuresInExpr cond) (foldBlock (mergeScope sib condSc) body)
+  PhpTryCatch tryB errVar catchB ->
+    let
+      errSc = { vars: Set.singleton errVar, raws: [] }
+      trySc = stmtScope tryB
+      catchSc = stmtScope catchB
+      tryB' = foldBlock (mergeScope sib (mergeScope errSc catchSc)) tryB
+      catchB' = foldBlock (mergeScope sib (mergeScope errSc trySc)) catchB
+    in
+      PhpTryCatch tryB' errVar catchB'
+  PhpSwitch subj cases mbDef -> foldSwitchNested sib subj cases mbDef
+  other -> foldClosuresInExpr other
+
+foldSwitchNested
+  :: OuterScope
+  -> PhpExpr
+  -> Array { matchCases :: Array PhpExpr, stmts :: Array PhpExpr }
+  -> Maybe (Array PhpExpr)
+  -> PhpExpr
+foldSwitchNested sib subj cases mbDef =
+  let
+    subjSc = stmtScope [ subj ]
+    defSc = case mbDef of
+      Nothing -> emptyScope
+      Just d -> stmtScope d
+    caseScopes = map (\c -> mergeScope (stmtScope c.matchCases) (stmtScope c.stmts)) cases
+    pref = exclusivePrefixScopes caseScopes
+    suff = exclusiveSuffixScopes caseScopes
+    cases' = A.mapWithIndex
+      ( \k c ->
+          let
+            otherCases = mergeScope
+              (fromMaybe emptyScope (A.index pref k))
+              (fromMaybe emptyScope (A.index suff k))
+            caseOuter = mergeScope sib
+              ( mergeScope subjSc
+                  (mergeScope defSc (mergeScope (stmtScope c.matchCases) otherCases))
+              )
+          in
+            { matchCases: map foldClosuresInExpr c.matchCases
+            , stmts: foldBlock caseOuter c.stmts
+            }
+      )
+      cases
+    allCasesSc = foldl mergeScope emptyScope caseScopes
+    mbDef' = map (foldBlock (mergeScope sib (mergeScope subjSc allCasesSc))) mbDef
+  in
+    PhpSwitch (foldClosuresInExpr subj) cases' mbDef'
 
 tryFoldHead :: PhpExpr -> Array PhpExpr -> Maybe (Array PhpExpr)
 tryFoldHead head tail = case head of
@@ -152,7 +307,7 @@ tryFoldAlias tmp src tail =
           if any (varMutatedInExpr src) span then Nothing
           else
             let
-              span' = map (normalizeExpr <<< substLocalVar tmp (PhpVar src)) span
+              span' = map (normalizeScalarExpr <<< substLocalVar tmp (PhpVar src)) span
             in
               Just (span' <> A.drop (lastIdx + 1) prefix <> suffix)
 
@@ -189,7 +344,7 @@ tryFoldPureSingle tmp rhs tail =
             Just useStmt
               | not mutatedBefore && safeUseStmt fvs useStmt ->
                   let
-                    useStmt' = normalizeExpr (substLocalVar tmp rhs useStmt)
+                    useStmt' = normalizeScalarExpr (substLocalVar tmp rhs useStmt)
                   in
                     Just (before <> [ useStmt' ] <> A.drop (useIdx + 1) prefix <> suffix)
             _ -> Nothing

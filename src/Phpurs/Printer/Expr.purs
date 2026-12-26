@@ -209,11 +209,13 @@ printWhile render cond stmts =
   "while (" <> render cond <> ") {\n" <> joinWith ";\n" (map render stmts) <> ";\n}"
 
 printNumber :: Number -> String
-printNumber n = case show n of
-  "Infinity" -> "\\INF"
-  "-Infinity" -> "-\\INF"
-  "NaN" -> "\\NAN"
-  s -> s
+printNumber n
+  | n == 0.0 && 1.0 / n < 0.0 = "-0.0"
+  | otherwise = case show n of
+      "Infinity" -> "\\INF"
+      "-Infinity" -> "-\\INF"
+      "NaN" -> "\\NAN"
+      s -> s
 
 printAssocArray :: (PhpExpr -> String) -> Array { key :: String, value :: PhpExpr } -> String
 printAssocArray render arr =

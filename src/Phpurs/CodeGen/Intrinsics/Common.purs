@@ -116,9 +116,11 @@ lowerIntAdd translate ctx nextId aArg bArg =
                 <>
                   [ PhpIf bothInt [ PhpAssign resVar (PhpBinOp "+" ra.ref rb.ref) ]
                       [ PhpAssign resVar PhpNull ]
-                  , PhpIf (PhpUnaryOp "!" (PhpNamedCall "\\is_int" [ PhpVar resVar ]))
+                  , PhpIf (PhpNamedCall "\\is_int" [ PhpVar resVar ])
+                      [ PhpAssign resVar
+                          (PhpBinOp ">>" (PhpBinOp "<<" (PhpVar resVar) (PhpInt 32)) (PhpInt 32))
+                      ]
                       [ PhpAssign resVar fallback ]
-                      []
                   ]
             , expr: PhpVar resVar
             , nextId: rb.nextId + 1

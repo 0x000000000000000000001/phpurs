@@ -4,7 +4,7 @@ namespace Demo;
 
 // ALL IMPORTS: 
 // TO REQUIRE: 
-if (!\function_exists('phpurs_curry_fallback') || !\function_exists('phpurs_execute_effect') || !\function_exists('phpurs_ref_new') || !\function_exists('phpurs_value') || !\function_exists('phpurs_record') || !\function_exists('phpurs_promise')) require_once __DIR__ . '/../runtime.php';
+if (!\function_exists('phpurs_curry_fallback') || !\function_exists('phpurs_execute_effect') || !\function_exists('phpurs_int_div') || !\function_exists('phpurs_ref_new') || !\function_exists('phpurs_value') || !\function_exists('phpurs_record') || !\function_exists('phpurs_promise')) require_once __DIR__ . '/../runtime.php';
 
 
 
@@ -17,7 +17,7 @@ $GLOBALS['Prim_undefined'] = function() { throw new \Exception("undefined"); };
 function majDemo_loop__phpurs_exact(int $x0_0): int {
   tco_loop_Demo_loop:;
   if (($x0_0 > 0)) {
-$x0_0 = ($x0_0 - 1);
+$x0_0 = ((($x0_0 - 1) << 32) >> 32);
 goto tco_loop_Demo_loop;;
 };
   return 0;

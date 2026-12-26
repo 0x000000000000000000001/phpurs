@@ -119,6 +119,29 @@ if (!\function_exists('phpurs_execute_effect')) {
     return $val;
   }
 }
+if (!\function_exists('phpurs_int_div')) {
+  function phpurs_int_div($x, $y): int {
+    $x = ($x << 32) >> 32;
+    $y = ($y << 32) >> 32;
+    if ($y === 0) {
+      return 0;
+    }
+    $q = \intdiv($x, $y);
+    if ($x % $y < 0) {
+      $q += $y > 0 ? -1 : 1;
+    }
+    return ($q << 32) >> 32;
+  }
+  function phpurs_int_mod($x, $y): int {
+    $x = ($x << 32) >> 32;
+    $y = ($y << 32) >> 32;
+    if ($y === 0) {
+      return 0;
+    }
+    $yy = $y < 0 ? -$y : $y;
+    return (($x % $yy) + $yy) % $yy;
+  }
+}
 if (!\function_exists('phpurs_ref_new')) {
   function phpurs_ref_new($value) {
     return (object)['value' => $value];

@@ -31,6 +31,8 @@ nameSubstitutions =
   , Tuple "__APPLY__" Names.phpursApply
   , Tuple "__CURRY__" Names.curryFallback
   , Tuple "__EXEC_EFFECT__" Names.executeEffect
+  , Tuple "__INT_DIV__" Names.intDiv
+  , Tuple "__INT_MOD__" Names.intMod
   , Tuple "__REF_NEW__" Names.refNew
   , Tuple "__REF_READ__" Names.refRead
   , Tuple "__REF_WRITE__" Names.refWrite
@@ -68,6 +70,7 @@ sharedRuntime = replaceNames
   ( rootHelpers
       <> curryFallback
       <> effectHelpers
+      <> intHelpers
       <> referenceHelpers
       <> conversionHelpers
       <> adaptFnHelper
@@ -176,6 +179,33 @@ effectHelpers =
       return $val($GLOBALS['Data_Unit_unit']);
     }
     return $val;
+  }
+}
+"""
+
+intHelpers :: String
+intHelpers =
+  """if (!\function_exists('__INT_DIV__')) {
+  function __INT_DIV__($x, $y): int {
+    $x = ($x << 32) >> 32;
+    $y = ($y << 32) >> 32;
+    if ($y === 0) {
+      return 0;
+    }
+    $q = \intdiv($x, $y);
+    if ($x % $y < 0) {
+      $q += $y > 0 ? -1 : 1;
+    }
+    return ($q << 32) >> 32;
+  }
+  function __INT_MOD__($x, $y): int {
+    $x = ($x << 32) >> 32;
+    $y = ($y << 32) >> 32;
+    if ($y === 0) {
+      return 0;
+    }
+    $yy = $y < 0 ? -$y : $y;
+    return (($x % $yy) + $yy) % $yy;
   }
 }
 """

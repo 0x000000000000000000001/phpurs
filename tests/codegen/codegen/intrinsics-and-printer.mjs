@@ -235,7 +235,7 @@ if (\\Demo\\majDemo_tomajCharmajOrmajQ(233) !== "\\xC3\\xA9") throw new \\Except
 if (\\Demo\\majDemo_tomajCharmajOrmajQ(-1) !== '?' || \\Demo\\majDemo_tomajCharmajOrmajQ(70000) !== '?') {
   throw new \\Exception('charToEnum out-of-range');
 }
-if (\\Demo\\majDemo_mulmajMod(-2, 1000000) !== -1000000) throw new \\Exception('mulMod negative');
+if (\\Demo\\majDemo_mulmajMod(-2, 1000000) !== 2000000) throw new \\Exception('mulMod negative (Euclidean mod -2 3 == 1)');
 if (\\Demo\\majDemo_mulmajMod(2, 0x40000000) !== -1073741824) throw new \\Exception('mulMod wrap32');
 if (\\Demo\\majDemo_mulmajMask(0x10ff, 100) !== 25500) throw new \\Exception('mulMask');
 // Exact JS Int Semiring (float64 multiply then | 0) parity when product exceeds 2^53:
@@ -416,10 +416,126 @@ namespace Data\\Semiring {
     `
 if (\\Demo\\majDemo_maskmajAndmajMul(0x10ff) !== 25500) throw new \\Exception('maskAndMul');
 if (\\Demo\\majDemo_fastmajAdd(10, 32) !== 42) throw new \\Exception('fastAdd');
+if (\\Demo\\majDemo_fastmajAdd(2147483647, 1) !== -2147483648) throw new \\Exception('fastAdd int32 wrap');
 $threw = false;
 try { \\Demo\\majDemo_fastmajAdd(PHP_INT_MAX, 1); } catch (\\TypeError $e) { $threw = true; }
 if (!$threw) throw new \\Exception('fastAdd overflow fallback');
 `,
     semiringStub,
+  );
+});
+
+test('Operators & Printer: 32-bit Int wraparound, Euclidean div/mod, IEEE-754 fdiv, and -0.0 literal', () => {
+  const negInt = new Tuple(
+    'negInt',
+    abs([0], new S.PrimOp(new S.Op1(S.OpIntNegate.value, loc(0)))),
+  );
+  const addWrap = new Tuple('addWrap', abs([0, 1], add(loc(0), loc(1))));
+  const subWrap = new Tuple(
+    'subWrap',
+    abs([0, 1], new S.PrimOp(new S.Op2(new S.OpIntNum(S.OpSubtract.value), loc(0), loc(1)))),
+  );
+  const divInt = new Tuple(
+    'divInt',
+    abs([0, 1], new S.PrimOp(new S.Op2(new S.OpIntNum(S.OpDivide.value), loc(0), loc(1)))),
+  );
+  const modDyn = new Tuple('modDyn', abs([0, 1], modInt(loc(0), loc(1))));
+  const modConstPow2 = new Tuple('modConstPow2', abs([0], modInt(loc(0), lit(4))));
+  const modConstOdd = new Tuple('modConstOdd', abs([0], modInt(loc(0), lit(3))));
+  const divNum = new Tuple(
+    'divNum',
+    abs([0, 1], new S.PrimOp(new S.Op2(new S.OpNumberNum(S.OpDivide.value), loc(0), loc(1)))),
+  );
+  const negZeroLit = new Tuple('negZeroLit', new S.Lit(new T.LitNumber(-0.0)));
+  const posZeroLit = new Tuple('posZeroLit', new S.Lit(new T.LitNumber(0.0)));
+  const sumIntArr = new Tuple(
+    'sumIntArr',
+    abs(
+      [0],
+      app(v('foldlArray', 'Data.Foldable'), [abs([1, 2], add(loc(1), loc(2))), lit(0), loc(0)]),
+    ),
+  );
+  const sumNegZeroArr = new Tuple(
+    'sumNegZeroArr',
+    abs(
+      [0],
+      app(v('foldlArray', 'Data.Foldable'), [
+        abs([1, 2], new S.PrimOp(new S.Op2(new S.OpNumberNum(S.OpAdd.value), loc(1), loc(2)))),
+        new S.Lit(new T.LitNumber(-0.0)),
+        loc(0),
+      ]),
+    ),
+  );
+
+  const php = render([
+    {
+      recursive: false,
+      bindings: [
+        negInt,
+        addWrap,
+        subWrap,
+        divInt,
+        modDyn,
+        modConstPow2,
+        modConstOdd,
+        divNum,
+        negZeroLit,
+        posZeroLit,
+        sumIntArr,
+        sumNegZeroArr,
+      ],
+    },
+  ]);
+
+  assert.match(php, /\\fdiv\(/, 'OpNumberNum OpDivide emits PHP \\fdiv');
+  assert.match(php, /\\phpurs_int_div\(/, 'OpIntNum OpDivide emits \\phpurs_int_div');
+  assert.match(php, /\\phpurs_int_mod\(/, 'dynamic OpIntNum OpMod emits \\phpurs_int_mod');
+  assert.match(php, /Demo_negZeroLit'\] = -0\.0;/, '-0.0 literal preserves negative sign');
+  assert.match(php, /Demo_posZeroLit'\] = 0\.0;/, '+0.0 literal prints 0.0');
+
+  runPhpWithStubs(
+    php,
+    `
+// 32-bit Int wraparound (never overflows to 64-bit int or float)
+if (\\Demo\\majDemo_negmajInt(-2147483648) !== -2147483648) throw new \\Exception('negInt bottom');
+if (\\Demo\\majDemo_negmajInt(42) !== -42) throw new \\Exception('negInt 42');
+if (\\Demo\\majDemo_addmajWrap(2147483647, 1) !== -2147483648) throw new \\Exception('addWrap max+1');
+if (\\Demo\\majDemo_submajWrap(-2147483648, 1) !== 2147483647) throw new \\Exception('subWrap min-1');
+$x = 1;
+for ($k = 0; $k < 63; $k++) { $x = \\Demo\\majDemo_addmajWrap($x, $x); }
+if ($x !== 0 || !\\is_int($x)) throw new \\Exception('dblAdd 63 wrap');
+if (\\Demo\\majDemo_summajIntmajArr([2147483647, 1]) !== -2147483648) throw new \\Exception('array_sum int32 wrap');
+
+// Euclidean div and mod across all 4 quadrants + zero divisor + INT32_MIN
+if (\\Demo\\majDemo_divmajInt(7, 0) !== 0 || \\Demo\\majDemo_modmajDyn(7, 0) !== 0) throw new \\Exception('div/mod 0');
+$quads = [
+  [7, 3, 2, 1],
+  [7, -3, -2, 1],
+  [-7, 3, -3, 2],
+  [-7, -3, 3, 2],
+  [-6, 3, -2, 0],
+  [-6, -3, 2, 0],
+  [-2147483648, 2147483647, -2, 2147483646],
+  [2147483647, -2147483648, 0, 2147483647],
+  [-2147483648, -1, -2147483648, 0],
+];
+foreach ($quads as [$a, $b, $q, $m]) {
+  if (\\Demo\\majDemo_divmajInt($a, $b) !== $q) throw new \\Exception("div $a $b");
+  if (\\Demo\\majDemo_modmajDyn($a, $b) !== $m) throw new \\Exception("mod $a $b");
+}
+if (\\Demo\\majDemo_modmajConstmajPow2(-7) !== 1 || \\Demo\\majDemo_modmajConstmajPow2(-4) !== 0) throw new \\Exception('modPow2');
+if (\\Demo\\majDemo_modmajConstmajOdd(-7) !== 2 || \\Demo\\majDemo_modmajConstmajOdd(-6) !== 0) throw new \\Exception('modOdd');
+
+// IEEE-754 float division by +/-0.0 and -0.0 literal sign preservation
+if (\\Demo\\majDemo_divmajNum(1.0, 0.0) !== \\INF) throw new \\Exception('fdiv +inf');
+if (\\Demo\\majDemo_divmajNum(1.0, -0.0) !== -\\INF) throw new \\Exception('fdiv -inf');
+if (!\\is_nan(\\Demo\\majDemo_divmajNum(0.0, 0.0))) throw new \\Exception('fdiv nan');
+$nz = $GLOBALS['Demo_negZeroLit'];
+$pz = $GLOBALS['Demo_posZeroLit'];
+if (!($nz === 0.0 && \\atan2($nz, -1.0) < 0.0)) throw new \\Exception('negZeroLit sign');
+if (!($pz === 0.0 && !(\\atan2($pz, -1.0) < 0.0))) throw new \\Exception('posZeroLit sign');
+$snz = \\Demo\\majDemo_summajNegmajZeromajArr([-0.0]);
+if (!($snz === 0.0 && \\atan2($snz, -1.0) < 0.0)) throw new \\Exception('foldl (-0.0) sign');
+`,
   );
 });

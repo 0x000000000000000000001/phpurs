@@ -122,12 +122,13 @@ tryLowerArraySum translate ctx resInit foldAbs xs isLeft =
       let
         resXs = translateValue translate ctx resInit.nextId xs
         sumExpr = PhpNamedCall "\\array_sum" [ resXs.expr ]
-        outExpr = case resInit.expr of
+        rawExpr = case resInit.expr of
           PhpInt 0 -> sumExpr
           initExpr -> PhpBinOp "+" initExpr sumExpr
+        outExpr = PhpBinOp ">>" (PhpBinOp "<<" rawExpr (PhpInt 32)) (PhpInt 32)
       in
         Just { stmts: resInit.stmts <> resXs.stmts, expr: outExpr, nextId: resXs.nextId }
-    Just OpNumAddKind | isLeft, PhpNumber 0.0 <- resInit.expr ->
+    Just OpNumAddKind | isLeft, PhpNumber z <- resInit.expr, z == 0.0 && not (1.0 / z < 0.0) ->
       let
         resXs = translateValue translate ctx resInit.nextId xs
       in

@@ -60,6 +60,8 @@ safePurePhpBuiltins = Set.fromFoldable
   [ "\\count"
   , "count"
   , "\\intdiv"
+  , "\\phpurs_int_div"
+  , "\\phpurs_int_mod"
   , "\\abs"
   , "\\min"
   , "\\max"

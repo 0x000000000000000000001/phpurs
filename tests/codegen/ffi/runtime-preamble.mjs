@@ -9,6 +9,8 @@ import {
   curryFallback,
   effectMap,
   executeEffect,
+  intDiv,
+  intMod,
   phpursAbiVersion,
   phpursAffFromOperation,
   phpursApply,
@@ -32,6 +34,8 @@ test('runtime preamble: shared runtime defines and executes all exported helpers
   for (const name of [
     curryFallback,
     executeEffect,
+    intDiv,
+    intMod,
     refNew,
     refRead,
     refWrite,

@@ -58,6 +58,8 @@ buildRuntimeRequire isBundle usesHelpers =
   else "if (!\\function_exists('" <> RuntimeNames.curryFallback <> "') || !\\function_exists('"
     <> RuntimeNames.executeEffect
     <> "') || !\\function_exists('"
+    <> RuntimeNames.intDiv
+    <> "') || !\\function_exists('"
     <> RuntimeNames.refNew
     <> "') || !\\function_exists('"
     <> RuntimeNames.value

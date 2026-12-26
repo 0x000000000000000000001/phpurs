@@ -10,12 +10,14 @@ module Phpurs.CodeGen.Operators
 import Prelude
 
 import Data.Int (toNumber)
+import Data.Int.Bits ((.&.))
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.Pattern (Pattern(..), Replacement(..))
 import Phpurs.Budget as Budget
 import Phpurs.CodeGen.TcoHelpers (qualifyCtorName)
 import Phpurs.PhpAst (PhpExpr(..))
+import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Syntax
   ( BackendOperator1(..)
@@ -34,7 +36,7 @@ translateOperator1 :: BackendOperator1 -> PhpExpr -> PhpExpr
 translateOperator1 operator expr = case operator of
   OpBooleanNot -> PhpUnaryOp "!" expr
   OpIntBitNot -> PhpUnaryOp "~" expr
-  OpIntNegate -> PhpUnaryOp "-" expr
+  OpIntNegate -> translateIntNegate expr
   OpNumberNegate -> PhpUnaryOp "-" expr
   OpArrayLength -> PhpNamedCall "\\count" [ expr ]
   OpIsTag (Qualified mbMod (Ident tag)) ->
@@ -68,17 +70,16 @@ translateOperator2 operator left right = case operator of
       case shift of
         PhpInt k | k > 0 -> shifted
         _ -> wrapInt32 shifted
-  OpIntNum OpAdd -> binary "+"
-  OpIntNum OpSubtract -> binary "-"
+  OpIntNum OpAdd -> translateIntAddSub "+" left right
+  OpIntNum OpSubtract -> translateIntAddSub "-" left right
   OpIntNum OpMultiply -> translateIntMultiply left right
-  -- PHP's `/` can return a float for integer operands.
-  OpIntNum OpDivide -> PhpNamedCall "\\intdiv" [ left, right ]
-  OpIntNum OpMod -> binary "%"
+  OpIntNum OpDivide -> translateIntDivide left right
+  OpIntNum OpMod -> translateIntMod left right
   OpIntOrd comparison -> translateComparison comparison left right
   OpNumberNum OpAdd -> binary "+"
   OpNumberNum OpSubtract -> binary "-"
   OpNumberNum OpMultiply -> binary "*"
-  OpNumberNum OpDivide -> binary "/"
+  OpNumberNum OpDivide -> PhpNamedCall "\\fdiv" [ left, right ]
   OpNumberNum OpMod -> PhpNamedCall "\\fmod" [ left, right ]
   OpNumberOrd comparison -> translateComparison comparison left right
   OpStringAppend -> binary "."
@@ -98,6 +99,41 @@ unwrapInt32 :: PhpExpr -> Maybe PhpExpr
 unwrapInt32 = case _ of
   PhpBinOp ">>" (PhpBinOp "<<" inner (PhpInt 32)) (PhpInt 32) -> Just inner
   _ -> Nothing
+
+translateIntNegate :: PhpExpr -> PhpExpr
+translateIntNegate expr = case expr of
+  PhpInt k | k /= bottom -> PhpInt (-k)
+  PhpInt _ -> expr
+  _ ->
+    if isJust (intAbsBound expr) then PhpUnaryOp "-" expr
+    else wrapInt32 (PhpUnaryOp "-" expr)
+
+translateIntAddSub :: String -> PhpExpr -> PhpExpr -> PhpExpr
+translateIntAddSub op left right =
+  let
+    fitsInt32 = case intAbsBound left, intAbsBound right of
+      Just ba, Just bb -> toNumber ba + toNumber bb <= Budget.int32MaxFloat
+      _, _ -> false
+    raw = PhpBinOp op left right
+  in
+    if fitsInt32 then raw else wrapInt32 raw
+
+translateIntDivide :: PhpExpr -> PhpExpr -> PhpExpr
+translateIntDivide left right = case right of
+  PhpInt 0 | isPureSimple left -> PhpInt 0
+  PhpInt 1 -> wrapInt32IfNeeded left
+  _ -> PhpNamedCall (RuntimeNames.qualified RuntimeNames.intDiv) [ left, right ]
+
+translateIntMod :: PhpExpr -> PhpExpr -> PhpExpr
+translateIntMod left right = case right of
+  PhpInt 0 | isPureSimple left -> PhpInt 0
+  PhpInt 1 | isPureSimple left -> PhpInt 0
+  PhpInt k | k > 0 && (k .&. (k - 1)) == 0 -> PhpBinOp "&" left (PhpInt (k - 1))
+  PhpInt k | k > 0 ->
+    PhpBinOp "%"
+      (PhpBinOp "+" (PhpBinOp "%" (wrapInt32IfNeeded left) (PhpInt k)) (PhpInt k))
+      (PhpInt k)
+  _ -> PhpNamedCall (RuntimeNames.qualified RuntimeNames.intMod) [ left, right ]
 
 translateIntMultiply :: PhpExpr -> PhpExpr -> PhpExpr
 translateIntMultiply left right = case left, right of
@@ -131,8 +167,15 @@ intAbsBound expr = case unwrapInt32 expr of
     PhpInt k
       | k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
           Just (if k < 0 then -k else k)
+    PhpBinOp "%" (PhpBinOp "+" (PhpBinOp "%" _ (PhpInt k1)) (PhpInt k2)) (PhpInt k3)
+      | k1 == k2 && k2 == k3 && k1 > 0 && k1 <= Budget.int32SafeMulBound ->
+          Just (k1 - 1)
     PhpBinOp "%" _ (PhpInt k)
       | k /= 0 && k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
+          Just ((if k < 0 then -k else k) - 1)
+    PhpNamedCall fn [ _, PhpInt k ]
+      | fn == RuntimeNames.qualified RuntimeNames.intMod
+      , k /= 0 && k >= -Budget.int32SafeMulBound && k <= Budget.int32SafeMulBound ->
           Just ((if k < 0 then -k else k) - 1)
     PhpBinOp "&" _ (PhpInt m)
       | m >= 0 && m <= Budget.int32SafeMulBound -> Just m

@@ -4,7 +4,7 @@ namespace Demo;
 
 // ALL IMPORTS: 
 // TO REQUIRE: 
-if (!\function_exists('phpurs_curry_fallback') || !\function_exists('phpurs_execute_effect') || !\function_exists('phpurs_ref_new') || !\function_exists('phpurs_value') || !\function_exists('phpurs_record') || !\function_exists('phpurs_promise')) require_once __DIR__ . '/../runtime.php';
+if (!\function_exists('phpurs_curry_fallback') || !\function_exists('phpurs_execute_effect') || !\function_exists('phpurs_int_div') || !\function_exists('phpurs_ref_new') || !\function_exists('phpurs_value') || !\function_exists('phpurs_record') || !\function_exists('phpurs_promise')) require_once __DIR__ . '/../runtime.php';
 
 
 
@@ -43,7 +43,7 @@ $GLOBALS['Demo_read'] = majDemo_read__phpurs_exact(...);
 
 // Demo_bump
 function majDemo_bump__phpurs_exact($x0_0) {
-  return (object)["value" => (($x0_0)->{'value'} + 1)];
+  return (object)["value" => (((($x0_0)->{'value'} + 1) << 32) >> 32)];
 }
 function majDemo_bump($x0_0) {
   $__num = \func_num_args();

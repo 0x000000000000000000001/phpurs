@@ -15,6 +15,8 @@ module Phpurs.RuntimeNames
   , ffiBodyMarker
   , ffiPreambleMarker
   , fromNullable
+  , intDiv
+  , intMod
   , internalCallableInterface
   , just
   , left
@@ -78,6 +80,12 @@ curryFallback = "phpurs_curry_fallback"
 
 executeEffect :: String
 executeEffect = "phpurs_execute_effect"
+
+intDiv :: String
+intDiv = "phpurs_int_div"
+
+intMod :: String
+intMod = "phpurs_int_mod"
 
 -- | Structural JSON-like conversion: associative arrays become stdClass,
 -- | lists stay lists. The root follows the value itself.

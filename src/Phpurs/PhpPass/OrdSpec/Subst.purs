@@ -15,14 +15,14 @@ import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (blockTerminates)
 import Phpurs.PhpAst.Traversal (mapChildren)
 import Phpurs.PhpPass.OrdSpec.Pairs (modeOrdCond, modeOrdCondNeg)
-import Phpurs.PhpPass.OrdSpec.Support (OrdMode, allOrdTags, isOrdClass)
+import Phpurs.PhpPass.OrdSpec.Support (OrdExtra, OrdMode, allOrdTags, isOrdClass)
 
 type SubstCtx =
   { mode :: OrdMode
   , ordVar :: String
   , aRef :: PhpExpr
   , bRef :: PhpExpr
-  , mbPair0 :: Maybe { a0 :: PhpExpr, b0 :: PhpExpr }
+  , extra :: OrdExtra
   }
 
 -- | Substitute all `instanceof LT/EQ/GT` tests on `ordVar` in `restStmts`,
@@ -77,7 +77,7 @@ substOrdTagIf ctx excluded cls t rest =
       t' <> substOrdBlock ctx (Set.insert cls excluded) rest
     else
       let
-        cond' = modeOrdCond ctx.mode excluded cls ctx.aRef ctx.bRef ctx.mbPair0
+        cond' = modeOrdCond ctx.mode excluded cls ctx.aRef ctx.bRef ctx.extra
         excluded' = if blockTerminates t' then Set.insert cls excluded else excluded
       in
         A.cons (PhpIf cond' t' []) (substOrdBlock ctx excluded' rest)
@@ -87,9 +87,9 @@ substOrdExpr ctx excluded = go
   where
   go expr = case expr of
     PhpUnaryOp "!" (PhpInstanceOf (PhpVar v) cls) | v == ctx.ordVar && isOrdClass cls ->
-      modeOrdCondNeg ctx.mode cls ctx.aRef ctx.bRef
+      modeOrdCondNeg ctx.mode cls ctx.aRef ctx.bRef ctx.extra
     PhpInstanceOf (PhpVar v) cls | v == ctx.ordVar && isOrdClass cls ->
-      modeOrdCond ctx.mode excluded cls ctx.aRef ctx.bRef ctx.mbPair0
+      modeOrdCond ctx.mode excluded cls ctx.aRef ctx.bRef ctx.extra
     PhpIf cond t e ->
       PhpIf (go cond) (substOrdBlock ctx Set.empty t) (substOrdBlock ctx Set.empty e)
     PhpWhile cond b -> PhpWhile (go cond) (substOrdBlock ctx Set.empty b)

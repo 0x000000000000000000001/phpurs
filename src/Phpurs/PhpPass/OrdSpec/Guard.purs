@@ -23,20 +23,24 @@ import Phpurs.PhpPass.OrdSpec.Support
   , nativeCmpCheck
   , pairCloneSuffix
   , pairCmpCheck
+  , strCloneSuffix
+  , strCmpCheck
   )
 
--- | Build the pair of pointer-identity dispatch guards (native primitive then
--- | lexicographic primitive pair) delegating to the specialized clones.
+-- | Build the pointer-identity dispatch guards (non-string primitive, string
+-- | via `\strcmp`, then lexicographic primitive pair) delegating to specialized clones.
 buildDispatchGuards
   :: Array String -> String -> String -> Array PhpExpr -> Array PhpExpr
 buildDispatchGuards ns localName cVar callArgs =
   let
     cloneTarget = PhpGlobalVar (Just ns) (localName <> cloneSuffix)
+    strTarget = PhpGlobalVar (Just ns) (localName <> strCloneSuffix)
     pairTarget = PhpGlobalVar (Just ns) (localName <> pairCloneSuffix)
     nativeGuard = PhpIf (nativeCmpCheck cVar) [ PhpReturn (PhpCall cloneTarget callArgs) ] []
+    strGuard = PhpIf (strCmpCheck cVar) [ PhpReturn (PhpCall strTarget callArgs) ] []
     pairGuard = PhpIf (pairCmpCheck cVar) [ PhpReturn (PhpCall pairTarget callArgs) ] []
   in
-    [ nativeGuard, pairGuard ]
+    [ nativeGuard, strGuard, pairGuard ]
 
 -- | Insert the single pointer-identity dispatch guard at the entry of an
 -- | original function specialized in Phase A or Phase B, or hoist dispatch into

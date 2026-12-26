@@ -82,7 +82,7 @@ translateOperator2 operator left right = case operator of
   OpNumberNum OpMod -> PhpNamedCall "\\fmod" [ left, right ]
   OpNumberOrd comparison -> translateComparison comparison left right
   OpStringAppend -> binary "."
-  OpStringOrd comparison -> translateComparison comparison left right
+  OpStringOrd comparison -> translateStringComparison comparison left right
   where
   binary symbol = PhpBinOp symbol left right
 
@@ -185,3 +185,14 @@ translateComparison operator = PhpBinOp case operator of
   OpGte -> ">="
   OpLt -> "<"
   OpLte -> "<="
+
+-- | PureScript `String` ordering is lexicographical; PHP `<`/`<=`/`>`/`>=`
+-- | coerces numeric strings (`"01"` vs `"1"`, `"10"` vs `"2"`, `"0"` vs `"0e123"`).
+translateStringComparison :: BackendOperatorOrd -> PhpExpr -> PhpExpr -> PhpExpr
+translateStringComparison operator left right = case operator of
+  OpEq -> PhpBinOp "===" left right
+  OpNotEq -> PhpBinOp "!==" left right
+  OpGt -> PhpBinOp ">" (PhpNamedCall "\\strcmp" [ left, right ]) (PhpInt 0)
+  OpGte -> PhpBinOp ">=" (PhpNamedCall "\\strcmp" [ left, right ]) (PhpInt 0)
+  OpLt -> PhpBinOp "<" (PhpNamedCall "\\strcmp" [ left, right ]) (PhpInt 0)
+  OpLte -> PhpBinOp "<=" (PhpNamedCall "\\strcmp" [ left, right ]) (PhpInt 0)

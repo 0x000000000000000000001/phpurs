@@ -39,7 +39,7 @@ import {
   printPhp,
 } from '../fixtures/php-ast-builders.mjs';
 
-test('OrdSpec: primitive comparator specialization with numeric-string parity and custom fallback', () => {
+test('OrdSpec: primitive and string comparator specialization with lexicographical ordering and custom fallback', () => {
   const cmp3 = new Tuple(
     'cmp3',
     abs(
@@ -60,7 +60,9 @@ test('OrdSpec: primitive comparator specialization with numeric-string parity an
   );
 
   const php = render([{ recursive: false, bindings: [cmp3] }]);
-  assert.match(php, /__phpurs_ord_native/, 'OrdSpec specialized comparator worker');
+  assert.match(php, /__phpurs_ord_native/, 'OrdSpec specialized primitive comparator worker');
+  assert.match(php, /__phpurs_ord_str/, 'OrdSpec specialized string comparator worker');
+  assert.match(php, /\\strcmp\(/, 'OrdSpec string worker uses \\strcmp');
 
   runPhpWithStubs(
     php,
@@ -70,8 +72,16 @@ $primCmp = static function($x, $y) {
     : ($x === $y ? \\Data\\Ordering\\Data_Ordering_EQ::$instance
     : \\Data\\Ordering\\Data_Ordering_GT::$instance);
 };
+$strCmp = static function($x, $y) {
+  $c = \\strcmp($x, $y);
+  return $c < 0 ? \\Data\\Ordering\\Data_Ordering_LT::$instance
+    : ($c === 0 ? \\Data\\Ordering\\Data_Ordering_EQ::$instance
+    : \\Data\\Ordering\\Data_Ordering_GT::$instance);
+};
 $GLOBALS['__phpurs_ord_int_cmp'] = $primCmp;
-$GLOBALS['__phpurs_ord_str_cmp'] = $primCmp;
+$GLOBALS['__phpurs_ord_char_cmp'] = $primCmp;
+$GLOBALS['__phpurs_ord_bool_cmp'] = $primCmp;
+$GLOBALS['__phpurs_ord_str_cmp'] = $strCmp;
 $revCmp = static function($x, $y) {
   return $x > $y ? \\Data\\Ordering\\Data_Ordering_LT::$instance
     : ($x === $y ? \\Data\\Ordering\\Data_Ordering_EQ::$instance
@@ -80,10 +90,17 @@ $revCmp = static function($x, $y) {
 if (\\Demo\\majDemo_cmp3($primCmp, 1, 2) !== -1) throw new \\Exception('ordSpec int LT');
 if (\\Demo\\majDemo_cmp3($primCmp, 2, 2) !== 0) throw new \\Exception('ordSpec int EQ');
 if (\\Demo\\majDemo_cmp3($primCmp, 3, 2) !== 1) throw new \\Exception('ordSpec int GT');
-// Critical PHP numeric-string edge case: "01" < "1" is false AND "01" === "1" is false -> GT!
-if (\\Demo\\majDemo_cmp3($primCmp, '01', '1') !== 1) throw new \\Exception('ordSpec numeric string 01 vs 1');
-if (\\Demo\\majDemo_cmp3($primCmp, '1', '01') !== 1) throw new \\Exception('ordSpec numeric string 1 vs 01');
-if (\\Demo\\majDemo_cmp3($primCmp, 'a', 'b') !== -1) throw new \\Exception('ordSpec string LT');
+if (\\Demo\\majDemo_cmp3($primCmp, '0', '9') !== -1) throw new \\Exception('ordSpec char LT');
+if (\\Demo\\majDemo_cmp3($primCmp, false, true) !== -1) throw new \\Exception('ordSpec bool LT');
+// Lexicographical String ordering via __phpurs_ord_str (no PHP numeric-string coercion):
+if (\\Demo\\majDemo_cmp3($strCmp, '01', '1') !== -1) throw new \\Exception('ordSpec numeric string 01 vs 1');
+if (\\Demo\\majDemo_cmp3($strCmp, '1', '01') !== 1) throw new \\Exception('ordSpec numeric string 1 vs 01');
+if (\\Demo\\majDemo_cmp3($strCmp, '10', '2') !== -1) throw new \\Exception('ordSpec numeric string 10 vs 2');
+if (\\Demo\\majDemo_cmp3($strCmp, '0', '0e123') !== -1) throw new \\Exception('ordSpec numeric string 0 vs 0e123');
+if (\\Demo\\majDemo_cmp3($strCmp, '1e2', '100') !== 1) throw new \\Exception('ordSpec numeric string 1e2 vs 100');
+if (\\Demo\\majDemo_cmp3($strCmp, ' 1', '1') !== -1) throw new \\Exception('ordSpec numeric string space 1 vs 1');
+if (\\Demo\\majDemo_cmp3($strCmp, '01', '01') !== 0) throw new \\Exception('ordSpec numeric string 01 vs 01');
+if (\\Demo\\majDemo_cmp3($strCmp, 'a', 'b') !== -1) throw new \\Exception('ordSpec string LT');
 // Custom non-primitive comparator must fall back cleanly.
 if (\\Demo\\majDemo_cmp3($revCmp, 1, 2) !== 1 || \\Demo\\majDemo_cmp3($revCmp, 2, 1) !== -1) {
   throw new \\Exception('ordSpec custom fallback');
@@ -93,7 +110,7 @@ if (\\Demo\\majDemo_cmp3($revCmp, 1, 2) !== 1 || \\Demo\\majDemo_cmp3($revCmp, 2
   );
 });
 
-test('OrdSpec: OrdPair specialization with numeric-string parity and custom fallback', () => {
+test('OrdSpec: OrdPair specialization with lexicographical String component and custom fallback', () => {
   const ordPairPrim = new Tuple(
     'ordPairPrim',
     abs(
@@ -147,6 +164,7 @@ test('OrdSpec: OrdPair specialization with numeric-string parity and custom fall
 
   assert.match(php, /__phpurs_ord_pair_prim_cmp/, 'OrdSpec Phase C tags primitive pair comparator');
   assert.match(php, /cmpmajPair__phpurs_ord_pair/, 'OrdSpec generates OrdPair specialized clone');
+  assert.match(php, /\\strcmp\(/, 'ordStringImpl in Tuple comparator lowers to \\strcmp');
 
   runPhpWithStubs(
     php,
@@ -160,7 +178,7 @@ $p1s = new \\Data\\Tuple\\Data_Tuple_Tuple(1, '1');
 if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1a, $p1b) !== -1) throw new \\Exception('ordPair LT');
 if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1a, $p1a) !== 0) throw new \\Exception('ordPair EQ');
 if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p2a, $p1b) !== 1) throw new \\Exception('ordPair GT fst');
-if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p01, $p1s) !== 1) throw new \\Exception('ordPair numeric string 01 vs 1');
+if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p01, $p1s) !== -1) throw new \\Exception('ordPair numeric string 01 vs 1');
 if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p1s, $p01) !== 1) throw new \\Exception('ordPair numeric string 1 vs 01');
 if (\\Demo\\majDemo_cmpmajPair($pairCmp, $p01, $p01) !== 0) throw new \\Exception('ordPair numeric string 01 vs 01');
 $revPair = static fn($x, $y) => $x->value0 > $y->value0 ? \\Data\\Ordering\\Data_Ordering_LT::$instance : \\Data\\Ordering\\Data_Ordering_GT::$instance;

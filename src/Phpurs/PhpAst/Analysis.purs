@@ -68,6 +68,8 @@ safePurePhpBuiltins = Set.fromFoldable
   , "\\round"
   , "\\sqrt"
   , "\\strlen"
+  , "\\strcmp"
+  , "\\fdiv"
   , "\\ord"
   , "\\chr"
   , "\\is_int"

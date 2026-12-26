@@ -22,6 +22,7 @@ import Phpurs.PhpPass.OrdSpec.Subst (substOrdVar)
 import Phpurs.PhpPass.OrdSpec.Support
   ( FnInfo
   , LeadingSpec
+  , OrdExtra(..)
   , OrdMode(..)
   , SpecTarget
   , dropAt
@@ -127,35 +128,45 @@ rewriteOrdAssign ctx nextId ordVar a b rest =
   let
     a' = rewriteExpr ctx a
     b' = rewriteExpr ctx b
-    ra = bindIfNeeded ctx.usedVars "a" nextId a' rest
-    rb = bindIfNeeded ctx.usedVars "b" ra.nextId b' rest
-    rPair = case ctx.mode of
-      OrdPrim ->
-        { bind: []
-        , subbed: substOrdVar
-            { mode: OrdPrim, ordVar, aRef: ra.ref, bRef: rb.ref, mbPair0: Nothing }
+  in
+    case ctx.mode of
+      OrdStr ->
+        let
+          cmpRes = freshOrdVar ctx.usedVars "__ord_c_" nextId
+          cmpBind = [ PhpAssign cmpRes.name (PhpNamedCall "\\strcmp" [ a', b' ]) ]
+          subbed = substOrdVar
+            { mode: OrdStr, ordVar, aRef: a', bRef: b', extra: StrCmp (PhpVar cmpRes.name) }
             rest
-        , nextId: rb.nextId
-        }
+          rRest = rewriteBlock ctx cmpRes.nextId subbed
+        in
+          { stmts: cmpBind <> rRest.stmts, nextId: rRest.nextId }
+      OrdPrim ->
+        let
+          ra = bindIfNeeded ctx.usedVars "a" nextId a' rest
+          rb = bindIfNeeded ctx.usedVars "b" ra.nextId b' rest
+          subbed = substOrdVar
+            { mode: OrdPrim, ordVar, aRef: ra.ref, bRef: rb.ref, extra: NoExtra }
+            rest
+          rRest = rewriteBlock ctx rb.nextId subbed
+        in
+          { stmts: ra.bind <> rb.bind <> rRest.stmts, nextId: rRest.nextId }
       OrdPair ->
         let
+          ra = bindIfNeeded ctx.usedVars "a" nextId a' rest
+          rb = bindIfNeeded ctx.usedVars "b" ra.nextId b' rest
           a0Res = freshOrdVar ctx.usedVars "__ord_a0_" rb.nextId
           b0Res = freshOrdVar ctx.usedVars "__ord_b0_" a0Res.nextId
           pairBinds =
             [ PhpAssign a0Res.name (PhpPropertyAccess ra.ref "value0")
             , PhpAssign b0Res.name (PhpPropertyAccess rb.ref "value0")
             ]
-          pairInfo = Just { a0: PhpVar a0Res.name, b0: PhpVar b0Res.name }
+          extra = PairHead { a0: PhpVar a0Res.name, b0: PhpVar b0Res.name }
+          subbed = substOrdVar
+            { mode: OrdPair, ordVar, aRef: ra.ref, bRef: rb.ref, extra }
+            rest
+          rRest = rewriteBlock ctx b0Res.nextId subbed
         in
-          { bind: pairBinds
-          , subbed: substOrdVar
-              { mode: OrdPair, ordVar, aRef: ra.ref, bRef: rb.ref, mbPair0: pairInfo }
-              rest
-          , nextId: b0Res.nextId
-          }
-    rRest = rewriteBlock ctx rPair.nextId rPair.subbed
-  in
-    { stmts: ra.bind <> rb.bind <> rPair.bind <> rRest.stmts, nextId: rRest.nextId }
+          { stmts: ra.bind <> rb.bind <> pairBinds <> rRest.stmts, nextId: rRest.nextId }
 
 bindIfNeeded
   :: Set String
@@ -232,11 +243,11 @@ rewriteExpr ctx = go
     PhpUnaryOp "!" (PhpInstanceOf inner cls)
       | isOrdClass cls
       , Just { a, b } <- matchCall2 ctx.cVar inner ->
-          modeOrdCondNeg ctx.mode cls (go a) (go b)
+          modeOrdCondNeg ctx.mode cls (go a) (go b) NoExtra
     PhpInstanceOf inner cls
       | isOrdClass cls
       , Just { a, b } <- matchCall2 ctx.cVar inner ->
-          modeOrdCond ctx.mode Set.empty cls (go a) (go b) Nothing
+          modeOrdCond ctx.mode Set.empty cls (go a) (go b) NoExtra
     PhpCall fn args -> case matchPeerCall ctx.ns ctx.localToId expr of
       Just { targetId, args: flatArgs }
         | Just t <- Map.lookup targetId ctx.specA

@@ -31,6 +31,7 @@ import Phpurs.PhpPass.OrdSpec.Support
   , matchCompareProp
   , mentionsVarInStmts
   , pairCloneSuffix
+  , strCloneSuffix
   )
 import Phpurs.PhpPass.OrdSpec.Validate
   ( hasDirectOrdUse
@@ -43,9 +44,12 @@ extractFnInfo :: String -> Set String -> PhpDecl -> Maybe FnInfo
 extractFnInfo modPrefix existingIds decl =
   let
     cloneId = decl.identifier <> cloneSuffix
+    strCloneId = decl.identifier <> strCloneSuffix
     pairCloneId = decl.identifier <> pairCloneSuffix
   in
-    if Set.member cloneId existingIds || Set.member pairCloneId existingIds then Nothing
+    if
+      Set.member cloneId existingIds || Set.member strCloneId existingIds || Set.member pairCloneId
+        existingIds then Nothing
     else case String.stripPrefix (Pattern modPrefix) decl.identifier of
       Nothing -> Nothing
       Just localName -> case decl.expression of

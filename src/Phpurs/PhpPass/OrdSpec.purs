@@ -2,9 +2,9 @@
 -- | primitive comparators (`ordInt`, `ordString`, `ordChar`, `ordBoolean`) and
 -- | lexicographic primitive pair comparators (`OrdPair`).
 -- |
--- | In `Data.Ord.php`, the canonical comparators for `Int`, `String`, `Char`
--- | and `Boolean` all compute `$x < $y ? LT : ($x === $y ? EQ : GT)` and
--- | register their singleton closures in `$GLOBALS['__phpurs_ord_*_cmp']`.
+-- | In `Data.Ord.php`, the canonical comparators for `Int`, `Char` and `Boolean`
+-- | compute `$x < $y ? LT : ($x === $y ? EQ : GT)` while `String` uses `\strcmp`,
+-- | registering their singleton closures in `$GLOBALS['__phpurs_ord_*_cmp']`.
 -- |
 -- | This pass executes three phases:
 -- |   A. Interprocedural specialization of closed sets of intra-module functions
@@ -59,12 +59,15 @@ optimize file =
           let
             clonesA = A.mapMaybe (buildCloneA OrdPrim file.namespace localToId specA) fnList
             clonesB = A.mapMaybe (buildCloneB OrdPrim file.namespace localToId specA specB) fnList
+            strClonesA = A.mapMaybe (buildCloneA OrdStr file.namespace localToId specA) fnList
+            strClonesB = A.mapMaybe (buildCloneB OrdStr file.namespace localToId specA specB) fnList
             pairClonesA = A.mapMaybe (buildCloneA OrdPair file.namespace localToId specA) fnList
             pairClonesB = A.mapMaybe (buildCloneB OrdPair file.namespace localToId specA specB)
               fnList
             rewrittenDecls = map (guardDecl file.namespace localToId specA specB) file.decls
           in
-            clonesA <> clonesB <> pairClonesA <> pairClonesB <> rewrittenDecls
+            clonesA <> clonesB <> strClonesA <> strClonesB <> pairClonesA <> pairClonesB
+              <> rewrittenDecls
 
       -- Phase C: closure-level `($dict)->{'compare'}($a, $b)` specialization
       -- (e.g. `ordTuple`, `ordMaybe`, `ordEither`, composite `Ord` instances).

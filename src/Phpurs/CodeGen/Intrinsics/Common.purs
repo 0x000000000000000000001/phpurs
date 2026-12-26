@@ -60,15 +60,29 @@ translatePrimOrdImpl translate ctx nextId name lt eq gt x y =
         let
           bx = bindSimple res.nextId "__ox_" xE
           by = bindSimple bx.nextId "__oy_" yE
-          lhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " bx.ref else bx.ref
-          rhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " by.ref else by.ref
         in
-          Just
-            { stmts: res.stmts <> bx.stmts <> by.stmts
-            , expr: PhpTernary (PhpBinOp "<" lhs rhs) ltE
-                (PhpTernary (PhpBinOp "===" lhs rhs) eqE gtE)
-            , nextId: by.nextId
-            }
+          if name == "ordStringImpl" then
+            let
+              cmpVar = "__oc_" <> show by.nextId
+            in
+              Just
+                { stmts: res.stmts <> bx.stmts <> by.stmts
+                    <> [ PhpAssign cmpVar (PhpNamedCall "\\strcmp" [ bx.ref, by.ref ]) ]
+                , expr: PhpTernary (PhpBinOp "<" (PhpVar cmpVar) (PhpInt 0)) ltE
+                    (PhpTernary (PhpBinOp "===" (PhpVar cmpVar) (PhpInt 0)) eqE gtE)
+                , nextId: by.nextId + 1
+                }
+          else
+            let
+              lhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " bx.ref else bx.ref
+              rhs = if name == "ordNumberImpl" then PhpUnaryOp "(float) " by.ref else by.ref
+            in
+              Just
+                { stmts: res.stmts <> bx.stmts <> by.stmts
+                , expr: PhpTernary (PhpBinOp "<" lhs rhs) ltE
+                    (PhpTernary (PhpBinOp "===" lhs rhs) eqE gtE)
+                , nextId: by.nextId
+                }
       _ -> Nothing
 
 translateSemiringIntrinsic

@@ -18,7 +18,8 @@ import Phpurs.PhpAst (PhpExpr(..))
 import Phpurs.PhpAst.Analysis (stripRef)
 import Phpurs.PhpAst.Traversal (localChildren, mapChildren)
 import Phpurs.PhpPass.OrdSpec.Support
-  ( OrdMode(..)
+  ( OrdExtra(..)
+  , OrdMode(..)
   , isAssignedInStmts
   , isCapturedInStmts
   , isOrdClass
@@ -112,11 +113,11 @@ rewriteDictCompareCalls specSet = go
     PhpUnaryOp "!" (PhpInstanceOf inner cls)
       | isOrdClass cls
       , Just { a, b } <- matchAnyDictCompare inner ->
-          modeOrdCondNeg OrdPrim cls (go a) (go b)
+          modeOrdCondNeg OrdPrim cls (go a) (go b) NoExtra
     PhpInstanceOf inner cls
       | isOrdClass cls
       , Just { a, b } <- matchAnyDictCompare inner ->
-          modeOrdCond OrdPrim Set.empty cls (go a) (go b) Nothing
+          modeOrdCond OrdPrim Set.empty cls (go a) (go b) NoExtra
     PhpCall _ _ | Just { a, b } <- matchAnyDictCompare expr ->
       let
         a' = go a
@@ -183,17 +184,18 @@ modeOrdCond
   -> String
   -> PhpExpr
   -> PhpExpr
-  -> Maybe { a0 :: PhpExpr, b0 :: PhpExpr }
+  -> OrdExtra
   -> PhpExpr
 modeOrdCond OrdPrim excluded cls a b _ = nativeOrdCond excluded cls a b
-modeOrdCond OrdPair excluded cls a b mbPair0 =
+modeOrdCond OrdStr excluded cls a b extra = strOrdCond excluded cls a b extra
+modeOrdCond OrdPair excluded cls a b extra =
   let
-    a0 = case mbPair0 of
-      Just p -> p.a0
-      Nothing -> PhpPropertyAccess a "value0"
-    b0 = case mbPair0 of
-      Just p -> p.b0
-      Nothing -> PhpPropertyAccess b "value0"
+    a0 = case extra of
+      PairHead p -> p.a0
+      _ -> PhpPropertyAccess a "value0"
+    b0 = case extra of
+      PairHead p -> p.b0
+      _ -> PhpPropertyAccess b "value0"
     a1 = PhpPropertyAccess a "value1"
     b1 = PhpPropertyAccess b "value1"
   in
@@ -204,28 +206,51 @@ modeOrdCond OrdPair excluded cls a b mbPair0 =
     else if Set.member ordLT excluded then
       PhpBinOp "||" (PhpBinOp "!==" a0 b0) (PhpBinOp "!==" a1 b1)
     else
-      PhpBinOp "||"
-        (PhpBinOp "&&" (PhpBinOp "!==" a0 b0) (PhpUnaryOp "!" (PhpBinOp "<" a0 b0)))
-        ( PhpBinOp "&&" (PhpBinOp "===" a0 b0)
-            (PhpBinOp "&&" (PhpBinOp "!==" a1 b1) (PhpUnaryOp "!" (PhpBinOp "<" a1 b1)))
-        )
+      PhpBinOp "||" (PhpBinOp ">" a0 b0) (PhpBinOp "&&" (PhpBinOp "===" a0 b0) (PhpBinOp ">" a1 b1))
 
-modeOrdCondNeg :: OrdMode -> String -> PhpExpr -> PhpExpr -> PhpExpr
-modeOrdCondNeg OrdPrim cls a b = nativeOrdCondNeg cls a b
-modeOrdCondNeg OrdPair cls a b =
-  PhpUnaryOp "!" (modeOrdCond OrdPair Set.empty cls a b Nothing)
+modeOrdCondNeg :: OrdMode -> String -> PhpExpr -> PhpExpr -> OrdExtra -> PhpExpr
+modeOrdCondNeg OrdPrim cls a b _ = nativeOrdCondNeg cls a b
+modeOrdCondNeg OrdStr cls a b extra = strOrdCondNeg cls a b extra
+modeOrdCondNeg OrdPair cls a b extra =
+  PhpUnaryOp "!" (modeOrdCond OrdPair Set.empty cls a b extra)
 
--- | Exact native PHP equivalents of `($x < $y ? LT : ($x === $y ? EQ : GT))`,
--- | preserving bit-identical behavior even on PHP numeric strings (`"01"` vs `"1"`).
+-- | Exact native PHP equivalents of `($x < $y ? LT : ($x === $y ? EQ : GT))`
+-- | for total-order non-string primitives (`Int`, `Char`, `Boolean`).
 nativeOrdCond :: Set String -> String -> PhpExpr -> PhpExpr -> PhpExpr
 nativeOrdCond excluded cls a b
   | cls == ordLT = PhpBinOp "<" a b
   | cls == ordEQ = PhpBinOp "===" a b
   | Set.member ordLT excluded = PhpBinOp "!==" a b
-  | otherwise = PhpBinOp "&&" (PhpBinOp "!==" a b) (PhpUnaryOp "!" (PhpBinOp "<" a b))
+  | otherwise = PhpBinOp ">" a b
 
 nativeOrdCondNeg :: String -> PhpExpr -> PhpExpr -> PhpExpr
 nativeOrdCondNeg cls a b
-  | cls == ordGT = PhpBinOp "||" (PhpBinOp "<" a b) (PhpBinOp "===" a b)
-  | cls == ordLT = PhpUnaryOp "!" (PhpBinOp "<" a b)
+  | cls == ordGT = PhpBinOp "<=" a b
+  | cls == ordLT = PhpBinOp ">=" a b
   | otherwise = PhpBinOp "!==" a b
+
+-- | Lexicographical string comparison via `\strcmp`, reusing a pre-bound
+-- | comparison integer when available.
+strOrdCond :: Set String -> String -> PhpExpr -> PhpExpr -> OrdExtra -> PhpExpr
+strOrdCond excluded cls a b = case _ of
+  StrCmp cmp ->
+    if cls == ordLT then PhpBinOp "<" cmp (PhpInt 0)
+    else if cls == ordEQ then PhpBinOp "===" cmp (PhpInt 0)
+    else if Set.member ordLT excluded then PhpBinOp "!==" cmp (PhpInt 0)
+    else PhpBinOp ">" cmp (PhpInt 0)
+  _ ->
+    if cls == ordLT then PhpBinOp "<" (PhpNamedCall "\\strcmp" [ a, b ]) (PhpInt 0)
+    else if cls == ordEQ then PhpBinOp "===" a b
+    else if Set.member ordLT excluded then PhpBinOp "!==" a b
+    else PhpBinOp ">" (PhpNamedCall "\\strcmp" [ a, b ]) (PhpInt 0)
+
+strOrdCondNeg :: String -> PhpExpr -> PhpExpr -> OrdExtra -> PhpExpr
+strOrdCondNeg cls a b = case _ of
+  StrCmp cmp ->
+    if cls == ordGT then PhpBinOp "<=" cmp (PhpInt 0)
+    else if cls == ordLT then PhpBinOp ">=" cmp (PhpInt 0)
+    else PhpBinOp "!==" cmp (PhpInt 0)
+  _ ->
+    if cls == ordGT then PhpBinOp "<=" (PhpNamedCall "\\strcmp" [ a, b ]) (PhpInt 0)
+    else if cls == ordLT then PhpBinOp ">=" (PhpNamedCall "\\strcmp" [ a, b ]) (PhpInt 0)
+    else PhpBinOp "!==" a b

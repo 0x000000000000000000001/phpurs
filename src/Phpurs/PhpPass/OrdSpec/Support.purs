@@ -3,6 +3,7 @@
 module Phpurs.PhpPass.OrdSpec.Support
   ( FnInfo
   , LeadingSpec
+  , OrdExtra(..)
   , OrdMode(..)
   , SpecTarget
   , allOrdTags
@@ -30,6 +31,9 @@ module Phpurs.PhpPass.OrdSpec.Support
   , pairCloneSuffix
   , pairCmpCheck
   , pairCmpSlot
+  , strCloneSuffix
+  , strCmpCheck
+  , strCmpCheckExpr
   ) where
 
 import Prelude
@@ -64,6 +68,9 @@ allOrdTags = Set.fromFoldable [ ordLT, ordEQ, ordGT ]
 cloneSuffix :: String
 cloneSuffix = "__phpurs_ord_native"
 
+strCloneSuffix :: String
+strCloneSuffix = "__phpurs_ord_str"
+
 pairCloneSuffix :: String
 pairCloneSuffix = "__phpurs_ord_pair"
 
@@ -72,10 +79,17 @@ pairCmpSlot = "__phpurs_ord_pair_prim_cmp"
 
 data OrdMode
   = OrdPrim
+  | OrdStr
   | OrdPair
+
+data OrdExtra
+  = NoExtra
+  | StrCmp PhpExpr
+  | PairHead { a0 :: PhpExpr, b0 :: PhpExpr }
 
 modeSuffix :: OrdMode -> String
 modeSuffix OrdPrim = cloneSuffix
+modeSuffix OrdStr = strCloneSuffix
 modeSuffix OrdPair = pairCloneSuffix
 
 type FnInfo =
@@ -105,9 +119,20 @@ pairCmpCheck :: String -> PhpExpr
 pairCmpCheck cVar =
   PhpBinOp "===" (PhpVar cVar) (PhpBinOp "??" (PhpGlobalSlot pairCmpSlot) (PhpBoolean false))
 
+strCmpCheck :: String -> PhpExpr
+strCmpCheck cVar = strCmpCheckExpr (PhpVar cVar)
+
+strCmpCheckExpr :: PhpExpr -> PhpExpr
+strCmpCheckExpr cmpExpr =
+  PhpBinOp "===" cmpExpr
+    (PhpBinOp "??" (PhpGlobalSlot "__phpurs_ord_str_cmp") (PhpBoolean false))
+
 nativeCmpCheck :: String -> PhpExpr
 nativeCmpCheck cVar = nativeCmpCheckExpr (PhpVar cVar)
 
+-- | Guard for non-string primitive comparators where PHP `<`/`===`/`>` is exact
+-- | (`Int`, `Char`, `Boolean`). `String` uses `strCmpCheckExpr` with `\strcmp`
+-- | to avoid PHP numeric-string coercion.
 nativeCmpCheckExpr :: PhpExpr -> PhpExpr
 nativeCmpCheckExpr cmpExpr =
   let
@@ -115,8 +140,8 @@ nativeCmpCheckExpr cmpExpr =
       PhpBinOp "===" cmpExpr (PhpBinOp "??" (PhpGlobalSlot key) (PhpBoolean false))
   in
     PhpBinOp "||"
-      (PhpBinOp "||" (eqSlot "__phpurs_ord_int_cmp") (eqSlot "__phpurs_ord_str_cmp"))
-      (PhpBinOp "||" (eqSlot "__phpurs_ord_char_cmp") (eqSlot "__phpurs_ord_bool_cmp"))
+      (PhpBinOp "||" (eqSlot "__phpurs_ord_int_cmp") (eqSlot "__phpurs_ord_char_cmp"))
+      (eqSlot "__phpurs_ord_bool_cmp")
 
 matchPeerCall
   :: Array String

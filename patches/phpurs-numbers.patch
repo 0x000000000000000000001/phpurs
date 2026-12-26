@@ -1,0 +1,32 @@
+diff --git a/src/Data/Number.php b/src/Data/Number.php
+index e07fbd3..e096187 100644
+--- a/src/Data/Number.php
++++ b/src/Data/Number.php
+@@ -107,7 +107,26 @@ $min = function ($n1, $n2) {
+ };
+ 
+ $pow = function ($n, $p) {
+-    return pow($n, $p);
++    if (\is_nan($p)) {
++        return \NAN;
++    }
++    if ($p == 0.0) {
++        return 1.0;
++    }
++    if (\is_nan($n)) {
++        return \NAN;
++    }
++    if (\abs($n) == 1.0 && \is_infinite($p)) {
++        return \NAN;
++    }
++    if ($n == 0.0 && $p < 0.0) {
++        $isNegZero = \fdiv(1.0, $n) < 0.0;
++        if ($isNegZero && \is_finite($p) && \fmod($p, 2.0) == -1.0) {
++            return -\INF;
++        }
++        return \INF;
++    }
++    return (float) \pow($n, $p);
+ };
+ 
+ $remainder = function ($n, $m) {

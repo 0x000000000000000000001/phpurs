@@ -1,0 +1,52 @@
+diff --git a/src/Node/Process.php b/src/Node/Process.php
+index 4f4ed07..3e03b1a 100644
+--- a/src/Node/Process.php
++++ b/src/Node/Process.php
+@@ -8,6 +8,15 @@ const channelRefImpl = null;
+ const channelUnrefImpl = null;
+ const disconnectImpl = null;
+ 
++function explicitExitState(?bool $next = null): bool
++{
++    static $explicit = false;
++    if ($next !== null) {
++        $explicit = $next;
++    }
++    return $explicit;
++}
++
+ function exitCodeState(?int $next = null, bool $update = false): ?int
+ {
+     static $exitCode = null;
+@@ -129,17 +138,31 @@ function execPath(): string
+ #[\PhpursExport('exit')]
+ function exitProcess(): never
+ {
++    explicitExitState(true);
+     exit(exitCodeState() ?? 0);
+ }
+ 
+ function exitImpl(int $code): never
+ {
++    explicitExitState(true);
+     exit($code);
+ }
+ 
+ function setExitCodeImpl(int $code): void
+ {
++    static $registered = false;
+     exitCodeState($code, true);
++    if (!$registered) {
++        $registered = true;
++        \register_shutdown_function(static function (): void {
++            if (!explicitExitState() && \error_get_last() === null) {
++                $pending = exitCodeState();
++                if ($pending !== null) {
++                    exit($pending);
++                }
++            }
++        });
++    }
+ }
+ 
+ function getExitCodeImpl(): ?int

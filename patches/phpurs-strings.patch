@@ -1,0 +1,17 @@
+diff --git a/src/Data/String/Common.php b/src/Data/String/Common.php
+index 53fab3d..78abdd8 100644
+--- a/src/Data/String/Common.php
++++ b/src/Data/String/Common.php
+@@ -106,7 +106,11 @@ $toUpper = function ($s) {
+ };
+ 
+ $trim = function ($s) {
+-    return trim($s);
++    return \preg_replace(
++        '/^(?:[\x09-\x0D\x20]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)+|(?:[\x09-\x0D\x20]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)+$/',
++        '',
++        $s,
++    );
+ };
+ 
+ $joinWith = function ($s, $xs) {

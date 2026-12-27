@@ -272,6 +272,7 @@ writeModular session preloaded cb name code modularSha = do
     dir = cb.options.outputDir <> "/" <> name
     rel = name <> "/index.php"
     sha = if modularSha /= "" then modularSha else Bin.sha256Utf8 code
+  Ref.modify_ (Map.insert (ModuleName name) code) cb.prepared.refs.modularCodeRef
   Profile.measureEffect cb.profile "php.write" name do
     FileEmission.mkdirAndWriteIfChanged dir (dir <> "/index.php") code
     rememberOutputHash cb.prepared.refs.outputs false rel sha

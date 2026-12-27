@@ -213,6 +213,7 @@ emitOneParallel { profile, options, prepared } entry = do
   let modName = unwrap state.backend.name
   when options.emission.emitModules case state.modularPhp of
     Just code -> do
+      Ref.modify_ (Map.insert state.backend.name code) prepared.refs.modularCodeRef
       let
         dir = options.outputDir <> "/" <> modName
         rel = modName <> "/index.php"

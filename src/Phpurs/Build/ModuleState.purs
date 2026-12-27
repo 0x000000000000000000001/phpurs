@@ -53,6 +53,7 @@ type ModuleState =
 type BuildRefs =
   { bundleContentRef :: Ref String
   , bundleModulesRef :: Ref (Array { name :: ModuleName, code :: String })
+  , modularCodeRef :: Ref (Map ModuleName String)
   , outputs :: OutputTracker
   , globalAritiesRef :: Ref (Map String Int)
   }
@@ -71,8 +72,9 @@ newBuildRefs = do
   outputs <- newOutputTracker
   bundleContentRef <- Ref.new Runtime.bundleHeader
   bundleModulesRef <- Ref.new []
+  modularCodeRef <- Ref.new Map.empty
   globalAritiesRef <- Ref.new Map.empty
-  pure { bundleContentRef, bundleModulesRef, globalAritiesRef, outputs }
+  pure { bundleContentRef, bundleModulesRef, modularCodeRef, globalAritiesRef, outputs }
 
 renderModuleState
   :: Emission -> Array (Array String) -> String -> Map String Int -> BackendModule -> ModuleState
@@ -158,6 +160,8 @@ publishModuleStateWithProfile profile modes outputDir refs state = do
         refs.bundleModulesRef
     Nothing -> pure unit
   when modes.emitModules case state.modularPhp of
-    Just code -> Profile.measureAff profile "php.write" (unwrap name) \_ ->
-      writeOutput refs.outputs outputDir ModularOutput (unwrap name <> "/index.php") code
+    Just code -> do
+      liftEffect $ Ref.modify_ (Map.insert name code) refs.modularCodeRef
+      Profile.measureAff profile "php.write" (unwrap name) \_ ->
+        writeOutput refs.outputs outputDir ModularOutput (unwrap name <> "/index.php") code
     Nothing -> pure unit

@@ -1,7 +1,9 @@
 -- | Assemble complete PHP module files: namespace envelope, imports, runtime
 -- | require, FFI preamble/body, data classes and rendered declarations.
 module Phpurs.Printer.File
-  ( printPhpFile
+  ( isModuleReferenced
+  , printPhpFile
+  , stripRequireHeader
   ) where
 
 import Prelude
@@ -9,8 +11,8 @@ import Prelude
 import Data.Array (filter)
 import Data.Array as Array
 import Data.Map (Map)
-import Data.Maybe (Maybe(..), isNothing, maybe)
-import Data.String (Pattern(..), indexOf, joinWith)
+import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
+import Data.String (Pattern(..), indexOf, joinWith, split, stripPrefix)
 import Data.String.CodeUnits as CU
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
 import Phpurs.Printer.Decl (printDecl, stripObjectOnlyByRef)
@@ -111,24 +113,37 @@ wrapPhpFile env = case env.preamble of
         <> env.body
         <> suffix
 
+-- | True when a module (identified by its dotted-path segments) is referenced
+-- | in emitted PHP code via namespace path, global slot prefix, or escaped class string.
+isModuleReferenced :: Array String -> String -> Boolean
+isModuleReferenced segs text =
+  let
+    nsPat = joinWith "\\" segs <> "\\"
+    globalPat = joinWith "_" segs <> "_"
+    escapedNsPat = joinWith "\\\\" segs <> "\\\\"
+  in
+    not (isNothing (indexOf (Pattern nsPat) text))
+      || not (isNothing (indexOf (Pattern globalPat) text))
+      || not (isNothing (indexOf (Pattern escapedNsPat) text))
+
+-- | Strip leading module envelope/import header lines so module reference
+-- | scanning inspects only emitted PHP declarations and FFI code.
+stripRequireHeader :: String -> String
+stripRequireHeader code =
+  joinWith "\n" $ filter (not <<< isHeaderLine) (split (Pattern "\n") code)
+  where
+  isHeaderLine line =
+    isJust (stripPrefix (Pattern "require_once ") line)
+      || isJust (stripPrefix (Pattern "// ALL IMPORTS:") line)
+      || isJust (stripPrefix (Pattern "// TO REQUIRE:") line)
+      || isJust (stripPrefix (Pattern "namespace ") line)
+
 -- | Assemble a complete PHP module: namespace/imports, runtime, FFI, data
 -- | declarations and bindings. Bundle mode uses a bracketed namespace.
 printPhpFile :: Boolean -> String -> Map String Int -> PhpFile -> String
 printPhpFile isBundle ffiString allArities file =
   let
     ns = joinWith "\\" file.namespace
-    importsToRequire = filter
-      (\i -> let m = joinWith "." i in m /= "Prim" && isNothing (indexOf (Pattern "Prim.") m))
-      file.imports
-    imps =
-      if isBundle then ""
-      else joinWith "\n" $ map
-        (\i -> "require_once __DIR__ . '/../" <> joinWith "." i <> "/index.php';")
-        importsToRequire
-    debugImps = "// ALL IMPORTS: " <> joinWith ", " (map (joinWith ".") file.imports)
-      <> "\n// TO REQUIRE: "
-      <> joinWith ", " (map (joinWith ".") importsToRequire)
-      <> "\n"
     compactRuntime =
       if Array.any isCompactLoop file.decls then
         "interface " <> RuntimeNames.internalCallableInterface <> " {}\n"
@@ -142,9 +157,30 @@ printPhpFile isBundle ffiString allArities file =
       , allowExternalExacts: true
       }
     decls = joinWith "\n" $ map (printDecl ctx) (stripObjectOnlyByRef file.decls)
-    split = splitForeignPreamble ffiString
-    body = split.body <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls
-    usesHelpers = usesRuntimeHelpers body || maybe false usesRuntimeHelpers split.preamble
+    splitFfi = splitForeignPreamble ffiString
+    body = splitFfi.body <> "\n\n" <> rawDeclsStr <> "\n\n" <> decls
+    refText = maybe "" (_ <> "\n") splitFfi.preamble <> body
+    importsToRequire = Array.nub $ filter
+      ( \i ->
+          let
+            m = joinWith "." i
+          in
+            i /= file.namespace
+              && m /= "Prim"
+              && isNothing (indexOf (Pattern "Prim.") m)
+              && isModuleReferenced i refText
+      )
+      file.imports
+    imps =
+      if isBundle then ""
+      else joinWith "\n" $ map
+        (\i -> "require_once __DIR__ . '/../" <> joinWith "." i <> "/index.php';")
+        importsToRequire
+    debugImps = "// ALL IMPORTS: " <> joinWith ", " (map (joinWith ".") file.imports)
+      <> "\n// TO REQUIRE: "
+      <> joinWith ", " (map (joinWith ".") importsToRequire)
+      <> "\n"
+    usesHelpers = usesRuntimeHelpers body || maybe false usesRuntimeHelpers splitFfi.preamble
     runtimeRequire = buildRuntimeRequire isBundle usesHelpers
     dataPreamble =
       if not (isNothing (indexOf (Pattern RuntimeNames.dataClassPrefix) body)) then
@@ -156,7 +192,7 @@ printPhpFile isBundle ffiString allArities file =
     wrapPhpFile
       { isBundle
       , ns
-      , preamble: split.preamble
+      , preamble: splitFfi.preamble
       , debugImps
       , runtimeRequire
       , imps

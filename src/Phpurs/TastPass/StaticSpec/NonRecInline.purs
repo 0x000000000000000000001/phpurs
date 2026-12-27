@@ -19,7 +19,13 @@ import Data.Set as Set
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.Budget as Budget
-import Phpurs.TastPass.Common.NeutralExpr (bounded, collectFlatApps, peel)
+import Phpurs.TastPass.Common.NeutralExpr
+  ( bounded
+  , collectFlatApps
+  , extractLetFrames
+  , peel
+  , rewrapLetFrames
+  )
 import Phpurs.TastPass.Common.Scope (maxLevel)
 import Phpurs.TastPass.Simplify.Scope (freshenBindersM)
 import Phpurs.TastPass.StaticSpec.Support
@@ -36,7 +42,7 @@ import Phpurs.TastPass.StaticSpec.Support
   , peelStagedFn
   )
 import PureScript.Backend.Optimizer.Convert (BackendModule)
-import PureScript.Backend.Optimizer.CoreFn (Ident, Literal(..), ModuleName, Qualified(..))
+import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
 import PureScript.Backend.Optimizer.Syntax (BackendAccessor(..), BackendSyntax(..), Level, Pair(..))
 
@@ -51,6 +57,7 @@ type InlineEnv =
   , dicts :: StaticDicts
   , candidates :: Map Ident InlineCandidate
   , branchProducers :: Map Ident StagedFn
+  , stepHelpers :: Map Ident StagedFn
   }
 
 type InlineState =
@@ -64,14 +71,41 @@ inlineModule dicts mod =
   let
     candidates = collectCandidates dicts mod
     branchProducers = collectBranchProducers mod
-    env = { modName: mod.name, dicts, candidates, branchProducers }
+    stepHelpers = collectStepHelpers mod
+    env = { modName: mod.name, dicts, candidates, branchProducers, stepHelpers }
   in
-    if Map.isEmpty candidates && Map.isEmpty dicts then { module_: mod, changed: false }
+    if Map.isEmpty candidates && Map.isEmpty dicts && Map.isEmpty stepHelpers then
+      { module_: mod, changed: false }
     else
       let
         res = foldl (rewriteGroup env) { groups: [], changed: false } mod.bindings
       in
         { module_: mod { bindings = res.groups }, changed: res.changed }
+
+collectStepHelpers :: BackendModule -> Map Ident StagedFn
+collectStepHelpers mod = foldl addGroup Map.empty mod.bindings
+  where
+  addGroup acc g
+    | g.recursive = acc
+    | otherwise = foldl addBinding acc g.bindings
+  addBinding acc (Tuple ident expr) =
+    if not (bounded Budget.proofNodes expr) || hasLetRec expr then acc
+    else
+      let
+        fn = peelStagedFn expr
+        nParams = A.length fn.params
+      in
+        if nParams >= 1 && nParams <= Budget.letRecLiftMaxParams && mentionsStepCtor fn.body then
+          Map.insert ident fn acc
+        else acc
+
+mentionsStepCtor :: NeutralExpr -> Boolean
+mentionsStepCtor (NeutralExpr syntax) = case syntax of
+  CtorSaturated (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident tag)) _ _ _ _ ->
+    tag == "Loop" || tag == "Done"
+  Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident tag)) ->
+    tag == "Loop" || tag == "Done"
+  other -> any mentionsStepCtor other
 
 collectBranchProducers :: BackendModule -> Map Ident StagedFn
 collectBranchProducers mod = foldl addGroup Map.empty mod.bindings
@@ -250,9 +284,51 @@ rewriteApp env selfIdent knownCbs expr = do
           let nextLvl = max st.nextLvl (maxLevel inst + 1)
           modify_ \s -> s { inlines = s.inlines + 1, nextLvl = nextLvl, changed = true }
           pure inst
-    _ -> pure case NEA.fromArray args' of
-      Just ne -> NeutralExpr (App head' ne)
-      Nothing -> head'
+    _ -> case tryInlineTailRecStep env selfIdent st head' args' of
+      Just { expr: rewritten, nextLvl } -> do
+        modify_ \s -> s { inlines = s.inlines + 1, nextLvl = nextLvl, changed = true }
+        pure rewritten
+      Nothing -> pure case NEA.fromArray args' of
+        Just ne -> NeutralExpr (App head' ne)
+        Nothing -> head'
+
+tailRecStepArgIndex :: NeutralExpr -> Maybe Int
+tailRecStepArgIndex head = case peel head of
+  Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "tailRec")) -> Just 0
+  Var (Qualified (Just (ModuleName "Control.Monad.Rec.Class")) (Ident "tailRecM")) -> Just 1
+  Accessor _ (GetProp "tailRecM") -> Just 0
+  _ -> Nothing
+
+tryInlineTailRecStep
+  :: InlineEnv
+  -> Ident
+  -> InlineState
+  -> NeutralExpr
+  -> Array NeutralExpr
+  -> Maybe { expr :: NeutralExpr, nextLvl :: Int }
+tryInlineTailRecStep env selfIdent st head args
+  | st.inlines >= Budget.workerLimit = Nothing
+  | otherwise = do
+      stepIdx <- tailRecStepArgIndex head
+      stepArg <- A.index args stepIdx
+      if A.length args <= stepIdx + 1 then Nothing else Just unit
+      let Tuple fnHead partialArgs = collectFlatApps stepArg
+      case peel fnHead of
+        Var (Qualified (Just m) fIdent)
+          | m == env.modName
+          , fIdent /= selfIdent
+          , Just fn <- Map.lookup fIdent env.stepHelpers
+          , A.length partialArgs + 1 == A.length fn.params -> do
+              let inst = instantiateStaged st.nextLvl fn partialArgs
+              let Tuple frames lam = extractLetFrames inst
+              case peel lam of
+                Abs _ _ -> do
+                  argsUpdated <- A.updateAt stepIdx lam args
+                  ne <- NEA.fromArray argsUpdated
+                  let full = rewrapLetFrames frames (NeutralExpr (App head ne))
+                  Just { expr: full, nextLvl: max st.nextLvl (maxLevel full + 1) }
+                _ -> Nothing
+        _ -> Nothing
 
 passedToCandidate :: InlineEnv -> Level -> NeutralExpr -> Boolean
 passedToCandidate env target = go

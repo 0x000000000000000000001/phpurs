@@ -22,9 +22,7 @@ import Phpurs.TastPass.Common.NeutralExpr
   , rewrapLetFrames
   )
 import Phpurs.TastPass.Common.Scope
-  ( allNonShadowed
-  , countLevel
-  , mapNonShadowed
+  ( countLevel
   , maxBinderLevel
   , maxLevel
   , renameLevelWithIdent
@@ -33,11 +31,13 @@ import Phpurs.TastPass.LetRecLift.PropHoist (hoistSinglePropFvs)
 import Phpurs.TastPass.LetRecLift.Support
   ( LiftState
   , allCallsSaturated
+  , allUncurriedCallsSaturated
   , anyCallShadows
   , buildFvMapping
   , collectFreeLocals
   , descendLetRec
   , flattenWorker
+  , rewriteWorkerCalls
   , sanitizeIdent
   )
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Qualified(..))
@@ -223,34 +223,3 @@ allCallsInTailPos target arity expr = case peel expr of
       (NEA.toArray pairs)
       && allCallsInTailPos target arity def
   _ -> countLevel target expr == 0
-
-allUncurriedCallsSaturated :: Level -> Int -> NeutralExpr -> Boolean
-allUncurriedCallsSaturated target arity = go
-  where
-  go (NeutralExpr syntax) = case syntax of
-    Local _ l -> l /= target
-    UncurriedApp fn args -> case peel fn of
-      Local _ l | l == target -> A.length args == arity && all go args
-      _ -> go fn && all go args
-    other -> allNonShadowed target go other
-
-rewriteWorkerCalls
-  :: Boolean -> Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
-rewriteWorkerCalls isUncurried target arity workerVar extraArgs = go
-  where
-  rewriteCall fn args syntax = case peel fn of
-    Local _ l
-      | l == target
-      , A.length args == arity ->
-          case NEA.fromArray (extraArgs <> map go args) of
-            Just neArgs -> NeutralExpr (App workerVar neArgs)
-            Nothing -> NeutralExpr (map go syntax)
-    _ -> NeutralExpr (map go syntax)
-  go expr@(NeutralExpr syntax) = case syntax of
-    UncurriedApp fn args | isUncurried -> rewriteCall fn args syntax
-    App _ _ | not isUncurried ->
-      let
-        Tuple head allArgs = collectFlatApps expr
-      in
-        rewriteCall head allArgs syntax
-    other -> mapNonShadowed target go other

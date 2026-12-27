@@ -19,7 +19,9 @@ import Phpurs.CodeGen.Loops.Common
   , doneClass
   , failedPatternMatchStmt
   , loopClass
+  , matchLetOneArgAbs
   , matchOneArgAbs
+  , translateLetFrames
   )
 import Phpurs.CodeGen.Loops.EffectLoops.TailRecMatch
   ( DoneCont(..)
@@ -39,12 +41,13 @@ import PureScript.Backend.Optimizer.Syntax (Level)
 translateDirectTailRec
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 translateDirectTailRec translate ctx nextId stepFn initArg =
-  case matchOneArgAbs stepFn of
-    Just abs1 ->
+  case matchLetOneArgAbs stepFn of
+    Just { lets, abs: abs1 } ->
       let
-        res = lowerInlineTailRecBlock translate ctx nextId abs1 initArg
+        letRes = translateLetFrames translate (valueContext ctx) nextId lets
+        res = lowerInlineTailRecBlock translate ctx letRes.ctx letRes.nextId abs1 initArg
       in
-        { stmts: res.stmts, expr: PhpVar res.resVar, nextId: res.nextId }
+        { stmts: letRes.stmts <> res.stmts, expr: PhpVar res.resVar, nextId: res.nextId }
     Nothing ->
       let
         res = lowerDynamicTailRecBlock translate ctx nextId stepFn initArg
@@ -69,7 +72,8 @@ tryTranslateTailRecLet translate ctx nextId stepId stepLvl stepVal core
       if totalUsagesOf (TcoLocal stepId stepLvl) (tcoAnalysisOf core) /= 2 then Nothing
       else do
         matched <- matchTailRecCore (Just stepLvl) core
-        let res = lowerInlineTailRecBlock translate ctx nextId abs1 matched.initArg
+        let
+          res = lowerInlineTailRecBlock translate ctx (valueContext ctx) nextId abs1 matched.initArg
         pure (finishDoneCont translate ctx res.nextId res.resVar res.stmts matched.doneCont)
 
 -- | Lower an inlined or polymorphic `tailRecM` core (`Effect` or `ST`) into a
@@ -132,19 +136,20 @@ lowerInlinedStepTailRecBlock translate ctx nextId inl =
 lowerInlineTailRecBlock
   :: Translate
   -> TranslationContext
+  -> TranslationContext
   -> Int
   -> OneArgAbs
   -> TcoExpr
   -> { stmts :: Array PhpExpr, resVar :: String, nextId :: Int }
-lowerInlineTailRecBlock translate ctx nextId abs1 initArg =
+lowerInlineTailRecBlock translate initCtx stepBaseCtx nextId abs1 initArg =
   let
     loopLabel = "tco_eff_loop_" <> show nextId
     doneLabel = "tco_eff_done_" <> show nextId
     resVar = "__trec_res_" <> show nextId
-    resInit = translateValue translate ctx (nextId + 1) initArg
+    resInit = translateValue translate initCtx (nextId + 1) initArg
     oldParam = localId abs1.pId abs1.pLvl
     paramVar = oldParam <> "_" <> show resInit.nextId
-    stepCtx = (bindLoopVar oldParam paramVar (valueContext ctx)) { inEffectBlock = true }
+    stepCtx = (bindLoopVar oldParam paramVar stepBaseCtx) { inEffectBlock = true }
     target = { paramVar, loopLabel, resVar, doneLabel }
     resStep = translateTailRecStep translate stepCtx target (resInit.nextId + 1) abs1.body
   in

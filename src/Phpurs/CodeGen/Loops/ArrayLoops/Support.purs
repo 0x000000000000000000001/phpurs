@@ -5,6 +5,7 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Support
   , consClass
   , isNonListIterableCond
   , isOrderingTriple
+  , isToCharCodeVar
   , isTopLevelVar
   , isTupleCtor
   , matchCall1
@@ -162,6 +163,12 @@ matchCall3 modName fnName expr = case flattenAnyCall expr of
 isTupleCtor :: TcoExpr -> Boolean
 isTupleCtor expr = case peelTco expr of
   Var (Qualified (Just (ModuleName "Data.Tuple")) (Ident "Tuple")) -> true
+  _ -> false
+
+isToCharCodeVar :: TcoExpr -> Boolean
+isToCharCodeVar expr = case peelTco expr of
+  Var (Qualified (Just (ModuleName m)) (Ident "toCharCode")) ->
+    m == "Data.Enum" || m == "Data.Char"
   _ -> false
 
 isTopLevelVar :: TcoExpr -> Boolean

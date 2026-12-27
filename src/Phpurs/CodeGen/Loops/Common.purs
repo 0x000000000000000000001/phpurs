@@ -3,6 +3,8 @@
 -- | and `PureLoops`.
 module Phpurs.CodeGen.Loops.Common
   ( module TcoHelpersReexport
+  , LetFrame
+  , LetOneArgAbs
   , OneArgAbs
   , StepOut
   , TwoArgAbs
@@ -23,10 +25,12 @@ module Phpurs.CodeGen.Loops.Common
   , isLocalTco
   , isQualified
   , loopClass
+  , matchLetOneArgAbs
   , matchOneArgAbs
   , matchTwoArgAbs
   , peelTco
   , pushStmt
+  , translateLetFrames
   , translatePureStep
   , translatePureStepWith
   , translateStepBranch
@@ -79,6 +83,17 @@ type OneArgAbs =
   { pId :: Maybe Ident
   , pLvl :: Level
   , body :: TcoExpr
+  }
+
+type LetFrame =
+  { ident :: Maybe Ident
+  , level :: Level
+  , val :: TcoExpr
+  }
+
+type LetOneArgAbs =
+  { lets :: Array LetFrame
+  , abs :: OneArgAbs
   }
 
 type TwoArgAbs =
@@ -158,6 +173,41 @@ applyExtraArgs translate ctx res extraArgs
 peelTco :: TcoExpr -> BackendSyntax TcoExpr
 peelTco expr = case peelType expr of
   TcoExpr _ syntax -> syntax
+
+-- | Match a 1-argument curried or uncurried abstraction, optionally wrapped in
+-- | leading `Let` frames (e.g. loop-invariant bindings hoisted before `\s -> ...`).
+matchLetOneArgAbs :: TcoExpr -> Maybe LetOneArgAbs
+matchLetOneArgAbs = go []
+  where
+  go acc expr = case matchOneArgAbs expr of
+    Just absInfo -> Just { lets: acc, abs: absInfo }
+    Nothing -> case peelTco expr of
+      Let ident level val body ->
+        go (Array.snoc acc { ident, level, val }) body
+      _ -> Nothing
+
+-- | Translate leading `Let` frames sequentially into statements and an updated
+-- | context for the wrapped loop body, leaving the caller's original context
+-- | untouched for evaluating sibling arguments (such as `initArg`).
+translateLetFrames
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Array LetFrame
+  -> { stmts :: Array PhpExpr, ctx :: TranslationContext, nextId :: Int }
+translateLetFrames translate ctx0 nextId0 = foldl step { stmts: [], ctx: ctx0, nextId: nextId0 }
+  where
+  step acc frame =
+    let
+      resVal = translateValue translate acc.ctx acc.nextId frame.val
+      oldKey = localId frame.ident frame.level
+      varName = oldKey <> "_" <> show resVal.nextId
+      nextCtx = bindLoopVar oldKey varName acc.ctx
+    in
+      { stmts: acc.stmts <> resVal.stmts <> [ PhpAssign varName resVal.expr ]
+      , ctx: nextCtx
+      , nextId: resVal.nextId + 1
+      }
 
 -- | Match a 1-argument curried or uncurried abstraction.
 matchOneArgAbs :: TcoExpr -> Maybe OneArgAbs

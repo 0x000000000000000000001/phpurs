@@ -5,6 +5,7 @@ module Phpurs.TastPass.LetRecLift.Support
   , LiftState
   , PureFrame(..)
   , allCallsSaturated
+  , allUncurriedCallsSaturated
   , anyCallShadows
   , buildFvMapping
   , collectFreeLocals
@@ -14,6 +15,7 @@ module Phpurs.TastPass.LetRecLift.Support
   , flattenAbs
   , flattenWorker
   , isCheapAtomicVal
+  , rewriteWorkerCalls
   , sanitizeIdent
   ) where
 
@@ -33,7 +35,7 @@ import Data.String.Pattern (Pattern(..), Replacement(..))
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Phpurs.TastPass.Common.NeutralExpr (Binder, LetFrame, collectFlatApps, peel)
-import Phpurs.TastPass.Common.Scope (allNonShadowed, anyNonShadowedTracking)
+import Phpurs.TastPass.Common.Scope (allNonShadowed, anyNonShadowedTracking, mapNonShadowed)
 import PureScript.Backend.Optimizer.Convert (BackendBindingGroup)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), Literal(..), ModuleName)
 import PureScript.Backend.Optimizer.Semantics (NeutralExpr(..))
@@ -151,6 +153,37 @@ allCallsSaturated target arity = go
             A.length allArgs == arity && all go allArgs
           _ -> go head && all go allArgs
     other -> allNonShadowed target go other
+
+allUncurriedCallsSaturated :: Level -> Int -> NeutralExpr -> Boolean
+allUncurriedCallsSaturated target arity = go
+  where
+  go (NeutralExpr syntax) = case syntax of
+    Local _ l -> l /= target
+    UncurriedApp fn args -> case peel fn of
+      Local _ l | l == target -> A.length args == arity && all go args
+      _ -> go fn && all go args
+    other -> allNonShadowed target go other
+
+rewriteWorkerCalls
+  :: Boolean -> Level -> Int -> NeutralExpr -> Array NeutralExpr -> NeutralExpr -> NeutralExpr
+rewriteWorkerCalls isUncurried target arity workerVar extraArgs = go
+  where
+  rewriteCall fn args syntax = case peel fn of
+    Local _ l
+      | l == target
+      , A.length args == arity ->
+          case NEA.fromArray (extraArgs <> map go args) of
+            Just neArgs -> NeutralExpr (App workerVar neArgs)
+            Nothing -> NeutralExpr (map go syntax)
+    _ -> NeutralExpr (map go syntax)
+  go expr@(NeutralExpr syntax) = case syntax of
+    UncurriedApp fn args | isUncurried -> rewriteCall fn args syntax
+    App _ _ | not isUncurried ->
+      let
+        Tuple head allArgs = collectFlatApps expr
+      in
+        rewriteCall head allArgs syntax
+    other -> mapNonShadowed target go other
 
 anyCallShadows :: Level -> Set Level -> NeutralExpr -> Boolean
 anyCallShadows target fvLevels = go false

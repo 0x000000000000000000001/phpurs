@@ -4,9 +4,9 @@ module Phpurs.CodeGen.Loops.ArrayLoops.Map
   ( emitFusedMapMapStmts
   , lowerArrayBind
   , lowerArrayMap
-  , lowerArrayMapVar
   , lowerMapWithIndex
   , lowerMapWithIndexTuple
+  , module MapVar
   ) where
 
 import Prelude
@@ -17,6 +17,7 @@ import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
+import Phpurs.CodeGen.Loops.ArrayLoops.MapVar (lowerArrayMapVar) as MapVar
 import Phpurs.CodeGen.Loops.ArrayLoops.Support (matchCall2, normalizeIterableStmt)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
@@ -39,8 +40,17 @@ import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Pair(..))
 -- | calls into a single pass without intermediate array allocation.
 lowerArrayMap
   :: Translate -> TranslationContext -> Int -> OneArgAbs -> TcoExpr -> TranslationResult
-lowerArrayMap translate ctx nextId outerAbs xs =
-  case matchCall2 "Data.Functor" "arrayMap" xs of
+lowerArrayMap translate ctx nextId outerAbs xs = case peelTco outerAbs.body of
+  Local _ lvl | lvl == outerAbs.pLvl ->
+    let
+      resXs = translateValue translate ctx nextId xs
+      srcVar = "__al_src_" <> show resXs.nextId
+    in
+      { stmts: resXs.stmts <> [ PhpAssign srcVar resXs.expr, normalizeIterableStmt srcVar ]
+      , expr: PhpVar srcVar
+      , nextId: resXs.nextId + 1
+      }
+  _ -> case matchCall2 "Data.Functor" "arrayMap" xs of
     Just { a: innerFn, b: innerXs }
       | Just innerAbs <- matchOneArgAbs innerFn ->
           lowerFusedMapMap translate ctx nextId outerAbs innerAbs innerXs
@@ -134,35 +144,6 @@ emitFusedMapMapStmts translate ctx baseId srcVar outerAbs innerAbs =
         ]
     , outVar
     , nextId: resOut.nextId
-    }
-
--- | Lower `Data.Functor.arrayMap fn xs` when `fn` is a top-level function ref.
-lowerArrayMapVar
-  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
-lowerArrayMapVar translate ctx nextId fn xs =
-  let
-    resFn = translateValue translate ctx nextId fn
-    resXs = translateValue translate ctx resFn.nextId xs
-    baseId = resXs.nextId
-    srcVar = "__al_src_" <> show baseId
-    lenVar = "__al_len_" <> show baseId
-    outVar = "__al_out_" <> show baseId
-    iVar = "__al_i_" <> show baseId
-  in
-    { stmts:
-        resFn.stmts <> resXs.stmts <>
-          [ PhpAssign srcVar resXs.expr
-          , normalizeIterableStmt srcVar
-          , PhpAssign lenVar (PhpNamedCall "\\count" [ PhpVar srcVar ])
-          , PhpAssign outVar (PhpArray [])
-          , PhpAssign iVar (PhpInt 0)
-          , PhpWhile (PhpBinOp "<" (PhpVar iVar) (PhpVar lenVar))
-              [ pushStmt outVar (PhpCall resFn.expr [ PhpArrayIndex (PhpVar srcVar) (PhpVar iVar) ])
-              , incStmt iVar
-              ]
-          ]
-    , expr: PhpVar outVar
-    , nextId: baseId + 1
     }
 
 -- | Lower `Data.FunctorWithIndex.mapWithIndexArray` for an inline 2-arg lambda.

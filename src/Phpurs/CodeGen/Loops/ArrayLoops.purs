@@ -26,8 +26,10 @@ import Phpurs.CodeGen.Loops.ArrayLoops.Fold
   )
 import Phpurs.CodeGen.Loops.ArrayLoops.FoldM (lowerFoldMArray, matchFoldMKind)
 import Phpurs.CodeGen.Loops.ArrayLoops.List
-  ( lowerEnumFromToIntArray
+  ( isListFoldr
+  , lowerEnumFromToIntArray
   , lowerEnumFromToIntList
+  , lowerFromFoldableList
   , lowerListFilter
   , lowerListMap
   )
@@ -239,6 +241,14 @@ dispatchArrayCall translate ctx nextId name args = case name of
     Just { a: fn, b: xs, extra } ->
       withExtra translate ctx extra (lowerMapMaybe translate ctx nextId fn xs)
     Nothing -> Nothing
+  "fromFoldableImpl" -> case split2 args of
+    Just { a: foldrFn, b: xs, extra } | isListFoldr foldrFn ->
+      withExtra translate ctx extra (lowerFromFoldableList translate ctx nextId xs)
+    _ -> Nothing
+  "fromFoldable" -> case split2 args of
+    Just { a: dict, b: xs, extra } | isQualified "Data.List.Types" "foldableList" dict ->
+      withExtra translate ctx extra (lowerFromFoldableList translate ctx nextId xs)
+    _ -> Nothing
   _ -> dispatchArrayScanOrOrder translate ctx nextId name args
 
 dispatchArrayScanOrOrder

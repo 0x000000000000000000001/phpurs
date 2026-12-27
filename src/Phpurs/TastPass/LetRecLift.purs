@@ -34,6 +34,7 @@ import Phpurs.TastPass.LetRecLift.EtaExpand
   , tryEtaPartialTopLetRec
   , tryUnwrapTopLetRec
   )
+import Phpurs.TastPass.LetRecLift.LocalLift (tryLiftLocal)
 import Phpurs.TastPass.LetRecLift.MutualLift (tryLiftMutual)
 import Phpurs.TastPass.LetRecLift.SingleLift (tryLiftSingleton)
 import Phpurs.TastPass.LetRecLift.Support (LiftState, descendLetRec)
@@ -118,6 +119,8 @@ takeLiftedGroups = do
 -- | so `mergePairs` no longer captures `merge` as a local closure variable).
 liftExpr :: NeutralExpr -> State LiftState NeutralExpr
 liftExpr (NeutralExpr syntax) = case syntax of
+  Let mbId lvl val body ->
+    tryLiftLocal liftExpr mbId lvl val body
   LetRec goLvl binds recBody ->
     case NEA.toArray binds of
       [ Tuple goIdent goVal ] ->

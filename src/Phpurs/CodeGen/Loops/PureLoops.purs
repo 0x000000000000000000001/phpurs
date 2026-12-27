@@ -14,7 +14,7 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.Tuple (Tuple(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult, valueContext)
-import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
+import Phpurs.CodeGen.Expr.Support (Translate, translateValue, translateValues)
 import Phpurs.CodeGen.Loops.Common
   ( OneArgAbs
   , applyExtraArgs
@@ -27,11 +27,12 @@ import Phpurs.CodeGen.Loops.Common
   , justClass
   , leftClass
   , loopClass
-  , matchOneArgAbs
+  , matchLetOneArgAbs
   , nothingClass
   , nothingInstance
   , peelTco
   , rightClass
+  , translateLetFrames
   )
 import Phpurs.CodeGen.Loops.PureLoops.State (findScalarRecordKeys)
 import Phpurs.CodeGen.Loops.PureLoops.Step (translatePureRecStep)
@@ -50,9 +51,14 @@ translatePureRecCall
 translatePureRecCall translate ctx nextId expr = do
   call <- matchPureRecCall expr
   let
-    lowered = case matchOneArgAbs call.stepFn of
-      Just absInfo ->
-        lowerInlinePureRec translate ctx nextId call.kind absInfo call.initArg
+    lowered = case matchLetOneArgAbs call.stepFn of
+      Just { lets, abs: absInfo } ->
+        let
+          letRes = translateLetFrames translate (valueContext ctx) nextId lets
+          inner = lowerInlinePureRec translate ctx letRes.ctx letRes.nextId call.kind absInfo
+            call.initArg
+        in
+          inner { stmts = letRes.stmts <> inner.stmts }
       Nothing ->
         lowerDynamicPureRec translate ctx nextId call.kind call.stepFn call.initArg
   pure (applyExtraArgs translate ctx lowered call.extraArgs)
@@ -101,12 +107,13 @@ matchPureMonadRecDict expr = case peelTco expr of
 lowerInlinePureRec
   :: Translate
   -> TranslationContext
+  -> TranslationContext
   -> Int
   -> PureRecKind
   -> OneArgAbs
   -> TcoExpr
   -> TranslationResult
-lowerInlinePureRec translate ctx nextId kind absInfo initArg =
+lowerInlinePureRec translate initCtx stepBaseCtx nextId kind absInfo initArg =
   let
     loopLabel = "tco_pure_loop_" <> show nextId
     doneLabel = "tco_pure_done_" <> show nextId
@@ -115,16 +122,20 @@ lowerInlinePureRec translate ctx nextId kind absInfo initArg =
   in
     case findScalarRecordKeys kind absInfo.pLvl absInfo.body of
       Just keys ->
-        lowerInlineScalarRec translate ctx nextId kind oldParam loopLabel resVar doneLabel keys
+        lowerInlineScalarRec translate initCtx stepBaseCtx nextId kind oldParam loopLabel resVar
+          doneLabel
+          keys
           absInfo.body
           initArg
       Nothing ->
-        lowerInlineBoxedRec translate ctx nextId kind oldParam loopLabel resVar doneLabel
+        lowerInlineBoxedRec translate initCtx stepBaseCtx nextId kind oldParam loopLabel resVar
+          doneLabel
           absInfo.body
           initArg
 
 lowerInlineScalarRec
   :: Translate
+  -> TranslationContext
   -> TranslationContext
   -> Int
   -> PureRecKind
@@ -136,7 +147,19 @@ lowerInlineScalarRec
   -> TcoExpr
   -> TcoExpr
   -> TranslationResult
-lowerInlineScalarRec translate ctx nextId kind oldParam loopLabel resVar doneLabel keys body initArg =
+lowerInlineScalarRec
+  translate
+  initCtx
+  stepBaseCtx
+  nextId
+  kind
+  oldParam
+  loopLabel
+  resVar
+  doneLabel
+  keys
+  body
+  initArg =
   let
     baseId = nextId + 1
     fields = Array.mapWithIndex
@@ -144,8 +167,8 @@ lowerInlineScalarRec translate ctx nextId kind oldParam loopLabel resVar doneLab
       keys
     fieldMap = foldl (\m f -> Map.insert f.key f.var m) Map.empty fields
     initId = baseId + Array.length fields
-    initRes = emitScalarInit translate ctx initId fields fieldMap initArg
-    stepCtx = bindScalarLoopVar oldParam fieldMap (valueContext ctx)
+    initRes = emitScalarInit translate initCtx initId fields fieldMap initArg
+    stepCtx = bindScalarLoopVar oldParam fieldMap stepBaseCtx
     target = { kind, loopState: ScalarRecord fields fieldMap, loopLabel, resVar, doneLabel }
     stepRes = translatePureRecStep translate stepCtx target initRes.nextId body
   in
@@ -161,6 +184,7 @@ lowerInlineScalarRec translate ctx nextId kind oldParam loopLabel resVar doneLab
 lowerInlineBoxedRec
   :: Translate
   -> TranslationContext
+  -> TranslationContext
   -> Int
   -> PureRecKind
   -> String
@@ -170,11 +194,22 @@ lowerInlineBoxedRec
   -> TcoExpr
   -> TcoExpr
   -> TranslationResult
-lowerInlineBoxedRec translate ctx nextId kind oldParam loopLabel resVar doneLabel body initArg =
+lowerInlineBoxedRec
+  translate
+  initCtx
+  stepBaseCtx
+  nextId
+  kind
+  oldParam
+  loopLabel
+  resVar
+  doneLabel
+  body
+  initArg =
   let
-    resInit = translateValue translate ctx (nextId + 1) initArg
+    resInit = translateValue translate initCtx (nextId + 1) initArg
     paramVar = oldParam <> "_" <> show resInit.nextId
-    stepCtx = bindLoopVar oldParam paramVar (valueContext ctx)
+    stepCtx = bindLoopVar oldParam paramVar stepBaseCtx
     target = { kind, loopState: BoxedParam paramVar, loopLabel, resVar, doneLabel }
     stepRes = translatePureRecStep translate stepCtx target (resInit.nextId + 1) body
   in
@@ -187,7 +222,8 @@ lowerInlineBoxedRec translate ctx nextId kind oldParam loopLabel resVar doneLabe
     , nextId: stepRes.nextId
     }
 
--- | Non-inline step function lowering (flat while loop, zero wrapper closures).
+-- | Non-inline step function lowering (flat while loop; unpacks partial
+-- | applications of top-level functions into direct calls without wrapper closures).
 lowerDynamicPureRec
   :: Translate
   -> TranslationContext
@@ -197,43 +233,103 @@ lowerDynamicPureRec
   -> TcoExpr
   -> TranslationResult
 lowerDynamicPureRec translate ctx nextId kind stepFn initArg =
+  case matchPartialVarStep stepFn of
+    Just { head, partialArgs } ->
+      lowerDirectPartialPureRec translate ctx nextId kind head partialArgs initArg
+    Nothing ->
+      let
+        resFn = translateValue translate ctx nextId stepFn
+        resInit = translateValue translate ctx resFn.nextId initArg
+        baseId = resInit.nextId
+        stepVar = "__prec_step_" <> show baseId
+        resVar = "__prec_res_" <> show baseId
+        callee = bindCalleeIfComplex ("__prec_fn_" <> show baseId) resFn.expr
+        mkCall arg = PhpCall callee.expr [ arg ]
+        loopStmts = buildDynamicLoopStmts kind stepVar resVar mkCall (mkCall resInit.expr)
+      in
+        { stmts: resFn.stmts <> callee.stmts <> resInit.stmts <> loopStmts
+        , expr: PhpVar resVar
+        , nextId: baseId + 1
+        }
+
+matchPartialVarStep :: TcoExpr -> Maybe { head :: TcoExpr, partialArgs :: Array TcoExpr }
+matchPartialVarStep expr = case flattenAnyCall expr of
+  Tuple head partialArgs | not (Array.null partialArgs) -> case peelTco head of
+    Var (Qualified (Just _) _) -> Just { head, partialArgs }
+    _ -> Nothing
+  _ -> Nothing
+
+lowerDirectPartialPureRec
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> PureRecKind
+  -> TcoExpr
+  -> Array TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+lowerDirectPartialPureRec translate ctx nextId kind head partialArgs initArg =
   let
-    resFn = translateValue translate ctx nextId stepFn
-    resInit = translateValue translate ctx resFn.nextId initArg
+    resHead = translateValue translate ctx nextId head
+    resArgs = translateValues translate ctx resHead.nextId partialArgs
+    resInit = translateValue translate ctx resArgs.nextId initArg
     baseId = resInit.nextId
+    bound = Array.mapWithIndex
+      ( \i e -> case e of
+          PhpVar _ -> { stmt: [], ref: e }
+          PhpInt _ -> { stmt: [], ref: e }
+          PhpNumber _ -> { stmt: [], ref: e }
+          PhpString _ -> { stmt: [], ref: e }
+          PhpBoolean _ -> { stmt: [], ref: e }
+          _ ->
+            let
+              v = "__prec_a_" <> show baseId <> "_" <> show i
+            in
+              { stmt: [ PhpAssign v e ], ref: PhpVar v }
+      )
+      resArgs.exprs
+    bindStmts = Array.concatMap _.stmt bound
+    argRefs = map _.ref bound
     stepVar = "__prec_step_" <> show baseId
     resVar = "__prec_res_" <> show baseId
-    callee = bindCalleeIfComplex ("__prec_fn_" <> show baseId) resFn.expr
-    initCall = PhpCall callee.expr [ resInit.expr ]
-    loopStmts = buildDynamicLoopStmts kind stepVar resVar callee.expr initCall
+    mkCall arg = PhpCall resHead.expr (Array.snoc argRefs arg)
+    loopStmts = buildDynamicLoopStmts kind stepVar resVar mkCall (mkCall resInit.expr)
   in
-    { stmts: resFn.stmts <> callee.stmts <> resInit.stmts <> loopStmts
+    { stmts: resHead.stmts <> resArgs.stmts <> bindStmts <> resInit.stmts <> loopStmts
     , expr: PhpVar resVar
     , nextId: baseId + 1
     }
 
-buildDynamicLoopStmts :: PureRecKind -> String -> String -> PhpExpr -> PhpExpr -> Array PhpExpr
-buildDynamicLoopStmts kind stepVar resVar fnExpr initCall = case kind of
+buildDynamicLoopStmts
+  :: PureRecKind -> String -> String -> (PhpExpr -> PhpExpr) -> PhpExpr -> Array PhpExpr
+buildDynamicLoopStmts kind stepVar resVar mkCall initCall = case kind of
   RecPure ->
     [ PhpAssign stepVar initCall
     , PhpWhile (PhpInstanceOf (PhpVar stepVar) loopClass)
-        [ PhpAssign stepVar (PhpCall fnExpr [ PhpPropertyAccess (PhpVar stepVar) "value0" ]) ]
+        [ PhpAssign stepVar (mkCall (PhpPropertyAccess (PhpVar stepVar) "value0")) ]
     , PhpIf (PhpUnaryOp "!" (PhpInstanceOf (PhpVar stepVar) doneClass))
         [ failedPatternMatchStmt ]
         []
     , PhpAssign resVar (PhpPropertyAccess (PhpVar stepVar) "value0")
     ]
   RecEither ->
-    buildWrappedWhileLoop stepVar resVar fnExpr initCall leftClass (PhpVar stepVar) rightClass
+    buildWrappedWhileLoop stepVar resVar mkCall initCall leftClass (PhpVar stepVar) rightClass
   RecMaybe ->
-    buildWrappedWhileLoop stepVar resVar fnExpr initCall nothingClass nothingInstance justClass
+    buildWrappedWhileLoop stepVar resVar mkCall initCall nothingClass nothingInstance justClass
 
 -- | Emit a flat `while` loop for a non-inline `Either`/`Maybe` `tailRecM` step
 -- | function: iterate while wrapped in `wrapClass(Loop _)`, short-circuit on
 -- | `shortClass`, and re-wrap `Done` in `wrapClass`.
 buildWrappedWhileLoop
-  :: String -> String -> PhpExpr -> PhpExpr -> String -> PhpExpr -> String -> Array PhpExpr
-buildWrappedWhileLoop stepVar resVar fnExpr initCall shortClass shortVal wrapClass =
+  :: String
+  -> String
+  -> (PhpExpr -> PhpExpr)
+  -> PhpExpr
+  -> String
+  -> PhpExpr
+  -> String
+  -> Array PhpExpr
+buildWrappedWhileLoop stepVar resVar mkCall initCall shortClass shortVal wrapClass =
   let
     inner = PhpPropertyAccess (PhpVar stepVar) "value0"
     isLoop = PhpBinOp "&&"
@@ -245,7 +341,7 @@ buildWrappedWhileLoop stepVar resVar fnExpr initCall shortClass shortVal wrapCla
   in
     [ PhpAssign stepVar initCall
     , PhpWhile isLoop
-        [ PhpAssign stepVar (PhpCall fnExpr [ PhpPropertyAccess inner "value0" ]) ]
+        [ PhpAssign stepVar (mkCall (PhpPropertyAccess inner "value0")) ]
     , PhpIf (PhpInstanceOf (PhpVar stepVar) shortClass)
         [ PhpAssign resVar shortVal ]
         [ PhpIf isDone

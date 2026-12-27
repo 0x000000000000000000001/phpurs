@@ -4,6 +4,7 @@ module Phpurs.PhpPass.EffectDirect.Support
   ( EffectTarget
   , InlineCandidate
   , effSuffix
+  , execHelperName
   , hasForbiddenInlineForm
   , hasLoopLabel
   , isEffectExecCall
@@ -44,6 +45,7 @@ type EffectTarget =
   , args :: Array { name :: String, type_ :: String }
   , body :: Array PhpExpr
   , isPrivate :: Boolean
+  , isSingleThunk :: Boolean
   }
 
 type InlineCandidate =

@@ -36,7 +36,9 @@ import Phpurs.Build.Parallel as Parallel
 import Phpurs.Foreign.NativeCallbacks (Callbacks)
 import Phpurs.Foreign.Traversals (Traversal(..), Traversals)
 import Phpurs.PhpAst (PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Analysis (flattenCalls)
 import Phpurs.PhpAst.Names (safeName)
+import Phpurs.RuntimeNames as RuntimeNames
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Observation as Observation
 import PureScript.Backend.Optimizer.Semantics (InlineDirectiveMap)
@@ -258,7 +260,8 @@ walkExpr ownName acc = case _ of
   PhpGlobalAssign _ e -> walkExpr ownName acc e
   PhpDirectCall _ args -> walkExprs ownName acc args
   PhpCall fn args -> walkExprs ownName (walkExpr ownName acc fn) args
-  PhpNamedCall _ args -> walkExprs ownName acc args
+  PhpNamedCall name args ->
+    walkExprs ownName (recordExecEffRef ownName acc name args) args
   PhpArray xs -> walkExprs ownName acc xs
   PhpAssocArray xs -> foldl (\a x -> walkExpr ownName a x.value) acc xs
   PhpPropertyAccess e _ -> walkExpr ownName acc e
@@ -291,3 +294,18 @@ walkExpr ownName acc = case _ of
         Just stmts -> walkExprs ownName acc1 stmts
   PhpInstanceOf e _ -> walkExpr ownName acc e
   _ -> acc
+
+recordExecEffRef :: String -> Map String String -> String -> Array PhpExpr -> Map String String
+recordExecEffRef ownName acc name args =
+  case name == RuntimeNames.qualified RuntimeNames.executeEffect, args of
+    true, [ inner ] -> case flattenCalls inner of
+      Tuple (PhpGlobalVar (Just parts) ident) _ ->
+        let
+          owner = String.joinWith "." parts
+        in
+          if owner == ownName then acc
+          else Map.insert (safeName (String.joinWith "_" parts <> "_" <> ident <> "__phpurs_eff"))
+            owner
+            acc
+      _ -> acc
+    _, _ -> acc

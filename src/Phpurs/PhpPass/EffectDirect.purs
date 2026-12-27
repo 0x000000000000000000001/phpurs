@@ -1,16 +1,19 @@
 -- | General direct-effect lowering and small-leaf effect inlining for
--- | intra-module `Effect`/`ST` functions.
+-- | intra-module and cross-module `Effect`/`ST` functions.
 -- |
 -- | Identifies module functions (`PhpNativeFunction`, `PhpPrivateFunction`)
--- | whose body returns a zero-argument `Effect`/`ST` thunk closure. Whenever
--- | at least one intra-module call site immediately executes that thunk via
--- | `\phpurs_execute_effect(f(args...))`, this pass:
+-- | whose body returns a zero-argument `Effect`/`ST` thunk closure (either as a
+-- | single return or across all return paths of a prologue/branch body). For
+-- | every used intra-module target and eligible exported target, this pass:
 -- |   1. Emits a direct `PhpPrivateFunction` companion `f__phpurs_eff(args...)`
 -- |      executing the unwrapped body with zero thunk closure allocation.
 -- |   2. Rewrites every intra-module `\phpurs_execute_effect(f(args...))` call
--- |      to `f__phpurs_eff(args...)` (and rewrites `f`'s wrapper to delegate to
--- |      `f__phpurs_eff`, dropping dead private wrappers that are never referenced).
--- |   3. Inlines compact, non-recursive leaf `f__phpurs_eff` bodies directly at
+-- |      to `f__phpurs_eff(args...)` (while `Printer.Expr` rewrites cross-module
+-- |      calls using the companion's arity entry).
+-- |   3. Delegates single-thunk wrappers to `f__phpurs_eff` (preserving lazy
+-- |      public contracts and exact prologue timing for multi-return functions),
+-- |      dropping dead private wrappers that are never referenced.
+-- |   4. Inlines compact, non-recursive leaf `f__phpurs_eff` bodies directly at
 -- |      statement-level call sites with alpha-renamed locals and labels.
 module Phpurs.PhpPass.EffectDirect (optimize) where
 
@@ -24,7 +27,9 @@ import Data.Maybe (Maybe(..))
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
+import Phpurs.Budget as Budget
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
+import Phpurs.PhpAst.Analysis (astNodeCount)
 import Phpurs.PhpPass.EffectDirect.Analyze (collectEffectTargets, collectInlineCandidates)
 import Phpurs.PhpPass.EffectDirect.Rewrite
   ( buildEffToId
@@ -55,6 +60,11 @@ optimize file =
       if Map.isEmpty targets then file
       else applyEffectDirect file localToId targets
 
+shouldExportEff :: EffectTarget -> Boolean
+shouldExportEff target =
+  not target.isPrivate
+    && (target.isSingleThunk || astNodeCount target.body <= Budget.effectDirectExportMaxNodes)
+
 applyEffectDirect
   :: PhpFile -> Map String String -> Map String EffectTarget -> PhpFile
 applyEffectDirect file localToId targets =
@@ -71,7 +81,7 @@ applyEffectDirect file localToId targets =
           )
           (Map.toUnfoldable targets :: Array (Tuple String EffectTarget))
       )
-    rewrittenOther = map (rewriteNonTargetDecl ns localToId targets effToId) file.decls
+    rewrittenOther = map (rewriteDeclAll ns localToId targets effToId) file.decls
     directUsed = foldl (\acc r -> Set.union acc r.used) Set.empty rewrittenOther
     internalUsed = foldl
       (\acc rt -> Set.union acc rt.used)
@@ -80,37 +90,47 @@ applyEffectDirect file localToId targets =
     activeIds = Set.union directUsed internalUsed
     usedTargets = A.mapMaybe
       ( \(Tuple declId rt) ->
-          if Set.member declId activeIds then Just rt else Nothing
+          if Set.member declId activeIds || shouldExportEff rt.target then Just rt
+          else Nothing
       )
       (Map.toUnfoldable rewrittenTargets :: Array (Tuple String RewrittenTarget))
   in
     if A.null usedTargets then file
     else finalizeDecls file rewrittenOther rewrittenTargets usedTargets
 
-rewriteNonTargetDecl
+rewriteDeclAll
   :: Array String
   -> Map String String
   -> Map String EffectTarget
   -> Map String String
   -> PhpDecl
   -> RewrittenDecl
-rewriteNonTargetDecl ns localToId targets effToId decl =
-  if Map.member decl.identifier targets then { decl, used: Set.empty }
-  else case decl.expression of
-    PhpNativeFunction name args ret body ->
-      wrapBody (PhpNativeFunction name args ret) body
-    PhpPrivateFunction name args ret body ->
-      wrapBody (PhpPrivateFunction name args ret) body
-    PhpUncurriedFunction name args ret body ->
-      wrapBody (PhpUncurriedFunction name args ret) body
-    PhpCompactLoop name args ret body ->
-      wrapBody (PhpCompactLoop name args ret) body
-    PhpGlobalAssign name rhs ->
-      let
-        r = rewriteExecInExpr ns localToId targets effToId rhs
-      in
-        { decl: decl { expression = PhpGlobalAssign name r.expr }, used: r.used }
-    _ -> { decl, used: Set.empty }
+rewriteDeclAll ns localToId targets effToId decl = case Map.lookup decl.identifier targets of
+  Just t | t.isSingleThunk -> { decl, used: Set.empty }
+  _ -> rewriteDeclBody ns localToId targets effToId decl
+
+rewriteDeclBody
+  :: Array String
+  -> Map String String
+  -> Map String EffectTarget
+  -> Map String String
+  -> PhpDecl
+  -> RewrittenDecl
+rewriteDeclBody ns localToId targets effToId decl = case decl.expression of
+  PhpNativeFunction name args ret body ->
+    wrapBody (PhpNativeFunction name args ret) body
+  PhpPrivateFunction name args ret body ->
+    wrapBody (PhpPrivateFunction name args ret) body
+  PhpUncurriedFunction name args ret body ->
+    wrapBody (PhpUncurriedFunction name args ret) body
+  PhpCompactLoop name args ret body ->
+    wrapBody (PhpCompactLoop name args ret) body
+  PhpGlobalAssign name rhs ->
+    let
+      r = rewriteExecInExpr ns localToId targets effToId rhs
+    in
+      { decl: decl { expression = PhpGlobalAssign name r.expr }, used: r.used }
+  _ -> { decl, used: Set.empty }
   where
   wrapBody mk body =
     let
@@ -157,12 +177,13 @@ finalizeDecls file rewrittenOther rewrittenTargets usedTargets =
           case A.find (\rt -> rt.target.declId <> effSuffix == d.identifier) usedTargets of
             Nothing -> true
             Just rt ->
-              mentionsEffNameInStmts rt.target.effPhpName finalOrigStmts
+              shouldExportEff rt.target
+                || mentionsEffNameInStmts rt.target.effPhpName finalOrigStmts
                 || mentionsEffNameInStmts rt.target.effPhpName (effBodyStmtsFor d.identifier)
       )
       inlinedEffDecls
   in
-    file { decls = keptEffDecls <> keptOrigDecls }
+    file { decls = keptOrigDecls <> keptEffDecls }
 
 buildEffDecl :: Map String InlineCandidate -> RewrittenTarget -> PhpDecl
 buildEffDecl inlineMap rt =
@@ -181,10 +202,11 @@ rebuildOrigDecl
   -> PhpDecl
 rebuildOrigDecl inlineMap rewrittenTargets usedMap entry =
   case Map.lookup entry.decl.identifier usedMap of
-    Just rt -> delegateWrapper entry.decl rt.target
+    Just rt | rt.target.isSingleThunk -> delegateWrapper entry.decl rt.target
+    Just _ -> inlineDeclBody inlineMap entry.decl
     Nothing -> case Map.lookup entry.decl.identifier rewrittenTargets of
-      Just rt -> rewrapThunkBody inlineMap entry.decl rt
-      Nothing -> inlineDeclBody inlineMap entry.decl
+      Just rt | rt.target.isSingleThunk -> rewrapThunkBody inlineMap entry.decl rt
+      _ -> inlineDeclBody inlineMap entry.decl
 
 rewrapThunkBody :: Map String InlineCandidate -> PhpDecl -> RewrittenTarget -> PhpDecl
 rewrapThunkBody inlineMap decl rt =

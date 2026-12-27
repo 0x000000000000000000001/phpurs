@@ -16,14 +16,11 @@ import Prelude
 
 import Data.Array as A
 import Data.Foldable (foldl)
-import Data.List (List(..))
-import Data.List as List
 import Data.Map as Map
 import Data.Maybe (Maybe(..), maybe)
 import Data.Set (Set)
 import Data.Set as Set
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpFile)
-import Phpurs.PhpAst.Analysis (stmtTerminates)
 import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren)
 import Phpurs.PhpPass.BranchClean.AdtDispatch
   ( foldTrichotomy
@@ -36,9 +33,14 @@ import Phpurs.PhpPass.BranchClean.CopyCompact
   , lowerSingleArmMatchStmt
   )
 import Phpurs.PhpPass.BranchClean.Cse (cseBlock)
+import Phpurs.PhpPass.BranchClean.DeadSlots (elimDeadBranchSlots, structureEndBranchGotos)
 import Phpurs.PhpPass.BranchClean.Refine (refineKnownTags)
 import Phpurs.PhpPass.BranchClean.SnocCow (lowerSnocCow)
-import Phpurs.PhpPass.BranchClean.TailBranches (foldSimpleBranches, lowerTailBranches)
+import Phpurs.PhpPass.BranchClean.TailBranches
+  ( foldSimpleBranches
+  , lowerTailBranches
+  , stripDeadAfterJump
+  )
 import Phpurs.PhpPass.BranchClean.TcoTemps (ClosedAdtMap, elimTcoTemps, knownStdlibClosedAdts)
 
 optimize :: ClosedAdtMap -> PhpFile -> PhpFile
@@ -132,33 +134,10 @@ cleanBody closedAdts allowSnocCow refParams stmts0 =
     snocDone = if allowSnocCow then lowerSnocCow refParams matchLowered else matchLowered
     withCse = cseBlock Nothing snocDone
     switched = lowerAdtSwitches withCse
-    noLabels = stripUnusedLabels switched
+    cleanedDead = structureEndBranchGotos (elimDeadBranchSlots switched)
+    noLabels = stripUnusedLabels cleanedDead
   in
     compactTerminalCopies refParams (elimDeadTcoEntryCopies noLabels)
-
--- | Drop unreachable statements after `goto`/`return`/`throw` up to the next
--- | label, and drop redundant fallthrough `goto lbl;` immediately before `lbl:`.
-stripDeadAfterJump :: Array PhpExpr -> Array PhpExpr
-stripDeadAfterJump stmts = A.fromFoldable (List.reverse (go false Nil 0))
-  where
-  len = A.length stmts
-  go dead acc i
-    | i >= len = acc
-    | otherwise = case A.index stmts i of
-        Nothing -> acc
-        Just head -> case head of
-          PhpLabel _ -> go false (Cons head acc) (i + 1)
-          _ | dead -> go true acc (i + 1)
-          PhpGoto l -> case A.index stmts (i + 1) of
-            Just (PhpLabel l') | l == l' -> go false acc (i + 1)
-            _ -> go true (Cons head acc) (i + 1)
-          PhpReturn _ -> go true (Cons head acc) (i + 1)
-          PhpThrow _ -> go true (Cons head acc) (i + 1)
-          other ->
-            let
-              cleaned = mapBlocks stripDeadAfterJump other
-            in
-              go (stmtTerminates cleaned) (Cons cleaned acc) (i + 1)
 
 -- | Drop any `PhpLabel` not targeted by any `PhpGoto` in the current function.
 stripUnusedLabels :: Array PhpExpr -> Array PhpExpr

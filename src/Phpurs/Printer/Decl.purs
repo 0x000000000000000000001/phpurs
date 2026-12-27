@@ -7,8 +7,10 @@ module Phpurs.Printer.Decl
 import Prelude
 
 import Data.Array as Array
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Set as Set
+import Data.String as String
+import Data.String.Pattern (Pattern(..))
 import Phpurs.PhpAst (PhpDecl, PhpExpr(..), PhpParam)
 import Phpurs.PhpAst.Traversal (children, containsClosure)
 import Phpurs.Printer.Context (PrinterContext, exactSuffix)
@@ -36,21 +38,24 @@ printPrivateFunction
   -> Array PhpExpr
   -> String
 printPrivateFunction ctx identifier name args retType stmts =
-  if containsClosure stmts && not (Array.any (\a -> a.type_ == "&") args) then
-    "// " <> identifier <> "\n"
-      <> genNativeCurry ctx (safeFuncName name) args retType stmts
-      <> "\n"
-  else
-    "// " <> identifier <> "\n"
-      <> "function "
-      <> safeFuncName name
-      <> "("
-      <> exactArgStr args
-      <> ")"
-      <> exactReturnType retType
-      <> " {\n"
-      <> printIndentedStmts (printExprWith ctx) stmts
-      <> "}\n"
+  let
+    isEffCompanion = isJust (String.stripSuffix (Pattern "__phpurs_eff") identifier)
+  in
+    if not isEffCompanion && containsClosure stmts && not (Array.any (\a -> a.type_ == "&") args) then
+      "// " <> identifier <> "\n"
+        <> genNativeCurry ctx (safeFuncName name) args retType stmts
+        <> "\n"
+    else
+      "// " <> identifier <> "\n"
+        <> "function "
+        <> safeFuncName name
+        <> "("
+        <> exactArgStr args
+        <> ")"
+        <> exactReturnType retType
+        <> " {\n"
+        <> printIndentedStmts (printExprWith ctx) stmts
+        <> "}\n"
 
 printUncurriedFunction
   :: PrinterContext

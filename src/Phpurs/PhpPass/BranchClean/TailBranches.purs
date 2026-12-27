@@ -5,19 +5,47 @@
 -- |      into `$__tN = (c ? a : b);`.
 module Phpurs.PhpPass.BranchClean.TailBranches
   ( foldSimpleBranches
+  , isBranchSlotVar
   , lowerTailBranches
+  , stripDeadAfterJump
   ) where
 
 import Prelude
 
 import Data.Array as A
 import Data.Foldable (any)
+import Data.List (List(..))
+import Data.List as List
 import Data.Maybe (Maybe(..), isJust)
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
 import Phpurs.PhpAst (PhpExpr(..))
-import Phpurs.PhpAst.Analysis (blockTerminates, containsGoto, mentionsVar)
+import Phpurs.PhpAst.Analysis (blockTerminates, containsGoto, mentionsVar, stmtTerminates)
 import Phpurs.PhpAst.Traversal (mapBlocks)
+
+-- | Drop unreachable statements after `goto`/`return`/`throw` up to the next
+-- | label, and drop redundant fallthrough `goto lbl;` immediately before `lbl:`.
+stripDeadAfterJump :: Array PhpExpr -> Array PhpExpr
+stripDeadAfterJump stmts = A.fromFoldable (List.reverse (go false Nil 0))
+  where
+  len = A.length stmts
+  go dead acc i
+    | i >= len = acc
+    | otherwise = case A.index stmts i of
+        Nothing -> acc
+        Just head -> case head of
+          PhpLabel _ -> go false (Cons head acc) (i + 1)
+          _ | dead -> go true acc (i + 1)
+          PhpGoto l -> case A.index stmts (i + 1) of
+            Just (PhpLabel l') | l == l' -> go false acc (i + 1)
+            _ -> go true (Cons head acc) (i + 1)
+          PhpReturn _ -> go true (Cons head acc) (i + 1)
+          PhpThrow _ -> go true (Cons head acc) (i + 1)
+          other ->
+            let
+              cleaned = mapBlocks stripDeadAfterJump other
+            in
+              go (stmtTerminates cleaned) (Cons cleaned acc) (i + 1)
 
 -- | Lower `$__tN = null; ... end_branch_N:; return $__tN;` into direct `return`.
 lowerTailBranches :: Array PhpExpr -> Array PhpExpr

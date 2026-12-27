@@ -5,6 +5,7 @@ module Phpurs.PhpPass.StArrayHoist.Analyze
   , PlainLenPlan
   , StRefPlan
   , analyzeLoopArrays
+  , matchBoxedPushRaw
   ) where
 
 import Prelude
@@ -43,6 +44,7 @@ type ScanState =
   , rawStrings :: Array String
   , stRead :: Set String
   , stWrite :: Set String
+  , stPushSafe :: Set String
   , stCount :: Set String
   , stBad :: Set String
   , stUnguardedWrite :: Set String
@@ -65,12 +67,20 @@ emptyScan =
   , rawStrings: []
   , stRead: Set.empty
   , stWrite: Set.empty
+  , stPushSafe: Set.empty
   , stCount: Set.empty
   , stBad: Set.empty
   , stUnguardedWrite: Set.empty
   , plainCount: Set.empty
   , plainUnguardedWrite: Set.empty
   }
+
+-- | Match the compiler-generated boxed `STArray` push LHS `($<safeVar>)->{'value'}[]`.
+matchBoxedPushRaw :: String -> Maybe String
+matchBoxedPushRaw raw = do
+  rest <- String.stripPrefix (Pattern "($") raw
+  sv <- String.stripSuffix (Pattern ")->{'value'}[]") rest
+  if sv == "" || String.contains (Pattern " ") sv then Nothing else Just sv
 
 -- | Analyze a hoist-safe loop body for loop-invariant `STArray` handles and
 -- | constant-length plain arrays.
@@ -79,7 +89,11 @@ analyzeLoopArrays existingVars loopLabel internalLabels stmts =
   let
     ctx = { loopLabel, internalLabels, stGuards: [], plainGuards: [] }
     st = scanBlock ctx emptyScan stmts
-    stCandidates = Set.toUnfoldable (Set.union st.stRead st.stWrite) :: Array String
+    rwCandidates = Set.union st.stRead st.stWrite
+    rwSafe = Set.map safeName rwCandidates
+    pushOnlyCandidates = Set.filter (\sv -> safeName sv == sv && not (Set.member sv rwSafe))
+      st.stPushSafe
+    stCandidates = Set.toUnfoldable (Set.union rwCandidates pushOnlyCandidates) :: Array String
     stRefs = A.mapMaybe (buildStRef existingVars st) stCandidates
     stVarSet = Set.fromFoldable (map _.var stRefs)
     plainCandidates = Set.toUnfoldable st.plainCount :: Array String
@@ -94,12 +108,16 @@ buildStRef existingVars st v =
     refVar = "__st_r_" <> sv
     lenName = "__st_l_" <> sv
     rawHit = any (String.contains (Pattern ("$" <> sv))) st.rawStrings
+    pushed = Set.member sv st.stPushSafe
+    assignedSafe = any (\a -> safeName a == sv) st.assigned
+    badSafe = any (\b -> safeName b == sv) st.stBad
     canHoistLen = Set.member v st.stCount
+      && not pushed
       && not (Set.member v st.stUnguardedWrite)
       && not (Set.member lenName existingVars)
   in
     if
-      Set.member v st.assigned || Set.member v st.stBad || rawHit
+      Set.member v st.assigned || assignedSafe || Set.member v st.stBad || badSafe || rawHit
         || Set.member refVar existingVars then Nothing
     else Just { var: v, refVar, lenVar: if canHoistLen then Just lenName else Nothing }
 
@@ -125,6 +143,8 @@ scanExpr ctx acc = case _ of
   PhpAssign v rhs -> scanExpr ctx (acc { assigned = Set.insert v acc.assigned }) rhs
   PhpUnset v -> acc { assigned = Set.insert v acc.assigned }
   PhpRaw s -> acc { rawStrings = A.snoc acc.rawStrings s }
+  PhpAssignExpr (PhpRaw raw) rhs | Just sv <- matchBoxedPushRaw raw ->
+    scanExpr ctx (acc { stPushSafe = Set.insert sv acc.stPushSafe }) rhs
   PhpAssignExpr (PhpVar v) rhs -> scanExpr ctx (acc { assigned = Set.insert v acc.assigned }) rhs
   PhpAssignExpr (PhpArrayIndex (PhpPropertyAccess (PhpVar v) "value") idx) rhs ->
     let

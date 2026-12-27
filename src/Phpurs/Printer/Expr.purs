@@ -12,14 +12,17 @@ import Prelude
 import Data.Array (length, mapWithIndex)
 import Data.Array as Array
 import Data.Map (Map)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
 import Data.String (Pattern(..), Replacement(..), joinWith, replaceAll)
-import Phpurs.PhpAst (PhpExpr(..), PhpParam)
+import Data.Tuple (Tuple(..))
+import Phpurs.PhpAst (PhpExpr(..), PhpParam, directExactArityOffset, foreignValueArity)
+import Phpurs.PhpAst.Analysis (flattenCalls)
 import Phpurs.PhpAst.Traversal (containsClosure)
 import Phpurs.Printer.Call (printCall)
 import Phpurs.Printer.Context (PrinterContext, emptyContext)
 import Phpurs.Printer.Curry as Curry
-import Phpurs.Printer.Names (printGlobal, safeName)
+import Phpurs.Printer.Names (globalIdentifier, nativeName, printGlobal, safeName)
 import Phpurs.Printer.NonCallable (allReturnsNonCallable, isNonCallablePhpType)
 import Phpurs.Printer.Partial (formatParams)
 import Phpurs.Printer.Support (extractSwitch, printIndentedStmts, printReturnType)
@@ -146,6 +149,29 @@ genCompactFunction ctx captures args retType stmts =
 printExpr :: Map String Int -> PhpExpr -> String
 printExpr allArities = printExprWith (emptyContext allArities)
 
+tryPrintDirectEffCall
+  :: PrinterContext -> (PhpExpr -> String) -> String -> Array PhpExpr -> Maybe String
+tryPrintDirectEffCall ctx render name args
+  | name /= RuntimeNames.qualified RuntimeNames.executeEffect = Nothing
+  | otherwise = case args of
+      [ inner ] -> case flattenCalls inner of
+        Tuple (PhpGlobalVar mbMod ident) callArgs | not (Array.null callArgs) ->
+          let
+            n = Array.length callArgs
+            effKey = safeName (globalIdentifier mbMod ident <> "__phpurs_eff")
+          in
+            case Map.lookup effKey ctx.arities of
+              Just rawArity
+                | rawArity == -(n) - directExactArityOffset
+                    ||
+                      ( rawArity < foreignValueArity && rawArity > -directExactArityOffset &&
+                          rawArity == -(n) - 1
+                      ) ->
+                    Just (nativeName mbMod ident <> "__phpurs_eff" <> printArgList render callArgs)
+              _ -> Nothing
+        _ -> Nothing
+      _ -> Nothing
+
 -- | Exhaustive dispatch across every `PhpExpr` constructor so adding an AST
 -- | form requires an explicit printing decision. `PhpUnaryOp` keeps the
 -- | leading space from the historical empty-left `PhpBinOp` form.
@@ -157,7 +183,10 @@ printExprWith ctx expr = case expr of
   PhpGlobalVar mbMod ident -> printGlobal ctx.arities mbMod ident
   PhpGlobalSlot key -> "$GLOBALS['" <> key <> "']"
   PhpDirectCall name args -> printGlobal ctx.arities Nothing name <> printArgList render args
-  PhpNamedCall name args -> name <> printArgList render args
+  PhpNamedCall name args ->
+    case tryPrintDirectEffCall ctx render name args of
+      Just direct -> direct
+      Nothing -> name <> printArgList render args
   PhpCall callee args -> printCall ctx render callee args
   PhpInt i -> showInt32Impl i
   PhpNumber n -> printNumber n

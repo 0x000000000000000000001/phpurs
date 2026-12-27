@@ -16,7 +16,7 @@ import Prelude
 import Data.Array as Array
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), isJust)
 import Data.Newtype (unwrap)
 import Data.Set (Set)
 import Data.Set as Set
@@ -182,12 +182,16 @@ computeDeclArities privateNames ds =
       PhpUncurriedFunction _ args _ _ | Array.length args > 0 ->
         Just (Tuple (safeName d.identifier) (-(Array.length args) - directExactArityOffset))
       PhpPrivateFunction _ args _ body | Array.length args > 0 ->
-        Just
-          ( Tuple (safeName d.identifier)
-              ( if not (containsClosure body) then -(Array.length args) - directExactArityOffset
-                else -(Array.length args) - 1
-              )
-          )
+        let
+          isDirect = not (containsClosure body)
+            || isJust (String.stripSuffix (Pattern "__phpurs_eff") d.identifier)
+        in
+          Just
+            ( Tuple (safeName d.identifier)
+                ( if isDirect then -(Array.length args) - directExactArityOffset
+                  else -(Array.length args) - 1
+                )
+            )
       PhpCompactLoop _ args _ _ | Array.length args > 0 ->
         Just (Tuple (safeName d.identifier) (-(Array.length args) - 1))
       _ -> Nothing

@@ -27,6 +27,7 @@ import Phpurs.PhpPass.HoistCafs as HoistCafs
 import Phpurs.PhpPass.NullableConstructors as Nullable
 import Phpurs.PhpPass.OrdSpec as OrdSpec
 import Phpurs.PhpPass.PropPromote as PropPromote
+import Phpurs.PhpPass.RefScalarize as RefScalarize
 import Phpurs.PhpPass.RegexCursor as RegexCursor
 import Phpurs.PhpPass.ReturnUnbox as ReturnUnbox
 import Phpurs.PhpPass.ScalarInduction as ScalarInduction
@@ -98,7 +99,7 @@ runPhpPasses meta phpFile =
     nonNullPrivateClasses = Set.filter (\c -> Map.lookup c meta.nullableClasses /= Just true)
       meta.privateClasses
     owned = ArrayRefs.optimize meta.arrayParams nonNullPrivateClasses cleaned
-    directEff = EffectDirect.optimize (StArrayHoist.foldFile owned)
+    directEff = RefScalarize.optimize (EffectDirect.optimize (StArrayHoist.foldFile owned))
     tcoRec = TcoRecordOpt.optimize directEff
     unboxed = ReturnUnbox.optimize
       (OrdSpec.optimize (StringCursor.optimize (HoistCafs.optimize tcoRec)))

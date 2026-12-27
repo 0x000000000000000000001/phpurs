@@ -20,6 +20,8 @@ module Phpurs.Budget
   , copyNodes
   , copyWidth
   , dataDecls
+  , effectDirectExportMaxNodes
+  , effectDirectFixpointRounds
   , effectDirectInlineMaxCalls
   , effectDirectInlineMaxNodes
   , endoChainMaxSteps
@@ -225,12 +227,18 @@ joinPointMaxUses = 3
 joinPointMaxNodes :: Int
 joinPointMaxNodes = 48
 
--- | Bounds for statement-level leaf inlining in `PhpPass.EffectDirect`.
+-- | Bounds for statement-level leaf inlining and cross-module export in `PhpPass.EffectDirect`.
 effectDirectInlineMaxNodes :: Int
 effectDirectInlineMaxNodes = 72
 
 effectDirectInlineMaxCalls :: Int
 effectDirectInlineMaxCalls = 32
+
+effectDirectExportMaxNodes :: Int
+effectDirectExportMaxNodes = 256
+
+effectDirectFixpointRounds :: Int
+effectDirectFixpointRounds = 6
 
 -- | Maximum upper bound for array-marked progression sieve fusion (`1 Mi` bools).
 progressionSieveLimit :: Int

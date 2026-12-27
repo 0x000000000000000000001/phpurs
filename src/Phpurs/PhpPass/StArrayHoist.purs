@@ -28,11 +28,12 @@ import Phpurs.PhpAst.Analysis
   )
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.PhpAst.Traversal (mapBlocks, mapChildren, mapFunctionBodies)
-import Phpurs.PhpPass.StArrayHoist.Analyze (HoistPlan, analyzeLoopArrays)
+import Phpurs.PhpPass.StArrayHoist.Analyze (HoistPlan, analyzeLoopArrays, matchBoxedPushRaw)
 import Phpurs.PhpPass.StArrayHoist.Fold (foldStmts, isPureScalarExpr)
 
 type RewriteMaps =
   { stRefMap :: Map String String
+  , stRefSafeMap :: Map String String
   , stLenMap :: Map String String
   , plainLenMap :: Map String String
   }
@@ -40,6 +41,7 @@ type RewriteMaps =
 buildRewriteMaps :: HoistPlan -> RewriteMaps
 buildRewriteMaps plan =
   { stRefMap: Map.fromFoldable (map (\r -> Tuple r.var r.refVar) plan.stRefs)
+  , stRefSafeMap: Map.fromFoldable (map (\r -> Tuple (safeName r.var) r.refVar) plan.stRefs)
   , stLenMap: Map.fromFoldable
       (A.mapMaybe (\r -> map (\lv -> Tuple r.var lv) r.lenVar) plan.stRefs)
   , plainLenMap: Map.fromFoldable (map (\p -> Tuple p.var p.lenVar) plan.plainLens)
@@ -241,6 +243,10 @@ rewriteExpr maps = go
     PhpNamedCall name [ PhpVar xs ]
       | (name == "\\count" || name == "count")
       , Just lv <- Map.lookup xs maps.plainLenMap -> PhpVar lv
+    PhpAssignExpr (PhpRaw raw) rhs
+      | Just sv <- matchBoxedPushRaw raw
+      , Just rv <- Map.lookup sv maps.stRefSafeMap ->
+          PhpAssignExpr (PhpRaw ("$" <> rv <> "[]")) (go rhs)
     PhpPropertyAccess (PhpVar v) "value"
       | Just rv <- Map.lookup v maps.stRefMap -> PhpVar rv
     e@(PhpFunction _ _ _ _) -> e

@@ -66,6 +66,11 @@ matchSafeSTUse target fn args = case peelType fn of
     "unshiftAllImpl", [ as, xs ] | isTarget xs -> Just [ as ]
     "spliceImpl", [ i, n, bs, xs ] | isTarget xs -> Just [ i, n, bs ]
     _, _ -> Nothing
+  TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST.Partial")) (Ident name))) ->
+    case name, args of
+      "peekImpl", [ i, xs ] | isTarget xs -> Just [ i ]
+      "pokeImpl", [ i, v, xs ] | isTarget xs -> Just [ i, v ]
+      _, _ -> Nothing
   _ -> Nothing
   where
   isTarget e = case peelType e of

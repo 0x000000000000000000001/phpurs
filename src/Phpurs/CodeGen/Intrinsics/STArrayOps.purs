@@ -3,6 +3,8 @@
 module Phpurs.CodeGen.Intrinsics.STArrayOps
   ( lowerClone
   , lowerFreeze
+  , lowerPartialPeek
+  , lowerPartialPoke
   , lowerPeekBoxed
   , lowerPoke
   , lowerPopOrShiftBoxed
@@ -76,6 +78,39 @@ resolveSTArray translate ctx nextId xs = case peelType xs of
             , indexLhs: \iVar -> PhpArrayIndex arrExpr (PhpVar iVar)
             , nextId: uid + 1
             }
+
+lowerPartialPeek
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+lowerPartialPeek translate ctx nextId iArg xs =
+  let
+    resI = translateValue translate ctx nextId iArg
+    arr = resolveSTArray translate ctx resI.nextId xs
+  in
+    { stmts: resI.stmts <> arr.stmts
+    , expr: PhpArrayIndex arr.arrExpr resI.expr
+    , nextId: arr.nextId
+    }
+
+lowerPartialPoke
+  :: Translate
+  -> TranslationContext
+  -> Int
+  -> Boolean
+  -> TcoExpr
+  -> TcoExpr
+  -> TcoExpr
+  -> TranslationResult
+lowerPartialPoke translate ctx nextId needRes iArg valArg xs =
+  let
+    resI = translateValue translate ctx nextId iArg
+    resV = translateValue translate ctx resI.nextId valArg
+    arr = resolveSTArray translate ctx resV.nextId xs
+    writeStmt = PhpAssignExpr (PhpArrayIndex arr.arrExpr resI.expr) resV.expr
+  in
+    { stmts: resI.stmts <> resV.stmts <> arr.stmts <> [ writeStmt ]
+    , expr: if needRes then PhpInt 1 else PhpNull
+    , nextId: arr.nextId
+    }
 
 lowerPeekBoxed :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
 lowerPeekBoxed translate ctx nextId iArg xs =

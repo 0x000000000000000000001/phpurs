@@ -5,6 +5,8 @@ module Phpurs.CodeGen.Operators
   ( isLogicalShortCircuit
   , translateOperator1
   , translateOperator2
+  , wrapInt32
+  , wrapInt32IfNeeded
   ) where
 
 import Prelude
@@ -55,15 +57,21 @@ translateOperator2 operator left right = case operator of
   OpBooleanOrd comparison -> translateComparison comparison left right
   OpCharOrd comparison -> translateComparison comparison left right
   OpIntBitAnd ->
-    if isNonNegInt31Mask left || isNonNegInt31Mask right then binary "&"
-    else wrapInt32 (binary "&")
-  OpIntBitOr -> wrapInt32 (binary "|")
-  OpIntBitXor -> wrapInt32 (binary "^")
-  OpIntBitShiftLeft -> wrapInt32 (PhpBinOp "<<" left (maskShift right))
+    if isNonNegInt31Mask left || isNonNegInt31Mask right then
+      PhpBinOp "&" (stripLowBits left) (stripLowBits right)
+    else if isKnownInt32 left && isKnownInt32 right then binary "&"
+    else wrapInt32 (PhpBinOp "&" (stripLowBits left) (stripLowBits right))
+  OpIntBitOr ->
+    if isKnownInt32 left && isKnownInt32 right then binary "|"
+    else wrapInt32 (PhpBinOp "|" (stripLowBits left) (stripLowBits right))
+  OpIntBitXor ->
+    if isKnownInt32 left && isKnownInt32 right then binary "^"
+    else wrapInt32 (PhpBinOp "^" (stripLowBits left) (stripLowBits right))
+  OpIntBitShiftLeft -> wrapInt32 (PhpBinOp "<<" (stripLowBits left) (maskShift right))
   OpIntBitShiftRight -> PhpBinOp ">>" (wrapInt32IfNeeded left) (maskShift right)
   OpIntBitZeroFillShiftRight ->
     let
-      u32 = PhpBinOp "&" left uint32Mask
+      u32 = PhpBinOp "&" (stripLowBits left) uint32Mask
       shift = maskShift right
       shifted = PhpBinOp ">>" u32 shift
     in
@@ -128,7 +136,8 @@ translateIntMod :: PhpExpr -> PhpExpr -> PhpExpr
 translateIntMod left right = case right of
   PhpInt 0 | isPureSimple left -> PhpInt 0
   PhpInt 1 | isPureSimple left -> PhpInt 0
-  PhpInt k | k > 0 && (k .&. (k - 1)) == 0 -> PhpBinOp "&" left (PhpInt (k - 1))
+  PhpInt k | k > 0 && (k .&. (k - 1)) == 0 ->
+    PhpBinOp "&" (stripLowBits left) (PhpInt (k - 1))
   PhpInt k | k > 0 ->
     PhpBinOp "%"
       (PhpBinOp "+" (PhpBinOp "%" (wrapInt32IfNeeded left) (PhpInt k)) (PhpInt k))
@@ -205,20 +214,42 @@ isPureSimple expr = case unwrapInt32 expr of
     PhpInt _ -> true
     _ -> false
 
-wrapInt32IfNeeded :: PhpExpr -> PhpExpr
-wrapInt32IfNeeded expr
-  | isJust (unwrapInt32 expr) = expr
+-- | True when `expr` already produces a sign-extended 32-bit signed integer on
+-- | 64-bit PHP, so an outer `($e << 32) >> 32` wrap is redundant.
+isKnownInt32 :: PhpExpr -> Boolean
+isKnownInt32 expr
+  | isJust (unwrapInt32 expr) = true
   | otherwise = case expr of
-      PhpInt _ -> expr
-      PhpBinOp ">>" (PhpBinOp "&" _ mask) (PhpInt k) | mask == uint32Mask && k > 0 -> expr
-      PhpBinOp "&" a b | isNonNegInt31Mask a || isNonNegInt31Mask b -> expr
-      _ | isJust (intAbsBound expr) -> expr
-      _ -> wrapInt32 expr
+      PhpInt _ -> true
+      PhpBinOp ">>" (PhpBinOp "&" _ mask) (PhpInt k) | mask == uint32Mask && k > 0 -> true
+      PhpBinOp "&" a b | isNonNegInt31Mask a || isNonNegInt31Mask b -> true
+      PhpBinOp op a b | op == "&" || op == "|" || op == "^" -> isKnownInt32 a && isKnownInt32 b
+      PhpUnaryOp "~" a -> isKnownInt32 a
+      _ -> isJust (intAbsBound expr)
+
+-- | Strip redundant inner 32-bit sign-extension wraps when only the low 32 bits
+-- | of `expr` are observed (e.g. under `& mask32`, `wrapInt32 (x << k)`, or
+-- | `wrapInt32 (a op b)` for bitwise `op`). Stops at non-bitwise producers after
+-- | stripping one outer wrap so arithmetic operands remain 32-bit bounded.
+stripLowBits :: PhpExpr -> PhpExpr
+stripLowBits expr = case unwrapInt32 expr of
+  Just inner -> stripBitwiseOnly inner
+  Nothing -> stripBitwiseOnly expr
+  where
+  stripBitwiseOnly = case _ of
+    PhpBinOp op a b | op == "&" || op == "|" || op == "^" ->
+      PhpBinOp op (stripLowBits a) (stripLowBits b)
+    PhpBinOp "<<" a b -> PhpBinOp "<<" (stripLowBits a) b
+    PhpUnaryOp "~" a -> PhpUnaryOp "~" (stripLowBits a)
+    other -> other
+
+wrapInt32IfNeeded :: PhpExpr -> PhpExpr
+wrapInt32IfNeeded expr = if isKnownInt32 expr then expr else wrapInt32 expr
 
 maskShift :: PhpExpr -> PhpExpr
 maskShift = case _ of
   PhpInt n -> PhpInt (mod n 32)
-  expr -> PhpBinOp "&" expr (PhpInt 31)
+  expr -> PhpBinOp "&" (stripLowBits expr) (PhpInt 31)
 
 translateComparison :: BackendOperatorOrd -> PhpExpr -> PhpExpr -> PhpExpr
 translateComparison operator = PhpBinOp case operator of

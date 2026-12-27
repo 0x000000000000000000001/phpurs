@@ -71,15 +71,12 @@ collectImmutableLocals excluded stmts =
           (Map.toUnfoldable st.counts :: Array (Tuple String Int))
       )
   where
-  bump v m = Map.alter
-    ( \mb -> Just
-        ( case mb of
-            Nothing -> 1
-            Just n -> n + 1
-        )
+  bump v = Map.alter
+    ( Just <<< case _ of
+        Nothing -> 1
+        Just n -> n + 1
     )
     v
-    m
 
   collectVars acc = case _ of
     PhpVar v -> Set.insert v acc
@@ -128,6 +125,7 @@ isHoistable env isLoop cafLocals expr = case expr of
 hasWorthwhileWork :: PhpExpr -> Boolean
 hasWorthwhileWork = case _ of
   PhpCall _ _ -> true
+  PhpNamedCall "\\array_fill" _ -> true
   PhpNew _ args -> not (A.null args)
   PhpAssocArray _ -> true
   other -> any hasWorthwhileWork (children other)
@@ -146,6 +144,7 @@ isPureClosed env cafLocals = go
       all (\c -> Set.member c cafLocals) caps && A.length args > 0
     PhpGlobalVar mbMod ident -> isPureModuleRef mbMod ident
     PhpCall fn args -> not (A.null args) && calleeAllowed env fn && go fn && all go args
+    PhpNamedCall "\\array_fill" [ PhpInt 0, PhpInt k, v ] | k >= 0 -> go v
     PhpNew _ args -> all go args
     PhpArray xs -> all go xs
     PhpAssocArray [] -> false

@@ -16,6 +16,8 @@ import Phpurs.CodeGen.Intrinsics.STArrayMaybe (tryLowerSTMaybeBind)
 import Phpurs.CodeGen.Intrinsics.STArrayOps
   ( lowerClone
   , lowerFreeze
+  , lowerPartialPeek
+  , lowerPartialPoke
   , lowerPeekBoxed
   , lowerPoke
   , lowerPopOrShiftBoxed
@@ -33,7 +35,8 @@ import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified
 import PureScript.Backend.Optimizer.FreeVars (localId)
 import PureScript.Backend.Optimizer.Syntax (BackendSyntax(..), Level)
 
--- | Lower `UncurriedEffectApp` calls targeting `Data.Array.ST.*Impl`.
+-- | Lower `UncurriedEffectApp` calls targeting `Data.Array.ST.*Impl` and
+-- | `Data.Array.ST.Partial.{peekImpl, pokeImpl}`.
 translateSTArrayEffectIntrinsic
   :: Translate
   -> TranslationContext
@@ -42,11 +45,22 @@ translateSTArrayEffectIntrinsic
   -> Array TcoExpr
   -> Maybe TranslationResult
 translateSTArrayEffectIntrinsic translate ctx nextId fn args
-  | ctx.moduleName == "Data_Array_ST" = Nothing
+  | ctx.moduleName == "Data_Array_ST" || ctx.moduleName == "Data_Array_ST_Partial" = Nothing
   | otherwise = case peelType fn of
       TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident name))) ->
         dispatchSTOp translate ctx nextId name args
+      TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST.Partial")) (Ident name))) ->
+        dispatchSTPartialOp translate ctx nextId name args
       _ -> Nothing
+
+dispatchSTPartialOp
+  :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
+dispatchSTPartialOp translate ctx nextId name args = case name, args of
+  "peekImpl", [ iArg, xs ] ->
+    Just (lowerPartialPeek translate ctx nextId iArg xs)
+  "pokeImpl", [ iArg, valArg, xs ] ->
+    Just (lowerPartialPoke translate ctx nextId true iArg valArg xs)
+  _, _ -> Nothing
 
 dispatchSTOp
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult
@@ -94,7 +108,7 @@ tryTranslateSTArrayEffectBind
   -> TcoExpr
   -> Maybe TranslationResult
 tryTranslateSTArrayEffectBind translate ctx nextId ident level val body
-  | ctx.moduleName == "Data_Array_ST" = Nothing
+  | ctx.moduleName == "Data_Array_ST" || ctx.moduleName == "Data_Array_ST_Partial" = Nothing
   | totalUsagesOf (TcoLocal ident level) (tcoAnalysisOf body) == 0 =
       tryLowerDiscardedSTOp translate ctx nextId val body
   | otherwise = case matchSTAlloc val of
@@ -114,6 +128,12 @@ tryLowerDiscardedSTOp translate ctx nextId val body = case peelType val of
     TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "pokeImpl"))),
     [ iArg, vArg, xs ] ->
       Just (finishDiscarded translate ctx (lowerPoke translate ctx nextId false iArg vArg xs) body)
+    TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST.Partial")) (Ident "pokeImpl"))),
+    [ iArg, vArg, xs ] ->
+      Just
+        ( finishDiscarded translate ctx (lowerPartialPoke translate ctx nextId false iArg vArg xs)
+            body
+        )
     TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array.ST")) (Ident "popImpl"))),
     [ j, n, xs ]
       | isMaybeJust j && isMaybeNothing n ->

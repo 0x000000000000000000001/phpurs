@@ -24,6 +24,7 @@ import Phpurs.CodeGen.Intrinsics.Record
   , translateRecordUnsafeIntrinsic
   )
 import Phpurs.CodeGen.Intrinsics.Strings (translateStringIntrinsic)
+import Phpurs.CodeGen.Operators (wrapInt32, wrapInt32IfNeeded)
 import Phpurs.CodeGen.TcoHelpers
   ( exactGlobalFn
   , justClass
@@ -238,7 +239,71 @@ translateIntIntrinsic translate ctx nextId fnName args = case fnName, args of
         , expr: PhpNamedCall "\\Data\\Int\\phpurs_int_from_string_10" [ resArg.expr ]
         , nextId: resArg.nextId
         }
+  "rem", [ xArg, yArg ] | ctx.moduleName /= "Data_Int" ->
+    Just (lowerIntRem translate ctx nextId xArg yArg)
+  "quot", [ xArg, yArg ] | ctx.moduleName /= "Data_Int" ->
+    Just (lowerIntQuot translate ctx nextId xArg yArg)
   _, _ -> Nothing
+
+lowerIntRem :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+lowerIntRem translate ctx nextId xArg yArg =
+  let
+    resX = translateValue translate ctx nextId xArg
+    resY = translateValue translate ctx resX.nextId yArg
+  in
+    case resY.expr of
+      PhpInt 0 ->
+        { stmts: resX.stmts <> resY.stmts, expr: PhpInt 0, nextId: resY.nextId }
+      PhpInt k ->
+        { stmts: resX.stmts <> resY.stmts
+        , expr: PhpBinOp "%" (wrapInt32IfNeeded resX.expr) (PhpInt k)
+        , nextId: resY.nextId
+        }
+      _ ->
+        let
+          bx = bindSimple resY.nextId "__ir_x_" (wrapInt32IfNeeded resX.expr)
+          by = bindSimple bx.nextId "__ir_y_" (wrapInt32IfNeeded resY.expr)
+        in
+          { stmts: resX.stmts <> resY.stmts <> bx.stmts <> by.stmts
+          , expr: PhpTernary (PhpBinOp "===" by.ref (PhpInt 0)) (PhpInt 0)
+              (PhpBinOp "%" bx.ref by.ref)
+          , nextId: by.nextId
+          }
+
+lowerIntQuot :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+lowerIntQuot translate ctx nextId xArg yArg =
+  let
+    resX = translateValue translate ctx nextId xArg
+    resY = translateValue translate ctx resX.nextId yArg
+  in
+    case resY.expr of
+      PhpInt 0 ->
+        { stmts: resX.stmts <> resY.stmts, expr: PhpInt 0, nextId: resY.nextId }
+      PhpInt 1 ->
+        { stmts: resX.stmts <> resY.stmts
+        , expr: wrapInt32IfNeeded resX.expr
+        , nextId: resY.nextId
+        }
+      PhpInt (-1) ->
+        { stmts: resX.stmts <> resY.stmts
+        , expr: wrapInt32 (PhpUnaryOp "-" (wrapInt32IfNeeded resX.expr))
+        , nextId: resY.nextId
+        }
+      PhpInt k ->
+        { stmts: resX.stmts <> resY.stmts
+        , expr: PhpNamedCall "\\intdiv" [ wrapInt32IfNeeded resX.expr, PhpInt k ]
+        , nextId: resY.nextId
+        }
+      _ ->
+        let
+          bx = bindSimple resY.nextId "__iq_x_" (wrapInt32IfNeeded resX.expr)
+          by = bindSimple bx.nextId "__iq_y_" (wrapInt32IfNeeded resY.expr)
+        in
+          { stmts: resX.stmts <> resY.stmts <> bx.stmts <> by.stmts
+          , expr: PhpTernary (PhpBinOp "===" by.ref (PhpInt 0)) (PhpInt 0)
+              (wrapInt32 (PhpNamedCall "\\intdiv" [ bx.ref, by.ref ]))
+          , nextId: by.nextId
+          }
 
 translateNumberIntrinsic
   :: Translate -> TranslationContext -> Int -> String -> Array TcoExpr -> Maybe TranslationResult

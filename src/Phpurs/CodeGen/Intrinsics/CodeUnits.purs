@@ -45,6 +45,7 @@ translateCodeUnitsIntrinsic translate ctx nextId fnName flatArgs
               sArg
           )
       "length", [ sArg ] -> Just (lowerLength translate ctx nextId sArg)
+      "toCharArray", [ sArg ] -> Just (lowerToCharArray translate ctx nextId sArg)
       "singleton", [ cArg ] -> Just (translateValue translate ctx nextId cArg)
       "drop", [ nArg, sArg ] -> Just (lowerDrop translate ctx nextId nArg sArg)
       "uncons", [ sArg ] -> Just (lowerUncons translate ctx nextId sArg)
@@ -62,6 +63,22 @@ lowerLength translate ctx nextId sArg =
         , expr: PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_length" [ resS.expr ]
         , nextId: resS.nextId
         }
+
+lowerToCharArray :: Translate -> TranslationContext -> Int -> TcoExpr -> TranslationResult
+lowerToCharArray translate ctx nextId sArg =
+  let
+    resS = translateValue translate ctx nextId sArg
+    bs = bindSimple resS.nextId "__cu_ca_" resS.expr
+    isAscii = PhpBinOp "==="
+      (PhpNamedCall "\\preg_match" [ PhpString "/[\\x80-\\xff]/", bs.ref ])
+      (PhpInt 0)
+    fallback = PhpNamedCall "\\Data\\String\\CodeUnits\\phpurs_cu_to_char_array" [ bs.ref ]
+  in
+    { stmts: resS.stmts <> bs.stmts
+    , expr: PhpTernary (PhpBinOp "===" bs.ref (PhpString "")) (PhpArray [])
+        (PhpTernary isAscii (PhpNamedCall "\\str_split" [ bs.ref ]) fallback)
+    , nextId: bs.nextId
+    }
 
 lowerCountPrefix
   :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult

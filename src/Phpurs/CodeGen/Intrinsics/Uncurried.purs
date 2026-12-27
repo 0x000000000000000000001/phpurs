@@ -10,7 +10,7 @@ import Data.Array.NonEmpty (toArray)
 import Data.Maybe (Maybe(..))
 import Phpurs.CodeGen.Context (TranslationContext, TranslationResult)
 import Phpurs.CodeGen.Expr.Support (Translate, translateValue)
-import Phpurs.CodeGen.Intrinsics.Common (isPrimOrdImpl, translatePrimOrdImpl)
+import Phpurs.CodeGen.Intrinsics.Common (bindSimple, isPrimOrdImpl, translatePrimOrdImpl)
 import Phpurs.CodeGen.TcoHelpers
   ( inBoundsCheck
   , isMaybeJust
@@ -42,6 +42,13 @@ translateUncurriedIntrinsic translate ctx nextId fn args = case peelType fn, arg
   [ justE, nothingE, xs, i ]
     | isMaybeJust justE && isMaybeNothing nothingE ->
         Just (lowerArrayIndexImpl translate ctx nextId xs i)
+  TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array")) (Ident "replicateImpl"))),
+  [ nArg, vArg ]
+    | ctx.moduleName /= "Data_Array" ->
+        Just (lowerReplicateImpl translate ctx nextId nArg vArg)
+  TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Array")) (Ident "sliceImpl"))),
+  [ sArg, eArg, lArg ] ->
+    Just (lowerSliceImpl translate ctx nextId sArg eArg lArg)
   TcoExpr _ (Var (Qualified (Just (ModuleName "Data.Ord")) (Ident name))), [ lt, eq, gt, x, y ]
     | isPrimOrdImpl name ->
         translatePrimOrdImpl translate ctx nextId name lt eq gt x y
@@ -95,3 +102,74 @@ lowerArrayIndexImpl translate ctx nextId xs i =
         nothingInstance
     , nextId: baseId + 1
     }
+
+lowerReplicateImpl
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TranslationResult
+lowerReplicateImpl translate ctx nextId nArg vArg =
+  let
+    resN = translateValue translate ctx nextId nArg
+    resV = translateValue translate ctx resN.nextId vArg
+  in
+    case resN.expr of
+      PhpInt k | k < 1 ->
+        { stmts: resN.stmts <> resV.stmts, expr: PhpArray [], nextId: resV.nextId }
+      PhpInt k ->
+        { stmts: resN.stmts <> resV.stmts
+        , expr: PhpNamedCall "\\array_fill" [ PhpInt 0, PhpInt k, resV.expr ]
+        , nextId: resV.nextId
+        }
+      _ ->
+        let
+          bn = bindSimple resV.nextId "__ar_n_" resN.expr
+        in
+          { stmts: resN.stmts <> resV.stmts <> bn.stmts
+          , expr: PhpTernary (PhpBinOp "<" bn.ref (PhpInt 1)) (PhpArray [])
+              (PhpNamedCall "\\array_fill" [ PhpInt 0, bn.ref, resV.expr ])
+          , nextId: bn.nextId
+          }
+
+lowerSliceImpl
+  :: Translate -> TranslationContext -> Int -> TcoExpr -> TcoExpr -> TcoExpr -> TranslationResult
+lowerSliceImpl translate ctx nextId sArg eArg lArg =
+  let
+    resS = translateValue translate ctx nextId sArg
+    resE = translateValue translate ctx resS.nextId eArg
+    resL = translateValue translate ctx resE.nextId lArg
+    bs = bindSimple resL.nextId "__as_s_" resS.expr
+    be = bindSimple bs.nextId "__as_e_" resE.expr
+    bl = bindSimple be.nextId "__as_l_" resL.expr
+    uid = bl.nextId
+    lenVar = "__as_len_" <> show uid
+    startVar = "__as_st_" <> show uid
+    endVar = "__as_en_" <> show uid
+    lenRef = PhpVar lenVar
+    startExpr = clampSliceBound bs.ref lenRef
+    endExpr = clampSliceBound be.ref lenRef
+    useConstStart = bs.ref == PhpInt 0
+    startRef = if useConstStart then PhpInt 0 else PhpVar startVar
+    startStmt = if useConstStart then [] else [ PhpAssign startVar startExpr ]
+    endRef = PhpVar endVar
+  in
+    { stmts: resS.stmts <> resE.stmts <> resL.stmts <> bs.stmts <> be.stmts <> bl.stmts
+        <> [ PhpAssign lenVar (PhpNamedCall "\\count" [ bl.ref ]) ]
+        <> startStmt
+        <> [ PhpAssign endVar endExpr ]
+    , expr: PhpTernary (PhpBinOp "<=" endRef startRef) (PhpArray [])
+        ( PhpNamedCall "\\array_slice"
+            [ bl.ref
+            , startRef
+            , if useConstStart then endRef else PhpBinOp "-" endRef startRef
+            ]
+        )
+    , nextId: uid + 1
+    }
+
+clampSliceBound :: PhpExpr -> PhpExpr -> PhpExpr
+clampSliceBound idx lenRef = case idx of
+  PhpInt 0 -> PhpInt 0
+  PhpInt k | k > 0 -> PhpNamedCall "\\min" [ PhpInt k, lenRef ]
+  PhpInt k -> PhpNamedCall "\\max" [ PhpBinOp "+" lenRef (PhpInt k), PhpInt 0 ]
+  _ ->
+    PhpTernary (PhpBinOp "<" idx (PhpInt 0))
+      (PhpNamedCall "\\max" [ PhpBinOp "+" lenRef idx, PhpInt 0 ])
+      (PhpNamedCall "\\min" [ idx, lenRef ])

@@ -29,7 +29,8 @@ export {
 };
 
 // Resolve a PHP source file inside a sibling phpurs-* library checkout.
-const siblingRoot = fileURLToPath(new URL('../../../..', import.meta.url));
+const siblingRoot =
+  process.env.PHPURS_SIBLING_ROOT || fileURLToPath(new URL('../../../..', import.meta.url));
 export const siblingPhp = (rel) => path.join(siblingRoot, rel).replaceAll('\\', '/');
 
 // Common CoreFn type constants.

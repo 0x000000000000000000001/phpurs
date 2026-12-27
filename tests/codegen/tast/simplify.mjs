@@ -526,21 +526,28 @@ test('Simplify.JoinPoint: join-point lambda inlining, shadowing guard, deferred-
   );
   assert.match(
     sec('joinmajMany'),
+    /___phpurs_lift_.*_join\(/,
+    '4-use join lambda exceeds JoinPoint inline budget and lifts to a private worker without closure',
+  );
+  assert.doesNotMatch(
+    sec('joinmajMany'),
     /function\(/,
-    '4-use join lambda exceeds budget and stays a closure',
+    '4-use lifted join lambda allocates zero PHP closures',
   );
   assert.match(
     sec('joinmajShadow'),
     /function\(/,
     'shadowed free var prevents unsound join inlining',
   );
+  const effStart = php.indexOf('function majDemo_joinmajDeferredmajLoop__phpurs_eff(');
+  const effSec = php.slice(effStart, php.indexOf('\n}\n', effStart) + 2);
   assert.match(
-    sec('joinmajDeferredmajLoop'),
+    effSec,
     /tco_eff_loop_/,
     '2-use tailRecM step lambda inside EffectDefer is preserved for TailRec lowering',
   );
   assert.doesNotMatch(
-    sec('joinmajDeferredmajLoop'),
+    effSec,
     /Control_Monad_Rec_Class_(Loop|Done)/,
     'deforested tailRecM loop allocates zero Loop/Done objects',
   );

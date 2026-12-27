@@ -44,6 +44,7 @@ import {
   while_,
   label,
   goto_,
+  raw,
   namedCall,
   privFn,
   makePhpFile,
@@ -177,7 +178,10 @@ test('StArrayHoist: 2-round EffectDirect inlining, STArray ref/len hoisting, ali
   assert.match(php, /\$__st_l_nxt_1 = \\count\(\$__st_r_nxt_1\)/);
   assert.match(php, /unset\(\$__st_r_cur_0\)/);
   assert.match(php, /unset\(\$__st_r_nxt_1\)/);
-  assert.doesNotMatch(php, /stepmajLoop__phpurs_eff[\s\S]*?swapmajAt__phpurs_eff/);
+  const stepEffStart = php.indexOf('function majHoistmajDemo_stepmajLoop__phpurs_eff(');
+  const stepEffEnd = php.indexOf('\n}\n', stepEffStart);
+  assert.ok(stepEffStart >= 0 && stepEffEnd > stepEffStart, 'stepLoop__phpurs_eff emitted');
+  assert.doesNotMatch(php.slice(stepEffStart, stepEffEnd), /swapmajAt__phpurs_eff/);
 
   const out = execPhpWithRuntime(
     php,
@@ -275,4 +279,62 @@ echo json_encode([
 `,
   );
   assert.equal(out, '[10,3,[0,1,2],15]');
+});
+
+test('StArrayHoist: hoists boxed raw push ($v)->value[] while refusing length hoist on pushed handles', () => {
+  const mkProp = (name) => pProp(pVar(name), 'value');
+  const mkCount = (e) => namedCall('\\count', [e]);
+
+  const pushOnly = privFn(
+    'push_only',
+    ['out', 'n'],
+    [
+      assign('i', pInt(0)),
+      while_(bin('<', pVar('i'), pVar('n')), [
+        assignExpr(raw("($out)->{'value'}[]"), pVar('i')),
+        assign('i', bin('+', pVar('i'), pInt(1))),
+      ]),
+      ret(mkCount(mkProp('out'))),
+    ],
+  );
+
+  const pushAndRead = privFn(
+    'push_and_read',
+    ['out', 'n'],
+    [
+      assign('i', pInt(0)),
+      while_(bin('<', pVar('i'), pVar('n')), [
+        assign('len', mkCount(mkProp('out'))),
+        assignExpr(raw("($out)->{'value'}[]"), pVar('len')),
+        assign('i', bin('+', pVar('i'), pInt(1))),
+      ]),
+      ret(mkProp('out')),
+    ],
+  );
+
+  const file = StArrayHoist.optimize(makePhpFile('PushHoist', [pushOnly, pushAndRead]));
+  const php = printPhp(file);
+
+  assert.match(php, /push_only[\s\S]*?\$__st_r_out = &\(\$out\)->\{'value'\}/);
+  assert.match(php, /push_only[\s\S]*?\$__st_r_out\[\] = \$i/);
+  assert.match(php, /push_and_read[\s\S]*?\$__st_r_out = &\(\$out\)->\{'value'\}/);
+  assert.doesNotMatch(
+    php.slice(php.indexOf('function push_and_read(')),
+    /\$__st_l_out/,
+    'pushed STArray must not hoist its dynamic length',
+  );
+
+  const out = execPhpWithRuntime(
+    php,
+    `
+$a = (object)['value' => []];
+$b = (object)['value' => [10]];
+echo json_encode([
+  \\PushHoist\\push_only($a, 4),
+  $a->value,
+  \\PushHoist\\push_and_read($b, 3),
+]);
+`,
+  );
+  assert.equal(out, '[4,[0,1,2,3],[10,1,2,3]]');
 });

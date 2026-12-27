@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   S,
+  Just,
   Tuple,
   v,
   loc,
@@ -11,12 +12,14 @@ import {
   litStr,
   app,
   abs,
+  branch,
   rec,
   prop,
   ctor,
   add,
   subInt,
   lt,
+  lte,
   eqInt,
   render,
   runPhpWithStubs,
@@ -181,6 +184,93 @@ if (!($mOk instanceof \\Data\\Maybe\\Data_Maybe_Just) || $mOk->value0 !== 42) th
 if (!($mBad instanceof \\Data\\Maybe\\Data_Maybe_Nothing)) throw new \\Exception('maybeRec err');
 $esc = \\Demo\\majDemo_escapingmajRec(3);
 if (!is_object($esc) || $esc->k !== 0 || $esc->v !== 7) throw new \\Exception('escapingRec');
+`,
+  );
+});
+
+test('PureLoops + StaticSpec: Let-wrapped tailRec step scalarization and step-helper inlining', () => {
+  // 1. tailRec with a Let-wrapped step lambda (loop-invariant let before \s -> ...)
+  const letWrappedRec = new Tuple(
+    'letWrappedRec',
+    abs(
+      [0],
+      app(v('tailRec', 'Control.Monad.Rec.Class'), [
+        new S.Let(
+          new Just('stride'),
+          1,
+          add(loc(0), lit(1)),
+          abs(
+            [2],
+            branch(
+              [
+                [
+                  lte(prop(loc(2), 'n'), lit(0)),
+                  ctor('Done', 'Control.Monad.Rec.Class', [prop(loc(2), 'acc')]),
+                ],
+              ],
+              ctor('Loop', 'Control.Monad.Rec.Class', [
+                rec([
+                  ['n', subInt(prop(loc(2), 'n'), lit(1))],
+                  ['acc', add(prop(loc(2), 'acc'), loc(1, 'stride'))],
+                ]),
+              ]),
+            ),
+          ),
+        ),
+        rec([
+          ['n', loc(0)],
+          ['acc', lit(0)],
+        ]),
+      ]),
+    ),
+  );
+
+  // 2. Non-recursive top-level step helper partially applied to tailRec.
+  const stepHelper = new Tuple(
+    'stepHelper',
+    abs(
+      [0, 1],
+      branch(
+        [[lte(loc(1), lit(0)), ctor('Done', 'Control.Monad.Rec.Class', [loc(0)])]],
+        ctor('Loop', 'Control.Monad.Rec.Class', [subInt(loc(1), lit(1))]),
+      ),
+    ),
+  );
+  const callHelper = new Tuple(
+    'callHelper',
+    abs(
+      [0, 1],
+      app(v('tailRec', 'Control.Monad.Rec.Class'), [app(v('stepHelper'), [loc(0)]), loc(1)]),
+    ),
+  );
+
+  const php = render([{ recursive: false, bindings: [letWrappedRec, stepHelper, callHelper] }]);
+
+  const letSec = php.slice(
+    php.indexOf('function majDemo_letmajWrappedmajRec__phpurs_exact('),
+    php.indexOf('function majDemo_letmajWrappedmajRec('),
+  );
+  assert.match(letSec, /goto tco_pure_loop_/, 'Let-wrapped tailRec lowers to inline goto loop');
+  assert.doesNotMatch(letSec, /function\(/, 'Let-wrapped tailRec allocates zero closures');
+  assert.doesNotMatch(letSec, /\(object\)\[/, 'Let-wrapped tailRec scalarizes state record');
+
+  const callSec = php.slice(
+    php.indexOf('function majDemo_callmajHelper__phpurs_exact('),
+    php.indexOf('function majDemo_callmajHelper('),
+  );
+  assert.match(
+    callSec,
+    /goto tco_pure_loop_/,
+    'partially applied step helper inlines into tailRec loop',
+  );
+  assert.doesNotMatch(callSec, /stepmajHelper/, 'stepHelper call eliminated by StaticSpec');
+
+  runPhpWithStubs(
+    php,
+    `
+// n=4, stride=5 -> 4 * 5 = 20
+if (\\Demo\\majDemo_letmajWrappedmajRec__phpurs_exact(4) !== 20) throw new \\Exception('letWrappedRec');
+if (\\Demo\\majDemo_callmajHelper__phpurs_exact(99, 5) !== 99) throw new \\Exception('callHelper');
 `,
   );
 });

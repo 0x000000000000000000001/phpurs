@@ -33,6 +33,7 @@ import {
 
 const arrIntTy = new T.Array(intTy);
 const arrUnitTy = new T.Array(unitTy);
+const arrAnyTy = new T.Array(anyTy);
 const stArrTy = (elemTy) => new T.ADT('Data.Array.ST.STArray', [], [anyTy, elemTy]);
 const maybeTy = (elemTy) => new T.ADT('Data.Maybe.Maybe', [], [elemTy]);
 const stTy = (retTy) => new T.ADT('Control.Monad.ST.Internal.ST', [], [anyTy, retTy]);
@@ -482,4 +483,77 @@ echo json_encode([
 `,
   );
   assert.equal(out, '[0,-1,1,0,0,-1,1,0]');
+});
+
+test('Data.Array.ST.Partial: direct peekImpl/pokeImpl lowering and local STArray unboxing across types', () => {
+  const partialCall = (op, args) => new S.UncurriedEffectApp(v(op, 'Data.Array.ST.Partial'), args);
+
+  const unboxedPartial = stRun(
+    ebind(
+      'arr',
+      10,
+      stCall('thawImpl', [loc(0)]),
+      ebind(
+        'v0',
+        11,
+        partialCall('peekImpl', [lit(0), loc(10, 'arr')]),
+        ebind(
+          '_',
+          12,
+          partialCall('pokeImpl', [lit(1), loc(11, 'v0'), loc(10, 'arr')]),
+          stCall('unsafeFreezeImpl', [loc(10, 'arr')]),
+        ),
+      ),
+    ),
+  );
+
+  const boxedPartial = defer(
+    ebind(
+      'v',
+      20,
+      partialCall('peekImpl', [loc(1), loc(0)]),
+      ebind('_', 21, partialCall('pokeImpl', [loc(2), loc(20, 'v'), loc(0)]), epure(loc(20, 'v'))),
+    ),
+  );
+
+  const php = render([
+    fn('unboxedPartial', [arrAnyTy], arrAnyTy, unboxedPartial),
+    fn('boxedPartial', [anyTy, intTy, intTy], anyTy, boxedPartial),
+  ]);
+
+  assert.doesNotMatch(
+    php,
+    /Data_Array_ST_Partial_(peek|poke)Impl/,
+    'Partial peekImpl/pokeImpl lowered directly without FFI closure calls',
+  );
+  const unboxedSlice = php.slice(
+    php.indexOf('function majDemo_unboxedmajPartial__phpurs_exact('),
+    php.indexOf('function majDemo_unboxedmajPartial('),
+  );
+  assert.doesNotMatch(
+    unboxedSlice,
+    /\(object\)\["value"/,
+    'local STArray with Partial ops unboxed',
+  );
+
+  const out = execPhpWithRuntime(
+    php,
+    `
+$GLOBALS['Data_Unit_unit'] = 1;
+$ints = \\Demo\\majDemo_unboxedmajPartial__phpurs_exact([7, 9]);
+$strs = \\Demo\\majDemo_unboxedmajPartial__phpurs_exact(['hi', 'bye']);
+$bools = \\Demo\\majDemo_unboxedmajPartial__phpurs_exact([true, false]);
+$recs = \\Demo\\majDemo_unboxedmajPartial__phpurs_exact([(object)['k' => 1], (object)['k' => 2]]);
+$nums = \\Demo\\majDemo_unboxedmajPartial__phpurs_exact([\\NAN, -0.0]);
+$box = (object)['value' => [-0.0, 1.5]];
+$got = (\\Demo\\majDemo_boxedmajPartial($box, 0, 1))();
+echo json_encode([
+  $ints, $strs, $bools, [$recs[0]->k, $recs[1]->k],
+  \\is_nan($nums[0]) && \\is_nan($nums[1]),
+  $got === 0.0 && \\atan2($got, -1.0) < 0.0,
+  $box->value[1] === 0.0 && \\atan2($box->value[1], -1.0) < 0.0,
+]);
+`,
+  );
+  assert.equal(out, '[[7,7],["hi","hi"],[true,true],[1,1],true,true,true]');
 });

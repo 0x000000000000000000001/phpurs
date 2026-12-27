@@ -13,6 +13,7 @@ import {
   litStr,
   litArr,
   app,
+  uapp,
   abs,
   let_,
   letRec,
@@ -473,5 +474,89 @@ if (count($iterOut) !== 3 || $iterOut[2]->v !== 5) {
   throw new \\Exception('bindBranch iterator mismatch');
 }
 `,
+  );
+});
+
+test('ArrayLoops: map id elision, map toCharCode(toCharArray), mapVar intrinsics, and fromFoldable List fusion', () => {
+  const mapId = abs([0], app(v('arrayMap', 'Data.Functor'), [abs([1], loc(1)), loc(0)]));
+  const mapToCodes = abs(
+    [0],
+    app(v('arrayMap', 'Data.Functor'), [
+      v('toCharCode', 'Data.Enum'),
+      app(v('toCharArray', 'Data.String.CodeUnits'), [loc(0)]),
+    ]),
+  );
+  const mapShowInt = abs(
+    [0],
+    app(v('arrayMap', 'Data.Functor'), [v('showIntImpl', 'Data.Show'), loc(0)]),
+  );
+  const listToArr = abs(
+    [0],
+    uapp(v('fromFoldableImpl', 'Data.Array'), [
+      prop(v('foldableList', 'Data.List.Types'), 'foldr'),
+      loc(0),
+    ]),
+  );
+  const revListToArr = abs(
+    [0],
+    uapp(v('fromFoldableImpl', 'Data.Array'), [
+      prop(v('foldableList', 'Data.List.Types'), 'foldr'),
+      app(v('reverse', 'Data.List'), [loc(0)]),
+    ]),
+  );
+
+  const php = render([
+    nonRec('mapId', mapId),
+    nonRec('mapToCodes', mapToCodes),
+    nonRec('mapShowInt', mapShowInt),
+    nonRec('listToArr', listToArr),
+    nonRec('revListToArr', revListToArr),
+  ]);
+
+  const idSec = php.slice(
+    php.indexOf('function majDemo_mapmajId__phpurs_exact('),
+    php.indexOf('function majDemo_mapmajId('),
+  );
+  assert.doesNotMatch(idSec, /while\s*\(/, 'map id elides array copy loop');
+  assert.match(php, /\\unpack\("C\*",/, 'map toCharCode(toCharArray) fuses ASCII unpack fast path');
+  assert.doesNotMatch(php, /Data_Show_showIntImpl/, 'map showIntImpl inlines (string) cast');
+  assert.doesNotMatch(
+    php,
+    /Data_Array_fromFoldableImpl/,
+    'fromFoldableImpl on List lowered directly',
+  );
+  assert.match(php, /\\array_reverse\(/, 'fromFoldable (List.reverse xs) fuses into array_reverse');
+
+  const stubs = `
+namespace Data\\String\\CodeUnits {
+  function majData_majString_majCodemajUnits_tomajCharmajArray__phpurs_exact($s) {
+    return \\mb_str_split($s, 1, 'UTF-8');
+  }
+}
+`;
+  runPhpWithStubs(
+    php,
+    `
+if (\\Demo\\majDemo_mapmajId__phpurs_exact([1, 'a', true]) !== [1, 'a', true]) throw new \\Exception('mapId');
+if (\\Demo\\majDemo_mapmajTomajCodes__phpurs_exact('') !== []) throw new \\Exception('codes empty');
+if (\\Demo\\majDemo_mapmajTomajCodes__phpurs_exact("A\\x00z") !== [65, 0, 122]) throw new \\Exception('codes ascii+nul');
+if (\\Demo\\majDemo_mapmajTomajCodes__phpurs_exact("é") !== [233]) throw new \\Exception('codes utf8');
+if (\\Demo\\majDemo_mapmajShowmajInt__phpurs_exact([-1, 0, 42]) !== ['-1', '0', '42']) throw new \\Exception('mapShowInt');
+
+$nil = \\Data\\List\\Types\\Data_List_Types_Nil::$instance;
+$c = fn($h, $t) => new \\Data\\List\\Types\\Data_List_Types_Cons($h, $t);
+$lst = $c(1, $c('two', $c(-0.0, $c((object)['k' => true], $nil))));
+$arr = \\Demo\\majDemo_listmajTomajArr__phpurs_exact($lst);
+$rev = \\Demo\\majDemo_revmajListmajTomajArr__phpurs_exact($lst);
+if (\\Demo\\majDemo_listmajTomajArr__phpurs_exact($nil) !== []) throw new \\Exception('list empty');
+if (\\Demo\\majDemo_revmajListmajTomajArr__phpurs_exact($nil) !== []) throw new \\Exception('rev empty');
+if ($arr[0] !== 1 || $arr[1] !== 'two' || !($arr[2] === 0.0 && \\atan2($arr[2], -1.0) < 0.0) || $arr[3]->k !== true) {
+  throw new \\Exception('listToArr mismatch');
+}
+if ($rev[3] !== 1 || $rev[2] !== 'two' || !($rev[1] === 0.0 && \\atan2($rev[1], -1.0) < 0.0) || $rev[0]->k !== true) {
+  throw new \\Exception('revListToArr mismatch');
+}
+`,
+    stubs,
   );
 });

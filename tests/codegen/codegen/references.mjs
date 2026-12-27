@@ -84,14 +84,16 @@ test('references: ref primitives reach the runtime, execute, and capture free va
     /function phpurs_ref_new\(\$value\)/,
     'the runtime defines the ref helpers',
   );
-  assert.match(php, /\(object\)\["value" => \$x0_0\]/, 'refNew lowers directly to ref cell');
-  assert.match(php, /\(\$r_1_0\)->\{'value'\}/, 'refRead accesses ref cell directly');
-  assert.match(php, /\(\$r_1_0\)->\{'value'\} = /, 'refWrite mutates ref cell directly');
+  assert.doesNotMatch(
+    php,
+    /\(object\)\["value" => \$x0_0\]/,
+    'RefScalarize unboxes non-escaping local ref cell',
+  );
   assert.doesNotMatch(php, /TODO_PrimEffect/, 'no placeholder survives');
   assert.match(
     php,
-    /use \(\$x0_0\)\s*\{\s*\$r_\d+_\d+ = \(object\)\["value" => \$x0_0\]/,
-    'deferred ref effects capture their variables',
+    /function majDemo_run__phpurs_eff\(int \$x0_0\)/,
+    'EffectDirect emits direct companion for deferred ref effect',
   );
 
   const out = execPhpCode(
@@ -102,4 +104,20 @@ test('references: ref primitives reach the runtime, execute, and capture free va
     { raw: true },
   );
   assert.equal(out, 'Done\n');
+
+  // Escaping ref returned directly must stay boxed as (object)["value" => ...].
+  const escBody = defer(
+    new S.EffectBind(new Just('r'), 1, defer(refNew(arg)), new S.EffectPure(r)),
+  );
+  const escFile = translate([])(mod(fn('mkRef', [int], T.Any.value, escBody)));
+  const escPhp = printPhpFile(false)('')(escFile.arities)(escFile);
+  assert.match(escPhp, /\(object\)\["value" => \$x0_0\]/, 'escaping ref stays boxed');
+  const escOut = execPhpCode(
+    withRuntime(
+      escPhp +
+        `\n$cell = (\\Demo\\majDemo_mkmajRef(99))();\nif (!is_object($cell) || $cell->value !== 99) throw new \\Exception('esc ref');\necho "EscOk\\n";`,
+    ),
+    { raw: true },
+  );
+  assert.equal(escOut, 'EscOk\n');
 });

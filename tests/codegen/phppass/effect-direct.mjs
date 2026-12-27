@@ -21,6 +21,7 @@ import {
   eqInt,
   render,
   runPhp,
+  runPhpWithStubs,
 } from '../fixtures/tast-builders.mjs';
 
 test('EffectDirect: direct companion, leaf inlining, lazy public contract, and mutual Effect TCO', () => {
@@ -160,16 +161,22 @@ test('EffectDirect: direct companion, leaf inlining, lazy public contract, and m
     'leafBump calls fully inlined into sumTwice__phpurs_eff',
   );
 
+  const runEff = sliceFn('majDemo_runmajAll__phpurs_eff');
+  assert.match(
+    runEff,
+    /majDemo_summajTwice__phpurs_eff\(/,
+    'runAll__phpurs_eff invokes sumTwice__phpurs_eff directly',
+  );
+  assert.doesNotMatch(
+    runEff,
+    /phpurs_execute_effect/,
+    'runAll__phpurs_eff eliminates phpurs_execute_effect on direct call',
+  );
   const runSec = sliceFn('majDemo_runmajAll__phpurs_exact');
   assert.match(
     runSec,
-    /majDemo_summajTwice__phpurs_eff\(/,
-    'runAll invokes sumTwice__phpurs_eff directly',
-  );
-  assert.doesNotMatch(
-    runSec,
-    /phpurs_execute_effect/,
-    'runAll eliminates phpurs_execute_effect on direct call',
+    /majDemo_runmajAll__phpurs_eff\(/,
+    'runAll__phpurs_exact delegates to runAll__phpurs_eff',
   );
 
   const mutAEff = sliceFn('majDemo_mutmajA__phpurs_eff');
@@ -387,6 +394,121 @@ $logC = (object)['value' => []];
 $rc = (\\Demo\\majDemo_writemajAll($logC, false, 7))();
 if ($rc !== 7 || $logC->value !== [0, 'no', -0.5]) {
   throw new \\Exception('writeAll dyn false: ' . json_encode([$rc, $logC->value]));
+}
+`,
+  );
+});
+
+test('EffectDirect: multi-return ADT/match unwrap, prologue timing, and cross-module __phpurs_eff call', () => {
+  // Multi-return function with ADT switch, nested Int match, and Fail default arm.
+  const dispatchEff = new Tuple(
+    'dispatchEff',
+    abs(
+      [0, 1],
+      new S.Branch(
+        [
+          new S.Pair(
+            new S.PrimOp(
+              new S.Op1(new S.OpIsTag(new T.Qualified(new Just('Data.Maybe'), 'Nothing')), loc(1)),
+            ),
+            new S.EffectDefer(
+              new S.EffectBind(
+                new Just('_'),
+                2,
+                new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+                  new S.Lit(new T.LitString('none')),
+                  loc(0),
+                ]),
+                new S.EffectPure(lit(0)),
+              ),
+            ),
+          ),
+          new S.Pair(
+            new S.PrimOp(
+              new S.Op1(new S.OpIsTag(new T.Qualified(new Just('Data.Maybe'), 'Just')), loc(1)),
+            ),
+            new S.Branch(
+              [
+                new S.Pair(
+                  eqInt(
+                    new S.Accessor(
+                      loc(1),
+                      new S.GetCtorField(
+                        new T.Qualified(new Just('Data.Maybe'), 'Just'),
+                        T.SumType.value,
+                        'Maybe',
+                        'Just',
+                        'value0',
+                        0,
+                      ),
+                    ),
+                    lit(0),
+                  ),
+                  new S.EffectDefer(
+                    new S.EffectBind(
+                      new Just('_'),
+                      3,
+                      new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+                        new S.Lit(new T.LitString('zero')),
+                        loc(0),
+                      ]),
+                      new S.EffectPure(lit(1)),
+                    ),
+                  ),
+                ),
+              ],
+              new S.EffectDefer(
+                new S.EffectBind(
+                  new Just('_'),
+                  4,
+                  new S.UncurriedEffectApp(v('pushImpl', 'Data.Array.ST'), [
+                    new S.Lit(new T.LitString('other')),
+                    loc(0),
+                  ]),
+                  new S.EffectPure(lit(2)),
+                ),
+              ),
+            ),
+          ),
+        ],
+        new S.Fail('Failed pattern match'),
+      ),
+    ),
+  );
+
+  const callDispatch = new Tuple(
+    'callDispatch',
+    abs([0, 1], new S.EffectDefer(app(v('dispatchEff'), [loc(0), loc(1)]))),
+  );
+
+  const php = render([
+    { recursive: false, bindings: [dispatchEff] },
+    { recursive: false, bindings: [callDispatch] },
+  ]);
+
+  assert.match(
+    php,
+    /function majDemo_dispatchmajEff__phpurs_eff\(/,
+    'multi-return ADT/match Effect function exports __phpurs_eff companion',
+  );
+  const callStart = php.indexOf('function majDemo_callmajDispatch__phpurs_eff(');
+  const callSec = php.slice(callStart, php.indexOf('\n}\n', callStart) + 2);
+  assert.match(
+    callSec,
+    /majDemo_dispatchmajEff__phpurs_eff\(/,
+    'caller invokes multi-return __phpurs_eff directly',
+  );
+  assert.doesNotMatch(callSec, /phpurs_execute_effect/, 'zero phpurs_execute_effect in caller');
+
+  runPhpWithStubs(
+    php,
+    `
+$buf = (object)['value' => []];
+$r0 = (\\Demo\\majDemo_callmajDispatch($buf, \\Data\\Maybe\\Data_Maybe_Nothing::$instance))();
+$r1 = (\\Demo\\majDemo_callmajDispatch($buf, new \\Data\\Maybe\\Data_Maybe_Just(0)))();
+$r2 = (\\Demo\\majDemo_callmajDispatch($buf, new \\Data\\Maybe\\Data_Maybe_Just(7)))();
+if ([$r0, $r1, $r2] !== [0, 1, 2] || $buf->value !== ['none', 'zero', 'other']) {
+  throw new \\Exception('multi-return dispatch: ' . json_encode([$r0, $r1, $r2, $buf->value]));
 }
 `,
   );

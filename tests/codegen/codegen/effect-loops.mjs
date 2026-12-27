@@ -360,10 +360,8 @@ test('EffectLoops: PBO-inlined tailRecM step bodies lower to allocation-free got
   );
 
   const php = render([{ recursive: false, bindings: [inlinedUntil] }]);
-  const sec = php.slice(
-    php.indexOf('function majDemo_inlinedmajUntil__phpurs_exact'),
-    php.indexOf('function majDemo_inlinedmajUntil('),
-  );
+  const effStart = php.indexOf('function majDemo_inlinedmajUntil__phpurs_eff(');
+  const sec = php.slice(effStart, php.indexOf('\n}\n', effStart) + 2);
   assert.match(sec, /tco_eff_loop_/, 'PBO-inlined tailRecM lowers to flat goto loop');
   assert.doesNotMatch(
     sec,

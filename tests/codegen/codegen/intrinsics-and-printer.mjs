@@ -15,11 +15,13 @@ import {
   lit,
   litStr,
   app,
+  uapp,
   abs,
   absNamed,
   prop,
   justVal0,
   add,
+  subInt,
   mulInt,
   modInt,
   bandInt,
@@ -538,6 +540,110 @@ if (!($nz === 0.0 && \\atan2($nz, -1.0) < 0.0)) throw new \\Exception('negZeroLi
 if (!($pz === 0.0 && !(\\atan2($pz, -1.0) < 0.0))) throw new \\Exception('posZeroLit sign');
 $snz = \\Demo\\majDemo_summajNegmajZeromajArr([-0.0]);
 if (!($snz === 0.0 && \\atan2($snz, -1.0) < 0.0)) throw new \\Exception('foldl (-0.0) sign');
+`,
+  );
+});
+
+test('Intrinsics & Operators: Data.Int.{rem,quot}, replicateImpl, sliceImpl, and redundant Int32 wrap algebra', () => {
+  const bitAnd = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitAnd.value, a, b));
+  const bitOr = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitOr.value, a, b));
+  const bitXor = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitXor.value, a, b));
+  const bitShl = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitShiftLeft.value, a, b));
+  const bitZshr = (a, b) => new S.PrimOp(new S.Op2(S.OpIntBitZeroFillShiftRight.value, a, b));
+
+  const remDyn = new Tuple('remDyn', abs([0, 1], app(v('rem', 'Data.Int'), [loc(0), loc(1)])));
+  const remConst = new Tuple('remConst', abs([0], app(v('rem', 'Data.Int'), [loc(0), lit(7)])));
+  const quotDyn = new Tuple('quotDyn', abs([0, 1], app(v('quot', 'Data.Int'), [loc(0), loc(1)])));
+  const quotNeg1 = new Tuple('quotNeg1', abs([0], app(v('quot', 'Data.Int'), [loc(0), lit(-1)])));
+  const repDyn = new Tuple(
+    'repDyn',
+    abs([0, 1], uapp(v('replicateImpl', 'Data.Array'), [loc(0), loc(1)])),
+  );
+  const sliceDyn = new Tuple(
+    'sliceDyn',
+    abs([0, 1, 2], uapp(v('sliceImpl', 'Data.Array'), [loc(0), loc(1), loc(2)])),
+  );
+  const hashStep = new Tuple(
+    'hashStep',
+    abs([0, 1], bitAnd(bitXor(bitShl(loc(0), lit(5)), loc(1)), lit(32767))),
+  );
+  const utf8Byte = new Tuple(
+    'utf8Byte',
+    abs([0], bitOr(lit(128), bitAnd(bitZshr(loc(0), lit(6)), lit(63)))),
+  );
+  const bitMask = new Tuple(
+    'bitMask',
+    abs([0, 1], bitAnd(loc(0), bitShl(lit(1), subInt(loc(1), lit(26))))),
+  );
+
+  const php = render([
+    {
+      recursive: false,
+      bindings: [
+        remDyn,
+        remConst,
+        quotDyn,
+        quotNeg1,
+        repDyn,
+        sliceDyn,
+        hashStep,
+        utf8Byte,
+        bitMask,
+      ],
+    },
+  ]);
+
+  assert.doesNotMatch(php, /Data_Int_(rem|quot)/, 'rem and quot lowered directly');
+  assert.doesNotMatch(
+    php,
+    /Data_Array_(replicate|slice)Impl/,
+    'replicateImpl and sliceImpl lowered directly',
+  );
+  const hashSec = php.slice(
+    php.indexOf('function majDemo_hashmajStep__phpurs_exact('),
+    php.indexOf('function majDemo_hashmajStep('),
+  );
+  assert.doesNotMatch(hashSec, /<< 32/, 'hashStep strips all redundant Int32 wraps under & 32767');
+  const utf8Sec = php.slice(
+    php.indexOf('function majDemo_utf8majByte__phpurs_exact('),
+    php.indexOf('function majDemo_utf8majByte('),
+  );
+  assert.doesNotMatch(
+    utf8Sec,
+    /<< 32/,
+    'utf8Byte omits outer wrap when both | operands are known Int32',
+  );
+
+  runPhp(
+    php,
+    `
+// rem / quot edge cases incl. 0 divisor and INT32_MIN / -1 wrap
+if (\\Demo\\majDemo_remmajDyn(7, 0) !== 0 || \\Demo\\majDemo_quotmajDyn(7, 0) !== 0) throw new \\Exception('div0');
+if (\\Demo\\majDemo_remmajDyn(-7, 3) !== -1 || \\Demo\\majDemo_remmajDyn(7, -3) !== 1) throw new \\Exception('rem sign');
+if (\\Demo\\majDemo_remmajConst(-23) !== -2) throw new \\Exception('remConst');
+if (\\Demo\\majDemo_quotmajDyn(-7, 3) !== -2 || \\Demo\\majDemo_quotmajDyn(7, -3) !== -2) throw new \\Exception('quot sign');
+if (\\Demo\\majDemo_quotmajDyn(-2147483648, -1) !== -2147483648) throw new \\Exception('quot min/-1');
+if (\\Demo\\majDemo_quotmajNeg1(-2147483648) !== -2147483648) throw new \\Exception('quotNeg1 min');
+
+// replicateImpl multi-type & edge cases
+if (\\Demo\\majDemo_repmajDyn(0, 'x') !== [] || \\Demo\\majDemo_repmajDyn(-3, 1) !== []) throw new \\Exception('rep<=0');
+if (\\Demo\\majDemo_repmajDyn(3, 'a') !== ['a', 'a', 'a']) throw new \\Exception('rep str');
+$rNum = \\Demo\\majDemo_repmajDyn(2, -0.0);
+if (count($rNum) !== 2 || !($rNum[0] === 0.0 && \\atan2($rNum[0], -1.0) < 0.0)) throw new \\Exception('rep -0.0');
+
+// sliceImpl clamping, negatives, empty, multi-type
+$arr = ['a', 'b', 'c', 'd'];
+if (\\Demo\\majDemo_slicemajDyn(1, 3, $arr) !== ['b', 'c']) throw new \\Exception('slice mid');
+if (\\Demo\\majDemo_slicemajDyn(-2, -1, $arr) !== ['c']) throw new \\Exception('slice neg');
+if (\\Demo\\majDemo_slicemajDyn(-99, 99, $arr) !== $arr) throw new \\Exception('slice clamp');
+if (\\Demo\\majDemo_slicemajDyn(3, 1, $arr) !== [] || \\Demo\\majDemo_slicemajDyn(0, 2, []) !== []) throw new \\Exception('slice empty');
+
+// Bitwise algebra parity at boundary values
+$h = \\Demo\\majDemo_hashmajStep(0x7fffffff, 0x12345678);
+$hRef = (((((0x7fffffff << 5) << 32) >> 32) ^ 0x12345678) & 32767);
+if ($h !== $hRef) throw new \\Exception("hashStep: $h vs $hRef");
+if (\\Demo\\majDemo_utf8majByte(0x1f680) !== (128 | ((0x1f680 >> 6) & 63))) throw new \\Exception('utf8Byte');
+if (\\Demo\\majDemo_bitmajMask(-2147483648, 57) !== -2147483648) throw new \\Exception('bitMask bit31');
 `,
   );
 });

@@ -24,6 +24,7 @@ import { optimize, workerBudget } from '../../../output/Phpurs.TastPass.ArrayCal
 import { translateWithContracts } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { execPhpCode, withRuntime } from '../fixtures/runtime.mjs';
+import { siblingPhp } from '../fixtures/tast-builders.mjs';
 import { renderModuleState } from '../../../output/Phpurs.Build.ModuleState/index.js';
 
 const int = T.Int.value,
@@ -89,10 +90,7 @@ const foreigns = [
 ].map(([name, pkg, file, entries]) => ({
   name,
   bindings: map(entries),
-  source: fs.readFileSync(
-    new URL(`../../../../${pkg}/src/Data/${file}.php`, import.meta.url),
-    'utf8',
-  ),
+  source: fs.readFileSync(siblingPhp(`${pkg}/src/Data/${file}.php`), 'utf8'),
 }));
 const [semiring, foldable, array] = foreigns;
 const callbacks = callbacksFromForeign(semiring.name)(semiring.bindings)(semiring.source);

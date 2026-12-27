@@ -17,6 +17,7 @@ import { fromForeign } from '../../../output/Phpurs.Foreign.NativeCallbacks/inde
 import { translateWithCallbacks } from '../../../output/Phpurs.CodeGen/index.js';
 import { printPhpFile } from '../../../output/Phpurs.Printer/index.js';
 import { execPhpCode, withRuntime } from '../fixtures/runtime.mjs';
+import { siblingPhp } from '../fixtures/tast-builders.mjs';
 import { renderModuleState } from '../../../output/Phpurs.Build.ModuleState/index.js';
 
 const int = T.Int.value,
@@ -115,10 +116,7 @@ const mod = (body = consume(), foldBinding = fold(), callback = native(), extras
 });
 const specialize = optimize(emptySet);
 const original = mod();
-const semiringSource = fs.readFileSync(
-  new URL('../../../../phpurs-prelude/src/Data/Semiring.php', import.meta.url),
-  'utf8',
-);
+const semiringSource = fs.readFileSync(siblingPhp('phpurs-prelude/src/Data/Semiring.php'), 'utf8');
 const map = (entries) =>
   fromFoldable(T.ordIdent)(foldableArray)(entries.map(([k, v]) => new Tuple(k, v)));
 const ffiBindings = map([

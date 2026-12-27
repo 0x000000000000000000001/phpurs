@@ -188,10 +188,8 @@ test('LetRecLift: wide-param worker lifting and branch EffectDefer floating with
     { recursive: true, bindings: [effSkipLoop] },
   ]);
   const wideSec = php.slice(0, php.indexOf('// Demo_effSkipLoop'));
-  const effSec = php.slice(
-    php.indexOf('function majDemo_effmajSkipmajLoop__phpurs_exact'),
-    php.indexOf('function majDemo_effmajSkipmajLoop('),
-  );
+  const effStart = php.indexOf('function majDemo_effmajSkipmajLoop__phpurs_eff(');
+  const effSec = php.slice(effStart, php.indexOf('\n}\n', effStart) + 2);
 
   assert.match(wideSec, /___phpurs_lift_.*_step/, '10-param LetRec lifted to module worker');
   assert.match(effSec, /tco_loop_Demo_effSkipLoop/, 'floated branch EffectDefer uses Effect TCO');
@@ -308,5 +306,85 @@ test('LetRecLift.EtaExpand: eta-expands point-free top-level partial LetRec work
     while ($out instanceof \\Data\\List\\Types\\Data_List_Types_Cons) { $vals[] = $out->value0; $out = $out->value1; }
     if ($vals !== [3, 2, 1]) { throw new \\Exception('mismatch: ' . json_encode($vals)); }
     `,
+  );
+});
+
+test('LetRecLift.LocalLift: lifts local helper lambdas and unlocks mutual LetRec lifting', () => {
+  // Multi-use branching helper `helper` is captured by a mutual LetRec (`ping`/`pong`)
+  // that also captures all 8 outer scalars (9 FVs before lifting, 8 FVs after `helper`
+  // is lifted to a private worker).
+  const helperBody = branch(
+    [[lte(loc(8), lit(0)), subInt(subInt(loc(8), loc(0)), loc(1))]],
+    add(add(loc(8), loc(0)), loc(1)),
+  );
+  const sum8 = add(
+    loc(0),
+    add(loc(1), add(loc(2), add(loc(3), add(loc(4), add(loc(5), add(loc(6), loc(7))))))),
+  );
+  const mutualWithHelper = new Tuple(
+    'mutualWithHelper',
+    abs(
+      [0, 1, 2, 3, 4, 5, 6, 7],
+      new S.Let(
+        new Just('helper'),
+        8,
+        abs([8], helperBody),
+        letRec(
+          9,
+          [
+            [
+              'ping',
+              abs(
+                [10],
+                branch(
+                  [[lte(loc(10), lit(0)), sum8]],
+                  add(
+                    add(
+                      app(loc(8, 'helper'), [loc(10)]),
+                      app(loc(8, 'helper'), [subInt(loc(10), lit(1))]),
+                    ),
+                    app(loc(9, 'pong'), [subInt(loc(10), lit(1))]),
+                  ),
+                ),
+              ),
+            ],
+            [
+              'pong',
+              abs(
+                [11],
+                branch(
+                  [[lte(loc(11), lit(0)), app(loc(8, 'helper'), [lit(0)])]],
+                  app(loc(9, 'ping'), [subInt(loc(11), lit(1))]),
+                ),
+              ),
+            ],
+          ],
+          add(app(loc(9, 'ping'), [lit(4)]), app(loc(9, 'ping'), [lit(3)])),
+        ),
+      ),
+    ),
+  );
+
+  const php = render([{ recursive: false, bindings: [mutualWithHelper] }]);
+  const mainStart = php.indexOf('function majDemo_mutualmajWithmajHelper__phpurs_exact(');
+  const mainSec = php.slice(mainStart, php.indexOf('\n}\n', mainStart) + 2);
+  assert.doesNotMatch(
+    mainSec,
+    /function\(/,
+    'local helper and mutual LetRec allocate zero closures',
+  );
+  assert.match(php, /___phpurs_lift_.*_helper\(/, 'local helper lifted to private worker');
+  assert.match(php, /___phpurs_lift_.*_ping\(/, 'mutual ping lifted after helper freed FV slot');
+  assert.match(php, /___phpurs_lift_.*_pong\(/, 'mutual pong lifted after helper freed FV slot');
+
+  runPhp(
+    php,
+    `
+// helper(k) = k > 0 ? k+3 : k-3
+// ping(4) = 7+6 + ping(2) = 13 + 5+4 + ping(0) = 22 + 36 = 58
+// ping(3) = 6+5 + ping(1) = 11 + 4+(-3) + pong(0) = 12 + (-3) = 9
+$res = \\Demo\\majDemo_mutualmajWithmajHelper__phpurs_exact(1, 2, 3, 4, 5, 6, 7, 8);
+if ($res !== 67) throw new \\Exception('mutualWithHelper=' . $res);
+`,
   );
 });

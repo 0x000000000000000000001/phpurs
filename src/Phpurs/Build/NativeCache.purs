@@ -8,6 +8,7 @@ module Phpurs.Build.NativeCache
   , cacheCorruptMarker
   , prepareNativeCache
   , preloadBuild
+  , preloadBuildWithWarm
   , publishOwnerImplHashes
   , publishOwnerArities
   , validateCandidate
@@ -35,6 +36,7 @@ import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Console as Console
 import Effect.Exception (error, throwException)
+import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Phpurs.Build.CacheBin as Bin
 import Phpurs.Build.CacheKey (ModuleInput)
@@ -48,9 +50,10 @@ import Phpurs.Build.CacheWire
   , emptyHeaderModule
   )
 import Phpurs.Build.ModuleState (Emission)
-import Phpurs.Build.NativeCache.Store (FreshSaveInput, NativeContext) as StoreExports
+import Phpurs.Build.NativeCache.Store (FreshSaveInput, NativeContext, SavedModule) as StoreExports
 import Phpurs.Build.NativeCache.Store as Store
 import Phpurs.Build.Parallel as Parallel
+import Phpurs.Frontend.MuHost.Fs as MuFs
 import PureScript.Backend.Optimizer.Convert (BackendImplementations, BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Observation as Observation
@@ -83,6 +86,9 @@ type PreloadedBuild =
   { index :: Bin.CacheIndex
   , live :: Bin.LiveState
   , implMemo :: Bin.ImplMemo
+  , warmImpls :: Map String BackendImplementations
+  , decodedImpls :: Ref (Map String BackendImplementations)
+  , decodedLock :: MuFs.MuLock
   , loaded :: Map String LoadedEntry
   , restoredHeaders :: Map String BackendModule
   , candidates :: Map String LoadedEntry
@@ -122,19 +128,32 @@ metaSupportsEmission em meta =
     && (not em.emitBundle || meta.hasBundle)
 
 preloadBuild :: Int -> NativeSession -> Effect PreloadedBuild
-preloadBuild jobs session = do
+preloadBuild jobs session = preloadBuildWithWarm jobs Map.empty Map.empty session
+
+preloadBuildWithWarm
+  :: Int
+  -> Map String CachedMeta
+  -> Map String BackendImplementations
+  -> NativeSession
+  -> Effect PreloadedBuild
+preloadBuildWithWarm jobs warmMetas warmImpls session = do
   index <- Bin.openCacheIndex session.directory session.outputDir
   live <- Bin.newLiveState
   implMemo <- Bin.newImplMemo
+  decodedImpls <- Ref.new Map.empty
+  decodedLock <- MuFs.newMuLock
   entries <- Parallel.parMapEffect jobs (loadOne index) session.orderedNames
   let loaded = Map.fromFoldable (Array.mapMaybe (\mb -> map (\e -> Tuple e.name e) mb) entries)
-  promotePrefix session index live implMemo loaded
+  promotePrefix session index live implMemo warmImpls decodedImpls decodedLock loaded
   where
   loadOne index name = case Map.lookup name session.selfKeys of
     Nothing -> pure Nothing
     Just selfKey -> do
-      bytes <- Bin.loadCacheMetaIndexed index session.directory selfKey name
-      mbMeta <- decodeMeta bytes
+      mbMeta <- case Map.lookup selfKey warmMetas of
+        Just cached | cached.moduleName == name -> pure (Just cached)
+        _ -> do
+          bytes <- Bin.loadCacheMetaIndexed index session.directory selfKey name
+          decodeMeta bytes
       case mbMeta of
         Just meta | meta.moduleName == name && metaSupportsEmission session.emission meta -> do
           diskOk <-
@@ -150,9 +169,12 @@ promotePrefix
   -> Bin.CacheIndex
   -> Bin.LiveState
   -> Bin.ImplMemo
+  -> Map String BackendImplementations
+  -> Ref (Map String BackendImplementations)
+  -> MuFs.MuLock
   -> Map String LoadedEntry
   -> Effect PreloadedBuild
-promotePrefix session index live implMemo loaded =
+promotePrefix session index live implMemo warmImpls decodedImpls decodedLock loaded =
   go 0
     { proven: Set.empty
     , headers: Map.empty
@@ -166,6 +188,9 @@ promotePrefix session index live implMemo loaded =
         { index
         , live
         , implMemo
+        , warmImpls
+        , decodedImpls
+        , decodedLock
         , loaded
         , restoredHeaders: acc.headers
         , candidates: acc.candidates
@@ -319,13 +344,18 @@ loadCachedImpls session preloaded ownerName =
   Bin.getOrLoad preloaded.implMemo ownerName \_ ->
     case Map.lookup ownerName preloaded.loaded of
       Nothing -> throwException (error ("Missing native cache entry for " <> ownerName))
-      Just entry -> do
-        bytes <- Bin.loadCacheImpl session.directory entry.selfKey ownerName
-        decodeImpls bytes >>= case _ of
-          Just impls -> pure impls
-          Nothing -> do
-            Bin.removeCacheFile session.directory entry.selfKey
-            throwException (error cacheCorruptMarker)
+      Just entry -> case Map.lookup entry.selfKey preloaded.warmImpls of
+        Just cached -> pure cached
+        Nothing -> do
+          bytes <- Bin.loadCacheImpl session.directory entry.selfKey ownerName
+          decodeImpls bytes >>= case _ of
+            Just impls -> do
+              MuFs.withMuLock preloaded.decodedLock \_ ->
+                Ref.modify_ (Map.insert entry.selfKey impls) preloaded.decodedImpls
+              pure impls
+            Nothing -> do
+              Bin.removeCacheFile session.directory entry.selfKey
+              throwException (error cacheCorruptMarker)
 
 loadCachedPhpOrFail :: NativeSession -> LoadedEntry -> Effect CachedPhp
 loadCachedPhpOrFail session entry = do
@@ -349,6 +379,11 @@ flushCacheIndex session preloaded =
     Bin.flushCacheIndex preloaded.index session.directory activeKeys activeRelPaths
 
 storeFreshModules
-  :: Int -> NativeSession -> PreloadedBuild -> Boolean -> Array Store.FreshSaveInput -> Effect Int
+  :: Int
+  -> NativeSession
+  -> PreloadedBuild
+  -> Boolean
+  -> Array Store.FreshSaveInput
+  -> Effect { count :: Int, saved :: Array Store.SavedModule }
 storeFreshModules jobs session preloaded =
   Store.storeFreshModules jobs preloaded.index session.directory session.selfKeys preloaded.live

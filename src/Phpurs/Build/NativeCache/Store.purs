@@ -3,6 +3,7 @@
 module Phpurs.Build.NativeCache.Store
   ( FreshSaveInput
   , NativeContext
+  , SavedModule
   , planSelfKeys
   , storeFreshModules
   ) where
@@ -19,6 +20,7 @@ import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
 import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.String as String
+import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect, foreachE)
 import Phpurs.Build.CacheBin as Bin
@@ -39,6 +41,7 @@ import Phpurs.PhpAst (PhpExpr(..), PhpFile)
 import Phpurs.PhpAst.Analysis (flattenCalls)
 import Phpurs.PhpAst.Names (safeName)
 import Phpurs.RuntimeNames as RuntimeNames
+import PureScript.Backend.Optimizer.Convert (BackendImplementations)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName(..), Qualified(..))
 import PureScript.Backend.Optimizer.Observation as Observation
 import PureScript.Backend.Optimizer.Semantics (InlineDirectiveMap)
@@ -141,6 +144,12 @@ type FreshSaveInput =
   , reads :: Maybe Observation.Reads
   }
 
+type SavedModule =
+  { selfKey :: String
+  , meta :: CachedMeta
+  , impls :: BackendImplementations
+  }
+
 storeFreshModules
   :: Int
   -> Bin.CacheIndex
@@ -149,23 +158,28 @@ storeFreshModules
   -> Bin.LiveState
   -> Boolean
   -> Array FreshSaveInput
-  -> Effect Int
+  -> Effect { count :: Int, saved :: Array SavedModule }
 storeFreshModules jobs index directory selfKeys live _alreadyHashed fresh = do
   let missingEncoded = Array.filter (\item -> not (isJust item.encodedImpls)) fresh
   encodedMap <-
     if Array.null missingEncoded then pure Map.empty
     else do
-      pairs <- Parallel.parMapEffect jobs encodeOne missingEncoded
+      pairs <- mapWork missingEncoded encodeOne
       foreachE pairs \(Tuple name enc) ->
         Bin.setOwnerImplHashes live name (map _.ident enc.hashes) (map _.hash enc.hashes)
       pure (Map.fromFoldable pairs)
   Bin.freezeLiveState live
-  results <- Parallel.parMapEffect jobs (saveOne encodedMap) fresh
-  pure (Array.length (Array.filter identity results))
+  results <- mapWork fresh (saveOne encodedMap)
+  let saved = Array.catMaybes results
+  pure { count: Array.length saved, saved }
   where
+  mapWork :: forall a b. Array a -> (a -> Effect b) -> Effect (Array b)
+  mapWork xs f =
+    if Array.length xs <= 1 then traverse f xs
+    else Parallel.parMapEffect (min jobs (Array.length xs)) f xs
   encodeOne item = Tuple item.name <$> encodeAndHashImpls item.state.backend.implementations
   saveOne encodedMap item = case Map.lookup item.name selfKeys of
-    Nothing -> pure false
+    Nothing -> pure Nothing
     Just selfKey -> do
       enc <- case item.encodedImpls of
         Just pre -> pure pre
@@ -174,12 +188,16 @@ storeFreshModules jobs index directory selfKeys live _alreadyHashed fresh = do
           Nothing -> encodeAndHashImpls item.state.backend.implementations
       mbMeta <- buildCachedMeta live item enc.hashes
       case mbMeta of
-        Nothing -> pure false
+        Nothing -> pure Nothing
         Just meta -> do
           metaBytes <- encodeMeta meta
           phpBytes <- encodePhp
             { modularPhp: item.state.modularPhp, bundlePhp: item.state.bundlePhp }
-          Bin.saveCacheFileIndexed index directory selfKey item.name metaBytes phpBytes enc.bytes
+          ok <- Bin.saveCacheFileIndexed index directory selfKey item.name metaBytes phpBytes
+            enc.bytes
+          pure $
+            if ok then Just { selfKey, meta, impls: item.state.backend.implementations }
+            else Nothing
 
 buildCachedMeta :: Bin.LiveState -> FreshSaveInput -> Array ImplHash -> Effect (Maybe CachedMeta)
 buildCachedMeta live item implHashes = do

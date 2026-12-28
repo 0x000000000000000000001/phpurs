@@ -8,7 +8,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldM)
+import Data.Foldable (foldM, for_)
 import Data.List (List(..))
 import Data.Map (Map)
 import Data.Map as Map
@@ -17,10 +17,13 @@ import Data.Newtype (unwrap)
 import Data.Set as Set
 import Data.String as String
 import Data.String.Pattern (Pattern(..))
+import Data.Traversable (traverse)
+import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, runAff_, throwError)
 import Effect.Class (liftEffect)
 import Effect.Exception (error, message, throwException)
+import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Main.Options (Options)
 import Main.Prepare (Prepared)
@@ -32,6 +35,7 @@ import Phpurs.Build.NativeCache as NativeCache
 import Phpurs.Build.OutputManifest (rememberOutputHash)
 import Phpurs.Build.Parallel as Parallel
 import Phpurs.Build.Profile as Profile
+import Phpurs.Build.WarmState (WarmBackendState, recordNativeWarmState)
 import PureScript.Backend.Optimizer.Builder
   ( BuildEnv
   , BuildOptions
@@ -82,29 +86,49 @@ type EmittedNative =
   }
 
 generateNative
-  :: Int -> NativeCache.NativeSession -> NativeCallbacks -> List (Module Ann) -> Aff Unit
-generateNative jobs session cb modules =
-  go (Array.length session.orderedNames + 1)
+  :: Int
+  -> Maybe (Ref WarmBackendState)
+  -> NativeCache.NativeSession
+  -> NativeCallbacks
+  -> List (Module Ann)
+  -> Aff Unit
+generateNative jobs mbWarm session cb modules =
+  go (Array.length session.orderedNames + 1) true
   where
-  go retriesLeft = do
-    res <- attempt (runNativeAttempt jobs session cb modules)
+  go retriesLeft useWarm = do
+    res <- attempt (runNativeAttempt jobs (if useWarm then mbWarm else Nothing) session cb modules)
     case res of
       Right _ -> pure unit
       Left err
         | retriesLeft > 0
-            && String.contains (Pattern NativeCache.cacheCorruptMarker) (message err) ->
-            go (retriesLeft - 1)
+            && String.contains (Pattern NativeCache.cacheCorruptMarker) (message err) -> do
+            liftEffect $ for_ mbWarm \r ->
+              Ref.modify_ (_ { metas = Map.empty, impls = Map.empty }) r
+            go (retriesLeft - 1) false
         | otherwise -> throwError err
 
 runNativeAttempt
-  :: Int -> NativeCache.NativeSession -> NativeCallbacks -> List (Module Ann) -> Aff Unit
-runNativeAttempt jobs session cb modules = do
+  :: Int
+  -> Maybe (Ref WarmBackendState)
+  -> NativeCache.NativeSession
+  -> NativeCallbacks
+  -> List (Module Ann)
+  -> Aff Unit
+runNativeAttempt jobs mbWarm session cb modules = do
   let optProfile = if cb.options.devMode then Dev else Release
-  preloaded <- liftEffect $
-    Profile.measureEffect cb.profile "cache.load" "" (NativeCache.preloadBuild jobs session)
-  let hasCandidates = not (Map.isEmpty preloaded.candidates)
-  pboPool <- liftEffect $ Parallel.newJobPool jobs
-  trPool <- liftEffect $ Parallel.newJobPool jobs
+  preloaded <- liftEffect $ Profile.measureEffect cb.profile "cache.load" "" do
+    { metas, impls } <- case mbWarm of
+      Nothing -> pure { metas: Map.empty, impls: Map.empty }
+      Just r -> do
+        wb <- Ref.read r
+        pure { metas: wb.metas, impls: wb.impls }
+    NativeCache.preloadBuildWithWarm jobs metas impls session
+  let
+    hasCandidates = not (Map.isEmpty preloaded.candidates)
+    dirtyCount = Array.length session.orderedNames - Set.size preloaded.provenHits
+    poolJobs = max 1 (min jobs dirtyCount)
+  pboPool <- liftEffect $ Parallel.newJobPool poolJobs
+  trPool <- liftEffect $ Parallel.newJobPool poolJobs
   trMap <- liftEffect Parallel.newFutureMap
   pendingRef <- liftEffect $ Ref.new Nil
   readsRef <- liftEffect $ Ref.new (Map.empty :: Map String Observation.Reads)
@@ -138,22 +162,59 @@ runNativeAttempt jobs session cb modules = do
     (Just (NativeCache.loadCachedImpls session preloaded))
     (Just observer)
     onReuse
-    { jobs, scheduler, onStats: Nothing }
+    { jobs: poolJobs, scheduler, onStats: Nothing }
     (cb.makeBuildOptions (\_ _ -> pure Nothing) onCodegen)
     modules
+  finishNativeAttempt jobs mbWarm session preloaded hasCandidates cb pendingRef readsRef
+
+finishNativeAttempt
+  :: Int
+  -> Maybe (Ref WarmBackendState)
+  -> NativeCache.NativeSession
+  -> NativeCache.PreloadedBuild
+  -> Boolean
+  -> NativeCallbacks
+  -> Ref (List PendingNative)
+  -> Ref (Map String Observation.Reads)
+  -> Aff Unit
+finishNativeAttempt jobs mbWarm session preloaded hasCandidates cb pendingRef readsRef = do
   emittedResult <- liftEffect do
     pending <- Array.reverse <<< Array.fromFoldable <$> Ref.read pendingRef
     resolved <- resolveNativeCanonical pending
     if not (Array.null resolved.errors) then
       pure (Just (String.joinWith "\n" resolved.errors))
     else do
-      emitted <- Parallel.parMapEffect jobs (emitOneNative session preloaded cb) resolved.entries
+      emitted <- emitEntries jobs session preloaded cb resolved.entries
       readsMap <- Ref.read readsRef
-      finalizeNative jobs session preloaded hasCandidates cb readsMap resolved.arities emitted
+      saved <- finalizeNative jobs session preloaded hasCandidates cb readsMap resolved.arities
+        emitted
+      newImpls <- Ref.read preloaded.decodedImpls
+      let
+        loadedMetas = map (\e -> Tuple e.selfKey e.meta)
+          (Array.fromFoldable (Map.values preloaded.loaded))
+      recordNativeWarmState mbWarm loadedMetas saved newImpls
       pure Nothing
   case emittedResult of
     Just errMsg -> throwError (error errMsg)
     Nothing -> pure unit
+
+emitEntries
+  :: Int
+  -> NativeCache.NativeSession
+  -> NativeCache.PreloadedBuild
+  -> NativeCallbacks
+  -> Array ReadyNative
+  -> Effect (Array EmittedNative)
+emitEntries jobs session preloaded cb entries =
+  let
+    needsWork = case _ of
+      ReadyFresh _ -> true
+      ReadyRestored entry ->
+        not (cb.options.emission.emitModules && not cb.options.emission.emitBundle && entry.diskOk)
+    workCount = Array.length (Array.filter needsWork entries)
+  in
+    if workCount < 4 then traverse (emitOneNative session preloaded cb) entries
+    else Parallel.parMapEffect (min jobs workCount) (emitOneNative session preloaded cb) entries
 
 makeNativeScheduler
   :: NativeCallbacks
@@ -287,7 +348,7 @@ finalizeNative
   -> Map String Observation.Reads
   -> Map String Int
   -> Array EmittedNative
-  -> Effect Unit
+  -> Effect (Array NativeCache.SavedModule)
 finalizeNative jobs session preloaded hasCandidates cb readsMap finalArities emitted = do
   Ref.write finalArities cb.prepared.refs.globalAritiesRef
   when cb.options.emission.emitBundle do
@@ -316,10 +377,11 @@ finalizeNative jobs session preloaded hasCandidates cb readsMap finalArities emi
       emitted
     misses = Array.length freshInputs
     hits = Array.length emitted - misses
-  stores <- Profile.measureEffect cb.profile "cache.store" "" do
-    n <-
-      if Array.null freshInputs then pure 0
+  savedRes <- Profile.measureEffect cb.profile "cache.store" "" do
+    res <-
+      if Array.null freshInputs then pure { count: 0, saved: [] }
       else NativeCache.storeFreshModules jobs session preloaded hasCandidates freshInputs
     NativeCache.flushCacheIndex session preloaded
-    pure n
-  session.recordSummary { hits, misses, stores }
+    pure res
+  session.recordSummary { hits, misses, stores: savedRes.count }
+  pure savedRes.saved

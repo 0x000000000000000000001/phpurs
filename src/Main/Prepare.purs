@@ -11,17 +11,21 @@ import Prelude
 import Control.Parallel (parTraverse)
 import Data.Array as Array
 import Data.Either (Either(..), note)
+import Data.Foldable (for_)
 import Data.List (List)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Newtype (unwrap)
 import Data.Set as Set
+import Data.String as String
 import Data.Traversable (traverse)
 import Data.Tuple (Tuple(..))
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
 import Effect.Exception (error, throwException)
+import Effect.Ref (Ref)
+import Effect.Ref as Ref
 import Node.Buffer as Buffer
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
@@ -35,19 +39,24 @@ import Phpurs.Build.CacheKey
   , fingerprintBytes
   , fingerprintString
   )
-import Phpurs.Build.ComposerDiagnostics (checkComposerDiagnostics)
 import Phpurs.Build.FfiDiagnostics (FfiWarning, checkForeignCaptures, readProjectCensorCodes)
 import Phpurs.Build.Inputs (ForeignCapture, LoadedInputs)
 import Phpurs.Build.ModuleCache (CacheHooks, nativeCacheSupported)
 import Phpurs.Build.ModuleState (BuildRefs, Emission, newBuildRefs)
 import Phpurs.Build.NativeCache as NativeCache
-import Phpurs.Build.PackagePaths (PackagePaths, findForeignFile, resolvePackagePaths)
+import Phpurs.Build.PackagePaths (PackagePaths, findForeignFile)
 import Phpurs.Build.Parallel as Parallel
 import Phpurs.Build.Profile as Profile
+import Phpurs.Build.WarmState
+  ( WarmBackendState
+  , checkComposerCached
+  , loadDirectivesCached
+  , resolvePackagePathsCached
+  )
 import Phpurs.Foreign.NativeCallbacks as NativeCallbacks
 import Phpurs.Foreign.Traversals as ForeignTraversals
 import Phpurs.Frontend.MuHost.Fs as MuFs
-import PureScript.Backend.Optimizer.App (CLIArgs, loadDirectives)
+import PureScript.Backend.Optimizer.App (CLIArgs)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Directives.Defaults (defaultDirectives)
 import PureScript.Backend.Optimizer.Semantics (InlineDirectiveMap)
@@ -60,6 +69,8 @@ type Config =
   , loaded :: LoadedInputs
   , override :: Maybe CacheHooks
   , memoryCache :: Maybe BuildCache.MemoryCache
+  , warmBackend :: Maybe (Ref WarmBackendState)
+  , trustFfiSnapshot :: Boolean
   , toolchain :: Maybe Toolchain
   , emission :: Emission
   , outputDir :: String
@@ -90,16 +101,12 @@ type CaptureEntry =
 prepare :: Config -> Aff Prepared
 prepare config = do
   refs <- liftEffect newBuildRefs
-
-  -- Package roots describe the loaded workspace, not just the optimized subset,
-  -- so Composer dependency diagnostics see every package manifest in the build.
-  let
-    modulePaths = map _.path $ Array.sortWith _.name $
-      map (\(Module m) -> { name: unwrap m.name, path: m.path }) config.allModules
-  packagePaths <- liftEffect $ resolvePackagePaths { ffiDir: config.args.mbFfiDir, modulePaths }
-  directives <- loadDirectives
-  captureEntries <- captureAllForeign config.profile packagePaths.ffiRoots
-    (Array.fromFoldable config.finalModules)
+  packagePaths <-
+    resolvePackagePathsCached config.warmBackend config.trustFfiSnapshot config.args.mbFfiDir
+      config.allModules
+  directives <- loadDirectivesCached config.warmBackend
+  { entries: captureEntries, allHits: allFfiHits } <-
+    captureAllForeignCached config packagePaths.ffiRoots (Array.fromFoldable config.finalModules)
   cwd <- liftEffect Process.cwd
   let
     foreignSources = Map.fromFoldable $
@@ -108,14 +115,17 @@ prepare config = do
       captureEntries
     inputs = buildCacheInputs config.loaded captureEntries
   ffiCaptureWarnings <- liftEffect $ checkForeignCaptures captureEntries
-  composerWarnings <- liftEffect $ Profile.measureEffect config.profile "composer" "" $
-    checkComposerDiagnostics
-      { cwd
-      , autoloadPath: config.args.mbAutoloadPath
-      , packageRoots: packagePaths.composerRoots
-      , allModules: config.allModules
-      , captures: captureEntries
-      }
+  composerWarnings <- liftEffect $ checkComposerCached
+    { warmBackend: config.warmBackend
+    , trustSnapshot: config.trustFfiSnapshot
+    , allFfiHits
+    , profile: config.profile
+    , cwd
+    , autoloadPath: config.args.mbAutoloadPath
+    , composerRoots: packagePaths.composerRoots
+    , allModules: config.allModules
+    , captures: captureEntries
+    }
   let ffiWarnings = ffiCaptureWarnings <> composerWarnings
   spagoCensorCodes <-
     if Array.null ffiWarnings then pure []
@@ -135,6 +145,44 @@ prepare config = do
     , cache: cachePrep.cache
     , nativeCache: cachePrep.nativeCache
     }
+
+captureAllForeignCached
+  :: Config
+  -> Array String
+  -> Array (Module Ann)
+  -> Aff { entries :: Array CaptureEntry, allHits :: Boolean }
+captureAllForeignCached config roots mods = do
+  let
+    rootsKey = String.joinWith "\x00" roots
+    modKey (Module m) = unwrap m.name <> "\x00" <> m.path
+  cachedMap <- liftEffect case config.warmBackend of
+    Just r | config.trustFfiSnapshot -> do
+      wb <- Ref.read r
+      pure (if wb.ffiRootsKey == rootsKey then wb.ffiByMod else Map.empty)
+    _ -> pure Map.empty
+  let
+    withForeign = Array.filter (\(Module m) -> not (Map.isEmpty m.foreign)) mods
+    missingMods = Array.filter (\m -> not (Map.member (modKey m) cachedMap)) withForeign
+  freshEntries <-
+    if Array.null missingMods then pure []
+    else captureAllForeign config.profile roots missingMods
+  let
+    freshMap = Map.fromFoldable (map (\e -> Tuple (modKey e.core) e.ffi) freshEntries)
+    mergedMap = Map.union freshMap cachedMap
+    noFfi = { input: NoForeign, source: "" }
+    entries = map
+      ( \m@(Module core) ->
+          let
+            ffi =
+              if Map.isEmpty core.foreign then noFfi
+              else fromMaybe noFfi (Map.lookup (modKey m) mergedMap)
+          in
+            { core: m, ffi }
+      )
+      mods
+  liftEffect $ for_ config.warmBackend \r ->
+    Ref.modify_ (\wb -> wb { ffiRootsKey = rootsKey, ffiByMod = mergedMap }) r
+  pure { entries, allHits: Array.null missingMods && not (Map.isEmpty cachedMap) }
 
 -- | Resolve and read foreign `.php` files in parallel for the subset of modules
 -- | that declare foreign imports, keeping modules without foreign imports

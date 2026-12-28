@@ -37,6 +37,9 @@ test('options: defaults', () => {
   assert.equal(options.quiet, false);
   assert.equal(options.devMode, false);
   assert.equal(options.watchMode, false);
+  assert.equal(options.daemon, false);
+  assert.equal(options.noDaemon, false);
+  assert.equal(options.daemonSocket.constructor.name, 'Nothing');
   assert.equal(options.noCache, false);
   assert.equal(options.profilePurmeta, false);
   assert.deepEqual(options.emission, { emitModules: true, emitBundle: false });
@@ -74,6 +77,20 @@ test('options: invalid budget, rewrite limit, and conflicting flags fail', () =>
   assert.ok(isLeft(parse(['--verbose', '--quiet'])));
   assert.ok(isLeft(parse(['--verbose', '-q'])));
   assert.ok(isLeft(parse(['--watch', '--from-corefn'])));
+  assert.ok(isLeft(parse(['--daemon', '--no-daemon'])));
+  assert.ok(isLeft(parse(['--daemon', '--watch'])));
+  assert.ok(isLeft(parse(['--socket'])));
+
+  const daemonOpts = parse(['--dev', '--daemon', '--socket', '/tmp/custom.sock', '-q']).value0;
+  assert.equal(daemonOpts.devMode, true);
+  assert.equal(daemonOpts.daemon, true);
+  assert.equal(daemonOpts.noDaemon, false);
+  assert.equal(daemonOpts.daemonSocket.value0, '/tmp/custom.sock');
+
+  const noDaemonOpts = parse(['--no-daemon', '--socket=/tmp/alt.sock']).value0;
+  assert.equal(noDaemonOpts.daemon, false);
+  assert.equal(noDaemonOpts.noDaemon, true);
+  assert.equal(noDaemonOpts.daemonSocket.value0, '/tmp/alt.sock');
 
   const devWatch = parse(['--dev', '--watch', '-q']).value0;
   assert.equal(devWatch.devMode, true);

@@ -8,6 +8,7 @@ grouped by role. Most entry points are exposed as `npm run` scripts in
 
 | Script | Command | Purpose |
 | --- | --- | --- |
+| [`build-js.mjs`](build/build-js.mjs) | `npm run build` | Run `spago build` into `output/`, automatically using sibling `-phpurs` worktrees when present. |
 | [`bundle.mjs`](build/bundle.mjs) | `npm run build` | Bundle `output/Main/index.js` into the self-fingerprinted `bin/phpurs.js` executable via esbuild. |
 | [`build-native.sh`](build/build-native.sh) | `npm run build:native` | Build the standalone Rust native host (`bin/phpurs-native`) from `mu`, `pbo`, and `phpurs` via `purust` and Cargo. |
 | [`build-native-go.sh`](build/build-native-go.sh) | `npm run build:native:go` | Build the alternative standalone Go native host (`bin/phpurs-native`) from `mu`, `pbo`, and `phpurs` via `gopurs`. |

@@ -28,6 +28,9 @@ type Options =
   , quiet :: Boolean
   , devMode :: Boolean
   , watchMode :: Boolean
+  , daemon :: Boolean
+  , noDaemon :: Boolean
+  , daemonSocket :: Maybe String
   , emission :: Emission
   , outputDir :: String
   , explicitOutputDir :: Boolean
@@ -59,6 +62,9 @@ type RawScan =
   , devMode :: Boolean
   , releaseMode :: Boolean
   , watchMode :: Boolean
+  , daemon :: Boolean
+  , noDaemon :: Boolean
+  , daemonSocket :: Maybe String
   , verbose :: Boolean
   , quiet :: Boolean
   , profileBuild :: Boolean
@@ -88,6 +94,9 @@ emptyScan =
   , devMode: false
   , releaseMode: false
   , watchMode: false
+  , daemon: false
+  , noDaemon: false
+  , daemonSocket: Nothing
   , verbose: false
   , quiet: false
   , profileBuild: false
@@ -129,11 +138,13 @@ usageText =
     [ "phpurs " <> phpursVersion <> " - Autonomous PureScript-to-PHP compiler (embedded mu + PBO)"
     , ""
     , "Usage:"
-    , "  phpurs [options]              Compile PureScript to PHP 8.4+"
-    , "  phpurs init [dir] [--force]   Create a ready-to-run starter project"
+    , "  phpurs [options]                                  Compile PureScript to PHP 8.4+"
+    , "  phpurs init [dir] [--force]                       Create a ready-to-run starter project"
+    , "  phpurs daemon <start|stop|status> [--socket path] Manage the opt-in build daemon"
     , ""
     , "Quick examples:"
     , "  phpurs init hello && cd hello && phpurs --main Main && php output/Main/main.mod.php"
+    , "  phpurs --dev --daemon --main Main                    # Fast incremental builds via daemon"
     , "  phpurs --dev --watch --main Main                     # Fast incremental dev loop"
     , "  phpurs --main Main --bundle-only && php output/Main/main.bundle.php"
     , "  phpurs --main Main --autoload-path vendor/autoload.php"
@@ -144,6 +155,9 @@ usageText =
     , "  --ffi <dir>               Additional PHP FFI search directory"
     , "  --dev                     Fast development profile (skips expensive optimizations)"
     , "  --release                 Optimized release profile (default)"
+    , "  --daemon                  Use the opt-in persistent build daemon (auto-starts if needed)"
+    , "  --no-daemon               Force local execution (overrides PHPURS_DAEMON=1)"
+    , "  --socket <path>           Custom Unix socket path for --daemon / phpurs daemon"
     , "  --watch                   Foreground watch mode: rebuild incrementally on changes"
     , "  --bundle                  Also emit a single-file main.bundle.php"
     , "  --bundle-only             Emit only main.bundle.php without modular PHP files"
@@ -182,6 +196,7 @@ applyValueFlag flag val st = case flag of
   "--output" -> Just (st { mbOutputDir = keepFirst st.mbOutputDir val })
   "--ffi" -> Just (st { mbFfiDir = keepFirst st.mbFfiDir val })
   "--autoload-path" -> Just (st { mbAutoloadPath = keepFirst st.mbAutoloadPath val })
+  "--socket" -> Just (st { daemonSocket = keepFirst st.daemonSocket val })
   "--spago-package" -> Just (st { spagoPackage = keepFirst st.spagoPackage val })
   "--sources" -> Just (st { sourcesRev = Cons val st.sourcesRev })
   "--censor-codes" -> Just (st { censorRev = Cons val st.censorRev })
@@ -194,6 +209,8 @@ applyBoolFlag flag st = case flag of
   "--dev" -> Just (st { devMode = true })
   "--release" -> Just (st { releaseMode = true })
   "--watch" -> Just (st { watchMode = true })
+  "--daemon" -> Just (st { daemon = true })
+  "--no-daemon" -> Just (st { noDaemon = true })
   "--verbose" -> Just (st { verbose = true })
   "--quiet" -> Just (st { quiet = true })
   "-q" -> Just (st { quiet = true })
@@ -254,6 +271,10 @@ validateConflicts scan = do
     Left "Choose either --verbose or --quiet, not both."
   when (scan.watchMode && scan.fromCorefn) $
     Left "--watch requires PureScript sources (--spago or --sources), not --from-corefn."
+  when (scan.daemon && scan.noDaemon) $
+    Left "Choose either --daemon or --no-daemon, not both."
+  when (scan.daemon && scan.watchMode) $
+    Left "--daemon cannot be combined with --watch."
 
 splitCensorCodes :: Array String -> Array String
 splitCensorCodes =
@@ -281,6 +302,9 @@ parseOptions rawArgs = do
     , quiet: scan.quiet
     , devMode: scan.devMode
     , watchMode: scan.watchMode
+    , daemon: scan.daemon
+    , noDaemon: scan.noDaemon
+    , daemonSocket: scan.daemonSocket
     , emission: { emitModules: not scan.bundleOnly, emitBundle: scan.bundle || scan.bundleOnly }
     , outputDir: fromMaybe "output" scan.mbOutputDir
     , explicitOutputDir: isJust scan.mbOutputDir

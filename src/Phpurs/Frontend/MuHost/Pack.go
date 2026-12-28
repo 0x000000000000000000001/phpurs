@@ -28,25 +28,46 @@ type MuPackWriteFileItem struct {
 }
 
 var (
-	muPackCacheMu    sync.Mutex
-	muPackCachePath  string
-	muPackCacheBytes []byte
-	muPackCacheIndex map[string][2]int
+	muPackCacheMu      sync.Mutex
+	muPackCachePath    string
+	muPackCacheMtimeNs int64
+	muPackCacheSize    int64
+	muPackCacheBytes   []byte
+	muPackCacheIndex   map[string][2]int
 )
 
 func muPackInvalidateLocked() {
 	muPackCachePath = ""
+	muPackCacheMtimeNs = 0
+	muPackCacheSize = 0
 	muPackCacheBytes = nil
 	muPackCacheIndex = nil
 }
 
 func muPackLoadLocked(packPath string) {
-	if muPackCachePath == packPath && muPackCacheIndex != nil {
+	absPath, err := filepath.Abs(packPath)
+	if err != nil {
+		absPath = packPath
+	}
+	info, statErr := os.Stat(absPath)
+	if statErr != nil {
+		muPackCachePath = absPath
+		muPackCacheMtimeNs = 0
+		muPackCacheSize = 0
+		muPackCacheBytes = nil
+		muPackCacheIndex = map[string][2]int{}
 		return
 	}
-	data, err := os.ReadFile(packPath)
+	mtimeNs := info.ModTime().UnixNano()
+	size := info.Size()
+	if muPackCachePath == absPath && muPackCacheMtimeNs == mtimeNs && muPackCacheSize == size && muPackCacheIndex != nil {
+		return
+	}
+	data, err := os.ReadFile(absPath)
 	if err != nil {
-		muPackCachePath = packPath
+		muPackCachePath = absPath
+		muPackCacheMtimeNs = 0
+		muPackCacheSize = 0
 		muPackCacheBytes = nil
 		muPackCacheIndex = map[string][2]int{}
 		return
@@ -67,7 +88,9 @@ func muPackLoadLocked(packPath string) {
 		idx[string(data[pos:kEnd])] = [2]int{kEnd, vEnd}
 		pos = vEnd
 	}
-	muPackCachePath = packPath
+	muPackCachePath = absPath
+	muPackCacheMtimeNs = mtimeNs
+	muPackCacheSize = size
 	muPackCacheBytes = data
 	muPackCacheIndex = idx
 }
@@ -203,7 +226,7 @@ func WriteColdCache(packPath string, manifestPath string, modKeys []string, ifac
 		defer wg.Done()
 		var sb strings.Builder
 		sb.Grow(32 + len(manifestEntries)*256)
-		sb.WriteString("mu-externs-v2\n")
+		sb.WriteString("mu-externs-v3\n")
 		sb.WriteString(strconv.Itoa(len(manifestEntries)))
 		for _, e := range manifestEntries {
 			sb.WriteByte('\n')

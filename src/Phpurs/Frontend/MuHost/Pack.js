@@ -3,22 +3,47 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 let packCachePath = '';
+let packCacheMtimeNs = 0n;
+let packCacheSize = 0n;
 let packCacheBuf = null;
 let packCacheIndex = null;
 
 function invalidatePackCache() {
   packCachePath = '';
+  packCacheMtimeNs = 0n;
+  packCacheSize = 0n;
   packCacheBuf = null;
   packCacheIndex = null;
 }
 
 function loadPack(packPath) {
-  if (packCachePath === packPath && packCacheIndex !== null) return;
+  const absPath = path.resolve(packPath);
+  let st;
+  try {
+    st = fs.statSync(absPath, { bigint: true });
+  } catch {
+    packCachePath = absPath;
+    packCacheMtimeNs = 0n;
+    packCacheSize = 0n;
+    packCacheBuf = null;
+    packCacheIndex = new Map();
+    return;
+  }
+  if (
+    packCachePath === absPath &&
+    packCacheMtimeNs === st.mtimeNs &&
+    packCacheSize === st.size &&
+    packCacheIndex !== null
+  ) {
+    return;
+  }
   let data;
   try {
-    data = fs.readFileSync(packPath);
+    data = fs.readFileSync(absPath);
   } catch {
-    packCachePath = packPath;
+    packCachePath = absPath;
+    packCacheMtimeNs = 0n;
+    packCacheSize = 0n;
     packCacheBuf = null;
     packCacheIndex = new Map();
     return;
@@ -37,7 +62,9 @@ function loadPack(packPath) {
     idx.set(k, [vStart, vEnd]);
     pos = vEnd;
   }
-  packCachePath = packPath;
+  packCachePath = absPath;
+  packCacheMtimeNs = st.mtimeNs;
+  packCacheSize = st.size;
   packCacheBuf = data;
   packCacheIndex = idx;
 }
@@ -109,7 +136,7 @@ export const writeColdCache =
     const wr1 = writePackEntries(packPath)(true)(items)();
     if (!wr1.ok) return wr1;
     const manContent =
-      'mu-externs-v2\n' +
+      'mu-externs-v3\n' +
       String(manifestEntries.length) +
       (manifestEntries.length > 0 ? '\n' + manifestEntries.join('\n') : '');
     try {

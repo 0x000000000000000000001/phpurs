@@ -1,5 +1,5 @@
 -- | Measure named build phases and return the measured result.
-module Phpurs.Build.Metrics (measureWith, measureDetailed) where
+module Phpurs.Build.Metrics (measureWith, measureDetailed, now) where
 
 import Prelude
 

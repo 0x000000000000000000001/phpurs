@@ -78,8 +78,9 @@ Or in an existing [Spago](https://github.com/purescript/spago) project:
 
 ```bash
 spago fetch                                                          # Once, to populate .spago/ and spago.lock
-phpurs --main Main && php output/Main/main.mod.php                   # Release build (default)
-phpurs --dev --watch --main Main                                     # Fast incremental dev loop
+phpurs --main Main && php output/Main/main.mod.php                   # Optimized release build (default)
+phpurs --dev --daemon --main Main                                    # Fast dev build + opt-in background daemon (warm caches across runs)
+phpurs --dev --watch --main Main                                     # Fast dev build + foreground watcher (auto-rebuilds on save)
 phpurs --main Main --bundle-only && php output/Main/main.bundle.php  # Single-file bundle
 ```
 
@@ -165,7 +166,7 @@ PHP powers a huge share of web backends and existing production infrastructure, 
 
 - **Fast on PHP JIT**: faster than `purs` JS and hand-written imperative PHP across the full benchmark suite.
 - **Native PHP Fibers behind `Aff`**: `Effect.Aff` works out of the box on a built-in pure-PHP Fiber scheduler (no Composer required) and automatically shares `Revolt\EventLoop` whenever Amp v3 (`amphp/postgres`, `amphp/http-client`, `amphp/http-server`) is installed.
-- **Fast incremental compilation and flexible deploys**: faster than [Iris](https://github.com/purefunctor/purescript-iris) in both `--dev` and release, with persistent early-cutoff caching, `--watch` mode, modular or single-file `--bundle-only` output, and zero-ceremony Composer integration.
+- **Fast incremental compilation and flexible deploys**: faster than [Iris](https://github.com/purefunctor/purescript-iris) in both `--dev` and release, with persistent early-cutoff caching, opt-in `--daemon` mode, `--watch` mode, modular or single-file `--bundle-only` output, and zero-ceremony Composer integration.
 - **Ergonomic, idiomatic PHP 8 FFI**: bind ordinary `strict_types` PHP functions, `Amp\Cancellation`, and associative arrays directly, with no `$exports` or async boilerplate.
 - **Zero Node.js, zero npm, zero `purs`**: just `phpurs` and PHP `8.4+`.
 - **Production-ready (`v1.4.1`)**: validated across the upstream PureScript fixture suite, codegen and FFI suites, `phpurs-*` library ports, a runnable HTTP + SQLite API, and a real production app ([Quality record](docs/quality.md) · [Publication scope](docs/publication-scope.md)).
@@ -256,7 +257,7 @@ Your `.php` and `.js` files can live side by side next to the exact same `.purs`
 | Call PHP libraries from PureScript | [PHP FFI guide](docs/ffi-idiomatic.md) · [Runtime ABI](docs/ffi-contract.md) |
 | Browse runnable examples | [Hello World](examples/hello-world/README.md) · [Hello FFI](examples/hello-ffi/README.md) · [Composer FFI](examples/composer-ffi/README.md) · [Task list API](examples/task-list-api/README.md) ([all](examples/README.md)) |
 | Deploy to production PHP | [Deployment models](docs/deployment.md) (Amp/Revolt, PHP-FPM, FrankenPHP, OPcache JIT) |
-| Look up CLI flags, `--watch`, `--bundle`, or Nix | [CLI reference](docs/cli.md) · [Nix guide](docs/nix.md) |
+| Look up CLI flags, `--daemon`, `--watch`, `--bundle`, or Nix | [CLI reference](docs/cli.md) · [Nix guide](docs/nix.md) |
 | Check limitations or diagnose an error | [Limitations](docs/limitations.md) · [Troubleshooting](docs/troubleshooting.md) |
 | Understand quality, releases, or compiler internals | [Quality record](docs/quality.md) · [Architecture](docs/architecture.md) · [All docs](docs/index.md) |
 
@@ -265,12 +266,12 @@ Your `.php` and `.js` files can live side by side next to the exact same `.purs`
 `phpurs` does not replace your editor's LSP. Keep using [`purescript-language-server`](https://github.com/nwolverson/purescript-language-server) (`purs ide`) or `purescript-analyzer` (`iris`) in VS Code, Cursor, Neovim, Emacs, Helix, or Zed.
 
 - **PHP-only FFI projects (no `.js` files):** set `"purescript.codegenTargets": ["corefn"]` in your editor's LSP settings (for example `.vscode/settings.json`). This stops `purs ide` from requiring `.js` FFI modules; `phpurs` ignores upstream non-TAST `corefn.json` files automatically so both tools coexist cleanly in `output/` (or pass `--output <dir>` to isolate generated PHP and caches in a separate build directory).
-- **Build loop while editing:** run `phpurs --dev --watch --main Main` in a terminal, or wire `phpurs` directly as your LSP build command (`phpurs` emits `purs`-compatible `--json-errors` diagnostics):
+- **Build loop while editing:** run `phpurs --dev --watch --main Main` in a terminal, use the opt-in persistent daemon (`--daemon` or `PHPURS_DAEMON=1`, auto-stops after 30 min idle, ignored in CI; manage with `phpurs daemon status|stop`, see [CLI reference](docs/cli.md)), or wire `phpurs` directly as your LSP build command (`phpurs` emits `purs`-compatible `--json-errors` diagnostics):
 
 ```json
 {
   "purescript.codegenTargets": ["corefn"],
-  "purescript.buildCommand": "phpurs --dev --json-errors --main Main"
+  "purescript.buildCommand": "phpurs --dev --daemon --json-errors --main Main"
 }
 ```
 

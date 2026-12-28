@@ -30,6 +30,7 @@ Every idiomatic PHP FFI binding follows the PureScript return type from
 | **Async + Amp cancellation** | `query :: String -> EffectFnAff (Array Foreign)` | `function query(Cancellation $cancel, string $sql): array` | Leading `Amp\Cancellation` injected and wired to `Aff` cancel |
 | **Async + native cancellation** | `poll :: Int -> EffectFnAff String` | `function poll(\PhpursCancelToken $cancel, int $ms): string` | Leading `\PhpursCancelToken` injected (zero Amp dependency) |
 | **Typed callback** | `onMessage :: (String -> Effect Unit) -> Effect Unit` | `function onMessage(callable $cb): void { $cb('hi'); }` | `Effect`-returning callbacks auto-execute when invoked |
+| **Binary bytes** | `compress :: ArrayBuffer -> Uint8Array` | `function compress(string $raw): string` | `Data.ArrayBuffer.Types.ArrayBuffer` and `Uint8Array` (`ArrayView Uint8`) map directly to raw binary PHP `string` (no UTF-8 conversion) |
 
 ## Side-by-side example
 
@@ -93,6 +94,29 @@ Notice what disappeared compared to a legacy `$exports[...]` fragment:
 - No manual `\Amp\async(...)`: Amp v3 APIs suspend the Revolt Fiber started by `phpurs` transparently.
 - No manual `(object) [...]` cast: returning a plain PHP associative array for a PureScript `Record` (even inside `EffectFnAff`!) is adapted automatically.
 - `extractTitle` is an ordinary private PHP helper function, with no `$extractTitle = static function (...) use (...)`.
+
+## Binary byte buffers (`ArrayBuffer` and `Uint8Array`)
+
+`Data.ArrayBuffer.Types.ArrayBuffer` and `Data.ArrayBuffer.Types.Uint8Array`
+(`Data.ArrayBuffer.Types.ArrayView Data.ArrayBuffer.Types.Uint8`) map directly
+to raw binary PHP `string` values in both pure and `Effect` / `EffectFnAff`
+idiomatic FFI functions.
+
+Because PHP strings are native byte arrays, `phpurs` passes and returns binary
+buffers without UTF-8 encoding or lossy conversion on bytes `\x00`..`\xff`.
+Declare `string` parameter and return type-hints directly in PHP and call
+binary PHP APIs (`gzcompress`, `sodium_*`, `hash(..., true)`, `imagepng`, etc.)
+with zero wrapping:
+
+```php
+<?php
+declare(strict_types=1);
+
+function sha256Raw(string $bytes): string
+{
+    return \hash('sha256', $bytes, true);
+}
+```
 
 ## Calling Composer packages
 

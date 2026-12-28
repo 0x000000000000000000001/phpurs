@@ -19,6 +19,10 @@ module Phpurs.Budget
   , copyDepth
   , copyNodes
   , copyWidth
+  , daemonMaxEagerImpls
+  , daemonMaxWarmImpls
+  , daemonMaxWorkspaces
+  , daemonTipThresholdMs
   , dataDecls
   , effectDirectInlineMaxCalls
   , effectDirectInlineMaxNodes
@@ -210,6 +214,23 @@ simplifyDepth = 64
 -- | Polling cadence in milliseconds for foreground `--watch` file checks.
 watchPollIntervalMs :: Int
 watchPollIntervalMs = 150
+
+-- | Maximum number of cached workspaces retained in RAM by the build daemon.
+daemonMaxWorkspaces :: Int
+daemonMaxWorkspaces = 4
+
+-- | Maximum freshly built modules whose full `BackendImplementations` are kept
+-- | eagerly in RAM (avoids retaining hundreds of cold-build ASTs in the daemon).
+daemonMaxEagerImpls :: Int
+daemonMaxEagerImpls = 8
+
+-- | Soft cap on per-workspace `BackendImplementations` retained in daemon RAM.
+daemonMaxWarmImpls :: Int
+daemonMaxWarmImpls = 200
+
+-- | Minimum non-daemon build duration in milliseconds before showing the TTY daemon tip.
+daemonTipThresholdMs :: Number
+daemonTipThresholdMs = 250.0
 
 -- | Maximum free variables and total arity for lambda-lifting local `LetRec` workers.
 letRecLiftMaxFvs :: Int

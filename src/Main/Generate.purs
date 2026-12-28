@@ -20,6 +20,7 @@ import Effect.Aff (Aff, runAff_, throwError)
 import Effect.Class (liftEffect)
 import Effect.Console as Console
 import Effect.Exception (error, message, throwException)
+import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Main.GenerateNative as GenerateNative
 import Main.Options (Options)
@@ -40,6 +41,7 @@ import Phpurs.Build.Parallel as Parallel
 import Phpurs.Build.Profile as Profile
 import Phpurs.Build.PurmetaBudget as PurmetaBudget
 import Phpurs.Build.PurmetaProfile (withProfile)
+import Phpurs.Build.WarmState (WarmBackendState)
 import Phpurs.PhpAst.Metrics (countModuleNodes)
 import PureScript.Backend.Optimizer.Builder
   ( BuildEnv
@@ -324,13 +326,14 @@ generateSequential context@{ options } modules = do
     modules
 
 generate
-  :: Profile.Profile
+  :: Maybe (Ref WarmBackendState)
+  -> Profile.Profile
   -> Options
   -> Prepared
   -> (Module Ann -> Aff (Module Ann))
   -> List (Module Ann)
   -> Aff Unit
-generate profile options prepared prepareFresh modules = do
+generate mbWarmBackend profile options prepared prepareFresh modules = do
   let context = { profile, options, prepared }
   jobs <- liftEffect Parallel.defaultJobs
   Metrics.measureDetailed options.quiet (options.verbose || options.profileBuild) "optimize + emit"
@@ -341,6 +344,7 @@ generate profile options prepared prepareFresh modules = do
             Just nativeSession ->
               GenerateNative.generateNative
                 (max 1 jobs)
+                mbWarmBackend
                 nativeSession
                 { profile
                 , options

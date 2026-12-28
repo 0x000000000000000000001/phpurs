@@ -1,7 +1,8 @@
 use rustc_hash::FxHashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 pub struct ReadFileItem {
     pub error: String,
@@ -21,29 +22,68 @@ pub struct WriteFileItem {
 }
 
 struct PackCache {
-    path: String,
+    abs_path: PathBuf,
+    mtime_ns: u128,
+    file_len: u64,
     bytes: Vec<u8>,
     index: Option<FxHashMap<String, (usize, usize)>>,
 }
 
 static PACK_CACHE: Mutex<PackCache> = Mutex::new(PackCache {
-    path: String::new(),
+    abs_path: PathBuf::new(),
+    mtime_ns: 0,
+    file_len: 0,
     bytes: Vec::new(),
     index: None,
 });
 
+fn resolve_abs_path(p: &str) -> PathBuf {
+    let path = Path::new(p);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn stat_token(p: &Path) -> Option<(u128, u64)> {
+    let meta = std::fs::metadata(p).ok()?;
+    let mt = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((mt, meta.len()))
+}
+
 fn invalidate(c: &mut PackCache) {
-    c.path.clear();
+    c.abs_path.clear();
+    c.mtime_ns = 0;
+    c.file_len = 0;
     c.bytes.clear();
     c.index = None;
 }
 
 fn load_locked(c: &mut PackCache, pack_path: &str) {
-    if c.path == pack_path && c.index.is_some() {
+    let abs = resolve_abs_path(pack_path);
+    let Some((mt, len)) = stat_token(&abs) else {
+        c.abs_path = abs;
+        c.mtime_ns = 0;
+        c.file_len = 0;
+        c.bytes.clear();
+        c.index = Some(FxHashMap::default());
+        return;
+    };
+    if c.abs_path == abs && c.mtime_ns == mt && c.file_len == len && c.index.is_some() {
         return;
     }
-    let Ok(data) = std::fs::read(pack_path) else {
-        c.path = pack_path.to_owned();
+    let Ok(data) = std::fs::read(&abs) else {
+        c.abs_path = abs;
+        c.mtime_ns = 0;
+        c.file_len = 0;
         c.bytes.clear();
         c.index = Some(FxHashMap::default());
         return;
@@ -65,7 +105,9 @@ fn load_locked(c: &mut PackCache, pack_path: &str) {
         idx.insert(key, (k_end, v_end));
         pos = v_end;
     }
-    c.path = pack_path.to_owned();
+    c.abs_path = abs;
+    c.mtime_ns = mt;
+    c.file_len = len;
     c.bytes = data;
     c.index = Some(idx);
 }
@@ -110,12 +152,13 @@ pub fn readPackEntries(pack_path: &str, keys: &[String]) -> Vec<ReadFileItem> {
 
 pub fn writePackEntries(pack_path: &str, reset: bool, items: &[WriteFileItem]) -> WriteResult {
     let mut c = PACK_CACHE.lock().unwrap();
-    invalidate(&mut c);
     if items.is_empty() && !reset {
         return WriteResult { ok: true, error: String::new() };
     }
+    let abs = resolve_abs_path(pack_path);
     if let Some(d) = Path::new(pack_path).parent() {
         if let Err(e) = std::fs::create_dir_all(d) {
+            invalidate(&mut c);
             return WriteResult {
                 ok: false,
                 error: format!("mu: failed to create {}: {e}", d.display()),
@@ -128,6 +171,7 @@ pub fn writePackEntries(pack_path: &str, reset: bool, items: &[WriteFileItem]) -
         push_frame(&mut buf, &it.path, "", &it.content);
     }
     if reset {
+        invalidate(&mut c);
         return match std::fs::write(pack_path, &buf) {
             Ok(()) => WriteResult { ok: true, error: String::new() },
             Err(e) => WriteResult { ok: false, error: format!("mu: failed to write {pack_path}: {e}") },
@@ -139,8 +183,46 @@ pub fn writePackEntries(pack_path: &str, reset: bool, items: &[WriteFileItem]) -
         .open(pack_path)
         .and_then(|mut f| f.write_all(&buf));
     match res {
-        Ok(()) => WriteResult { ok: true, error: String::new() },
-        Err(e) => WriteResult { ok: false, error: format!("mu: failed to append {pack_path}: {e}") },
+        Ok(()) => {
+            if c.abs_path == abs && c.index.is_some() {
+                let cache = &mut *c;
+                let mut pos = cache.bytes.len();
+                cache.bytes.extend_from_slice(&buf);
+                let n = cache.bytes.len();
+                let idx = cache.index.as_mut().unwrap();
+                while pos + 8 <= n {
+                    let k_len = u32::from_be_bytes(cache.bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                    let v_len = u32::from_be_bytes(cache.bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                    pos += 8;
+                    let rem = n - pos;
+                    if k_len > rem || v_len > rem - k_len {
+                        break;
+                    }
+                    let k_end = pos + k_len;
+                    let v_end = k_end + v_len;
+                    let key = String::from_utf8_lossy(&cache.bytes[pos..k_end]).into_owned();
+                    idx.insert(key, (k_end, v_end));
+                    pos = v_end;
+                }
+                if let Some((mt, len)) = stat_token(&abs) {
+                    if len as usize == cache.bytes.len() {
+                        cache.mtime_ns = mt;
+                        cache.file_len = len;
+                    } else {
+                        invalidate(cache);
+                    }
+                } else {
+                    invalidate(cache);
+                }
+            } else {
+                invalidate(&mut c);
+            }
+            WriteResult { ok: true, error: String::new() }
+        }
+        Err(e) => {
+            invalidate(&mut c);
+            WriteResult { ok: false, error: format!("mu: failed to append {pack_path}: {e}") }
+        }
     }
 }
 
@@ -195,7 +277,7 @@ pub fn writeColdCache(
         });
         s.spawn(move || {
             let mut sb = String::with_capacity(32 + manifest_entries.len() * 256);
-            sb.push_str("mu-externs-v2\n");
+            sb.push_str("mu-externs-v3\n");
             sb.push_str(&manifest_entries.len().to_string());
             for e in manifest_entries {
                 sb.push('\n');

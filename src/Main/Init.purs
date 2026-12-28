@@ -97,6 +97,9 @@ writeStarter exitFailure inCurrent dir joinDir srcDir files = do
             <>
               [ "  phpurs --main Main && php output/Main/main.mod.php"
               , ""
+              , "Fast incremental builds (opt-in daemon):"
+              , "  phpurs --dev --daemon --main Main"
+              , ""
               , "Single-file bundle:"
               , "  phpurs --main Main --bundle-only && php output/Main/main.bundle.php"
               ]

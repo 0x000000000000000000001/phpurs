@@ -7,10 +7,11 @@ All value flags accept both `--flag value` and `--flag=value` (preserving spaces
 ## Commands
 
 ```bash
-phpurs [options]              # Compile PureScript to PHP
-phpurs init [dir] [--force]   # Scaffold a runnable starter project
-phpurs --version              # Print version and exit
-phpurs --help                 # Print usage summary and exit
+phpurs [options]                                  # Compile PureScript to PHP
+phpurs init [dir] [--force]                       # Scaffold a runnable starter project
+phpurs daemon <start|stop|status> [--socket path] # Manage the opt-in build daemon
+phpurs --version                                  # Print version and exit
+phpurs --help                                     # Print usage summary and exit
 ```
 
 ## Subcommand: `phpurs init`
@@ -24,6 +25,21 @@ Creates a zero-dependency starter project (`spago.yaml`, `src/Main.purs`, `src/M
 - `dir`: destination directory (defaults to the current working directory).
 - `--force`: overwrite existing starter files instead of failing on conflict.
 
+## Subcommand: `phpurs daemon`
+
+```bash
+phpurs daemon start [--socket <path>]   # Start the persistent build daemon in the background
+phpurs daemon status [--socket <path>]  # Print PID, uptime, request count, cached workspaces (exits 1 if stopped)
+phpurs daemon stop [--socket <path>]    # Stop the daemon and unlink its Unix socket
+```
+
+The build daemon is **strictly opt-in** (zero background processes are started unless `--daemon` or `PHPURS_DAEMON=1` is explicitly requested). It keeps warm workspace snapshots, `mu` in-memory interfaces, `externs.pack` buffers, and worker thread pools across builds while preserving byte-for-byte parity with cold CLI builds.
+
+- Auto-starts detached on the first `phpurs --daemon ...` (or `PHPURS_DAEMON=1`) invocation.
+- Falls back transparently to local in-process compilation when Unix sockets are unavailable (for example Windows native or the Node.js host `bin/phpurs.js`).
+- Retains up to 4 workspaces in memory (LRU) and exits automatically after 30 minutes of inactivity (configurable via `PHPURS_DAEMON_IDLE_SECS`; `0` disables).
+- Default socket path: `/tmp/phpurs-daemon-<uid>-<exe-hash>.sock` (keyed on the compiler binary's path, size, and mtime so upgrading `phpurs` never collides with an older daemon).
+
 ## Output and entrypoint flags
 
 | Flag | Default | Description |
@@ -34,6 +50,9 @@ Creates a zero-dependency starter project (`spago.yaml`, `src/Main.purs`, `src/M
 | `--bundle-only` | off | Emit only `output/<Module>/main.bundle.php` without per-module PHP files. |
 | `--dev` | off | Fast development profile: skips cross-module PBO inlining and optional PHP optimization passes while keeping TCO and separate incremental caches. Mutually exclusive with `--release`. |
 | `--release` | on (default) | Optimized release profile. Mutually exclusive with `--dev`. |
+| `--daemon` | off | Route the build through the opt-in persistent build daemon (auto-starts detached if needed; transparent local fallback if unavailable). Mutually exclusive with `--no-daemon` and `--watch`. |
+| `--no-daemon` | off | Force local in-process compilation (overrides `PHPURS_DAEMON=1`). Mutually exclusive with `--daemon`. |
+| `--socket <path>` | auto | Custom Unix socket path for `--daemon` or `phpurs daemon <start\|stop\|status>`. |
 | `--watch` | off | Foreground watch mode (zero daemon): watches `.purs`, `.php` FFI, and manifests, rebuilds incrementally on change, and exits `0` on `Ctrl+C`/`SIGTERM`. |
 | `--autoload-path <path>` | auto (`vendor/autoload.php`) | Composer `autoload.php` path required at the start of generated entrypoints. When omitted, entrypoints compute the relative path to `vendor/autoload.php` from `--output` and load it if present. When passed explicitly, startup fails immediately with an error if the file is missing. |
 | `--ffi <dir>` | none | Additional directory searched for `<Module>.php` FFI files. |
@@ -75,6 +94,9 @@ By default, stderr shows only `[phpurs] backend total` (plus any warnings/errors
 
 | Variable | Effect |
 | --- | --- |
+| `PHPURS_DAEMON=1` | Opt-in automatic daemon routing for cached builds (ignored when `CI` is set or `--no-daemon` / `--watch` / `--no-cache` / `--from-corefn` is passed). |
+| `PHPURS_DAEMON_SOCKET` | Override the default Unix socket path used by `--daemon` and `phpurs daemon`. |
+| `PHPURS_DAEMON_IDLE_SECS` | Idle auto-shutdown timeout in seconds for the build daemon (default `1800` = 30 minutes; `0` disables idle shutdown). |
 | `PHPURS_JS=1` | When running via the `bin/phpurs` wrapper script in a source checkout, force the Node.js host (`bin/phpurs.js`) instead of `bin/phpurs-native`. |
 | `PHPURS_JOBS` | Cap worker concurrency for parallel CoreFn input loading and native Go worker pools (positive integer). |
 | `GOPURS_JOBS` | Legacy fallback for `PHPURS_JOBS` when capping CoreFn input-loading concurrency (`PHPURS_JOBS` takes precedence when both are set). |

@@ -3,7 +3,132 @@ use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+struct ParJob {
+    func: *const (dyn Fn(usize) + Sync),
+    workers: usize,
+    done_lock: *const Mutex<usize>,
+    done_cv: *const Condvar,
+}
+
+unsafe impl Send for ParJob {}
+
+struct ParPoolState {
+    epoch: u64,
+    job: Option<ParJob>,
+}
+
+struct ParEffectPool {
+    num_workers: usize,
+    dispatch_lock: Mutex<()>,
+    state: Arc<(Mutex<ParPoolState>, Condvar)>,
+}
+
+std::thread_local! {
+    static IN_PAR_POOL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+static PAR_POOL: OnceLock<ParEffectPool> = OnceLock::new();
+
+impl ParEffectPool {
+    fn global() -> &'static Self {
+        PAR_POOL.get_or_init(|| {
+            let num_workers = (defaultJobs() as usize).max(1);
+            let state = Arc::new((
+                Mutex::new(ParPoolState { epoch: 0, job: None }),
+                Condvar::new(),
+            ));
+            for wid in 0..num_workers {
+                let st = Arc::clone(&state);
+                std::thread::Builder::new()
+                    .name(format!("phpurs-par-{wid}"))
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn(move || {
+                        IN_PAR_POOL.with(|c| c.set(true));
+                        let mut seen_epoch = 0u64;
+                        let (lock, cv) = &*st;
+                        loop {
+                            let job = {
+                                let mut g = lock.lock().unwrap();
+                                while g.epoch == seen_epoch {
+                                    g = cv.wait(g).unwrap();
+                                }
+                                seen_epoch = g.epoch;
+                                match g.job.as_ref() {
+                                    Some(j) if wid < j.workers => Some(ParJob {
+                                        func: j.func,
+                                        workers: j.workers,
+                                        done_lock: j.done_lock,
+                                        done_cv: j.done_cv,
+                                    }),
+                                    _ => None,
+                                }
+                            };
+                            if let Some(j) = job {
+                                unsafe { (&*j.func)(wid) };
+                                let mut rem = unsafe { (&*j.done_lock).lock().unwrap() };
+                                *rem -= 1;
+                                if *rem == 0 {
+                                    unsafe { (&*j.done_cv).notify_one() };
+                                }
+                            }
+                        }
+                    })
+                    .expect("spawn phpurs par worker");
+            }
+            ParEffectPool {
+                num_workers,
+                dispatch_lock: Mutex::new(()),
+                state,
+            }
+        })
+    }
+
+    fn run<F: Fn(usize) + Sync>(&self, workers: usize, f: F) {
+        let w = workers.min(self.num_workers);
+        if w <= 1 {
+            f(0);
+            return;
+        }
+        if IN_PAR_POOL.with(|c| c.get()) {
+            std::thread::scope(|s| {
+                for wid in 0..w {
+                    let f_ref = &f;
+                    s.spawn(move || f_ref(wid));
+                }
+            });
+            return;
+        }
+        let _dispatch = self.dispatch_lock.lock().unwrap();
+        let f_dyn: &(dyn Fn(usize) + Sync) = &f;
+        let f_ptr: *const (dyn Fn(usize) + Sync) = unsafe { std::mem::transmute(f_dyn) };
+        let done_lock = Mutex::new(w);
+        let done_cv = Condvar::new();
+        {
+            let (lock, cv) = &*self.state;
+            let mut g = lock.lock().unwrap();
+            g.job = Some(ParJob {
+                func: f_ptr,
+                workers: w,
+                done_lock: &done_lock,
+                done_cv: &done_cv,
+            });
+            g.epoch += 1;
+            cv.notify_all();
+        }
+        {
+            let mut rem = done_lock.lock().unwrap();
+            while *rem > 0 {
+                rem = done_cv.wait(rem).unwrap();
+            }
+        }
+        {
+            let (lock, _) = &*self.state;
+            lock.lock().unwrap().job = None;
+        }
+    }
+}
 
 enum PoolResult {
     Ok(Value),
@@ -261,38 +386,28 @@ pub fn parMapEffectImpl(jobs: i64, f: Func1<Value, Value>, xs: &[Value]) -> Vec<
             .map(|x| f(x.clone()).call_effect_ref())
             .collect();
     }
-    let workers = (jobs as usize).min(n);
+    let pool = ParEffectPool::global();
+    let workers = (jobs as usize).min(n).min(pool.num_workers);
     let next = AtomicUsize::new(0);
     let out: Vec<Mutex<Option<Value>>> = (0..n).map(|_| Mutex::new(None)).collect();
     let first_err: Mutex<Option<PoolResult>> = Mutex::new(None);
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            let f_ref = &f;
-            let next_ref = &next;
-            let out_ref = &out;
-            let err_ref = &first_err;
-            std::thread::Builder::new()
-                .stack_size(32 * 1024 * 1024)
-                .spawn_scoped(s, move || loop {
-                    let i = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if i >= n {
-                        return;
-                    }
-                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        f_ref(xs[i].clone()).call_effect_ref()
-                    }));
-                    match res {
-                        Ok(v) => *out_ref[i].lock().unwrap() = Some(v),
-                        Err(payload) => {
-                            let mut g = err_ref.lock().unwrap();
-                            if g.is_none() {
-                                *g = Some(payload_to_result(payload));
-                            }
-                            return;
-                        }
-                    }
-                })
-                .expect("spawn parMapEffect worker");
+    pool.run(workers, |_wid| loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= n {
+            return;
+        }
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f(xs[i].clone()).call_effect_ref()
+        }));
+        match res {
+            Ok(v) => *out[i].lock().unwrap() = Some(v),
+            Err(payload) => {
+                let mut g = first_err.lock().unwrap();
+                if g.is_none() {
+                    *g = Some(payload_to_result(payload));
+                }
+                return;
+            }
         }
     });
     if let Some(err) = first_err.into_inner().unwrap() {

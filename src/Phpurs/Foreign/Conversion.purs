@@ -16,6 +16,7 @@ module Phpurs.Foreign.Conversion
   , formatForeignParam
   , missingForeignExpr
   , stripForAll
+  , module BinaryTypes
   ) where
 
 import Prelude
@@ -27,7 +28,8 @@ import Data.Maybe (Maybe(..), isJust)
 import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
-import Phpurs.CodeGen.Types (exprTypeToPhpType)
+import Phpurs.CodeGen.Types (exprTypeToPhpType, isBinaryBytesType)
+import Phpurs.CodeGen.Types (isBinaryBytesType) as BinaryTypes
 import Phpurs.PhpAst (PhpExpr(..), exactSuffix, foreignValueArity)
 import Phpurs.Printer.Expr (printExpr)
 import Phpurs.RuntimeNames as RuntimeNames
@@ -48,10 +50,13 @@ data Conversion
   | ConvertAff Conversion
 
 -- | Determine the runtime boundary conversion required for a PureScript return type.
+-- | Binary byte buffers (`ArrayBuffer`, `Uint8Array`) stay raw PHP `string`s
+-- | without UTF-8 encoding or runtime conversion.
 conversionFor :: ExprType -> Maybe Conversion
 conversionFor ty = case stripForAll ty of
   Any -> Just (ConvertDirect RuntimeNames.value)
   Record _ -> Just (ConvertDirect RuntimeNames.record)
+  t | isBinaryBytesType t -> Nothing
   Array inner -> case conversionFor inner of
     Just (ConvertDirect _) -> Just (ConvertDirect RuntimeNames.value)
     _ -> Nothing

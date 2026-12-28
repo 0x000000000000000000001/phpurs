@@ -5,6 +5,7 @@ module Phpurs.CodeGen.Types
   , getExprRetType
   , getRetType
   , getRetTypeWith
+  , isBinaryBytesType
   , isNonNullArrayElem
   , isNonNullSTPeekElem
   , remainingArity
@@ -77,6 +78,7 @@ isProvenNonCallableType knownDataAdts = case _ of
   Unit -> true
   Array _ -> true
   Record _ -> true
+  ty | isBinaryBytesType ty -> true
   ADT name _ _ -> isKnownDataAdt name || Set.member name knownDataAdts
   _ -> false
 
@@ -108,6 +110,7 @@ isNonNullElemType knownDataAdts = case _ of
   Array _ -> true
   Record _ -> true
   Func _ _ -> true
+  ty | isBinaryBytesType ty -> true
   ADT name _ _ -> isKnownDataAdt name || Set.member name knownDataAdts
   _ -> false
 
@@ -137,14 +140,33 @@ isNonNullSTPeekElem knownDataAdts val xs = anyTypedMatch matchTy val || anyTyped
     Array elem -> isNonNullElemType knownDataAdts elem
     _ -> false
 
--- | Only scalar types currently become PHP signature checks. An empty string
--- | omits the PHP type declaration at this boundary.
+-- | True when a PureScript type denotes raw bytes backed natively by a binary
+-- | PHP `string`: `Data.ArrayBuffer.Types.ArrayBuffer` or
+-- | `Data.ArrayBuffer.Types.Uint8Array` (`ArrayView Uint8`).
+isBinaryBytesType :: ExprType -> Boolean
+isBinaryBytesType = go
+  where
+  go = case _ of
+    ForAll _ inner -> go inner
+    ADT _ [ "Data", "ArrayBuffer", "Types", "ArrayBuffer" ] [] -> true
+    ADT _ [ "Data", "ArrayBuffer", "Types", "Uint8Array" ] [] -> true
+    ADT _ [ "Data", "ArrayBuffer", "Types", "ArrayView" ] [ elem ] -> isUint8Tag elem
+    TypeApp (ADT _ [ "Data", "ArrayBuffer", "Types", "ArrayView" ] []) [ elem ] -> isUint8Tag elem
+    _ -> false
+  isUint8Tag = case _ of
+    ForAll _ inner -> isUint8Tag inner
+    ADT _ [ "Data", "ArrayBuffer", "Types", "Uint8" ] [] -> true
+    _ -> false
+
+-- | Scalar and native binary byte types become PHP signature checks. An empty
+-- | string omits the PHP type declaration at this boundary.
 exprTypeToPhpType :: ExprType -> String
 exprTypeToPhpType = case _ of
   Int -> "int"
   Number -> "float"
   String -> "string"
   Boolean -> "bool"
+  ty | isBinaryBytesType ty -> "string"
   _ -> ""
 
 -- | A partial application can retain the callee's pre-application annotation,

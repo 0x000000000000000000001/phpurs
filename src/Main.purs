@@ -167,11 +167,14 @@ compile
 compile mbWarm toolchain override memoryCache options profile = do
   useNative <- liftEffect nativeCacheSupported
   noPurlogEnv <- liftEffect $ Process.lookupEnv "PHPURS_NO_PURLOG"
+  noPostPboEnv <- liftEffect $ Process.lookupEnv "PHPURS_NO_POST_PBO_DEMAND"
   let
     usePurlog =
       not options.devMode
         && isJust options.args.mbMainModule
         && noPurlogEnv /= Just "1"
+    usePostPboDemand =
+      usePurlog && noPostPboEnv /= Just "1"
     lazyEligible = useNative && not options.noCache && not options.emitTcorefn
       && isJust toolchain
       && isNothing override
@@ -206,6 +209,7 @@ compile mbWarm toolchain override memoryCache options profile = do
       , devMode: options.devMode
       , noCache: options.noCache
       , usePurlog: usePurlog && Array.length targetMainModules == 1
+      , usePostPboDemand: usePostPboDemand && Array.length targetMainModules == 1
       }
   when (prepared.purlogDemand.enabled && detailed) $ liftEffect $
     Console.error (formatDemandStats prepared.purlogDemand)

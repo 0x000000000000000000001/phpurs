@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	cacheV2Magic      = "PHPURS-CACHE-V4\n"
-	metaIndexFileName = "meta-index-v4.bin"
+	cacheV2Magic      = "PHPURS-CACHE-V5\n"
+	metaIndexFileName = "meta-index-v5.bin"
 	diskStatFileName  = "disk-stat-v1.bin"
 )
 
@@ -954,7 +954,15 @@ func FlushCacheIndex(idx *CacheIndex, cacheDir string, activeKeys []string, acti
 	addedStats := idx.addedStats
 	idx.mu.Unlock()
 
-	if metaDirty && (len(idx.loadedMetas) == 0 || len(addedMetas) >= 32 || len(idx.loadedMetas) > len(activeKeys)+64) {
+	overwroteLoaded := false
+	for k := range addedMetas {
+		if _, exists := idx.loadedMetas[k]; exists {
+			overwroteLoaded = true
+			break
+		}
+	}
+
+	if metaDirty && (len(idx.loadedMetas) == 0 || overwroteLoaded || len(addedMetas) >= 32 || len(idx.loadedMetas) > len(activeKeys)+64) {
 		type kv struct {
 			key   string
 			entry metaIndexEntry

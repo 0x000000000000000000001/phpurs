@@ -34,8 +34,9 @@ import Node.FS.Aff as FS
 import Node.Process as Process
 import Phpurs.Analysis.PurlogDemand
   ( applyDemandToCaptures
-  , computePhpDemand
-  , demandHashForModule
+  , buildBaseFactsMap
+  , computePhpDemandFromFacts
+  , tagDemandFingerprint
   )
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey
@@ -66,7 +67,7 @@ import PureScript.Backend.Optimizer.App (CLIArgs)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Directives.Defaults (defaultDirectives)
 import PureScript.Backend.Optimizer.Semantics (InlineDirectiveMap)
-import Purlog.Demand (DemandResult, emptyDemand)
+import Purlog.Demand (DemandResult, ModuleFacts, emptyDemand)
 
 type Config =
   { profile :: Profile.Profile
@@ -85,6 +86,7 @@ type Config =
   , devMode :: Boolean
   , noCache :: Boolean
   , usePurlog :: Boolean
+  , usePostPboDemand :: Boolean
   }
 
 type Prepared =
@@ -100,6 +102,8 @@ type Prepared =
   , cache :: BuildCache.CacheSession
   , nativeCache :: Maybe NativeCache.NativeSession
   , purlogDemand :: DemandResult
+  , usePostPboDemand :: Boolean
+  , demandFacts :: Map String ModuleFacts
   , prunedFinalModules :: List (Module Ann)
   }
 
@@ -122,9 +126,11 @@ prepare config = do
     foreignSources = Map.fromFoldable $
       map (\{ core: Module m, ffi } -> Tuple m.name ffi.source) captureEntries
     demandPlan = applyDemand config captureEntries foreignSources
+    usePostPboDemand = config.usePostPboDemand && demandPlan.purlogDemand.enabled
     contracts = deriveForeignContracts (config.loaded.cacheable && not config.devMode)
       demandPlan.activeCaptures
-    inputs = buildCacheInputs demandPlan.purlogDemand config.loaded demandPlan.activeCaptures
+    inputs = buildCacheInputs usePostPboDemand demandPlan.purlogDemand config.loaded
+      demandPlan.activeCaptures
   ffiCaptureWarnings <- liftEffect $ checkForeignCaptures demandPlan.activeCaptures
   composerWarnings <- liftEffect $ checkComposerCached
     { warmBackend: config.warmBackend
@@ -156,6 +162,8 @@ prepare config = do
     , cache: cachePrep.cache
     , nativeCache: cachePrep.nativeCache
     , purlogDemand: demandPlan.purlogDemand
+    , usePostPboDemand
+    , demandFacts: demandPlan.demandFacts
     , prunedFinalModules: demandPlan.prunedFinalModules
     }
 
@@ -164,22 +172,29 @@ applyDemand
   -> Array CaptureEntry
   -> Map ModuleName String
   -> { purlogDemand :: DemandResult
+     , demandFacts :: Map String ModuleFacts
      , activeCaptures :: Array CaptureEntry
      , prunedFinalModules :: List (Module Ann)
      }
 applyDemand config captureEntries foreignSources =
   let
+    finalArr = Array.fromFoldable config.finalModules
+    demandFacts =
+      if config.usePurlog then buildBaseFactsMap finalArr config.loaded.demandFacts
+      else Map.empty
     purlogDemand =
-      if not config.usePurlog then emptyDemand
-      else computePhpDemand config.args.mbMainModule (Array.fromFoldable config.finalModules)
-        config.loaded.demandFacts
-        foreignSources
+      if config.usePurlog then
+        computePhpDemandFromFacts config.args.mbMainModule
+          (map (\(Module m) -> unwrap m.name) finalArr)
+          demandFacts
+          foreignSources
+      else emptyDemand
     activeCaptures = applyDemandToCaptures purlogDemand captureEntries
     prunedFinalModules =
-      if not purlogDemand.enabled then config.finalModules
-      else List.fromFoldable (map _.core activeCaptures)
+      if purlogDemand.enabled then List.fromFoldable (map _.core activeCaptures)
+      else config.finalModules
   in
-    { purlogDemand, activeCaptures, prunedFinalModules }
+    { purlogDemand, demandFacts, activeCaptures, prunedFinalModules }
 
 captureAllForeignCached
   :: Config
@@ -312,33 +327,25 @@ deriveForeignContracts true captureEntries =
   }
 
 buildCacheInputs
-  :: DemandResult
+  :: Boolean
+  -> DemandResult
   -> LoadedInputs
   -> Array CaptureEntry
   -> Either String (Array ModuleInput)
-buildCacheInputs demand loaded captures =
+buildCacheInputs usePostPbo demand loaded captures =
   if not loaded.cacheable then Left "Incomplete or duplicate module input"
-  else
-    note "Missing captured CoreFn fingerprint" $ traverse
-      ( \{ core: Module m, ffi } -> do
-          let name = unwrap m.name
-          rawCoreFn <- Map.lookup name loaded.fingerprints
-          let
-            coreFn =
-              if not demand.enabled then rawCoreFn
-              else fingerprintBytes
-                ( Bytes.fromString
-                    (fingerprintString rawCoreFn <> ":pl:" <> demandHashForModule demand name)
-                    UTF8
-                )
-          pure
-            { name
-            , coreFn
-            , foreignInput: ffi.input
-            , dependencies: map (unwrap <<< importName) m.imports
-            }
-      )
-      captures
+  else note "Missing captured CoreFn fingerprint" $ traverse
+    ( \{ core: Module m, ffi } -> do
+        let name = unwrap m.name
+        rawCoreFn <- Map.lookup name loaded.fingerprints
+        pure
+          { name
+          , coreFn: tagDemandFingerprint usePostPbo demand name rawCoreFn
+          , foreignInput: ffi.input
+          , dependencies: map (unwrap <<< importName) m.imports
+          }
+    )
+    captures
 
 prepareCacheSession
   :: Config

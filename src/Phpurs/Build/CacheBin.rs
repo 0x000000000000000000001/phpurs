@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CACHE_V2_MAGIC: &[u8] = b"PHPURS-CACHE-V4\n";
+const CACHE_V2_MAGIC: &[u8] = b"PHPURS-CACHE-V5\n";
 const BIN_BLOB_MAGIC: &[u8] = b"PHPURS-BINBLOB1\n";
-const META_INDEX_FILE: &str = "meta-index-v4.bin";
+const META_INDEX_FILE: &str = "meta-index-v5.bin";
 const DISK_STAT_FILE: &str = "disk-stat-v1.bin";
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -931,7 +931,7 @@ pub fn writeBinFileAtomic(file: &str, b: &BinBytes) -> bool {
 }
 
 // ===========================================================================
-// CacheIndex (meta-index-v4.bin + disk-stat-v1.bin)
+// CacheIndex (meta-index-v5.bin + disk-stat-v1.bin)
 // ===========================================================================
 
 #[derive(Clone)]
@@ -1299,8 +1299,12 @@ pub fn flushCacheIndex(
         )
     };
     let dir = Path::new(cache_dir);
+    let overwrote_loaded = added_metas
+        .keys()
+        .any(|k| idx.loaded_metas.contains_key(k));
     if meta_dirty
         && (idx.loaded_metas.is_empty()
+            || overwrote_loaded
             || added_metas.len() >= 32
             || idx.loaded_metas.len() > active_keys.len() + 64)
     {

@@ -22,6 +22,8 @@ import Effect.Console as Console
 import Effect.Exception (error, message, throwException)
 import Effect.Ref (Ref)
 import Effect.Ref as Ref
+import Main.Generate.PostPbo (generateSequentialPostPbo)
+import Main.Generate.PostPbo.Parallel (generateParallelPostPbo)
 import Main.GenerateNative as GenerateNative
 import Main.Options (Options)
 import Main.Prepare (Prepared)
@@ -356,6 +358,26 @@ generate mbWarmBackend profile options prepared prepareFresh modules = do
                 , makeBuildOptions: makeBuildOptions context
                 }
                 modules
-            Nothing -> case jobs > 1, prepared.cache.sync of
-              true, Just syncHooks -> generateParallel jobs syncHooks context modules
-              _, _ -> generateSequential context modules
+            Nothing ->
+              let
+                postPboEnv =
+                  { profile
+                  , options
+                  , prepared
+                  , translateBackend: translateBackend context
+                  , logVerboseCodegen: logVerboseCodegen context
+                  , makeBuildOptions: makeBuildOptions context
+                  , finalizeParallel: finalizeParallel context
+                  }
+              in
+                case jobs > 1, prepared.cache.sync of
+                  true, Just syncHooks ->
+                    if prepared.usePostPboDemand then
+                      generateParallelPostPbo jobs syncHooks postPboEnv modules
+                    else
+                      generateParallel jobs syncHooks context modules
+                  _, _ ->
+                    if prepared.usePostPboDemand then
+                      generateSequentialPostPbo postPboEnv modules
+                    else
+                      generateSequential context modules

@@ -13,7 +13,7 @@ import * as DataEither from '../Data.Either/index.js';
 import * as DataList from '../Data.List.Types/index.js';
 import * as DataNonEmptyArray from '../Data.Array.NonEmpty.Internal/index.js';
 
-const magic = Buffer.from('PHPURS-MODULE-STATE 1\n');
+const magic = Buffer.from('PHPURS-MODULE-STATE 2\n');
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const prototypes = new Map();
 const tags = new Map();
@@ -131,6 +131,10 @@ function validState(state) {
     isMap(state.arities) &&
     isText(state.modularPhp) &&
     isText(state.bundlePhp) &&
+    isMap(state.postPboDeclRefs) &&
+    typeof state.postPboWhole === 'boolean' &&
+    isMap(state.postPboLiveDecls) &&
+    isMap(state.postPboExtDecls) &&
     ['comments', 'bindings', 'dataDecls', 'classDecls'].every((key) =>
       Array.isArray(backend[key]),
     ) &&

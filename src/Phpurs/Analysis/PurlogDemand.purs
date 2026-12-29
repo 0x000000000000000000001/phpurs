@@ -5,11 +5,21 @@
 module Phpurs.Analysis.PurlogDemand
   ( module ReExport
   , applyDemandToCaptures
+  , buildBaseFactsMap
+  , cachedPostPboStateFor
   , computePhpDemand
+  , computePhpDemandFromFacts
+  , computePhpPostPboDemand
   , demandHashForModule
+  , extractPhpPostPboDeclRefs
+  , findWokenCachedModules
   , formatDemandStats
+  , formatPostPboDemandStats
+  , isCachedPostPboSound
   , isModuleReachable
+  , pruneBackendModule
   , pruneModuleWithDemand
+  , tagDemandFingerprint
   ) where
 
 import Prelude
@@ -34,7 +44,8 @@ import Phpurs.Analysis.PurlogDemand.Facts
   , intrinsicWholeOnReachMods
   , scanPhpFfiTargetMods
   )
-import Phpurs.Hash (fingerprintBytes, fingerprintString)
+import Phpurs.Hash (Fingerprint, fingerprintBytes, fingerprintString)
+import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn
   ( Ann
   , Bind(..)
@@ -46,8 +57,11 @@ import PureScript.Backend.Optimizer.CoreFn
   , ReExport(..)
   , importName
   )
+import PureScript.Backend.Optimizer.PostPboDemand (CachedPostPboState) as ReExport
+import PureScript.Backend.Optimizer.PostPboDemand as PPD
 import Purlog.Demand
   ( DeclRef
+  , DemandPolicy
   , DemandResult
   , ModuleFacts
   , defaultPolicy
@@ -55,43 +69,142 @@ import Purlog.Demand
   , solveDemand
   )
 
+buildBaseFactsMap :: Array (Module Ann) -> Map String ModuleFacts -> Map String ModuleFacts
+buildBaseFactsMap mods precomputedFacts =
+  Map.fromFoldable $ map
+    ( \mod@(Module m) ->
+        let
+          name = unwrap m.name
+          facts = fromMaybe (extractModuleFacts mod) (Map.lookup name precomputedFacts)
+        in
+          Tuple name facts
+    )
+    mods
+
+buildPhpDemandPolicy :: String -> Map ModuleName String -> Array ModuleFacts -> DemandPolicy
+buildPhpDemandPolicy mainMod foreignSources facts =
+  let
+    knownMods = Set.fromFoldable (map _.name facts)
+    modByKey = Map.fromFoldable
+      (map (\f -> Tuple (String.replaceAll (Pattern ".") (Replacement "_") f.name) f.name) facts)
+    ffiPairs = Map.toUnfoldable foreignSources :: Array (Tuple ModuleName String)
+    ffiWholeMods = foldl
+      (\acc (Tuple (ModuleName nm) src) -> if String.null src then acc else Set.insert nm acc)
+      Set.empty
+      ffiPairs
+    ffiTargets = Array.concatMap
+      ( \(Tuple (ModuleName nm) src) ->
+          if String.null src then []
+          else map (\toMod -> { fromMod: nm, toMod })
+            (scanPhpFfiTargetMods knownMods modByKey src)
+      )
+      ffiPairs
+  in
+    (defaultPolicy mainMod)
+      { wholeOnReachMods = Set.union intrinsicWholeOnReachMods ffiWholeMods
+      , modWholeTargets = ffiTargets
+      , modHelperRefs = buildConditionalHelpers facts <> buildSpecDiscoveryHelpers knownMods facts
+      }
+
+computePhpDemandFromFacts
+  :: Maybe String
+  -> Array String
+  -> Map String ModuleFacts
+  -> Map ModuleName String
+  -> DemandResult
+computePhpDemandFromFacts mbMain orderedNames baseFacts foreignSources = case mbMain of
+  Nothing -> emptyDemand
+  Just mainMod ->
+    let
+      facts = Array.mapMaybe (\name -> Map.lookup name baseFacts) orderedNames
+      policy = buildPhpDemandPolicy mainMod foreignSources facts
+    in
+      solveDemand policy facts
+
 computePhpDemand
   :: Maybe String
   -> Array (Module Ann)
   -> Map String ModuleFacts
   -> Map ModuleName String
   -> DemandResult
-computePhpDemand mbMain mods precomputedFacts foreignSources = case mbMain of
-  Nothing -> emptyDemand
-  Just mainMod ->
-    let
-      facts = map
-        ( \mod@(Module m) ->
-            fromMaybe (extractModuleFacts mod) (Map.lookup (unwrap m.name) precomputedFacts)
-        )
-        mods
-      knownMods = Set.fromFoldable (map _.name facts)
-      modByKey = Map.fromFoldable
-        (map (\f -> Tuple (String.replaceAll (Pattern ".") (Replacement "_") f.name) f.name) facts)
-      ffiPairs = Map.toUnfoldable foreignSources :: Array (Tuple ModuleName String)
-      ffiWholeMods = foldl
-        (\acc (Tuple (ModuleName nm) src) -> if String.null src then acc else Set.insert nm acc)
-        Set.empty
-        ffiPairs
-      ffiTargets = Array.concatMap
-        ( \(Tuple (ModuleName nm) src) ->
-            if String.null src then []
-            else map (\toMod -> { fromMod: nm, toMod })
-              (scanPhpFfiTargetMods knownMods modByKey src)
-        )
-        ffiPairs
-      policy = (defaultPolicy mainMod)
-        { wholeOnReachMods = Set.union intrinsicWholeOnReachMods ffiWholeMods
-        , modWholeTargets = ffiTargets
-        , modHelperRefs = buildConditionalHelpers facts <> buildSpecDiscoveryHelpers knownMods facts
-        }
-    in
-      solveDemand policy facts
+computePhpDemand mbMain mods precomputedFacts foreignSources =
+  let
+    orderedNames = map (\(Module m) -> unwrap m.name) mods
+    baseFacts = buildBaseFactsMap mods precomputedFacts
+  in
+    computePhpDemandFromFacts mbMain orderedNames baseFacts foreignSources
+
+extractPhpPostPboDeclRefs :: BackendModule -> Map String (Array DeclRef)
+extractPhpPostPboDeclRefs backendMod =
+  let
+    base = PPD.extractBackendDeclRefs backendMod
+    foreignSet = Set.map unwrap (Map.keys backendMod.foreign)
+  in
+    foldl
+      ( \acc (ReExport (ModuleName reMod) (Ident reIdent)) ->
+          if Map.member reIdent acc || Set.member reIdent foreignSet then acc
+          else Map.insert reIdent [ { mod: reMod, ident: reIdent } ] acc
+      )
+      base
+      backendMod.reExports
+
+computePhpPostPboDemand
+  :: Maybe String
+  -> Array String
+  -> Map String ModuleFacts
+  -> Map ModuleName String
+  -> Map String (Map String (Array DeclRef))
+  -> DemandResult
+computePhpPostPboDemand mbMain orderedNames baseFacts foreignSources postPboRefsByMod =
+  case mbMain of
+    Nothing -> emptyDemand
+    Just mainMod ->
+      let
+        facts = Array.mapMaybe
+          ( \name -> map
+              ( \base -> case Map.lookup name postPboRefsByMod of
+                  Just refs -> PPD.overrideModuleFactsDeclRefs refs base
+                  Nothing -> base
+              )
+              (Map.lookup name baseFacts)
+          )
+          orderedNames
+        policy = buildPhpDemandPolicy mainMod foreignSources facts
+      in
+        PPD.solvePostPboDemand policy facts
+
+formatPostPboDemandStats :: DemandResult -> String
+formatPostPboDemandStats = PPD.formatPostPboDemandSummary "phpurs"
+
+pruneBackendModule
+  :: DemandResult
+  -> Module Ann
+  -> BackendModule
+  -> { coreFnMod :: Module Ann, backendMod :: BackendModule }
+pruneBackendModule = PPD.pruneBackendModule
+
+cachedPostPboStateFor :: DemandResult -> String -> PPD.CachedPostPboState
+cachedPostPboStateFor = PPD.cachedPostPboStateFor
+
+isCachedPostPboSound
+  :: forall r
+   . DemandResult
+  -> String
+  -> { postPboWhole :: Boolean, postPboLiveDecls :: Set String, postPboExtDecls :: Set String | r }
+  -> Boolean
+isCachedPostPboSound = PPD.isCachedPostPboSound
+
+findWokenCachedModules
+  :: forall r
+   . DemandResult
+  -> Map String
+       { postPboWhole :: Boolean
+       , postPboLiveDecls :: Set String
+       , postPboExtDecls :: Set String
+       | r
+       }
+  -> Array String
+findWokenCachedModules = PPD.findWokenCachedModules
 
 buildConditionalHelpers :: Array ModuleFacts -> Array { fromMod :: String, target :: DeclRef }
 buildConditionalHelpers = Array.concatMap \f ->
@@ -132,6 +245,19 @@ demandHashForModule demand modName =
       else fingerprintString
         ( fingerprintBytes
             (Bytes.fromString (String.joinWith "," live <> "\x00" <> String.joinWith "," ext) UTF8)
+        )
+
+tagDemandFingerprint :: Boolean -> DemandResult -> String -> Fingerprint -> Fingerprint
+tagDemandFingerprint usePostPbo demand modName rawCoreFn =
+  if not demand.enabled then rawCoreFn
+  else
+    let
+      plTag = if usePostPbo then ":pl2:" else ":pl:"
+    in
+      fingerprintBytes
+        ( Bytes.fromString
+            (fingerprintString rawCoreFn <> plTag <> demandHashForModule demand modName)
+            UTF8
         )
 
 formatDemandStats :: DemandResult -> String

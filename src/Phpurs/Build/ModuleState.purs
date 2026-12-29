@@ -9,6 +9,7 @@ module Phpurs.Build.ModuleState
   , translateDevModuleState
   , translateModuleStateWithContracts
   , printModuleState
+  , withPostPboState
   , supportsEmission
   , publishModuleState
   , publishModuleStateWithProfile
@@ -21,6 +22,7 @@ import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust)
 import Data.Newtype (unwrap)
+import Data.Set (Set)
 import Data.Set as Set
 import Effect (Effect)
 import Effect.Aff (Aff, throwError)
@@ -40,6 +42,8 @@ import Phpurs.Printer (printPhpFile)
 import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.Convert (BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (ModuleName)
+import PureScript.Backend.Optimizer.PostPboDemand (CachedPostPboState)
+import Purlog.Demand (DeclRef)
 
 type Emission = { emitModules :: Boolean, emitBundle :: Boolean }
 
@@ -48,6 +52,10 @@ type ModuleState =
   , arities :: Map String Int
   , modularPhp :: Maybe String
   , bundlePhp :: Maybe String
+  , postPboDeclRefs :: Map String (Array DeclRef)
+  , postPboWhole :: Boolean
+  , postPboLiveDecls :: Set String
+  , postPboExtDecls :: Set String
   }
 
 type BuildRefs =
@@ -132,7 +140,28 @@ printModuleState modes { backend, phpFile, foreignCode, arities, allArities } =
       else Nothing
   , bundlePhp:
       if modes.emitBundle then Just (printPhpFile true foreignCode allArities phpFile) else Nothing
+  , postPboDeclRefs: Map.empty
+  , postPboWhole: true
+  , postPboLiveDecls: Set.empty
+  , postPboExtDecls: Set.empty
   }
+
+-- | Attach unpruned optimizer state and post-PBO demand metadata before
+-- | persisting a pruned module state to the cache.
+withPostPboState
+  :: BackendModule
+  -> Map String (Array DeclRef)
+  -> CachedPostPboState
+  -> ModuleState
+  -> ModuleState
+withPostPboState unprunedBackend postPboDeclRefs st state =
+  state
+    { backend = unprunedBackend
+    , postPboDeclRefs = postPboDeclRefs
+    , postPboWhole = st.postPboWhole
+    , postPboLiveDecls = st.postPboLiveDecls
+    , postPboExtDecls = st.postPboExtDecls
+    }
 
 supportsEmission :: Emission -> ModuleState -> Boolean
 supportsEmission modes state =

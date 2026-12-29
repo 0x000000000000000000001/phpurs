@@ -1,12 +1,12 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (301 modules across 11 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (306 modules across 11 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
 | Layer | Namespace | Modules | Responsibility |
 | --- | --- | ---: | --- |
-| [CLI & Orchestration](#cli-orchestration) | `Main`, `Main.*` | 12 | CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization. |
+| [CLI & Orchestration](#cli-orchestration) | `Main`, `Main.*` | 16 | CLI entry points, option parsing, workspace preparation, build orchestration, watch mode, and output finalization. |
 | [Core Leaf Modules](#core-leaf-modules) | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | 3 | Shared numeric safety valves, SHA-256 content fingerprints, and canonical PHP runtime helper identifiers available to every layer. |
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 6 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 11 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
@@ -16,7 +16,7 @@ Generated from module headers by `npm run docs:source-map` (301 modules across 1
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 66 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 73 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
 | [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 17 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
-| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 29 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
+| [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 30 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
 ## CLI & Orchestration
 
@@ -28,7 +28,11 @@ CLI entry points, option parsing, workspace preparation, build orchestration, wa
 | [`Main.Daemon`](../../src/Main/Daemon.purs) | Opt-in persistent Unix-socket build daemon (`phpurs daemon` / `phpurs --daemon`). |
 | [`Main.Daemon.Snapshot`](../../src/Main/Daemon/Snapshot.purs) | Workspace snapshot, stat comparison, build identity keys, and LRU hygiene for the opt-in persistent build daemon. |
 | [`Main.Generate`](../../src/Main/Generate.purs) | Restore cached modules or optimize, translate and publish fresh PHP modules. |
+| [`Main.Generate.PostPbo`](../../src/Main/Generate/PostPbo.purs) | Sequential 3-stage Release Post-PBO `Purlog.Demand` driver and shared Stage 2 helpers for the JS and `--no-cache` build paths. |
+| [`Main.Generate.PostPbo.Parallel`](../../src/Main/Generate/PostPbo/Parallel.purs) | Parallel 3-stage Release Post-PBO `Purlog.Demand` driver for `--no-cache` native runs and parallel sync-cache builds. |
 | [`Main.GenerateNative`](../../src/Main/GenerateNative.purs) | Parallel build driver backed by the observation-driven native disk cache. |
+| [`Main.GenerateNative.Emit`](../../src/Main/GenerateNative/Emit.purs) | Shared canonical arity resolution, PHP emission, and cache finalization for the native build driver (both 1-stage and 3-stage Post-PBO paths). |
+| [`Main.GenerateNative.PostPbo`](../../src/Main/GenerateNative/PostPbo.purs) | 3-stage Release Post-PBO `Purlog.Demand` pipeline with incremental cache wake-up soundness for the native observation-driven disk cache. |
 | [`Main.Init`](../../src/Main/Init.purs) | Scaffold a zero-dependency PureScript + idiomatic PHP 8 starter project. |
 | [`Main.Inputs`](../../src/Main/Inputs.purs) | Select the typed frontend and retain input fingerprints and lazy materialization hooks for the PHP cache. |
 | [`Main.Options`](../../src/Main/Options.purs) | Parsed build options shared by the Main orchestration. |
@@ -388,6 +392,7 @@ Content-addressed module caching, input capture, output ownership manifest, Comp
 | [`Phpurs.Build.OutputManifest`](../../src/Phpurs/Build/OutputManifest.purs) | Track successfully emitted PHP, including restored modules, for bounded removal of obsolete compiler-owned outputs after successful finalization. |
 | [`Phpurs.Build.PackagePaths`](../../src/Phpurs/Build/PackagePaths.purs) | Resolve package roots once per build for PHP FFI lookup and Composer. |
 | [`Phpurs.Build.Parallel`](../../src/Phpurs/Build/Parallel.purs) | Host-backed parallelism primitives (Go goroutines on native, sequential on JS). |
+| [`Phpurs.Build.PostPbo`](../../src/Phpurs/Build/PostPbo.purs) | Whole-program Post-PBO `Purlog.Demand` solving and incremental wake-up helpers shared between the JS and native 3-stage Release pipelines. |
 | [`Phpurs.Build.Profile`](../../src/Phpurs/Build/Profile.purs) | Invocation-local, observational timings. |
 | [`Phpurs.Build.PurmetaBudget`](../../src/Phpurs/Build/PurmetaBudget.purs) | Parse and scope PHPurs's optional PBO RAM-cache budget. |
 | [`Phpurs.Build.PurmetaProfile`](../../src/Phpurs/Build/PurmetaProfile.purs) | Scope optional PBO diagnostics to one PHP optimization/emission phase. |

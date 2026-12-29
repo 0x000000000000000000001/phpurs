@@ -63,6 +63,10 @@ function emptyState(name = 'Library') {
     arities: emptyMap,
     modularPhp: new Just('<?php // café \uFFFD\n'),
     bundlePhp: new Just('// bundle\n'),
+    postPboDeclRefs: emptyMap,
+    postPboWhole: true,
+    postPboLiveDecls: emptyMap,
+    postPboExtDecls: emptyMap,
   };
 }
 
@@ -141,9 +145,9 @@ test('module cache: absent, incompatible, corrupt or incomplete entries miss; fa
     for (const damaged of [
       Buffer.alloc(0),
       good.subarray(0, good.length - 1),
-      Buffer.from(good.toString('latin1').replace('STATE 1', 'STATE 2'), 'latin1'),
+      Buffer.from(good.toString('latin1').replace('STATE 2', 'STATE 3'), 'latin1'),
       Buffer.concat([good.subarray(0, -1), Buffer.from([good.at(-1) ^ 1])]),
-      Buffer.from('PHPURS-MODULE-STATE 1\n{malformed header}\n'),
+      Buffer.from('PHPURS-MODULE-STATE 2\n{malformed header}\n'),
     ]) {
       fs.writeFileSync(file, damaged);
       assert.ok(load() instanceof Nothing);

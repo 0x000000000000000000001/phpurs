@@ -26,6 +26,7 @@ import Data.List (List(..))
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Set (Set)
 import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -62,11 +63,13 @@ import Phpurs.Build.CacheWire.Primitives
   , readMap
   , readMaybe
   , readQualIdent
+  , readSet
   , writeArray
   , writeBool
   , writeMap
   , writeMaybe
   , writeQualIdent
+  , writeSet
   )
 import PureScript.Backend.Optimizer.Convert (BackendImplementations, BackendModule)
 import PureScript.Backend.Optimizer.CoreFn (Ident(..), ModuleName, Qualified(..))
@@ -77,6 +80,7 @@ import PureScript.Backend.Optimizer.Semantics
   , InlineDirectiveMap
   )
 import PureScript.Backend.Optimizer.Syntax (Level(..))
+import Purlog.Demand (DeclRef)
 
 type ImplHash = { ident :: String, hash :: String }
 type EncodedImpls = { bytes :: BinBytes, hashes :: Array ImplHash }
@@ -101,6 +105,10 @@ type CachedMeta =
   , readImpls :: Array ReadImpl
   , readDirectives :: Array ReadDirective
   , readArities :: Array ReadArity
+  , postPboDeclRefs :: Map String (Array DeclRef)
+  , postPboWhole :: Boolean
+  , postPboLiveDecls :: Set String
+  , postPboExtDecls :: Set String
   }
 
 type CachedPhp = { modularPhp :: Maybe String, bundlePhp :: Maybe String }
@@ -297,6 +305,12 @@ encodeMeta meta = do
         writeMaybe w' writeVarInt ra.expected
     )
     meta.readArities
+  writeMap w writeStr
+    (\w' refs -> writeArray w' (\w2 ref -> writeStr w2 ref.mod *> writeStr w2 ref.ident) refs)
+    meta.postPboDeclRefs
+  writeBool w meta.postPboWhole
+  writeSet w writeStr meta.postPboLiveDecls
+  writeSet w writeStr meta.postPboExtDecls
   finishWriter w
 
 decodeMeta :: BinBytes -> Effect (Maybe CachedMeta)
@@ -327,6 +341,11 @@ decodeMeta bytes = runDecode bytes \wr -> do
     key <- readStr r'
     expected <- readMaybe r' readVarInt
     pure { owner, key, expected }
+  postPboDeclRefs <- readMap r readStr \r' ->
+    readArray r' \r2 -> { mod: _, ident: _ } <$> readStr r2 <*> readStr r2
+  postPboWhole <- readBool r
+  postPboLiveDecls <- readSet r readStr
+  postPboExtDecls <- readSet r readStr
   pure
     { moduleName
     , hasModular
@@ -338,4 +357,8 @@ decodeMeta bytes = runDecode bytes \wr -> do
     , readImpls
     , readDirectives
     , readArities
+    , postPboDeclRefs
+    , postPboWhole
+    , postPboLiveDecls
+    , postPboExtDecls
     }

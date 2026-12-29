@@ -197,6 +197,10 @@ test('CacheWire: round-trip NeutralExpr, ExprType DAG, -0.0/NaN, CachedMeta and 
     readArities: [
       { owner: 'Data.Array', key: 'Data_Array_length', expected: DataMaybe.Just.create(1) },
     ],
+    postPboDeclRefs: DataMap.singleton('fn')([{ mod: 'Data.Array', ident: 'length' }]),
+    postPboWhole: false,
+    postPboLiveDecls: DataMap.singleton('fn')(undefined),
+    postPboExtDecls: DataMap.singleton('fn')(undefined),
   };
   const metaBytes = CacheWire.encodeMeta(meta)();
   const metaDecoded = CacheWire.decodeMeta(metaBytes)();
@@ -205,6 +209,8 @@ test('CacheWire: round-trip NeutralExpr, ExprType DAG, -0.0/NaN, CachedMeta and 
   assert.equal(metaDecoded.value0.modularSha, meta.modularSha);
   assert.deepEqual(metaDecoded.value0.implHashes, hShared);
   assert.deepEqual(metaDecoded.value0.readImpls, meta.readImpls);
+  assert.equal(metaDecoded.value0.postPboWhole, false);
+  assert.deepEqual(metaDecoded.value0.postPboDeclRefs, meta.postPboDeclRefs);
 });
 
 test('CacheBin: v2 sectioned disk file verifies per-section SHA-256 independently', (t) => {
@@ -340,8 +346,8 @@ test(
     assert.deepEqual(cold.counts, [0, 3, 3]);
     const expected = output(root);
 
-    // 0. Corrupt consolidated meta-index-v4.bin -> falls back transparently to v2/*.bin!
-    const metaIdxPath = path.join(root, 'output/.phpurs-cache/meta-index-v4.bin');
+    // 0. Corrupt consolidated meta-index-v5.bin -> falls back transparently to v2/*.bin!
+    const metaIdxPath = path.join(root, 'output/.phpurs-cache/meta-index-v5.bin');
     assert.equal(fs.existsSync(metaIdxPath), true);
     const idxBytes = fs.readFileSync(metaIdxPath);
     idxBytes[idxBytes.length - 1] ^= 0xff;
@@ -350,7 +356,7 @@ test(
     assert.deepEqual(r0.counts, [3, 0, 0]);
     assert.deepEqual(output(root), expected);
 
-    // 1. Remove meta-index-v4.bin and corrupt meta section of Consumer -> Consumer misses cleanly & rebuilds.
+    // 1. Remove meta-index-v5.bin and corrupt meta section of Consumer -> Consumer misses cleanly & rebuilds.
     fs.rmSync(metaIdxPath, { force: true });
     const e1 = v2Entries(root).find((e) => e.name === 'Consumer');
     const b1 = fs.readFileSync(e1.file);
@@ -475,7 +481,7 @@ test(
       root,
       'src/Main.purs',
       [
-        'module Main (main) where',
+        'module Main (Eff, main) where',
         'import Mid (midVal)',
         'foreign import data Eff :: Type -> Type',
         'foreign import showInt :: Int -> Eff Int',
@@ -600,7 +606,7 @@ test(
       root,
       'src/MainA.purs',
       [
-        'module MainA (main) where',
+        'module MainA (Eff, main) where',
         'import Lib (aVal)',
         'import Unused as Unused',
         'foreign import data Eff :: Type -> Type',
@@ -618,7 +624,7 @@ test(
       root,
       'src/MainB.purs',
       [
-        'module MainB (main) where',
+        'module MainB (Eff, main) where',
         'import Lib (bVal)',
         'foreign import data Eff :: Type -> Type',
         'foreign import showInt :: Int -> Eff Int',

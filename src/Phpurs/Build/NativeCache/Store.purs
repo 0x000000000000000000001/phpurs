@@ -102,7 +102,7 @@ hashContext ctx =
     trStr = String.joinWith "," $ map formatTrav (Set.toUnfoldable ctx.traversals :: Array _)
   in
     Bin.sha256Utf8 $ String.joinWith "\x00"
-      [ "phpurs/native-cache-v2"
+      [ "phpurs/native-cache-v3"
       , t.phpursVersion
       , t.pboVersion
       , fingerprintString t.backend
@@ -226,6 +226,10 @@ buildCachedMeta live item implHashes = do
             { owner: ref.owner, key: ref.key, expected: Map.lookup ref.key item.tr.allArities }
         )
         (collectExternalArityRefs item.name item.tr.phpFile)
+    , postPboDeclRefs: item.state.postPboDeclRefs
+    , postPboWhole: item.state.postPboWhole
+    , postPboLiveDecls: item.state.postPboLiveDecls
+    , postPboExtDecls: item.state.postPboExtDecls
     }
   collectDir (Tuple (Qualified mbMod (Ident ident)) expected) =
     map (\(ModuleName owner) -> { owner, ident, expected }) mbMod

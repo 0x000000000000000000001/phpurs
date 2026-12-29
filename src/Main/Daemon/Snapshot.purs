@@ -192,7 +192,7 @@ collectOutputVerifyPaths absOut manifestPath options entries =
     , joinPath absOut ".phpurs-outputs.json"
     , manifestPath
     , joinPath (joinPath absOut ".mu-cache") "externs.pack"
-    , joinPath cacheDir "meta-index-v4.bin"
+    , joinPath cacheDir "meta-index-v5.bin"
     , joinPath cacheDir "disk-stat-v1.bin"
     ]
       <> runtimeFile

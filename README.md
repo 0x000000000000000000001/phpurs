@@ -20,6 +20,10 @@
   <strong>Zero Node.js · Zero <a href="https://github.com/purescript/purescript"><code>purs</code></a> · Just PHP 8.4+</strong>
 </p>
 
+<p align="center">
+  <strong><a href="https://0x000000000000000000001.github.io/purescript.github.io/playground/?target=php">Try <code>phpurs</code> in the interactive browser Playground &rarr;</a></strong>
+</p>
+
 ---
 
 `phpurs` is an **autonomous native binary** (compiled to Rust by [purust](https://github.com/0x000000000000000000001/purust)) embedding the [mu](https://github.com/0x000000000000000000001/mu) micro-compiler,
@@ -33,7 +37,7 @@ Targets **Linux amd64**, **Linux arm64**, and **macOS arm64**.
 
 ## Try it and delete it (no global install)
 
-Install in a temporary folder without touching `~/.local/bin` or your `PATH`:
+Just want to inspect the generated PHP first? [Try `phpurs` live in your browser](https://0x000000000000000000001.github.io/purescript.github.io/playground/?target=php) (zero install, runs locally in a Web Worker). Or install in a temporary folder without touching `~/.local/bin` or your `PATH`:
 
 ```bash
 mkdir -p /tmp/phpurs-try && cd /tmp/phpurs-try
@@ -84,6 +88,8 @@ phpurs --dev --watch --main Main                                     # Fast dev 
 phpurs --main Main --bundle-only && php output/Main/main.bundle.php  # Single-file bundle
 ```
 
+> **Note on `--dev`:** `--dev` trades runtime speed for fast compilation (skipping cross-module PBO inlining, TAST, and PHP optimization passes), so **slower runtime performance is expected**. Omit `--dev` (release is the default) for production and runtime benchmarks.
+
 Keep your existing PureScript IDE/LSP setup (see [Editor and LSP](#editor-and-lsp)).
 
 <details>
@@ -130,7 +136,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ### Runtime
 
-**Faster** than `purs` JS and hand-written imperative PHP.
+**Faster** than `purs` JS and hand-written imperative PHP (measured in default release mode; `--dev` skips optimization passes for fast iteration, so slower runtime is expected there).
 
 ![Runtime comparison: phpurs vs PHP FFI (imp.) and purs JS (lower is better)](docs/assets/bench-runtime.svg?v=c762986f)
 

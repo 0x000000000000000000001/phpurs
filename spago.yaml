@@ -17,6 +17,7 @@ package:
     - node-process
     - parallel
     - prelude
+    - purlog
     - strings
     - backend-optimizer
   test:
@@ -30,3 +31,5 @@ workspace:
       path: '../../purescript-backend-optimizer'
     mu:
       path: '../../mu'
+    purlog:
+      path: '../../purlog'

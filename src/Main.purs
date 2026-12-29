@@ -29,6 +29,7 @@ import Main.Selection as Selection
 import Main.Watch as Watch
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
+import Node.Process as Process
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
 import Phpurs.Build.DaemonHost as DaemonHost
@@ -164,10 +165,16 @@ compile
   -> Aff Unit
 compile mbWarm toolchain override memoryCache options profile = do
   useNative <- liftEffect nativeCacheSupported
+  noPurlogEnv <- liftEffect $ Process.lookupEnv "PHPURS_NO_PURLOG"
   let
+    usePurlog =
+      not options.devMode
+        && isJust options.args.mbMainModule
+        && noPurlogEnv /= Just "1"
     lazyEligible = useNative && not options.noCache && not options.emitTcorefn
       && isJust toolchain
       && isNothing override
+      && not usePurlog
     mbFrontend = map _.frontend mbWarm
     mbBackend = map _.backend mbWarm
     trustFfi = case mbWarm of
@@ -197,10 +204,14 @@ compile mbWarm toolchain override memoryCache options profile = do
       , rewriteLimit: options.rewriteLimit
       , devMode: options.devMode
       , noCache: options.noCache
+      , usePurlog: usePurlog && Array.length targetMainModules == 1
       }
   prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
     Prepare.prepare prepCfg
-  reportAndEmit mbBackend profile options detailed targetMainModules finalModules loaded prepared
+  when (prepared.purlogDemand.enabled && detailed) $ liftEffect do
+    let st = prepared.purlogDemand.stats
+    Console.error ("[phpurs] purlog demand: live=" <> show st.liveDecls <> "/" <> show st.totalDecls <> " dead=" <> show st.deadDecls <> " ext=" <> show st.liveExtDemanded <> " wholeMods=" <> show st.wholeMods)
+  reportAndEmit mbBackend profile options detailed targetMainModules prepared.prunedFinalModules loaded prepared
 
 reportAndEmit
   :: Maybe (Ref WarmBackendState)

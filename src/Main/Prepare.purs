@@ -13,6 +13,7 @@ import Data.Array as Array
 import Data.Either (Either(..), note)
 import Data.Foldable (for_)
 import Data.List (List)
+import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -31,6 +32,12 @@ import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.FS.Aff as FS
 import Node.Process as Process
+import Phpurs.Analysis.PurlogDemand
+  ( computePhpDemand
+  , demandHashForModule
+  , isModuleReachable
+  , pruneModuleWithDemand
+  )
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey
   ( ForeignInput(..)
@@ -60,6 +67,7 @@ import PureScript.Backend.Optimizer.App (CLIArgs)
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..), ModuleName, importName)
 import PureScript.Backend.Optimizer.Directives.Defaults (defaultDirectives)
 import PureScript.Backend.Optimizer.Semantics (InlineDirectiveMap)
+import Purlog.Demand (DemandResult, emptyDemand)
 
 type Config =
   { profile :: Profile.Profile
@@ -77,6 +85,7 @@ type Config =
   , rewriteLimit :: Int
   , devMode :: Boolean
   , noCache :: Boolean
+  , usePurlog :: Boolean
   }
 
 type Prepared =
@@ -91,6 +100,8 @@ type Prepared =
   , spagoCensorCodes :: Array String
   , cache :: BuildCache.CacheSession
   , nativeCache :: Maybe NativeCache.NativeSession
+  , purlogDemand :: DemandResult
+  , prunedFinalModules :: List (Module Ann)
   }
 
 type CaptureEntry =
@@ -111,10 +122,24 @@ prepare config = do
   let
     foreignSources = Map.fromFoldable $
       map (\{ core: Module m, ffi } -> Tuple m.name ffi.source) captureEntries
+    purlogDemand =
+      if config.usePurlog then
+        computePhpDemand config.args.mbMainModule (Array.fromFoldable config.finalModules) foreignSources
+      else emptyDemand
+    activeCaptures =
+      if not purlogDemand.enabled then captureEntries
+      else Array.mapMaybe (\e ->
+        if isModuleReachable purlogDemand e.core
+        then Just (e { core = pruneModuleWithDemand purlogDemand e.core })
+        else Nothing
+      ) captureEntries
+    prunedFinalModules =
+      if not purlogDemand.enabled then config.finalModules
+      else List.fromFoldable (map _.core activeCaptures)
     contracts = deriveForeignContracts (config.loaded.cacheable && not config.devMode)
-      captureEntries
-    inputs = buildCacheInputs config.loaded captureEntries
-  ffiCaptureWarnings <- liftEffect $ checkForeignCaptures captureEntries
+      activeCaptures
+    inputs = buildCacheInputs purlogDemand config.loaded activeCaptures
+  ffiCaptureWarnings <- liftEffect $ checkForeignCaptures activeCaptures
   composerWarnings <- liftEffect $ checkComposerCached
     { warmBackend: config.warmBackend
     , trustSnapshot: config.trustFfiSnapshot
@@ -124,7 +149,7 @@ prepare config = do
     , autoloadPath: config.args.mbAutoloadPath
     , composerRoots: packagePaths.composerRoots
     , allModules: config.allModules
-    , captures: captureEntries
+    , captures: activeCaptures
     }
   let ffiWarnings = ffiCaptureWarnings <> composerWarnings
   spagoCensorCodes <-
@@ -144,6 +169,8 @@ prepare config = do
     , spagoCensorCodes
     , cache: cachePrep.cache
     , nativeCache: cachePrep.nativeCache
+    , purlogDemand
+    , prunedFinalModules
     }
 
 captureAllForeignCached
@@ -277,16 +304,20 @@ deriveForeignContracts true captureEntries =
   }
 
 buildCacheInputs
-  :: LoadedInputs
+  :: DemandResult
+  -> LoadedInputs
   -> Array CaptureEntry
   -> Either String (Array ModuleInput)
-buildCacheInputs loaded captures =
+buildCacheInputs demand loaded captures =
   if not loaded.cacheable then Left "Incomplete or duplicate module input"
   else
     note "Missing captured CoreFn fingerprint" $ traverse
       ( \{ core: Module m, ffi } -> do
           let name = unwrap m.name
-          coreFn <- Map.lookup name loaded.fingerprints
+          rawCoreFn <- Map.lookup name loaded.fingerprints
+          let coreFn =
+                if not demand.enabled then rawCoreFn
+                else fingerprintBytes (Bytes.fromString (fingerprintString rawCoreFn <> ":pl:" <> demandHashForModule demand name) UTF8)
           pure
             { name
             , coreFn

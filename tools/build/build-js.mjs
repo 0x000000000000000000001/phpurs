@@ -51,7 +51,10 @@ if (muDir === defaultMu && pboDir === defaultPbo) {
     fs.mkdirSync(spagoCache, { recursive: true });
     fs.symlinkSync(spagoCache, path.join(workDir, '.spago'));
     const patch = (text) =>
-      text.replaceAll('../../purescript-backend-optimizer', pboDir).replaceAll('../../mu', muDir);
+      text
+        .replaceAll('../../purescript-backend-optimizer', pboDir)
+        .replaceAll('../../mu', muDir)
+        .replaceAll('../../purlog', path.join(htdocs, 'purlog'));
     fs.writeFileSync(
       path.join(workDir, 'spago.yaml'),
       patch(fs.readFileSync(path.join(root, 'spago.yaml'), 'utf8')),

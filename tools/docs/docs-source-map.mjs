@@ -49,6 +49,13 @@ const layers = [
       'Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution.',
   },
   {
+    title: 'Whole-Program Analysis',
+    namespace: '`Phpurs.Analysis.*`',
+    match: /^Phpurs\.Analysis(\.|$)/,
+    description:
+      'Whole-program Release declaration reachability and export-demand pruning powered by `Purlog.Demand`.',
+  },
+  {
     title: 'Foreign Function Interface',
     namespace: '`Phpurs.Foreign`, `Phpurs.Foreign.*`',
     match: /^Phpurs\.Foreign(\.|$)/,

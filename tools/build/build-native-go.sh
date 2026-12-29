@@ -9,6 +9,9 @@ HTDOCS="$(cd "$ROOT/../.." && pwd)"
 GOPURS_BIN="${GOPURS_BIN:-$HTDOCS/gopurs/gopurs/bin/gopurs}"
 PBO_DIR="${PHPURS_PBO_DIR:-$HTDOCS/purescript-backend-optimizer}"
 MU_DIR="${PHPURS_MU_DIR:-$HTDOCS/mu}"
+PURLOG_GIT="https://github.com/0x000000000000000000001/purlog.git"
+PURLOG_REF="ab8023cc7a832726b90942d65002c73085f0842d"
+PURLOG_DIR="${PHPURS_PURLOG_DIR:-}"
 LIB_ROOT="${GOPURS_LIBRARY_ROOT:-$HTDOCS/gopurs}"
 SPAGO_CACHE="${PHPURS_SPAGO_CACHE:-$ROOT/.spago}"
 WORK="${PHPURS_NATIVE_WORK:-/tmp/phpurs-native-build}"
@@ -85,9 +88,12 @@ cp "$ROOT/spago.lock" "$WORK/spago.lock"
   echo "      path: \"$PBO_DIR\""
   echo "    mu:"
   echo "      path: \"$MU_DIR\""
-  if [[ -d "$HTDOCS/purlog" ]]; then
-    echo "    purlog:"
-    echo "      path: \"$HTDOCS/purlog\""
+  echo "    purlog:"
+  if [[ -n "$PURLOG_DIR" ]]; then
+    echo "      path: \"$PURLOG_DIR\""
+  else
+    echo "      git: \"$PURLOG_GIT\""
+    echo "      ref: \"$PURLOG_REF\""
   fi
   for d in "$LIB_ROOT"/gopurs-*; do
     if [[ -d "$d" && -f "$d/spago.yaml" ]]; then

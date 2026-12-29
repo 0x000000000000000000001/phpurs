@@ -16,7 +16,7 @@ entries live in `<outputDir>/.phpurs-cache/v2` as sectioned, independently
 SHA-256-verified binary files (`meta`, `php`, and lazy `impl` sections) paired
 with PBO `BuildObservation` early-cutoff validation (`Phpurs.Build.NativeCache`,
 `Phpurs.Build.CacheWire`, `Phpurs.Build.CacheBin`) and lightweight CoreFn module
-stubs (`<outputDir>/.mu-cache/phpurs-stubs-v1.bin`, `Phpurs.Build.StubCache`)
+stubs (`<outputDir>/.mu-cache/phpurs-stubs-v2.bin`, `Phpurs.Build.StubCache`)
 plus fast-scope Spago discovery (`<outputDir>/.mu-cache/spago-fast-v1.json`).
 Whenever the module cache is active, an
 invocation reports `[phpurs] cache: N hits, M misses, S stores` on stderr after

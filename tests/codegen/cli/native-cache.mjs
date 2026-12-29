@@ -17,7 +17,7 @@ import * as CacheBin from '../../../output/Phpurs.Build.CacheBin/index.js';
 import * as CacheWire from '../../../output/Phpurs.Build.CacheWire/index.js';
 import { write } from '../fixtures/cache-inputs.mjs';
 import { execute, fixture, names, old, output } from '../fixtures/cache-cli-driver.mjs';
-import { temporaryRoot } from '../fixtures/cli.mjs';
+import { runPhp, temporaryRoot } from '../fixtures/cli.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const nativeBin = path.join(repoRoot, 'bin', 'phpurs-native');
@@ -504,10 +504,10 @@ test(
       };
     };
 
-    // 1. Cold build populates .mu-cache, spago-fast-v1.json, phpurs-stubs-v1.bin, and .phpurs-cache/v2.
+    // 1. Cold build populates .mu-cache, spago-fast-v1.json, phpurs-stubs-v2.bin, and .phpurs-cache/v2.
     assert.deepEqual(run().counts, [0, 3, 3]);
     assert.equal(fs.existsSync(path.join(root, 'output/.mu-cache/spago-fast-v1.json')), true);
-    assert.equal(fs.existsSync(path.join(root, 'output/.mu-cache/phpurs-stubs-v1.bin')), true);
+    assert.equal(fs.existsSync(path.join(root, 'output/.mu-cache/phpurs-stubs-v2.bin')), true);
     execute(root, '40\n');
 
     // 2. Warm unchanged build hits fastScope + StubCache + v2 cache (3 hits, 0 misses).
@@ -548,5 +548,179 @@ test(
     assert.ok(mat.generated.includes('Base'));
     assert.ok(mat.generated.includes('Mid'));
     execute(root, '77\n');
+  },
+);
+
+test(
+  'Native StubCache v2 + Purlog.Demand: warm Release edit, --main switch, and PHPURS_NO_PURLOG=1 toggle',
+  { skip: !fs.existsSync(nativeBin) },
+  (t) => {
+    const root = temporaryRoot(t, 'phpurs-native-purlog-v2-');
+    write(
+      root,
+      'spago.yaml',
+      ['package:', '  name: purlog-v2-demo', '  dependencies: []', 'workspace: {}'].join('\n') +
+        '\n',
+    );
+    write(
+      root,
+      'spago.lock',
+      JSON.stringify({
+        workspace: {
+          packages: {
+            'purlog-v2-demo': {
+              path: '.',
+              core: { dependencies: [] },
+              test: { dependencies: [] },
+            },
+          },
+        },
+        packages: {},
+      }),
+    );
+    write(
+      root,
+      'src/Unused.purs',
+      ['module Unused (deadVal) where', 'deadVal :: Int', 'deadVal = 999'].join('\n') + '\n',
+    );
+    write(
+      root,
+      'src/Lib.purs',
+      [
+        'module Lib (aVal, bVal, unusedVal) where',
+        'aVal :: Int',
+        'aVal = 11',
+        'bVal :: Int',
+        'bVal = 22',
+        'unusedVal :: Int',
+        'unusedVal = 1',
+      ].join('\n') + '\n',
+    );
+    write(
+      root,
+      'src/MainA.purs',
+      [
+        'module MainA (main) where',
+        'import Lib (aVal)',
+        'import Unused as Unused',
+        'foreign import data Eff :: Type -> Type',
+        'foreign import showInt :: Int -> Eff Int',
+        'main :: Eff Int',
+        'main = showInt aVal',
+      ].join('\n') + '\n',
+    );
+    write(
+      root,
+      'src/MainA.php',
+      '<?php\n$exports["showInt"] = function ($n) { return function () use ($n) { echo $n . "\\n"; }; };\n',
+    );
+    write(
+      root,
+      'src/MainB.purs',
+      [
+        'module MainB (main) where',
+        'import Lib (bVal)',
+        'foreign import data Eff :: Type -> Type',
+        'foreign import showInt :: Int -> Eff Int',
+        'main :: Eff Int',
+        'main = showInt bVal',
+      ].join('\n') + '\n',
+    );
+    write(
+      root,
+      'src/MainB.php',
+      '<?php\n$exports["showInt"] = function ($n) { return function () use ($n) { echo $n . "\\n"; }; };\n',
+    );
+
+    const run = (mainMod, extra = [], envExtra = {}) => {
+      const env = { ...process.env, ...envExtra };
+      if (envExtra.PHPURS_NO_PURLOG === undefined) delete env.PHPURS_NO_PURLOG;
+      const res = spawnSync(nativeBin, ['--spago', '--main', mainMod, '--verbose', ...extra], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 30000,
+        env,
+      });
+      assert.equal(res.status, 0, (res.error || '') + res.stdout + res.stderr);
+      const stats = res.stderr.match(/cache: (\d+) hits, (\d+) misses, (\d+) stores/);
+      return {
+        counts: stats ? stats.slice(1).map(Number) : null,
+        generated: [...res.stdout.matchAll(/Generating PHP code for (\S+)/g)].map((m) => m[1]),
+        stderr: res.stderr,
+      };
+    };
+
+    const runEntry = (mainMod, expected, outDir = 'output') => {
+      const php = runPhp(root, path.join(root, outDir, mainMod, 'main.mod.php'));
+      assert.equal(php.status, 0, php.stdout + php.stderr);
+      assert.equal(php.stdout, expected);
+      assert.equal(php.stderr, '');
+    };
+
+    // 1. Cold Release build for MainA: Unused is pruned by Purlog.Demand (only Lib + MainA compiled).
+    const coldA = run('MainA');
+    assert.deepEqual(coldA.counts, [0, 2, 2]);
+    assert.match(coldA.stderr, /purlog demand:/);
+    assert.equal(fs.existsSync(path.join(root, 'output/.mu-cache/phpurs-stubs-v2.bin')), true);
+    assert.equal(fs.existsSync(path.join(root, 'output/Unused/index.php')), false);
+    runEntry('MainA', '11\n');
+
+    // 2. Warm unchanged Release build for MainA: 2 hits, 0 misses via StubCache v2.
+    assert.deepEqual(run('MainA').counts, [2, 0, 0]);
+    runEntry('MainA', '11\n');
+
+    // 3. Edit Lib.unusedVal -> Lib misses, MainA cuts off via lazy placeholder.
+    write(
+      root,
+      'src/Lib.purs',
+      [
+        'module Lib (aVal, bVal, unusedVal) where',
+        'aVal :: Int',
+        'aVal = 11',
+        'bVal :: Int',
+        'bVal = 22',
+        'unusedVal :: Int',
+        'unusedVal = 2',
+      ].join('\n') + '\n',
+    );
+    const editUnused = run('MainA');
+    assert.deepEqual(editUnused.counts, [1, 1, 1]);
+    assert.deepEqual(editUnused.generated, ['Lib']);
+    runEntry('MainA', '11\n');
+
+    // 4. Switch --main MainB on the same warm output dir -> Lib demand hash changes cleanly.
+    const warmB = run('MainB');
+    assert.deepEqual(warmB.counts, [0, 2, 2]);
+    runEntry('MainB', '22\n');
+    run('MainB', ['--no-cache', '--output', 'output-ref-b']);
+    assert.equal(
+      fs.readFileSync(path.join(root, 'output/Lib/index.php'), 'utf8'),
+      fs.readFileSync(path.join(root, 'output-ref-b/Lib/index.php'), 'utf8'),
+    );
+    assert.equal(
+      fs.readFileSync(path.join(root, 'output/MainB/main.mod.php'), 'utf8'),
+      fs.readFileSync(path.join(root, 'output-ref-b/MainB/main.mod.php'), 'utf8'),
+    );
+
+    // 5. Toggle PHPURS_NO_PURLOG=1 on MainA -> Unused is emitted and cache stays disjoint.
+    const noPurlog = run('MainA', [], { PHPURS_NO_PURLOG: '1' });
+    assert.deepEqual(noPurlog.counts, [0, 3, 3]);
+    assert.equal(fs.existsSync(path.join(root, 'output/Unused/index.php')), true);
+    runEntry('MainA', '11\n');
+
+    // 6. Toggle back to Purlog ON for MainA -> hits prior MainA cache entries, restores exact PHP.
+    const backOn = run('MainA');
+    assert.deepEqual(backOn.counts, [2, 0, 0]);
+    assert.equal(fs.existsSync(path.join(root, 'output/Unused/index.php')), false);
+    runEntry('MainA', '11\n');
+    run('MainA', ['--no-cache', '--output', 'output-ref-a']);
+    assert.equal(
+      fs.readFileSync(path.join(root, 'output/Lib/index.php'), 'utf8'),
+      fs.readFileSync(path.join(root, 'output-ref-a/Lib/index.php'), 'utf8'),
+    );
+    assert.equal(
+      fs.readFileSync(path.join(root, 'output/MainA/main.mod.php'), 'utf8'),
+      fs.readFileSync(path.join(root, 'output-ref-a/MainA/main.mod.php'), 'utf8'),
+    );
   },
 );

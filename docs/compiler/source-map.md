@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (294 modules across 10 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (300 modules across 11 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -10,6 +10,7 @@ Generated from module headers by `npm run docs:source-map` (294 modules across 1
 | [Core Leaf Modules](#core-leaf-modules) | `Phpurs.Budget`, `Phpurs.Hash`, `Phpurs.RuntimeNames` | 3 | Shared numeric safety valves, SHA-256 content fingerprints, and canonical PHP runtime helper identifiers available to every layer. |
 | [PHP AST](#php-ast) | `Phpurs.PhpAst`, `Phpurs.PhpAst.*` | 6 | PHP AST definitions, structural traversals, free-variable memoization, AST node metrics, and mangled identifier names. |
 | [Frontend](#frontend) | `Phpurs.Frontend.*` | 11 | Embedded `mu` compiler coordination, typed-module bridging, host capabilities, and Spago workspace source resolution. |
+| [Whole-Program Analysis](#whole-program-analysis) | `Phpurs.Analysis.*` | 2 | Whole-program Release declaration reachability and export-demand pruning powered by `Purlog.Demand`. |
 | [Foreign Function Interface](#foreign-function-interface) | `Phpurs.Foreign`, `Phpurs.Foreign.*` | 12 | Idiomatic and legacy `$exports` PHP FFI scanning, wrapper generation, and reviewed callback/traversal contracts. |
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 70 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 66 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
@@ -76,6 +77,15 @@ Embedded `mu` compiler coordination, typed-module bridging, host capabilities, a
 | [`Phpurs.Frontend.SpagoLock`](../../src/Phpurs/Frontend/SpagoLock.purs) | Decode spago.lock metadata and resolve transitive package dependencies. |
 | [`Phpurs.Frontend.SpagoSources`](../../src/Phpurs/Frontend/SpagoSources.purs) | Resolve source files, FFI package roots and warning settings from Spago metadata. |
 | [`Phpurs.Frontend.SpagoYaml`](../../src/Phpurs/Frontend/SpagoYaml.purs) | Extract warning filters and extra package paths from spago.yaml. |
+
+## Whole-Program Analysis
+
+Whole-program Release declaration reachability and export-demand pruning powered by `Purlog.Demand`.
+
+| Module | Responsibility |
+| --- | --- |
+| [`Phpurs.Analysis.PurlogDemand`](../../src/Phpurs/Analysis/PurlogDemand.purs) | Whole-program Release declaration reachability and export-demand pruning for `phpurs`, powered by the target-independent `Purlog.Demand` solver. |
+| [`Phpurs.Analysis.PurlogDemand.Facts`](../../src/Phpurs/Analysis/PurlogDemand/Facts.purs) | CoreFn declaration-reference extraction, PHP FFI target scanning, and codegen/stdlib policy tables for `Phpurs.Analysis.PurlogDemand`. |
 
 ## Foreign Function Interface
 

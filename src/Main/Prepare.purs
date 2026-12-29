@@ -33,10 +33,9 @@ import Node.Encoding (Encoding(..))
 import Node.FS.Aff as FS
 import Node.Process as Process
 import Phpurs.Analysis.PurlogDemand
-  ( computePhpDemand
+  ( applyDemandToCaptures
+  , computePhpDemand
   , demandHashForModule
-  , isModuleReachable
-  , pruneModuleWithDemand
   )
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey
@@ -122,24 +121,11 @@ prepare config = do
   let
     foreignSources = Map.fromFoldable $
       map (\{ core: Module m, ffi } -> Tuple m.name ffi.source) captureEntries
-    purlogDemand =
-      if config.usePurlog then
-        computePhpDemand config.args.mbMainModule (Array.fromFoldable config.finalModules) foreignSources
-      else emptyDemand
-    activeCaptures =
-      if not purlogDemand.enabled then captureEntries
-      else Array.mapMaybe (\e ->
-        if isModuleReachable purlogDemand e.core
-        then Just (e { core = pruneModuleWithDemand purlogDemand e.core })
-        else Nothing
-      ) captureEntries
-    prunedFinalModules =
-      if not purlogDemand.enabled then config.finalModules
-      else List.fromFoldable (map _.core activeCaptures)
+    demandPlan = applyDemand config captureEntries foreignSources
     contracts = deriveForeignContracts (config.loaded.cacheable && not config.devMode)
-      activeCaptures
-    inputs = buildCacheInputs purlogDemand config.loaded activeCaptures
-  ffiCaptureWarnings <- liftEffect $ checkForeignCaptures activeCaptures
+      demandPlan.activeCaptures
+    inputs = buildCacheInputs demandPlan.purlogDemand config.loaded demandPlan.activeCaptures
+  ffiCaptureWarnings <- liftEffect $ checkForeignCaptures demandPlan.activeCaptures
   composerWarnings <- liftEffect $ checkComposerCached
     { warmBackend: config.warmBackend
     , trustSnapshot: config.trustFfiSnapshot
@@ -149,7 +135,7 @@ prepare config = do
     , autoloadPath: config.args.mbAutoloadPath
     , composerRoots: packagePaths.composerRoots
     , allModules: config.allModules
-    , captures: activeCaptures
+    , captures: demandPlan.activeCaptures
     }
   let ffiWarnings = ffiCaptureWarnings <> composerWarnings
   spagoCensorCodes <-
@@ -169,9 +155,31 @@ prepare config = do
     , spagoCensorCodes
     , cache: cachePrep.cache
     , nativeCache: cachePrep.nativeCache
-    , purlogDemand
-    , prunedFinalModules
+    , purlogDemand: demandPlan.purlogDemand
+    , prunedFinalModules: demandPlan.prunedFinalModules
     }
+
+applyDemand
+  :: Config
+  -> Array CaptureEntry
+  -> Map ModuleName String
+  -> { purlogDemand :: DemandResult
+     , activeCaptures :: Array CaptureEntry
+     , prunedFinalModules :: List (Module Ann)
+     }
+applyDemand config captureEntries foreignSources =
+  let
+    purlogDemand =
+      if not config.usePurlog then emptyDemand
+      else computePhpDemand config.args.mbMainModule (Array.fromFoldable config.finalModules)
+        config.loaded.demandFacts
+        foreignSources
+    activeCaptures = applyDemandToCaptures purlogDemand captureEntries
+    prunedFinalModules =
+      if not purlogDemand.enabled then config.finalModules
+      else List.fromFoldable (map _.core activeCaptures)
+  in
+    { purlogDemand, activeCaptures, prunedFinalModules }
 
 captureAllForeignCached
   :: Config
@@ -315,9 +323,14 @@ buildCacheInputs demand loaded captures =
       ( \{ core: Module m, ffi } -> do
           let name = unwrap m.name
           rawCoreFn <- Map.lookup name loaded.fingerprints
-          let coreFn =
-                if not demand.enabled then rawCoreFn
-                else fingerprintBytes (Bytes.fromString (fingerprintString rawCoreFn <> ":pl:" <> demandHashForModule demand name) UTF8)
+          let
+            coreFn =
+              if not demand.enabled then rawCoreFn
+              else fingerprintBytes
+                ( Bytes.fromString
+                    (fingerprintString rawCoreFn <> ":pl:" <> demandHashForModule demand name)
+                    UTF8
+                )
           pure
             { name
             , coreFn

@@ -41,6 +41,7 @@ import Phpurs.Frontend.Compile
 import Phpurs.Frontend.MuHost as MuHost
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..))
 import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
+import Purlog.Demand (ModuleFacts)
 
 useMuFrontend :: Options -> Effect Boolean
 useMuFrontend options =
@@ -94,6 +95,7 @@ loadMuInputs mbWarmRef mbBackendRef lazyEligible options = do
       pure
         { modules: res.modules
         , fingerprints
+        , demandFacts: Map.empty
         , cacheable: true
         , prepareFresh: pure
         , materializeAll: pure
@@ -111,27 +113,13 @@ loadMuInputsLazy mbWarmRef mbBackendRef options cfg = do
   liftEffect $ for_ mbWarmRef \r ->
     Ref.write { muCache: lazy.warmCache, project: Just lazy.spagoProject } r
   let
-    stubsPath = options.outputDir <> "/.mu-cache/phpurs-stubs-v1.bin"
+    stubsPath = options.outputDir <> "/.mu-cache/phpurs-stubs-v2.bin"
     entryByName = Map.fromFoldable (map (\e -> Tuple e.name e) lazy.moduleEntries)
   diskStubs <- liftEffect $ loadStubsCached mbBackendRef stubsPath
-  let
-    needEager = Array.filter
-      ( \k -> not (Map.member k lazy.compiledMap) &&
-          case Map.lookup k entryByName, Map.lookup k diskStubs of
-            Just e, Just s | s.digest == e.digest -> false
-            _, _ -> true
-      )
-      lazy.orderedKeys
-  eagerMat <- lazy.materializeKeys needEager
+  eagerMat <- lazy.materializeKeys (missingStubKeys lazy entryByName diskStubs)
   let
     realMap = Map.union lazy.compiledMap eagerMat
-    updatedStubs = foldl
-      ( \acc (Tuple k mod) -> case Map.lookup k entryByName of
-          Just e -> Map.insert k (StubCache.extractStub e.digest mod) acc
-          Nothing -> acc
-      )
-      diskStubs
-      (Map.toUnfoldable realMap :: Array _)
+    updatedStubs = mergeStubs entryByName diskStubs realMap
   liftEffect do
     when (not (Map.isEmpty realMap)) $ StubCache.saveStubs stubsPath updatedStubs
     for_ mbBackendRef \r ->
@@ -142,14 +130,14 @@ loadMuInputsLazy mbWarmRef mbBackendRef options cfg = do
       Array.mapMaybe
         (\(Tuple (Module m) isStub) -> if isStub then Just (unwrap m.name) else Nothing)
         built
-    orderedMods = map (\(Tuple m _) -> m) built
     fingerprints = Map.fromFoldable $
       map (\e -> Tuple e.name (fingerprintBytes (Bytes.fromString e.digest UTF8)))
         lazy.moduleEntries
     hooks = makeLazyHooks lazy placeholderNames
   pure
-    { modules: sortModules (List.fromFoldable orderedMods)
+    { modules: sortModules (List.fromFoldable (map (\(Tuple m _) -> m) built))
     , fingerprints
+    , demandFacts: collectStubFacts updatedStubs built
     , cacheable: true
     , prepareFresh: hooks.prepareFresh
     , materializeAll: hooks.materializeAll
@@ -160,6 +148,44 @@ loadMuInputsLazy mbWarmRef mbBackendRef options cfg = do
     Nothing -> case Map.lookup k entryByName, Map.lookup k stubs of
       Just e, Just s -> Just (Tuple (StubCache.makePlaceholderModule e s) true)
       _, _ -> Nothing
+
+missingStubKeys
+  :: forall r
+   . LazyFrontendResult
+  -> Map.Map String { digest :: String | r }
+  -> Map.Map String StubCache.ModuleStub
+  -> Array String
+missingStubKeys lazy entryByName diskStubs =
+  Array.filter
+    ( \k -> not (Map.member k lazy.compiledMap) &&
+        case Map.lookup k entryByName, Map.lookup k diskStubs of
+          Just e, Just s | s.digest == e.digest -> false
+          _, _ -> true
+    )
+    lazy.orderedKeys
+
+mergeStubs
+  :: forall r
+   . Map.Map String { digest :: String | r }
+  -> Map.Map String StubCache.ModuleStub
+  -> Map.Map String (Module Ann)
+  -> Map.Map String StubCache.ModuleStub
+mergeStubs entryByName diskStubs realMap =
+  foldl
+    ( \acc (Tuple k mod) -> case Map.lookup k entryByName of
+        Just e -> Map.insert k (StubCache.extractStub e.digest mod) acc
+        Nothing -> acc
+    )
+    diskStubs
+    (Map.toUnfoldable realMap :: Array _)
+
+collectStubFacts
+  :: Map.Map String StubCache.ModuleStub
+  -> Array (Tuple (Module Ann) Boolean)
+  -> Map.Map String ModuleFacts
+collectStubFacts stubs = Map.fromFoldable <<< Array.mapMaybe \(Tuple (Module m) _) ->
+  map (\s -> Tuple (unwrap m.name) (StubCache.stubToModuleFacts s))
+    (Map.lookup (unwrap m.name) stubs)
 
 makeLazyHooks
   :: LazyFrontendResult

@@ -30,6 +30,7 @@ import Main.Watch as Watch
 import Node.Buffer.Immutable as Bytes
 import Node.Encoding (Encoding(..))
 import Node.Process as Process
+import Phpurs.Analysis.PurlogDemand (formatDemandStats, pruneModuleWithDemand)
 import Phpurs.Build.Cache as BuildCache
 import Phpurs.Build.CacheKey (Toolchain, fingerprintBytes)
 import Phpurs.Build.DaemonHost as DaemonHost
@@ -174,7 +175,6 @@ compile mbWarm toolchain override memoryCache options profile = do
     lazyEligible = useNative && not options.noCache && not options.emitTcorefn
       && isJust toolchain
       && isNothing override
-      && not usePurlog
     mbFrontend = map _.frontend mbWarm
     mbBackend = map _.backend mbWarm
     trustFfi = case mbWarm of
@@ -188,7 +188,8 @@ compile mbWarm toolchain override memoryCache options profile = do
   let
     finalModules = Selection.selectModules targetMainModules loaded.modules
     detailed = options.verbose || options.profileBuild
-    prepCfg =
+  prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
+    Prepare.prepare
       { profile
       , args: options.args
       , allModules: allModulesArray
@@ -206,12 +207,11 @@ compile mbWarm toolchain override memoryCache options profile = do
       , noCache: options.noCache
       , usePurlog: usePurlog && Array.length targetMainModules == 1
       }
-  prepared <- Metrics.measureDetailed options.quiet detailed "prepare" \_ ->
-    Prepare.prepare prepCfg
-  when (prepared.purlogDemand.enabled && detailed) $ liftEffect do
-    let st = prepared.purlogDemand.stats
-    Console.error ("[phpurs] purlog demand: live=" <> show st.liveDecls <> "/" <> show st.totalDecls <> " dead=" <> show st.deadDecls <> " ext=" <> show st.liveExtDemanded <> " wholeMods=" <> show st.wholeMods)
-  reportAndEmit mbBackend profile options detailed targetMainModules prepared.prunedFinalModules loaded prepared
+  when (prepared.purlogDemand.enabled && detailed) $ liftEffect $
+    Console.error (formatDemandStats prepared.purlogDemand)
+  reportAndEmit mbBackend profile options detailed targetMainModules prepared.prunedFinalModules
+    loaded
+    prepared
 
 reportAndEmit
   :: Maybe (Ref WarmBackendState)
@@ -230,10 +230,18 @@ reportAndEmit mbBackend profile options detailed targetMainModules finalModules 
     , censorCodes: options.censorCodes <> prepared.spagoCensorCodes
     }
     prepared.ffiWarnings
+  let
+    demand = prepared.purlogDemand
+    activePrepareFresh =
+      if demand.enabled then \m -> pruneModuleWithDemand demand <$> loaded.prepareFresh m
+      else loaded.prepareFresh
+    activeMaterializeAll =
+      if demand.enabled then \ms -> map (pruneModuleWithDemand demand) <$> loaded.materializeAll ms
+      else loaded.materializeAll
   readyModules <-
     if isJust prepared.nativeCache then pure finalModules
-    else loaded.materializeAll finalModules
-  Generate.generate mbBackend profile options prepared loaded.prepareFresh readyModules
+    else activeMaterializeAll finalModules
+  Generate.generate mbBackend profile options prepared activePrepareFresh readyModules
   Metrics.measureDetailed options.quiet detailed "finalize" \_ ->
     Outputs.finalize
       { profile

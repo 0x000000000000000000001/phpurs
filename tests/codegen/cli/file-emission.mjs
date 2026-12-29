@@ -53,20 +53,20 @@ function writeJSON(root, relative, value) {
   write(root, relative, JSON.stringify(value));
 }
 
-function inputModule(name, modulePath, foreign, imports = []) {
+function inputModule(name, modulePath, foreign, imports = [], decls = []) {
   return {
     builtWith: '0.15.16',
     moduleName: name.split('.'),
     modulePath,
     sourceSpan: { start: [1, 1], end: [1, 1] },
     imports: imports.map((name) => ({ moduleName: name.split('.'), annotation: {} })),
-    exports: foreign,
+    exports: [...decls.map((decl) => decl.identifier), ...foreign],
     foreign,
     foreignAnnotations: {},
-    decls: [],
+    decls,
     reExports: {},
     comments: [],
-    typeTable: [],
+    typeTable: decls.length > 0 ? ['Int'] : [],
     dataDecls: [],
     classDecls: [],
   };
@@ -173,13 +173,30 @@ for (const { mode, emission } of cases) {
       writeJSON(
         root,
         `${output}/Pure.${name}/corefn.json`,
-        inputModule(`Pure.${name}`, `packages/pure/src/Pure/${name}.purs`, []),
+        inputModule(
+          `Pure.${name}`,
+          `packages/pure/src/Pure/${name}.purs`,
+          [],
+          [],
+          [
+            {
+              bindType: 'NonRec',
+              annotation: { type: 0 },
+              identifier: 'value',
+              expression: {
+                type: 'Literal',
+                annotation: { type: 0 },
+                value: { literalType: 'IntLiteral', value: 0 },
+              },
+            },
+          ],
+        ),
       );
     }
     write(
       root,
       custom ? 'ffi/src/A/Main.php' : 'packages/a/src/A/Main.php',
-      '<?php\n$exports["main"] = function() { echo ($GLOBALS["Z_Library_value"] + $GLOBALS["Solo_value"]) . "\\n"; };\n',
+      '<?php\n$exports["main"] = function() { echo ($GLOBALS["Z_Library_value"] + $GLOBALS["Solo_value"] + $GLOBALS["Pure_Local_value"] + $GLOBALS["Pure_Fallback_value"]) . "\\n"; };\n',
     );
     write(
       root,

@@ -5,6 +5,7 @@ module Phpurs.Build.StubCache
   , loadStubs
   , saveStubs
   , extractStub
+  , stubToModuleFacts
   , makePlaceholderModule
   ) where
 
@@ -19,6 +20,7 @@ import Data.Set as Set
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Mu.Api (ModuleManifestEntry)
+import Phpurs.Analysis.PurlogDemand (extractModuleFacts)
 import Phpurs.Build.CacheBin as Bin
 import Phpurs.Build.CacheWire.ExprType
   ( openWireReader
@@ -28,11 +30,9 @@ import Phpurs.Build.CacheWire.ExprType
   )
 import Phpurs.Build.CacheWire.Primitives
   ( readArray
-  , readBool
   , readMap
   , readMaybe
   , writeArray
-  , writeBool
   , writeMap
   , writeMaybe
   )
@@ -50,27 +50,41 @@ import PureScript.Backend.Optimizer.CoreFn
   , emptySpan
   , importName
   )
+import Purlog.Demand (DeclRef, ModuleFacts)
 
 type ModuleStub =
   { name :: String
   , digest :: String
-  , exportsMain :: Boolean
+  , exports :: Array String
   , imports :: Array String
   , foreign :: Map Ident (Maybe ExprType)
   , untypedPrivates :: Array String
+  , declRefs :: Map String (Array DeclRef)
   }
 
 stubAnn :: Ann
 stubAnn = Ann { span: emptySpan, meta: Nothing, type: Nothing, sourceUsage: Nothing }
 
 extractStub :: String -> Module Ann -> ModuleStub
-extractStub digest (Module m) =
-  { name: unwrap m.name
-  , digest
-  , exportsMain: Array.elem (Ident "main") m.exports
-  , imports: map (unwrap <<< importName) m.imports
-  , foreign: m.foreign
-  , untypedPrivates: computeUntypedPrivates m.exports m.decls
+extractStub digest mod@(Module m) =
+  let
+    facts = extractModuleFacts mod
+  in
+    { name: unwrap m.name
+    , digest
+    , exports: facts.exports
+    , imports: map (unwrap <<< importName) m.imports
+    , foreign: m.foreign
+    , untypedPrivates: computeUntypedPrivates m.exports m.decls
+    , declRefs: facts.declRefs
+    }
+
+stubToModuleFacts :: ModuleStub -> ModuleFacts
+stubToModuleFacts stub =
+  { name: stub.name
+  , exports: stub.exports
+  , foreignNames: map unwrap (Array.fromFoldable (Map.keys stub.foreign))
+  , declRefs: stub.declRefs
   }
 
 computeUntypedPrivates :: Array Ident -> Array (Bind Ann) -> Array String
@@ -108,7 +122,7 @@ makePlaceholderModule entry stub =
     , path: entry.path
     , span: emptySpan { path = entry.path }
     , imports: map (\imp -> Import stubAnn (ModuleName imp)) stub.imports
-    , exports: if stub.exportsMain then [ Ident "main" ] else []
+    , exports: map Ident stub.exports
     , reExports: []
     , decls: map mkPrivateDecl stub.untypedPrivates
     , foreign: stub.foreign
@@ -129,12 +143,14 @@ loadStubs filePath = do
       stubs <- readArray wr.r \_ -> do
         name <- Bin.readStr wr.r
         digest <- Bin.readStr wr.r
-        exportsMain <- readBool wr.r
+        exports <- readArray wr.r Bin.readStr
         imports <- readArray wr.r Bin.readStr
         foreignMap <- readMap wr.r (\r' -> Ident <$> Bin.readStr r')
           (\r' -> readMaybe r' (\_ -> readExprType wr))
         untypedPrivates <- readArray wr.r Bin.readStr
-        pure { name, digest, exportsMain, imports, foreign: foreignMap, untypedPrivates }
+        declRefs <- readMap wr.r Bin.readStr
+          (\r' -> readArray r' \r2 -> { mod: _, ident: _ } <$> Bin.readStr r2 <*> Bin.readStr r2)
+        pure { name, digest, exports, imports, foreign: foreignMap, untypedPrivates, declRefs }
       atEnd <- wireReaderAtEnd wr
       pure $
         if atEnd then Map.fromFoldable (map (\s -> Tuple s.name s) stubs)
@@ -151,8 +167,11 @@ saveStubs filePath stubs = do
   writeStub w' s = do
     Bin.writeStr w' s.name
     Bin.writeStr w' s.digest
-    writeBool w' s.exportsMain
+    writeArray w' Bin.writeStr s.exports
     writeArray w' Bin.writeStr s.imports
     writeMap w' (\w2 (Ident id_) -> Bin.writeStr w2 id_) (\w2 -> writeMaybe w2 writeExprType)
       s.foreign
     writeArray w' Bin.writeStr s.untypedPrivates
+    writeMap w' Bin.writeStr
+      (\w2 refs -> writeArray w2 (\w3 r -> Bin.writeStr w3 r.mod *> Bin.writeStr w3 r.ident) refs)
+      s.declRefs

@@ -216,11 +216,28 @@ test('rewrite limit CLI: a real multi-pass binding fails at a low limit even aft
   input.foreignAnnotations.opaque = { type: 1 };
   write(root, 'output/Limit/corefn.json', JSON.stringify(input));
   write(root, 'src/Limit.php', '<?php $exports["opaque"] = function($x) { return $x + 1; };');
-  // R7 keeps only the CoreFn closure of the selected main; make the
-  // multi-pass Limit module reachable from Main without changing its foreign API.
+  // Keep the multi-pass Limit module genuinely demanded by Main.main while
+  // preserving Main's runtime output (43) via the non-inlined Library.keep.
   const mainPath = path.join(root, 'output/Main/corefn.json');
   const main = JSON.parse(fs.readFileSync(mainPath, 'utf8'));
-  main.imports.push({ moduleName: ['Limit'], annotation: {} });
+  main.imports.push(
+    { moduleName: ['Library'], annotation: {} },
+    { moduleName: ['Limit'], annotation: {} },
+  );
+  main.typeTable.push('Boolean', { type: 'Func', args: [6], ret: 0 });
+  const boolLit = (value) =>
+    expr('Literal', { value: { literalType: 'BooleanLiteral', value } }, 6);
+  main.decls[0].expression.argument = app(
+    expr(
+      'App',
+      {
+        abstraction: variable('keep', 2, 'Library'),
+        argument: main.decls[0].expression.argument,
+      },
+      1,
+    ),
+    app(variable('run', 7, 'Limit'), boolLit(true)),
+  );
   write(root, 'output/Main/corefn.json', JSON.stringify(main));
   build(root);
   const expected = outputs(root);

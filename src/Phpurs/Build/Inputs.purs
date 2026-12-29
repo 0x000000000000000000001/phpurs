@@ -36,10 +36,12 @@ import Phpurs.Build.Profile as Profile
 import PureScript.Backend.Optimizer.CoreFn (Ann, Module(..))
 import PureScript.Backend.Optimizer.CoreFn.Json.Text (parseModule)
 import PureScript.Backend.Optimizer.CoreFn.Sort (sortModules)
+import Purlog.Demand (ModuleFacts)
 
 type LoadedInputs =
   { modules :: List (Module Ann)
   , fingerprints :: Map String Fingerprint
+  , demandFacts :: Map String ModuleFacts
   , cacheable :: Boolean
   , prepareFresh :: Module Ann -> Aff (Module Ann)
   , materializeAll :: List (Module Ann) -> Aff (List (Module Ann))
@@ -116,6 +118,7 @@ loadInputsWithProfile profile outputDir = do
   pure
     { modules
     , fingerprints
+    , demandFacts: Map.empty
     , cacheable: all _.valid results && Map.size fingerprints == Array.length captured
     , prepareFresh: pure
     , materializeAll: pure

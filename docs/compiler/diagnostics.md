@@ -104,7 +104,7 @@ See the [output lifecycle contract](../cache.md#output-lifecycle-and-main-select
   (`src/Phpurs/Build/ModuleCache.go`, selecting the v2 native cache instead of
   the v1 JS store). Incremental frontend caching uses
   `.mu-cache` (with `spago-fast-v1.json` fast-scope discovery and
-  `phpurs-stubs-v1.bin` lazy CoreFn stubs), and backend module states live under
+  `phpurs-stubs-v2.bin` lazy CoreFn stubs), and backend module states live under
   `<outputDir>/.phpurs-cache/v2` with per-section SHA-256 verification and PBO
   `BuildObservation` early-cutoff reuse. Each build reports
   `[phpurs] cache: N hits, M misses, S stores` on stderr unless `--no-cache` or

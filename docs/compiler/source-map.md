@@ -1,6 +1,6 @@
 # Source map
 
-Generated from module headers by `npm run docs:source-map` (300 modules across 11 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
+Generated from module headers by `npm run docs:source-map` (301 modules across 11 architectural layers). Do not edit by hand; `npm run check:source-map` fails when this page is stale.
 
 ## Layers
 
@@ -15,7 +15,7 @@ Generated from module headers by `npm run docs:source-map` (300 modules across 1
 | [TAST Optimization Passes](#tast-optimization-passes) | `Phpurs.TastPass.*` | 70 | Pure typed-AST (`NeutralExpr`) optimization passes, shared pass protocol, generic deforestation, simplification, and local lambda-lifting. |
 | [Code Generation](#code-generation) | `Phpurs.CodeGen`, `Phpurs.CodeGen.*` | 66 | Pass orchestration, TCO and binding-group analysis, expression lowering, primitive/ST/string intrinsics, and loop lowering. |
 | [PHP AST Optimization Passes](#php-ast-optimization-passes) | `Phpurs.PhpPass.*` | 73 | Post-lowering PHP AST optimizations: terminal inlining, nullable/reference rewrites, CAF hoisting, TCO record/string cursors, `Ord` specialization, and product return unboxing. |
-| [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 16 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
+| [Printer & Runtime](#printer-runtime) | `Phpurs.Printer`, `Phpurs.Printer.*` | 17 | PHP expression, declaration, exact-arity, currying, entrypoint, and shared runtime rendering. |
 | [Build, Cache & Parallel Execution](#build-cache-parallel-execution) | `Phpurs.Build.*` | 29 | Content-addressed module caching, input capture, output ownership manifest, Composer merging, profiling, parallel workers, and watch polling. |
 
 ## CLI & Orchestration
@@ -351,6 +351,7 @@ PHP expression, declaration, exact-arity, currying, entrypoint, and shared runti
 | [`Phpurs.Printer.EntryPoint`](../../src/Phpurs/Printer/EntryPoint.purs) | Pure rendering of executable entrypoints. |
 | [`Phpurs.Printer.Expr`](../../src/Phpurs/Printer/Expr.purs) | Render PHP expressions, calls and currying forms. |
 | [`Phpurs.Printer.File`](../../src/Phpurs/Printer/File.purs) | Assemble complete PHP module files: namespace envelope, imports, runtime require, FFI preamble/body, data classes and rendered declarations. |
+| [`Phpurs.Printer.ModuleScan`](../../src/Phpurs/Printer/ModuleScan.purs) | Single-pass O(N) scanner for module references in emitted PHP code, matching namespace (`A\B\`), escaped-namespace (`A\\B\\`), and global (`A_B_`) patterns without quadratic per-module substring scans. |
 | [`Phpurs.Printer.Names`](../../src/Phpurs/Printer/Names.purs) | PHP names and global reads shared by the printer and declaration emitter. |
 | [`Phpurs.Printer.NonCallable`](../../src/Phpurs/Printer/NonCallable.purs) | Prove when a PHP return type or statement block always yields a non-callable value so the printer can omit runtime over-application checks. |
 | [`Phpurs.Printer.Partial`](../../src/Phpurs/Printer/Partial.purs) | Shared PHP parameter formatting and n-1 / n-2 partial-application fast paths used by both curried closures (`Curry`) and exact wrappers (`DeclExact`). |

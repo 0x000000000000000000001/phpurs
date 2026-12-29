@@ -6,7 +6,7 @@ import Prelude
 
 import Data.Array as Array
 import Data.Foldable (foldl, for_)
-import Data.List (List)
+import Data.List (List(..))
 import Data.List as List
 import Data.Map (Map)
 import Data.Map as Map
@@ -26,10 +26,12 @@ import Effect.Ref as Ref
 import Main.Selection as Selection
 import Phpurs.Build.ModuleState (BuildRefs, Emission)
 import Phpurs.Build.OutputManifest (OutputKind(..), finalizeOutputs, writeOutput)
+import Phpurs.Build.Parallel as Parallel
 import Phpurs.Build.Profile as Profile
 import Phpurs.Frontend.MuHost as MuHost
 import Phpurs.Printer.EntryPoint (printBundleFile, printModularEntryPoint)
-import Phpurs.Printer.File (isModuleReferenced, stripRequireHeader)
+import Phpurs.Printer.File (stripRequireHeader)
+import Phpurs.Printer.ModuleScan (ModuleScanIndex, buildModuleScanIndex, scanReferencedModules)
 import Phpurs.Printer.Runtime as Runtime
 import PureScript.Backend.Optimizer.CoreFn (Module(..), ModuleName(..))
 
@@ -137,92 +139,108 @@ computeRuntimeReachable config coreFnClosure finalModulesArray mainMod = do
   bundleParts <- Ref.read config.refs.bundleModulesRef
   let
     bundleMap = Map.fromFoldable (map (\p -> Tuple p.name p.code) bundleParts)
-    specs = map
-      (\(Module m) -> { name: m.name, segs: String.split (Pattern ".") (unwrap m.name) })
-      finalModulesArray
-    knownSet = Set.fromFoldable (map _.name specs)
+    modNames = map (\(Module m) -> m.name) finalModulesArray
+    knownSet = Set.fromFoldable modNames
     root = ModuleName mainMod
     coreFnReachable = Selection.reachableFrom coreFnClosure [ root ]
   if not (Set.member root knownSet) then
     pure coreFnReachable
   else do
-    eagerMissing <- findMissingFfiModules config.outputDir config.emission.emitModules modularMap
-      bundleMap
-      (Array.filter (\m -> Set.member m coreFnReachable && m /= root) (map _.name specs))
     let
+      candidates = Array.filter (\m -> Set.member m coreFnReachable) modNames
+      scanIndex = buildModuleScanIndex (map unwrap modNames)
+    phpCache <- preloadModulePhp config.outputDir config.emission.emitModules modularMap bundleMap
+      candidates
+    let
+      eagerMissing = Array.filter (isMissingFfi phpCache root) candidates
       roots = Array.cons root eagerMissing
-    bfsRuntime config.outputDir config.emission.emitModules modularMap bundleMap coreFnClosure specs
+    bfsRuntime config.outputDir config.emission.emitModules phpCache coreFnClosure scanIndex
       (Set.fromFoldable roots)
-      roots
+      (List.fromFoldable roots)
+      Nil
 
-findMissingFfiModules
+isMissingFfi :: Map ModuleName (Maybe String) -> ModuleName -> ModuleName -> Boolean
+isMissingFfi phpCache root modName =
+  modName /= root && case Map.lookup modName phpCache of
+    Just (Just code) -> String.contains (Pattern "Missing PHP FFI export:") code
+    _ -> false
+
+preloadModulePhp
   :: String
   -> Boolean
   -> Map ModuleName String
   -> Map ModuleName String
   -> Array ModuleName
-  -> Effect (Array ModuleName)
-findMissingFfiModules outputDir emitModules modularMap bundleMap candidates = do
-  checked <- traverse checkOne candidates
-  pure (Array.catMaybes checked)
+  -> Effect (Map ModuleName (Maybe String))
+preloadModulePhp outputDir emitModules modularMap bundleMap candidates = do
+  let
+    inMem = Array.mapMaybe checkMem candidates
+    inMemMap = Map.fromFoldable inMem
+    needDisk =
+      if not emitModules then []
+      else Array.filter (\m -> not (Map.member m inMemMap)) candidates
+  diskPairs <-
+    if Array.null needDisk then pure []
+    else if Array.length needDisk < 4 then traverse readOne needDisk
+    else do
+      jobs <- Parallel.defaultJobs
+      Parallel.parMapEffect (min (max 1 jobs) (Array.length needDisk)) readOne needDisk
+  pure (Map.union inMemMap (Map.fromFoldable diskPairs))
   where
-  checkOne modName = do
-    mbCode <- loadModulePhp outputDir emitModules modularMap bundleMap modName
-    pure case mbCode of
-      Just code | String.contains (Pattern "Missing PHP FFI export:") code -> Just modName
-      _ -> Nothing
+  checkMem modName = case Map.lookup modName modularMap of
+    Just code -> Just (Tuple modName (Just code))
+    Nothing -> case Map.lookup modName bundleMap of
+      Just code -> Just (Tuple modName (Just code))
+      Nothing -> Nothing
+
+  readOne modName = do
+    res <- MuHost.readTextFile (outputDir <> "/" <> unwrap modName <> "/index.php")
+    pure (Tuple modName (if res.ok then Just res.value else Nothing))
 
 bfsRuntime
   :: String
   -> Boolean
-  -> Map ModuleName String
-  -> Map ModuleName String
+  -> Map ModuleName (Maybe String)
   -> Map ModuleName (Set ModuleName)
-  -> Array { name :: ModuleName, segs :: Array String }
+  -> ModuleScanIndex
   -> Set ModuleName
-  -> Array ModuleName
+  -> List ModuleName
+  -> List ModuleName
   -> Effect (Set ModuleName)
-bfsRuntime outputDir emitModules modularMap bundleMap coreFnClosure specs = go
+bfsRuntime outputDir emitModules phpCache coreFnClosure scanIndex = go
   where
-  go visited queue = case Array.uncons queue of
-    Nothing -> pure visited
-    Just { head: cur, tail } -> do
-      mbCode <- loadModulePhp outputDir emitModules modularMap bundleMap cur
-      let
-        deps = case mbCode of
-          Just code ->
-            let
-              body = stripRequireHeader code
-            in
-              Array.mapMaybe
-                ( \s ->
-                    if
-                      s.name /= cur && not (Set.member s.name visited)
-                        && isModuleReferenced s.segs body then Just s.name
+  go visited Nil Nil = pure visited
+  go visited Nil back = go visited (List.reverse back) Nil
+  go visited (Cons cur tail) back = do
+    mbCode <- case Map.lookup cur phpCache of
+      Just cached -> pure cached
+      Nothing -> readModuleFromDisk outputDir emitModules cur
+    let
+      deps = case mbCode of
+        Just code ->
+          let
+            refs = scanReferencedModules scanIndex (stripRequireHeader code)
+          in
+            Array.mapMaybe
+              ( \nm ->
+                  let
+                    mn = ModuleName nm
+                  in
+                    if mn /= cur && not (Set.member mn visited) then Just mn
                     else Nothing
-                )
-                specs
-          Nothing ->
-            case Map.lookup cur coreFnClosure of
-              Nothing -> []
-              Just ds -> Array.filter (\d -> not (Set.member d visited)) (Set.toUnfoldable ds)
-        visited' = foldl (flip Set.insert) visited deps
-      go visited' (tail <> deps)
+              )
+              (Array.fromFoldable refs)
+        Nothing ->
+          case Map.lookup cur coreFnClosure of
+            Nothing -> []
+            Just ds -> Array.filter (\d -> not (Set.member d visited)) (Set.toUnfoldable ds)
+      visited' = foldl (flip Set.insert) visited deps
+      back' = foldl (flip Cons) back deps
+    go visited' tail back'
 
-loadModulePhp
-  :: String
-  -> Boolean
-  -> Map ModuleName String
-  -> Map ModuleName String
-  -> ModuleName
-  -> Effect (Maybe String)
-loadModulePhp outputDir emitModules modularMap bundleMap modName =
-  case Map.lookup modName modularMap of
-    Just code -> pure (Just code)
-    Nothing -> case Map.lookup modName bundleMap of
-      Just code -> pure (Just code)
-      Nothing ->
-        if not emitModules then pure Nothing
-        else do
-          res <- MuHost.readTextFile (outputDir <> "/" <> unwrap modName <> "/index.php")
-          pure (if res.ok then Just res.value else Nothing)
+readModuleFromDisk :: String -> Boolean -> ModuleName -> Effect (Maybe String)
+readModuleFromDisk outputDir emitModules modName =
+  if not emitModules then pure Nothing
+  else do
+    res <- MuHost.readTextFile (outputDir <> "/" <> unwrap modName <> "/index.php")
+    pure (if res.ok then Just res.value else Nothing)

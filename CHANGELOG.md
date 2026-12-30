@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows
   - Added `RefScalarize`, `DeadSlots` CFG structuring, multi-return cross-module `EffectDirect`, and raw array push hoisting in `Phpurs.PhpPass`.
   - Added loop fusion for `List.fromFoldable`, `map id` / char-code pipelines, `Let`-wrapped `tailRec`, and local lambda lifting, plus direct lowering for Partial `STArray`, `Int` `rem`/`quot`, `replicate`, `slice`, and Int32 bit algebra.
 - **Embedded `mu` and `purescript-backend-optimizer` refresh:**
-  - Updated pinned `purescript-backend-optimizer` (`a9956e7` -> `748413e`: shared `PostPboDemand` pruning, `Purlog.Iteration` 0-CFA specialization, async `purmeta` cleanup, algebraic/branch fusion, and semantic fixes) and `mu` (`478463a` -> `d038385`: `WarmMuCache` `globalEnv`/`globalKeyHashes` population, `Prim.Row.Union`/`Nub` and higher-rank/skolem/transitive-export checks, `-0.0` sign preservation, and UTF-16 surrogate escaping) across `tools/check/toolchain.json`, `bootstrap-sources.json`, `.github/workflows/check.yml`, `flake.nix`, and `flake.lock`.
+  - Updated pinned `purescript-backend-optimizer` (`a9956e7` -> `748413e`: shared `PostPboDemand` pruning, `Purlog.Iteration` 0-CFA specialization, async `purmeta` cleanup, algebraic/branch fusion, and semantic fixes), `mu` (`478463a` -> `d038385`: `WarmMuCache` `globalEnv`/`globalKeyHashes` population, `Prim.Row.Union`/`Nub` and higher-rank/skolem/transitive-export checks, `-0.0` sign preservation, and UTF-16 surrogate escaping), and native host `purust` (`1.0.0` `52a5b9f` -> `1.5.0` `806d8cb`) across `tools/check/toolchain.json`, `bootstrap-sources.json`, `.github/workflows/check.yml`, `flake.nix`, and `flake.lock`.
 
 ### Fixed
 

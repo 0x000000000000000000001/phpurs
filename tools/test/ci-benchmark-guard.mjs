@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   LIBRARY_DEPS,
   M4_PRO_CAL_MS,
+  M4_PRO_PROBE_COMPOSITE_MS,
+  M4_PRO_PROBE_MEM_MS,
   PHP_JIT_FLAGS,
   canonicalLabel,
   checkCodegenSentinels,
@@ -39,7 +41,7 @@ import { runSpagoFetch } from './spago-helper.mjs';
 
 const rootDir = fileURLToPath(new URL('../..', import.meta.url));
 
-const calibrateRunner = () => {
+const calibrateRunner = (initialProbe) => {
   const script = `
 $fn = function(): int {
   $s = 0;
@@ -67,8 +69,27 @@ echo json_encode(['cal_ms' => round($best, 3), 'checksum' => $res]);
     throw new Error(`Unexpected calibration checksum: ${parsed.checksum}`);
   }
   const rawScale = parsed.cal_ms / M4_PRO_CAL_MS;
-  const scale = Math.min(4.0, Math.max(1.0, rawScale));
-  return { calMs: parsed.cal_ms, rawScale, scale };
+  const phpScale = Math.min(4.0, Math.max(1.0, rawScale));
+  const univCompositeScale = initialProbe?.composite_ms
+    ? Math.min(4.0, Math.max(1.0, initialProbe.composite_ms / M4_PRO_PROBE_COMPOSITE_MS))
+    : 1.0;
+  const univMemScale = initialProbe?.mem_ms
+    ? Math.min(4.0, Math.max(1.0, initialProbe.mem_ms / M4_PRO_PROBE_MEM_MS))
+    : 1.0;
+  // Total runtime caps use the slower of PHP CPU calibration and universal C11
+  // composite (CPU+memory); per-case caps also account for memory-bound skew
+  // (e.g. GitHub Actions x86_64 DRAM vs Apple M4 Pro unified memory).
+  const scale = Math.max(phpScale, univCompositeScale);
+  const caseScale = Math.max(scale, univMemScale);
+  return {
+    calMs: parsed.cal_ms,
+    rawScale,
+    phpScale,
+    univCompositeScale,
+    univMemScale,
+    scale,
+    caseScale,
+  };
 };
 
 const prepareWorkspace = (polypursDir, libRoot) => {
@@ -287,7 +308,7 @@ const evaluateRuntimeGuardrails = (
     .filter((r) => Number.isFinite(r.baseUs));
 
   for (const r of rows) {
-    const calBase = r.baseUs * cal.scale;
+    const calBase = r.baseUs * cal.caseScale;
     r.ratio = r.actualUs / calBase;
     if (
       r.baseUs >= opts.caseMinBaselineUs &&
@@ -380,12 +401,12 @@ const main = async () => {
 
   try {
     const initialProbe = runUniversalProbe({ rounds: 1, cacheDir: probeCacheDir });
-    const cal = calibrateRunner();
+    const cal = calibrateRunner(initialProbe);
     console.log(
       `Universal probe (${initialProbe.kind}): cpu=${initialProbe.cpu_ms.toFixed(1)} ms, mem=${initialProbe.mem_ms.toFixed(1)} ms, composite=${initialProbe.composite_ms.toFixed(1)} ms`,
     );
     console.log(
-      `Legacy PHP calibration: ${cal.calMs.toFixed(1)} ms (M4 Pro ref ${M4_PRO_CAL_MS} ms, scale=${cal.scale.toFixed(2)}x)`,
+      `Runner scales (vs M4 Pro): total=${cal.scale.toFixed(2)}x (PHP=${cal.phpScale.toFixed(2)}x, probe_comp=${cal.univCompositeScale.toFixed(2)}x), case=${cal.caseScale.toFixed(2)}x (probe_mem=${cal.univMemScale.toFixed(2)}x)`,
     );
 
     const compileInterleaved = (label, outDirName, extraArgs) =>

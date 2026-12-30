@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const M4_PRO_CAL_MS = 26.1;
+export const M4_PRO_PROBE_COMPOSITE_MS = 19.2;
+export const M4_PRO_PROBE_MEM_MS = 14.5;
 
 export const LIBRARY_DEPS = [
   'foldable-traversable',
@@ -396,7 +398,7 @@ export const formatSummaryMarkdown = (ctx) => {
     '',
     `- **Status:** ${failures.length === 0 ? 'PASS' : `FAIL (${failures.length} violation(s))`}`,
     `- **Binary:** \`${path.basename(opts.bin)}\` · **Universal probe:** ${probeLine}`,
-    `- **Legacy PHP scale:** \`${cal.scale.toFixed(2)}x\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,
+    `- **Runner scales (vs M4 Pro):** total \`${cal.scale.toFixed(2)}x\` (PHP \`${cal.phpScale.toFixed(2)}x\`, probe composite \`${cal.univCompositeScale.toFixed(2)}x\`), per-case mem-aware \`${cal.caseScale.toFixed(2)}x\` (probe mem \`${cal.univMemScale.toFixed(2)}x\`)`,
     `- **Oracles:** \`${nActual} / ${nActual}\` exact values validated (${nBase} baseline-matched)`,
     `- **Emitted PHP size (Layer 1):** Release \`${fmtKiB(codeSize.releaseBytes)}\` (${codeSize.releaseBytes} B) · \`--dev\` \`${fmtKiB(codeSize.devBytes)}\` (${codeSize.devBytes} B)`,
     '',
@@ -449,7 +451,7 @@ export const formatSummaryMarkdown = (ctx) => {
     '|---|---:|---:|---:|',
     ...runtime.topRatios.map(
       (r) =>
-        `| \`${r.label}\` | ${r.actualUs.toFixed(1)} us | ${(r.baseUs * cal.scale).toFixed(1)} us | ${r.ratio.toFixed(2)}x |`,
+        `| \`${r.label}\` | ${r.actualUs.toFixed(1)} us | ${(r.baseUs * cal.caseScale).toFixed(1)} us | ${r.ratio.toFixed(2)}x |`,
     ),
     '',
     '### Slowest Modules to Compile (Release)',

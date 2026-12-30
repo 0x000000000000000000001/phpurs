@@ -142,7 +142,7 @@ Lower is better. Measured on Apple M4 Pro (macOS arm64, PHP 8.5.4 Zend JIT, Node
 
 ![Runtime comparison ratio vs purs JS: phpurs vs PHP FFI (imp.) and purs JS (lower is better)](docs/assets/bench-runtime-ratio-js.svg?v=f4db6e00)
 
-<sub>Source table: [151 benchmarks](https://github.com/0x000000000000000000001/polypurs#php)<br>Related table: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/polypurs#extended-results)</sub>
+<sub>Source table: [151 benchmarks](https://github.com/0x000000000000000000001/polypurs#php)<br>Related tables: [Extended (I/O, mutability, async)](https://github.com/0x000000000000000000001/polypurs#extended-results) · [HTTP Server](https://github.com/0x000000000000000000001/polypurs#http-server-benchmark-results)</sub>
 
 ### Compilation
 

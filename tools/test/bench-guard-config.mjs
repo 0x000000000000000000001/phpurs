@@ -8,6 +8,12 @@ export const M4_PRO_CAL_MS = 26.1;
 export const M4_PRO_PROBE_COMPOSITE_MS = 19.2;
 export const M4_PRO_PROBE_MEM_MS = 14.5;
 
+export const DEFAULT_INCREMENTAL_CAPS = {
+  maxWarmNoopMs: 10000,
+  maxIncSingleMs: 15000,
+  maxIncSharedMs: 20000,
+};
+
 export const LIBRARY_DEPS = [
   'foldable-traversable',
   'refs',
@@ -99,6 +105,9 @@ export const parseArgs = (argv, rootDir) => {
     maxCompileReleaseMs: 90000,
     maxCompileDevMs: 60000,
     maxSingleModuleMs: 15000,
+    maxWarmNoopMs: DEFAULT_INCREMENTAL_CAPS.maxWarmNoopMs,
+    maxIncSingleMs: DEFAULT_INCREMENTAL_CAPS.maxIncSingleMs,
+    maxIncSharedMs: DEFAULT_INCREMENTAL_CAPS.maxIncSharedMs,
     totalMultiplier: 3.5,
     caseMultiplier: 5.0,
     caseMinBaselineUs: 200,
@@ -217,19 +226,262 @@ export const loadBaseline = (polypursDir, explicitBaseline = null) => {
 };
 
 export const parseCompileOutput = (raw) => {
-  const totalMatch = raw.match(/^\[phpurs\] backend total: (\d+) ms$/m);
-  const feMatch = raw.match(/^\[phpurs\] mu frontend: (\d+) ms$/m);
-  const optMatch = raw.match(/^\[phpurs\] optimize \+ emit: (\d+) ms$/m);
-  const muMatch = raw.match(/^\[phpurs\] mu: (\d+) compiled, \d+ cached \((\d+) total\)/m);
-  const profMatch = raw.match(/^\[phpurs\] build-profile: (\{.+\})$/m);
-  const rewriteWarnings = (raw.match(/rewrite limit/gi) || []).length;
+  const text = String(raw ?? '');
+  const totalMatch = text.match(/^\[phpurs\] backend total: (\d+) ms$/m);
+  const feMatch = text.match(/^\[phpurs\] mu frontend: (\d+) ms$/m);
+  const optMatch = text.match(/^\[phpurs\] optimize \+ emit: (\d+) ms$/m);
+  const muMatch = text.match(/^\[phpurs\] mu: (\d+) compiled, (\d+) cached \((\d+) total\)/m);
+  const cacheMatch = text.match(/^\[phpurs\] cache: (\d+) hits, (\d+) misses, (\d+) stores\b/m);
+  const profMatch = text.match(/^\[phpurs\] build-profile: (\{.+\})$/m);
+  const rewriteWarnings = (text.match(/rewrite limit/gi) || []).length;
+  const muTotal = muMatch ? Number(muMatch[3]) : null;
   return {
     backendTotalMs: totalMatch ? Number(totalMatch[1]) : null,
     frontendMs: feMatch ? Number(feMatch[1]) : null,
     optEmitMs: optMatch ? Number(optMatch[1]) : null,
-    modulesTotal: muMatch ? Number(muMatch[2]) : null,
+    modulesTotal: muTotal,
+    muCompiled: muMatch ? Number(muMatch[1]) : null,
+    muCached: muMatch ? Number(muMatch[2]) : null,
+    muTotal,
+    cacheHits: cacheMatch ? Number(cacheMatch[1]) : null,
+    cacheMisses: cacheMatch ? Number(cacheMatch[2]) : null,
+    cacheStores: cacheMatch ? Number(cacheMatch[3]) : null,
     profile: profMatch ? JSON.parse(profMatch[1]) : null,
     rewriteWarnings,
+  };
+};
+
+const isNonNegInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isPosInt = (v) => typeof v === 'number' && Number.isInteger(v) && v > 0;
+const isNonNegNum = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+const normalizeIncrementalSample = (sample) => {
+  if (!sample || typeof sample !== 'object') return null;
+  const parsed = sample.parsed && typeof sample.parsed === 'object' ? sample.parsed : sample;
+  const muTotal = parsed.muTotal ?? parsed.modulesTotal ?? null;
+  const wallMs = sample.wallMs ?? parsed.wallMs ?? parsed.backendTotalMs ?? null;
+  const profile = parsed.profile ?? null;
+  const profileModules = Array.isArray(profile?.modules) ? profile.modules : null;
+  const optimizedModules = profileModules
+    ? profileModules.filter((m) => m && m.source === 'optimized')
+    : null;
+  return {
+    muCompiled: parsed.muCompiled ?? null,
+    muCached: parsed.muCached ?? null,
+    muTotal,
+    cacheHits: parsed.cacheHits ?? null,
+    cacheMisses: parsed.cacheMisses ?? null,
+    cacheStores: parsed.cacheStores ?? null,
+    backendTotalMs: parsed.backendTotalMs ?? null,
+    frontendMs: parsed.frontendMs ?? null,
+    optEmitMs: parsed.optEmitMs ?? null,
+    wallMs,
+    rewriteWarnings: parsed.rewriteWarnings ?? 0,
+    profile,
+    optimizedModules,
+  };
+};
+
+export const evaluateIncrementalChecks = ({
+  warmNoop = null,
+  entryLiteral = null,
+  entryStructural = null,
+  sharedUtility = null,
+  devWarmNoop = null,
+  opts = {},
+} = {}) => {
+  const maxWarmNoopMs = opts?.maxWarmNoopMs ?? DEFAULT_INCREMENTAL_CAPS.maxWarmNoopMs;
+  const maxIncSingleMs = opts?.maxIncSingleMs ?? DEFAULT_INCREMENTAL_CAPS.maxIncSingleMs;
+  const maxIncSharedMs = opts?.maxIncSharedMs ?? DEFAULT_INCREMENTAL_CAPS.maxIncSharedMs;
+  const caps = { maxWarmNoopMs, maxIncSingleMs, maxIncSharedMs };
+
+  const failures = [];
+  const scenarios = [];
+  const checks = {};
+
+  const recordScenario = (name, mode, capMs, rawSample, optional, validateFn) => {
+    const s = normalizeIncrementalSample(rawSample);
+    const scFailures = [];
+
+    if (!s) {
+      if (optional) {
+        const entry = {
+          name,
+          mode,
+          capMs,
+          skipped: true,
+          ok: true,
+          muCompiled: null,
+          muCached: null,
+          muTotal: null,
+          cacheHits: null,
+          cacheMisses: null,
+          cacheStores: null,
+          optimizedModules: null,
+          backendTotalMs: null,
+          frontendMs: null,
+          optEmitMs: null,
+          wallMs: null,
+          failures: [],
+        };
+        scenarios.push(entry);
+        checks[name] = entry;
+        return;
+      }
+      scFailures.push(`Layer 1 incremental (${name}): missing build measurement`);
+    } else {
+      if (s.profile != null && s.profile.status != null && s.profile.status !== 'completed') {
+        scFailures.push(
+          `Layer 1 incremental (${name}): build-profile status is ${s.profile.status} (expected completed)`,
+        );
+      }
+      if (s.rewriteWarnings > 0) {
+        scFailures.push(
+          `Layer 1 incremental (${name}): ${s.rewriteWarnings} rewrite-limit warning(s) detected`,
+        );
+      }
+      if (!isPosInt(s.muTotal)) {
+        scFailures.push(`Layer 1 incremental (${name}): missing or invalid muTotal (${s.muTotal})`);
+      }
+      validateFn(s, scFailures);
+      if (s.wallMs != null) {
+        if (!isNonNegNum(s.wallMs)) {
+          scFailures.push(`Layer 2 incremental (${name}): invalid wall clock (${s.wallMs})`);
+        } else if (s.wallMs > capMs) {
+          scFailures.push(
+            `Layer 2 incremental (${name}): wall clock ${Math.round(s.wallMs)} ms > ${capMs} ms cap`,
+          );
+        }
+      }
+    }
+
+    for (const f of scFailures) failures.push(f);
+    const entry = {
+      name,
+      mode,
+      capMs,
+      skipped: false,
+      ok: scFailures.length === 0,
+      muCompiled: s?.muCompiled ?? null,
+      muCached: s?.muCached ?? null,
+      muTotal: s?.muTotal ?? null,
+      cacheHits: s?.cacheHits ?? null,
+      cacheMisses: s?.cacheMisses ?? null,
+      cacheStores: s?.cacheStores ?? null,
+      optimizedModules: s?.optimizedModules ? s.optimizedModules.length : null,
+      backendTotalMs: s?.backendTotalMs ?? null,
+      frontendMs: s?.frontendMs ?? null,
+      optEmitMs: s?.optEmitMs ?? null,
+      wallMs: s?.wallMs ?? null,
+      failures: scFailures,
+    };
+    scenarios.push(entry);
+    checks[name] = entry;
+  };
+
+  recordScenario('warmNoop', 'Release', maxWarmNoopMs, warmNoop, false, (s, errs) => {
+    if (!isNonNegInt(s.muCompiled) || s.muCompiled !== 0) {
+      errs.push(`Layer 1 incremental (warmNoop): expected muCompiled === 0, got ${s.muCompiled}`);
+    }
+    if (!isNonNegInt(s.muCached) || (isPosInt(s.muTotal) && s.muCached !== s.muTotal)) {
+      errs.push(
+        `Layer 1 incremental (warmNoop): expected muCached === ${s.muTotal}, got ${s.muCached}`,
+      );
+    }
+    if (!isNonNegInt(s.cacheMisses) || s.cacheMisses !== 0) {
+      errs.push(`Layer 1 incremental (warmNoop): expected cacheMisses === 0, got ${s.cacheMisses}`);
+    }
+    if (!isNonNegInt(s.cacheStores) || s.cacheStores !== 0) {
+      errs.push(`Layer 1 incremental (warmNoop): expected cacheStores === 0, got ${s.cacheStores}`);
+    }
+    if (s.optimizedModules !== null && s.optimizedModules.length > 0) {
+      const sampleNames = s.optimizedModules
+        .slice(0, 5)
+        .map((m) => m.name || '<unknown>')
+        .join(', ');
+      errs.push(
+        `Layer 1 incremental (warmNoop): expected 0 optimized modules in build-profile, got ${s.optimizedModules.length} (${sampleNames})`,
+      );
+    }
+  });
+
+  const warmNoopEntry = checks.warmNoop;
+  const warmNoopActiveTotal =
+    warmNoopEntry &&
+    isNonNegInt(warmNoopEntry.cacheHits) &&
+    isNonNegInt(warmNoopEntry.cacheMisses) &&
+    isPosInt(warmNoopEntry.muTotal) &&
+    warmNoopEntry.cacheHits + warmNoopEntry.cacheMisses > 0 &&
+    warmNoopEntry.cacheHits + warmNoopEntry.cacheMisses <= warmNoopEntry.muTotal
+      ? warmNoopEntry.cacheHits + warmNoopEntry.cacheMisses
+      : null;
+
+  const validateSingleEntry = (name) => (s, errs) => {
+    if (!isNonNegInt(s.muCompiled) || s.muCompiled !== 1) {
+      errs.push(`Layer 1 incremental (${name}): expected muCompiled === 1, got ${s.muCompiled}`);
+    }
+    if (!isNonNegInt(s.cacheMisses) || s.cacheMisses !== 1) {
+      errs.push(`Layer 1 incremental (${name}): expected cacheMisses === 1, got ${s.cacheMisses}`);
+    }
+    const activeTotal = warmNoopActiveTotal ?? (isPosInt(s.muTotal) ? s.muTotal : null);
+    if (!isNonNegInt(s.cacheHits) || (activeTotal != null && s.cacheHits !== activeTotal - 1)) {
+      const expected = activeTotal != null ? activeTotal - 1 : 'activeTotal - 1';
+      errs.push(
+        `Layer 1 incremental (${name}): expected cacheHits === ${expected}, got ${s.cacheHits}`,
+      );
+    }
+  };
+
+  recordScenario(
+    'entryLiteral',
+    'Release',
+    maxIncSingleMs,
+    entryLiteral,
+    false,
+    validateSingleEntry('entryLiteral'),
+  );
+
+  recordScenario(
+    'entryStructural',
+    'Release',
+    maxIncSingleMs,
+    entryStructural,
+    false,
+    validateSingleEntry('entryStructural'),
+  );
+
+  recordScenario('sharedUtility', 'Release', maxIncSharedMs, sharedUtility, false, (s, errs) => {
+    if (!isNonNegInt(s.muCompiled) || s.muCompiled !== 1) {
+      errs.push(
+        `Layer 1 incremental (sharedUtility): expected muCompiled === 1, got ${s.muCompiled}`,
+      );
+    }
+    if (!isNonNegInt(s.cacheMisses) || s.cacheMisses < 1 || s.cacheMisses > 3) {
+      errs.push(
+        `Layer 1 incremental (sharedUtility): expected 1 <= cacheMisses <= 3, got ${s.cacheMisses}`,
+      );
+    }
+  });
+
+  recordScenario('devWarmNoop', '--dev', maxWarmNoopMs, devWarmNoop, true, (s, errs) => {
+    if (!isNonNegInt(s.muCompiled) || s.muCompiled !== 0) {
+      errs.push(
+        `Layer 1 incremental (devWarmNoop): expected muCompiled === 0, got ${s.muCompiled}`,
+      );
+    }
+    if (!isNonNegInt(s.cacheMisses) || s.cacheMisses !== 0) {
+      errs.push(
+        `Layer 1 incremental (devWarmNoop): expected cacheMisses === 0, got ${s.cacheMisses}`,
+      );
+    }
+  });
+
+  return {
+    ok: failures.length === 0,
+    caps,
+    scenarios,
+    checks,
+    failures,
   };
 };
 
@@ -379,7 +631,7 @@ const fmtKiB = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 export const formatSummaryMarkdown = (ctx) => {
   const { opts, cal, universal, codeSize, rel, relWallMs, dev, devWallMs } = ctx;
-  const { baseline, runtime, caps, metrics, abEscalations, slowestModules } = ctx;
+  const { baseline, runtime, caps, metrics, abEscalations, slowestModules, incremental } = ctx;
   const { failures, warnings, entryModule = 'AppWip' } = ctx;
   const nActual = runtime.totalCaseCount ?? baseline.allLabels.length;
   const nBase = baseline.allLabels.length;
@@ -460,6 +712,31 @@ export const formatSummaryMarkdown = (ctx) => {
     ...slowestModules.slice(0, 5).map((m) => `| \`${m.name}\` | ${m.ms.toFixed(1)} ms |`),
     '',
   );
+
+  if (incremental && Array.isArray(incremental.scenarios) && incremental.scenarios.length > 0) {
+    lines.push(
+      '### Incremental Build & Cache Guardrails',
+      '| Scenario | Mode | `mu` compiled / cached | Cache hits / misses / stores | Optimized mods | Wall clock | Cap | Status |',
+      '|---|---|---:|---:|---:|---:|---:|---|',
+      ...incremental.scenarios.map((sc) => {
+        if (sc.skipped) {
+          return `| \`${sc.name}\` | ${sc.mode} | - | - | - | - | ${sc.capMs} ms | SKIP |`;
+        }
+        const muCol =
+          sc.muCompiled != null && sc.muTotal != null
+            ? `${sc.muCompiled} / ${sc.muCached ?? sc.muTotal - sc.muCompiled} (${sc.muTotal})`
+            : '-';
+        const cacheCol =
+          sc.cacheHits != null || sc.cacheMisses != null || sc.cacheStores != null
+            ? `${sc.cacheHits ?? '-'} / ${sc.cacheMisses ?? '-'} / ${sc.cacheStores ?? '-'}`
+            : '-';
+        const optCol = sc.optimizedModules != null ? String(sc.optimizedModules) : '-';
+        const wallCol = sc.wallMs != null ? `${Math.round(sc.wallMs)} ms` : '-';
+        return `| \`${sc.name}\` | ${sc.mode} | ${muCol} | ${cacheCol} | ${optCol} | ${wallCol} | ${sc.capMs} ms | **${sc.ok ? 'PASS' : 'FAIL'}** |`;
+      }),
+      '',
+    );
+  }
 
   if (failures.length > 0) {
     lines.push('### Failures', ...failures.map((f) => `- FAIL: ${f}`), '');

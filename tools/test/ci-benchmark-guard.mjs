@@ -9,6 +9,8 @@
 //     phpurs_adapt_fn arity, state/thunk fusion, zero `php -l` syntax errors)
 //   - Emitted PHP code size tracking (+2% warn / +5% fail when calibrated baseline exists)
 //   - 100% exact oracle validation across all AppWip benchmarks via polypurs/bin/benchmark/validate.py
+//   - Incremental `.mu-cache` + `.phpurs-cache` invariants (warm no-op, entry literal/structural
+//     edits, shared utility edit, and `--dev` warm no-op) with generous Layer 2 wall-clock caps
 //
 // Layer 2 (universal ~50 ms C11 multi-profile runner probe + unified thresholds):
 //   - Interleaved before/after Release compile, --dev compile, and AppWip runtime
@@ -31,6 +33,7 @@ import {
   checkCodegenSentinels,
   checkCompileGuardrails,
   dirSizeBytes,
+  evaluateIncrementalChecks,
   formatSummaryMarkdown,
   loadBaseline,
   parseArgs,
@@ -352,9 +355,22 @@ const stripPayload = (measurement) => {
   return rest;
 };
 
-const runCompiler = (binPath, work, entryModule, label, extraArgs) => {
+const runCompiler = (
+  binPath,
+  work,
+  entryModule,
+  label,
+  extraArgs = [],
+  { noCache = false } = {},
+) => {
   const isJsBin = binPath.endsWith('.js');
-  const fullArgs = ['--spago', '--no-cache', '--main', entryModule, ...extraArgs];
+  const fullArgs = [
+    '--spago',
+    ...(noCache ? ['--no-cache'] : []),
+    '--main',
+    entryModule,
+    ...extraArgs,
+  ];
   const res = runCmd(
     isJsBin ? process.execPath : binPath,
     isJsBin ? [binPath, ...fullArgs] : fullArgs,
@@ -367,6 +383,111 @@ const runCompiler = (binPath, work, entryModule, label, extraArgs) => {
   }
   const parsed = parseCompileOutput(`${res.stderr}\n${res.stdout}`);
   return { parsed, wallMs: res.wallMs };
+};
+
+const mutateStringLiteral = (source, preferredNeedle, replacement, fallbackScopeRegex = null) => {
+  if (source.includes(preferredNeedle)) {
+    return source.replace(preferredNeedle, replacement);
+  }
+  const region = fallbackScopeRegex ? source.match(fallbackScopeRegex) : null;
+  if (region) {
+    const start = region.index;
+    const mutatedRegion = region[0].replace(/"([^"\n]+)"/, '"$1 [inc-guard]"');
+    if (mutatedRegion !== region[0]) {
+      return source.slice(0, start) + mutatedRegion + source.slice(start + region[0].length);
+    }
+  }
+  const fallback = source.replace(/log\s+"([^"\n]+)"/, 'log "$1 [inc-guard]"');
+  if (fallback !== source) return fallback;
+  throw new Error(`Could not find a string literal to mutate (preferred: ${preferredNeedle})`);
+};
+
+const runIncrementalChecks = (binPath, work, entryModule, opts) => {
+  const entryPath = path.join(work, 'src', `${entryModule}.purs`);
+  const benchPath = [
+    path.join(work, 'src/common/Bench.purs'),
+    path.join(work, 'src/Bench.purs'),
+  ].find((p) => fs.existsSync(p));
+
+  const origEntry = fs.existsSync(entryPath) ? fs.readFileSync(entryPath, 'utf8') : null;
+  const origBench = benchPath ? fs.readFileSync(benchPath, 'utf8') : null;
+  let entryModified = false;
+  let benchModified = false;
+
+  try {
+    const warmNoop = runCompiler(binPath, work, entryModule, 'Incremental warmNoop', [
+      '--profile-build',
+      '--output',
+      'output',
+    ]);
+
+    const devWarmNoop = fs.existsSync(path.join(work, 'output-dev'))
+      ? runCompiler(binPath, work, entryModule, 'Incremental devWarmNoop', [
+          '--dev',
+          '--profile-build',
+          '--output',
+          'output-dev',
+        ])
+      : null;
+
+    if (origEntry == null) {
+      throw new Error(`Missing entry module source for incremental checks: ${entryPath}`);
+    }
+
+    const entryLiteralSrc = mutateStringLiteral(
+      origEntry,
+      '"Preparing benchmark fixtures outside the measured actions..."',
+      '"Preparing benchmark fixtures outside the measured actions [inc-guard]..."',
+    );
+    fs.writeFileSync(entryPath, entryLiteralSrc);
+    entryModified = true;
+    const entryLiteral = runCompiler(binPath, work, entryModule, 'Incremental entryLiteral', [
+      '--profile-build',
+      '--output',
+      'output',
+    ]);
+
+    const entryStructuralSrc = `${entryLiteralSrc.trimEnd()}\n\nincGuardMarker :: Int\nincGuardMarker = 42\n`;
+    fs.writeFileSync(entryPath, entryStructuralSrc);
+    const entryStructural = runCompiler(binPath, work, entryModule, 'Incremental entryStructural', [
+      '--profile-build',
+      '--output',
+      'output',
+    ]);
+
+    let sharedUtility = null;
+    if (benchPath && origBench != null) {
+      const benchMutated = mutateStringLiteral(
+        origBench,
+        '"Batch iterations: "',
+        '"Batch iterations [inc-guard]: "',
+        /runBench\s*::[\s\S]*?(?=\nrunBenchSync|\n$)/,
+      );
+      fs.writeFileSync(benchPath, benchMutated);
+      benchModified = true;
+      sharedUtility = runCompiler(binPath, work, entryModule, 'Incremental sharedUtility', [
+        '--profile-build',
+        '--output',
+        'output',
+      ]);
+    }
+
+    return evaluateIncrementalChecks({
+      warmNoop,
+      entryLiteral,
+      entryStructural,
+      sharedUtility,
+      devWarmNoop,
+      opts,
+    });
+  } finally {
+    if (entryModified && origEntry != null) {
+      fs.writeFileSync(entryPath, origEntry);
+    }
+    if (benchModified && benchPath && origBench != null) {
+      fs.writeFileSync(benchPath, origBench);
+    }
+  }
 };
 
 const main = async () => {
@@ -497,20 +618,26 @@ const main = async () => {
       const ab = runPairedAB(
         () => {
           fs.rmSync(path.join(work, 'ab-base-out'), { recursive: true, force: true });
-          const r = runCompiler(opts.baseCompiler, work, entryModule, `${label}-base`, [
-            ...extraArgs,
-            '--output',
-            'ab-base-out',
-          ]);
+          const r = runCompiler(
+            opts.baseCompiler,
+            work,
+            entryModule,
+            `${label}-base`,
+            [...extraArgs, '--output', 'ab-base-out'],
+            { noCache: true },
+          );
           return { elapsedMs: r.parsed.backendTotalMs ?? r.wallMs, payload: null };
         },
         () => {
           fs.rmSync(path.join(work, 'ab-head-out'), { recursive: true, force: true });
-          const r = runCompiler(opts.bin, work, entryModule, `${label}-head`, [
-            ...extraArgs,
-            '--output',
-            'ab-head-out',
-          ]);
+          const r = runCompiler(
+            opts.bin,
+            work,
+            entryModule,
+            `${label}-head`,
+            [...extraArgs, '--output', 'ab-head-out'],
+            { noCache: true },
+          );
           return { elapsedMs: r.parsed.backendTotalMs ?? r.wallMs, payload: null };
         },
         { pairs: DEFAULT_THRESHOLDS.ab_pairs, warmupPairs: DEFAULT_THRESHOLDS.ab_warmup_pairs },
@@ -525,10 +652,14 @@ const main = async () => {
         `Escalating ${name} to Pass-2 paired interleaved ABBA (${DEFAULT_THRESHOLDS.ab_pairs} pairs)...`,
       );
       fs.rmSync(path.join(work, 'output-base'), { recursive: true, force: true });
-      runCompiler(opts.baseCompiler, work, entryModule, 'Release-base', [
-        '--output',
-        'output-base',
-      ]);
+      runCompiler(
+        opts.baseCompiler,
+        work,
+        entryModule,
+        'Release-base',
+        ['--output', 'output-base'],
+        { noCache: true },
+      );
       const ab = runPairedAB(
         () => {
           const r = runAndValidateBenchmarks(
@@ -670,6 +801,17 @@ const main = async () => {
       }
     }
 
+    const incremental = runIncrementalChecks(opts.bin, work, entryModule, opts);
+    for (const sc of incremental.scenarios) {
+      if (sc.skipped) continue;
+      console.log(
+        `Incremental ${sc.name} (${sc.mode}): [${sc.ok ? 'PASS' : 'FAIL'}] mu=${sc.muCompiled}/${sc.muTotal} compiled, cache=${sc.cacheHits} hits/${sc.cacheMisses} misses/${sc.cacheStores} stores, opt=${sc.optimizedModules ?? 'n/a'}, wall=${sc.wallMs != null ? Math.round(sc.wallMs) : 'n/a'} ms (cap ${sc.capMs} ms)`,
+      );
+    }
+    for (const f of incremental.failures) {
+      failures.push(f);
+    }
+
     const universal = {
       initialProbe,
       compileRelease: stripPayload(relMeasure),
@@ -714,6 +856,7 @@ const main = async () => {
       metrics,
       abEscalations,
       slowestModules,
+      incremental,
       failures,
       warnings,
       entryModule,
@@ -731,6 +874,7 @@ const main = async () => {
         runtime,
         metrics,
         abEscalations,
+        incremental,
         failures,
         warnings,
       };

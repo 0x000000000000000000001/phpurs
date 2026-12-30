@@ -130,7 +130,7 @@ expandArgs = Array.concatMap expandOne
         _, _ -> true
 
 phpursVersion :: String
-phpursVersion = "1.4.1"
+phpursVersion = "1.5.0"
 
 usageText :: String
 usageText =

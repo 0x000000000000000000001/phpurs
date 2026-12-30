@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-30
+
+### Added
+
+- **Whole-program `Purlog.Demand` pruning, Post-PBO demand & `StubCache` v2:**
+  - Pinned `purlog` (`v0.1.0`, `ab8023c`) and added whole-program release declaration reachability and export demand analysis (`Phpurs.Analysis.PurlogDemand`, `Phpurs.Analysis.PurlogDemand.Facts`) backed by `StubCache` v2.
+  - Added whole-program Post-PBO demand pruning and cache wake-up (`Main.Generate.PostPbo`, `Main.GenerateNative.PostPbo`, `Phpurs.Build.PostPbo`, `CacheBin` v5 / `meta-index-v5.bin`) consuming PBO's shared `PostPboDemand` analysis across both JS and native hosts.
+- **Opt-in persistent build daemon & idiomatic FFI enhancements:**
+  - Added the opt-in persistent build daemon (`--daemon`, `--no-daemon`, `--socket`, and `phpurs daemon <start|stop|status>`) with warm in-memory `mu` state (`Main.Daemon`, `Main.Daemon.Snapshot`, `Phpurs.Build.WarmState`, `Phpurs.Build.DaemonHost`) across JS, Rust, and Go hosts.
+  - Expanded idiomatic PHP 8 FFI support and conversion coverage (`tests/codegen/ffi/idiomatic-ffi.mjs`).
+
+### Changed
+
+- **O(N) runtime reachability scanning & import pruning:**
+  - Replaced quadratic `computeRuntimeReachable` scanning with a single-pass O(N) byte scanner (`Phpurs.Printer.ModuleScan` across JS, Rust, and Go hosts) and pruned unused `require_once` imports and unreachable runtime modules during emission.
+- **PHP-AST, loop, and codegen optimizations:**
+  - Added `RefScalarize`, `DeadSlots` CFG structuring, multi-return cross-module `EffectDirect`, and raw array push hoisting in `Phpurs.PhpPass`.
+  - Added loop fusion for `List.fromFoldable`, `map id` / char-code pipelines, `Let`-wrapped `tailRec`, and local lambda lifting, plus direct lowering for Partial `STArray`, `Int` `rem`/`quot`, `replicate`, `slice`, and Int32 bit algebra.
+- **Embedded `mu` and `purescript-backend-optimizer` refresh:**
+  - Updated pinned `purescript-backend-optimizer` (`a9956e7` -> `748413e`: shared `PostPboDemand` pruning, `Purlog.Iteration` 0-CFA specialization, async `purmeta` cleanup, algebraic/branch fusion, and semantic fixes) and `mu` (`478463a` -> `d038385`: `WarmMuCache` `globalEnv`/`globalKeyHashes` population, `Prim.Row.Union`/`Nub` and higher-rank/skolem/transitive-export checks, `-0.0` sign preservation, and UTF-16 surrogate escaping) across `tools/check/toolchain.json`, `bootstrap-sources.json`, `.github/workflows/check.yml`, `flake.nix`, and `flake.lock`.
+
+### Fixed
+
+- **Numeric, ordering, string, and liveness correctness hardening:**
+  - Enforced 32-bit Int wraparound, Euclidean `div`/`mod`, IEEE-754 `fdiv` and `-0.0` literals, and IEEE-754 NaN `GT` fallback in `OrdDeforest` and `Simplify`.
+  - Lowered `String` ordering to `strcmp` with `OrdStr` specialization, tracked outer-scope liveness in `StArrayHoist.Fold`, hardened `ScalarInduction` bounds, fixed Unicode whitespace `trim` (PCRE2) and `showChar` surrogates, and propagated `EntryPoint` `setExitCode`.
+
 ## [1.4.1] - 2026-12-23
 
 ### Added

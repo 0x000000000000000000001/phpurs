@@ -396,7 +396,7 @@ jobs:
   benchmark-guard:
     needs: native-build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: phpurs/phpurs
@@ -432,9 +432,10 @@ jobs:
           path: |
             ~/.cache/spago-nodejs
             ~/.cache/spago
+            ~/.cache/polypurs-spago
           key: spago-bench-${{ runner.os }}-${{ hashFiles('phpurs/phpurs/bootstrap-sources.json') }}
 
-      - name: Fetch pinned polypurs and phpurs-* libraries
+      - name: Fetch pinned polypurs, PBO, and phpurs-* libraries
         run: |
           chmod +x bin/phpurs-native
           npm ci --ignore-scripts
@@ -445,17 +446,60 @@ jobs:
           git -C ../../polypurs remote add origin "$polypurs_url"
           git -C ../../polypurs fetch --depth 1 origin "$polypurs_rev"
           git -C ../../polypurs checkout -q FETCH_HEAD
+          pbo_rev="$(node -p "require('./tools/check/toolchain.json').pbo.revision")"
+          git clone --depth 1 https://github.com/0x000000000000000000001/purescript-backend-optimizer.git ../../purescript-backend-optimizer
+          git -C ../../purescript-backend-optimizer fetch --depth 1 origin "$pbo_rev"
+          git -C ../../purescript-backend-optimizer checkout -q FETCH_HEAD
           node tools/test/fetch-phpurs-libs.mjs --dest ..
 
-      - name: Run polypurs compile & runtime guardrails (143/143 oracles)
+      - name: Verify polypurs README-driven CI sync (phpurs)
+        run: python3 ../../polypurs/bin/ci/readme_manifest.py --backend phpurs --check-sync
+
+      - name: Run polypurs Core AppWip compile & runtime guardrails (150/150 oracles)
         run: node tools/test/ci-benchmark-guard.mjs --bin bin/phpurs-native --polypurs ../../polypurs --lib-root .. --json bench-guard.json
+
+      - name: Run polypurs core-extra suites (array-indexing, json-decoding, json-typed-ast)
+        run: >-
+          PATH="$PWD/node_modules/.bin:$PATH"
+          python3 ../../polypurs/bin/ci/run_suite.py
+          --backend phpurs
+          --compiler bin/phpurs-native
+          --lib-root ..
+          --pbo-dir ../../purescript-backend-optimizer
+          --spago-cache ~/.cache/polypurs-spago
+          --spago-bin "$PWD/node_modules/.bin/spago"
+          --category core-extra
+          --profiles release,dev
+          --rounds 1
+          --summary-file "$GITHUB_STEP_SUMMARY"
+          --json bench-core-extra.json
+
+      - name: Run polypurs extended suite (File I/O, STArray, String, Aff, Parallelism)
+        run: >-
+          PATH="$PWD/node_modules/.bin:$PATH"
+          python3 ../../polypurs/bin/ci/run_suite.py
+          --backend phpurs
+          --compiler bin/phpurs-native
+          --lib-root ..
+          --pbo-dir ../../purescript-backend-optimizer
+          --spago-cache ~/.cache/polypurs-spago
+          --spago-bin "$PWD/node_modules/.bin/spago"
+          --category extended
+          --profiles release
+          --rounds 1
+          --summary-file "$GITHUB_STEP_SUMMARY"
+          --json bench-extended.json
 
       - name: Upload benchmark guardrail report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-guard-report
-          path: phpurs/phpurs/bench-guard.json
+          path: |
+            phpurs/phpurs/bench-guard.json
+            phpurs/phpurs/bench-core-extra.json
+            phpurs/phpurs/bench-extended.json
+          if-no-files-found: ignore
           retention-days: 7
 
   private-corpus-gate:

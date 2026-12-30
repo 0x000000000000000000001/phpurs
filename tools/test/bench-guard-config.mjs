@@ -1,5 +1,5 @@
-// Thresholds, CLI parsing, baseline loading, compile/sentinel checks,
-// and Markdown summary formatting for `tools/test/ci-benchmark-guard.mjs`.
+// Thresholds, CLI parsing, baseline loading, code-size measurement, compile/sentinel
+// checks, and Markdown summary formatting for `tools/test/ci-benchmark-guard.mjs`.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +39,7 @@ export const PHP_JIT_FLAGS = [
   '-d',
   'opcache.file_update_protection=0',
   // Use tracing level 3 (`1253`: per-function type inference) with raised
-  // trace/exit caps so all 148 benchmarks stay JIT-compiled while avoiding
+  // trace/exit caps so all benchmarks stay JIT-compiled while avoiding
   // PHP 8.5 AArch64 level-4/level-5 interprocedural trace miscompilations.
   '-d',
   'opcache.jit_buffer_size=128M',
@@ -57,6 +57,28 @@ export const runCmd = (cmd, args, opts = {}) => {
   return { ...res, wallMs: performance.now() - t0 };
 };
 
+export const dirSizeBytes = (rootPath, suffixes = null) => {
+  if (!fs.existsSync(rootPath)) return 0;
+  const st = fs.statSync(rootPath);
+  if (st.isFile()) return st.size;
+  let total = 0;
+  const stack = [rootPath];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (entry.isFile()) {
+        if (!suffixes || suffixes.some((ext) => entry.name.endsWith(ext))) {
+          total += fs.statSync(full).size;
+        }
+      }
+    }
+  }
+  return total;
+};
+
 export const parseArgs = (argv, rootDir) => {
   const defaultNative = path.join(rootDir, 'bin/phpurs-native');
   const defaultJs = path.join(rootDir, 'bin/phpurs.js');
@@ -64,11 +86,14 @@ export const parseArgs = (argv, rootDir) => {
   const mainPolypurs = path.resolve(rootDir, '../../polypurs');
   const opts = {
     bin: fs.existsSync(defaultNative) ? defaultNative : defaultJs,
+    baseCompiler: null,
     polypurs: fs.existsSync(worktreePolypurs) ? worktreePolypurs : mainPolypurs,
     baseline: null,
+    writeBaseline: null,
     libRoot: path.resolve(rootDir, '..'),
     summaryFile: process.env.GITHUB_STEP_SUMMARY || null,
     jsonOut: null,
+    rounds: 1,
     maxCompileReleaseMs: 90000,
     maxCompileDevMs: 60000,
     maxSingleModuleMs: 15000,
@@ -80,14 +105,17 @@ export const parseArgs = (argv, rootDir) => {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--bin') opts.bin = path.resolve(argv[++i]);
+    else if (a === '--base-compiler') opts.baseCompiler = path.resolve(argv[++i]);
     else if (a === '--polypurs') opts.polypurs = path.resolve(argv[++i]);
     else if (a === '--baseline') opts.baseline = path.resolve(argv[++i]);
+    else if (a === '--write-baseline') opts.writeBaseline = path.resolve(argv[++i]);
     else if (a === '--lib-root') opts.libRoot = path.resolve(argv[++i]);
     else if (a === '--summary-file') opts.summaryFile = path.resolve(argv[++i]);
     else if (a === '--json') opts.jsonOut = path.resolve(argv[++i]);
+    else if (a === '--rounds') opts.rounds = Math.max(1, Number.parseInt(argv[++i], 10) || 1);
     else if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--polypurs <dir>] [--baseline <file>] [--lib-root <dir>] [--summary-file <md>] [--json <file>]',
+        'Usage: node tools/test/ci-benchmark-guard.mjs [--bin <phpurs>] [--base-compiler <phpurs>] [--polypurs <dir>] [--baseline <file>] [--write-baseline <file>] [--lib-root <dir>] [--rounds <n>] [--summary-file <md>] [--json <file>]',
       );
       process.exit(0);
     } else {
@@ -102,8 +130,7 @@ export const canonicalLabel = (label) =>
     .replace(/\s*\([^)]*\)\s*:?\s*$/, '')
     .replace(/:$/, '');
 
-const resolveBaselinePath = (polypursDir, explicitBaseline) => {
-  if (explicitBaseline) return explicitBaseline;
+const resolveLegacyBaselinePath = (polypursDir) => {
   const resultsDir = path.join(polypursDir, 'docs/benchmark-results');
   if (fs.existsSync(resultsDir)) {
     const candidates = fs
@@ -117,10 +144,42 @@ const resolveBaselinePath = (polypursDir, explicitBaseline) => {
   throw new Error(`No phpurs full baseline JSON found under ${resultsDir}; pass --baseline <file>`);
 };
 
+const extractCalibratedBaseline = (data) => {
+  if (!data || typeof data !== 'object') return null;
+  const cal = data.calibrated || data.universalCalibration || null;
+  if (!cal || typeof cal !== 'object') return null;
+  const hasAny =
+    Number.isFinite(cal.compileReleaseNorm) ||
+    Number.isFinite(cal.compileDevNorm) ||
+    Number.isFinite(cal.runtimeAllNorm) ||
+    Number.isFinite(cal.codeSizeReleaseBytes) ||
+    Number.isFinite(cal.codeSizeDevBytes);
+  return hasAny ? cal : null;
+};
+
 export const loadBaseline = (polypursDir, explicitBaseline = null) => {
-  const baselinePath = resolveBaselinePath(polypursDir, explicitBaseline);
-  const data = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
-  const pure = (data.suite || data.core_library)['php-pure'];
+  let explicitData = null;
+  let calibrated = null;
+  let suiteData = null;
+  let baselinePath = null;
+
+  if (explicitBaseline) {
+    baselinePath = explicitBaseline;
+    explicitData = JSON.parse(fs.readFileSync(explicitBaseline, 'utf8'));
+    calibrated = extractCalibratedBaseline(explicitData);
+    if ((explicitData.suite || explicitData.core_library)?.['php-pure']) {
+      suiteData = explicitData;
+    }
+  }
+
+  if (!suiteData) {
+    const legacyPath = resolveLegacyBaselinePath(polypursDir);
+    if (!baselinePath) baselinePath = legacyPath;
+    suiteData = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+    if (!calibrated) calibrated = extractCalibratedBaseline(suiteData);
+  }
+
+  const pure = (suiteData.suite || suiteData.core_library)['php-pure'];
   const rawLabels = pure.library ? [...pure.labels, ...pure.library.labels] : [...pure.labels];
   const allLabels = rawLabels.map(canonicalLabel);
   const allTimesUs = pure.library
@@ -138,6 +197,8 @@ export const loadBaseline = (polypursDir, explicitBaseline = null) => {
   const stableLibUs = sum(stableLibLabels.map((l) => caseMap.get(l)));
   const wipLibUs = sum(wipLibLabels.map((l) => caseMap.get(l)));
   return {
+    path: baselinePath,
+    calibrated,
     allLabels,
     caseMap,
     coreLabels,
@@ -178,6 +239,7 @@ export const checkCompileGuardrails = (
   warnings,
   entryModule = 'AppWip',
 ) => {
+  const alerts = { release: false, dev: false };
   if (!rel.profile || rel.profile.status !== 'completed') {
     failures.push(
       `Layer 1: --profile-build status is ${rel.profile?.status ?? 'missing'} (expected completed)`,
@@ -211,27 +273,32 @@ export const checkCompileGuardrails = (
     failures.push(
       `Layer 2 compile: single module ${slowestModules[0].name} took ${slowestModules[0].ms.toFixed(0)} ms (> ${opts.maxSingleModuleMs} ms cap)`,
     );
+    alerts.release = true;
   }
   if (rel.backendTotalMs > opts.maxCompileReleaseMs) {
     failures.push(
       `Layer 2 compile: Release total ${rel.backendTotalMs} ms > ${opts.maxCompileReleaseMs} ms cap`,
     );
+    alerts.release = true;
   } else if (rel.backendTotalMs > opts.maxCompileReleaseMs / 2) {
     warnings.push(
       `Compile Release ${rel.backendTotalMs} ms exceeded 50% of cap (${opts.maxCompileReleaseMs} ms)`,
     );
+    alerts.release = true;
   }
   if (dev.backendTotalMs > opts.maxCompileDevMs) {
     failures.push(
       `Layer 2 compile: --dev total ${dev.backendTotalMs} ms > ${opts.maxCompileDevMs} ms cap`,
     );
+    alerts.dev = true;
   }
   if (dev.backendTotalMs > rel.backendTotalMs * 1.35) {
     failures.push(
       `Layer 1/2 compile: --dev (${dev.backendTotalMs} ms) is > 1.35x slower than Release (${rel.backendTotalMs} ms)`,
     );
+    alerts.dev = true;
   }
-  return slowestModules;
+  return { slowestModules, alerts };
 };
 
 export const checkCodegenSentinels = (outDir, entryModule = 'AppWip') => {
@@ -306,39 +373,83 @@ export const checkCodegenSentinels = (outDir, entryModule = 'AppWip') => {
   return checks;
 };
 
+const fmtKiB = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
+
 export const formatSummaryMarkdown = (ctx) => {
-  const { opts, cal, rel, relWallMs, dev, devWallMs, baseline, runtime, caps } = ctx;
-  const { slowestModules, failures, warnings, entryModule = 'AppWip' } = ctx;
-  const nTotal = baseline.allLabels.length;
+  const { opts, cal, universal, codeSize, rel, relWallMs, dev, devWallMs } = ctx;
+  const { baseline, runtime, caps, metrics, abEscalations, slowestModules } = ctx;
+  const { failures, warnings, entryModule = 'AppWip' } = ctx;
+  const nActual = runtime.totalCaseCount ?? baseline.allLabels.length;
+  const nBase = baseline.allLabels.length;
   const nExtra = baseline.wipLibLabels.length;
-  const pct = (actual, base) => `${(actual / (base * cal.scale)).toFixed(2)}×`;
-  return [
-    `## phpurs CI Benchmark & Compile Guardrails (\`polypurs\` ${nTotal}/${nTotal})`,
+  const pct = (actual, base) => `${(actual / (base * cal.scale)).toFixed(2)}x`;
+  const initProbe = universal?.initialProbe;
+  const probeLine = initProbe
+    ? `\`${initProbe.kind}\` (cpu=\`${initProbe.cpu_ms.toFixed(1)} ms\`, mem=\`${initProbe.mem_ms.toFixed(1)} ms\`, composite=\`${initProbe.composite_ms.toFixed(1)} ms\`)`
+    : 'n/a';
+  const relNorm = universal?.compileRelease?.normMedianRatio;
+  const devNorm = universal?.compileDev?.normMedianRatio;
+  const rtNorm = universal?.runtimeAppWip?.normMedianRatio;
+
+  const lines = [
+    `## phpurs CI Benchmark & Compile Guardrails (\`polypurs\` ${nActual}/${nActual})`,
     '',
-    `- **Status:** ${failures.length === 0 ? '✅ PASS' : `❌ FAIL (${failures.length} violation(s))`}`,
-    `- **Binary:** \`${path.basename(opts.bin)}\` · **Runner scale:** \`${cal.scale.toFixed(2)}×\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,
-    `- **Oracles:** \`${nTotal} / ${nTotal}\` exact values validated`,
+    `- **Status:** ${failures.length === 0 ? 'PASS' : `FAIL (${failures.length} violation(s))`}`,
+    `- **Binary:** \`${path.basename(opts.bin)}\` · **Universal probe:** ${probeLine}`,
+    `- **Legacy PHP scale:** \`${cal.scale.toFixed(2)}x\` (calibration \`${cal.calMs.toFixed(1)} ms\` vs M4 Pro \`${M4_PRO_CAL_MS} ms\`)`,
+    `- **Oracles:** \`${nActual} / ${nActual}\` exact values validated (${nBase} baseline-matched)`,
+    `- **Emitted PHP size (Layer 1):** Release \`${fmtKiB(codeSize.releaseBytes)}\` (${codeSize.releaseBytes} B) · \`--dev\` \`${fmtKiB(codeSize.devBytes)}\` (${codeSize.devBytes} B)`,
     '',
     `### Compile Time (\`${entryModule}\`, ${rel.modulesTotal} modules)`,
-    '| Mode | `mu` frontend | Optimize + emit | Backend total | Wall clock | Cap |',
-    '|---|---:|---:|---:|---:|---:|',
-    `| Release | ${rel.frontendMs} ms | ${rel.optEmitMs} ms | **${rel.backendTotalMs} ms** | ${Math.round(relWallMs)} ms | ${opts.maxCompileReleaseMs} ms |`,
-    `| \`--dev\` | ${dev.frontendMs} ms | ${dev.optEmitMs} ms | **${dev.backendTotalMs} ms** | ${Math.round(devWallMs)} ms | ${opts.maxCompileDevMs} ms |`,
+    '| Mode | `mu` frontend | Optimize + emit | Backend total | Wall clock | Norm ratio (vs probe) | Cap |',
+    '|---|---:|---:|---:|---:|---:|---:|',
+    `| Release | ${rel.frontendMs} ms | ${rel.optEmitMs} ms | **${rel.backendTotalMs} ms** | ${Math.round(relWallMs)} ms | ${relNorm != null ? `${relNorm.toFixed(2)}x` : '-'} | ${opts.maxCompileReleaseMs} ms |`,
+    `| \`--dev\` | ${dev.frontendMs} ms | ${dev.optEmitMs} ms | **${dev.backendTotalMs} ms** | ${Math.round(devWallMs)} ms | ${devNorm != null ? `${devNorm.toFixed(2)}x` : '-'} | ${opts.maxCompileDevMs} ms |`,
     '',
     '### Runtime Summary (PHP OPcache JIT)',
-    '| Group | Measured | Calibrated baseline | Ratio | Cap |',
-    '|---|---:|---:|---:|---:|',
-    `| 14 Core | ${runtime.coreMs.toFixed(2)} ms | ${(baseline.coreTotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.coreMs, baseline.coreTotalMs)} | - |`,
-    `| 103 Stable (core + lib) | **${runtime.stable103Ms.toFixed(2)} ms** | ${(baseline.stable103TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.stable103Ms, baseline.stable103TotalMs)}** | ${caps.stable103CapMs.toFixed(0)} ms |`,
-    `| ${nExtra} Macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | - |`,
-    `| **All ${nTotal}** | **${runtime.all143Ms.toFixed(2)} ms** | ${(baseline.all143TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.all143Ms, baseline.all143TotalMs)}** | ${caps.all143CapMs.toFixed(0)} ms |`,
+    '| Group | Measured | Calibrated baseline | Ratio | Norm ratio (vs probe) | Cap |',
+    '|---|---:|---:|---:|---:|---:|',
+    `| 14 Core | ${runtime.coreMs.toFixed(2)} ms | ${(baseline.coreTotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.coreMs, baseline.coreTotalMs)} | - | - |`,
+    `| 103 Stable (core + lib) | **${runtime.stable103Ms.toFixed(2)} ms** | ${(baseline.stable103TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.stable103Ms, baseline.stable103TotalMs)}** | ${runtime.stable103NormRatio != null ? `${runtime.stable103NormRatio.toFixed(2)}x` : '-'} | ${caps.stable103CapMs.toFixed(0)} ms |`,
+    `| ${nExtra} Macros | ${runtime.wip40Ms.toFixed(2)} ms | ${(baseline.wip40TotalMs * cal.scale).toFixed(2)} ms | ${pct(runtime.wip40Ms, baseline.wip40TotalMs)} | - | - |`,
+    `| **Matched ${nBase}** | **${runtime.all143Ms.toFixed(2)} ms** | ${(baseline.all143TotalMs * cal.scale).toFixed(2)} ms | **${pct(runtime.all143Ms, baseline.all143TotalMs)}** | - | ${caps.all143CapMs.toFixed(0)} ms |`,
+    `| **All ${nActual} (full suite)** | **${runtime.allActualMs.toFixed(2)} ms** | - | - | **${rtNorm != null ? `${rtNorm.toFixed(2)}x` : '-'}** | - |`,
     '',
-    '### Highest Runtime Ratios (baseline >= 200 μs)',
+  ];
+
+  if (metrics && metrics.length > 0) {
+    lines.push(
+      '### Universal Guardrail Verdicts (Layer 1 & Layer 2)',
+      '| Metric | Kind | Status | Ratio | Detail |',
+      '|---|---|---|---:|---|',
+      ...metrics.map(
+        (m) =>
+          `| \`${m.name}\` | ${m.kind} | **${String(m.status).toUpperCase()}** | ${m.ratio != null ? `${Number(m.ratio).toFixed(4)}x` : '-'} | ${m.reason} |`,
+      ),
+      '',
+    );
+  }
+
+  if (abEscalations && abEscalations.length > 0) {
+    lines.push(
+      '### Pass-2 Paired Interleaved ABBA Escalations',
+      '| Metric | Base median | Head median | Delta | Paired ratio | Pairs |',
+      '|---|---:|---:|---:|---:|---:|',
+      ...abEscalations.map(
+        (ab) =>
+          `| \`${ab.name}\` | ${ab.baseMedianMs.toFixed(2)} ms | ${ab.headMedianMs.toFixed(2)} ms | ${ab.deltaMs >= 0 ? '+' : ''}${ab.deltaMs.toFixed(2)} ms | **${ab.pairedMedianRatio.toFixed(4)}x** | ${ab.pairs} |`,
+      ),
+      '',
+    );
+  }
+
+  lines.push(
+    '### Highest Runtime Ratios (baseline >= 200 us)',
     '| Benchmark | Measured | Calibrated baseline | Ratio |',
     '|---|---:|---:|---:|',
     ...runtime.topRatios.map(
       (r) =>
-        `| \`${r.label}\` | ${r.actualUs.toFixed(1)} μs | ${(r.baseUs * cal.scale).toFixed(1)} μs | ${r.ratio.toFixed(2)}× |`,
+        `| \`${r.label}\` | ${r.actualUs.toFixed(1)} us | ${(r.baseUs * cal.scale).toFixed(1)} us | ${r.ratio.toFixed(2)}x |`,
     ),
     '',
     '### Slowest Modules to Compile (Release)',
@@ -346,7 +457,13 @@ export const formatSummaryMarkdown = (ctx) => {
     '|---|---:|',
     ...slowestModules.slice(0, 5).map((m) => `| \`${m.name}\` | ${m.ms.toFixed(1)} ms |`),
     '',
-    ...(failures.length > 0 ? ['### Failures', ...failures.map((f) => `- ❌ ${f}`), ''] : []),
-    ...(warnings.length > 0 ? ['### Warnings', ...warnings.map((w) => `- ⚠️ ${w}`), ''] : []),
-  ].join('\n');
+  );
+
+  if (failures.length > 0) {
+    lines.push('### Failures', ...failures.map((f) => `- FAIL: ${f}`), '');
+  }
+  if (warnings.length > 0) {
+    lines.push('### Warnings', ...warnings.map((w) => `- WARN: ${w}`), '');
+  }
+  return lines.join('\n');
 };

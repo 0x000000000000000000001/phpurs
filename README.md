@@ -65,7 +65,7 @@ cd ~ && rm -rf /tmp/phpurs-try
 
 ## Quick start
 
-Install `phpurs` globally:
+Install (or update) `phpurs` globally:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | sh

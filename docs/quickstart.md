@@ -10,6 +10,8 @@ Compile and run PureScript on **PHP 8.4+** with zero Node.js and zero `purs`.
 
 ## 1. Install `phpurs`
 
+Install (or update) the standalone native binary:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | sh
 phpurs --version

@@ -13,7 +13,8 @@
 </p>
 
 <p align="center">
-  Written in PureScript · Compiled to a native binary by <a href="https://github.com/0x000000000000000000001/purust"><code>purust</code></a>
+  Written in PureScript · Compiled to a native binary by <a href="https://github.com/0x000000000000000000001/purust"><code>purust</code></a><br>
+  Polyglot <code>@PHP</code> target in 🐙 <a href="https://github.com/0x000000000000000000001/octopurs"><code>octopurs</code></a>
 </p>
 
 <p align="center">
